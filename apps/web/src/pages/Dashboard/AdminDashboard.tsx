@@ -408,6 +408,10 @@ export function AdminDashboard() {
               )}
             </Card>
           </div>
+          <MLBackendsAndCostCard
+            backendsTotal={stats.ml_backends_total}
+            backendsConnected={stats.ml_backends_connected}
+          />
         </div>
         <div className="grid min-w-0 gap-5">
           <RegistrationSourceCard series={stats.registration_by_day ?? []} />
@@ -466,12 +470,6 @@ export function AdminDashboard() {
             </Card>
           </div>
         </div>
-      </div>
-      <div className="mt-5">
-        <MLBackendsAndCostCard
-          backendsTotal={stats.ml_backends_total}
-          backendsConnected={stats.ml_backends_connected}
-        />
       </div>
     </PageContainer>
   );
@@ -639,10 +637,10 @@ function MLBackendsAndCostCard({
         </div>
       </div>
       {backendsTotal === 0 ? (
-        <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-          <Icon name="bot" size={28} className="mb-2 opacity-25" />
+        <div className="flex flex-col items-center px-4 py-6 text-center text-sm text-muted-foreground">
+          <Icon name="bot" size={28} className="mb-2" />
           <div>暂无已注册的模型服务</div>
-          <div className="mt-1 text-xs">在项目设置中添加模型服务</div>
+          <div className="mt-1 text-xs">可在模型市场注册模型服务</div>
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3 p-4">

@@ -326,6 +326,10 @@
     min-height: 100dvh;
   }
 
+  [data-slot="segmented-control"] {
+    position: relative;
+  }
+
   button,
   input,
   select,
