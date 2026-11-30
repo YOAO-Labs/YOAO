@@ -115,7 +115,7 @@ export function GeneralSection({ project }: { project: ProjectResponse }) {
 
   return (
     <Card>
-      <div className="border-b border-border px-4 py-3.5">
+      <div className="px-4 py-3.5">
         <h3 className="text-sm font-semibold">基本信息</h3>
       </div>
       <div className="flex flex-col gap-4 p-4">
@@ -171,7 +171,7 @@ export function GeneralSection({ project }: { project: ProjectResponse }) {
           </div>
         </div>
         {(project.data_type === "image" || project.type_key.startsWith("image")) && (
-          <label className="flex cursor-pointer items-start gap-3 border-t border-border pt-3">
+          <label className="flex cursor-pointer items-start gap-3 pt-3">
             <input
               type="checkbox"
               className="mt-0.5 size-4 accent-primary"

@@ -91,7 +91,7 @@ export function DatasetItemFilters({
           onChange={(scene_id) => onChange({ ...filters, scene_id })}
         />
       )}
-      <details open={active > 0 || undefined} className="border-t border-border">
+      <details open={active > 0 || undefined}>
         <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm">
           <ChevronDown className="size-3.5" />
           更多筛选

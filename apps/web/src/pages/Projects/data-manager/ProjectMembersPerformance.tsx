@@ -725,7 +725,7 @@ function MembersToolbar({
         </Button>
       </div>
       {customOpen && (
-        <div className="mt-2 flex flex-wrap items-end gap-2 border-t border-border pt-2">
+        <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             开始日期
             <Input
@@ -832,7 +832,7 @@ function MembersSummary({
       aria-label="项目成员绩效汇总"
       className="overflow-hidden rounded-md border border-border bg-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <span className="text-xs text-muted-foreground">
           {scope
             ? `${formatPerformanceDate(scope.from, scope.timezone)} — ${formatPerformanceDate(scope.to, scope.timezone)}`
@@ -842,7 +842,7 @@ function MembersSummary({
       </div>
       <div
         className={cn(
-          "grid grid-cols-2 gap-px bg-border",
+          "grid grid-cols-2 gap-2",
           workType === "annotation" ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-4",
         )}
       >
@@ -885,7 +885,7 @@ function MembersTable({
 }) {
   return (
     <div className="overflow-hidden rounded-md border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
         <h3 className="text-sm font-semibold text-foreground">成员贡献明细</h3>
         <span className="text-xs text-muted-foreground">
           点击姓名查看趋势、原因和依据 · 没有活动的成员仍保留
@@ -1353,9 +1353,9 @@ function DetailMetrics({
           ["当前待审", metricText(member.metrics.review_backlog, "个")],
         ];
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-border bg-border">
+    <div className="grid grid-cols-2 gap-2">
       {items.map(([label, value]) => (
-        <div key={label} className="bg-card px-2.5 py-2">
+        <div key={label} className="px-2.5 py-2">
           <div className="text-2xs text-muted-foreground">{label}</div>
           <strong className="mt-1 block font-mono text-sm text-foreground">{value}</strong>
         </div>
@@ -1604,7 +1604,7 @@ function EvidenceCard({
   const location = useLocation();
   return (
     <section aria-label="成员活动依据" className="rounded-md border border-border">
-      <div className="border-b border-border px-3 py-2.5">
+      <div className="px-3 py-2.5">
         <h3 className="text-sm font-semibold text-foreground">活动依据</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">事件属于当前项目和当前时间范围。</p>
       </div>

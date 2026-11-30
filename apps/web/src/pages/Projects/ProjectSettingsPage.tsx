@@ -21,6 +21,8 @@ import { ProjectReadinessSection } from "./sections/ProjectReadinessSection";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { listStyles } from "@/components/ui/listStyles";
+import { cn } from "@/lib/utils";
 
 const NAV_BUTTON_BASE =
   "flex cursor-pointer appearance-none items-center gap-2 self-stretch rounded-sm border-0 bg-transparent px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap max-md:flex-[0_0_auto]";
@@ -153,8 +155,10 @@ export function ProjectSettingsPage() {
     return true;
   });
 
+  const listSection = section === "batches" || section === "members" || section === "datasets";
+
   return (
-    <PageContainer>
+    <PageContainer className={listSection ? listStyles.page : undefined}>
       <div className="mb-4">
         <button
           type="button"
@@ -221,8 +225,19 @@ export function ProjectSettingsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[200px_1fr] gap-5 max-md:grid-cols-1">
-        <nav className="flex flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto">
+      <div
+        className={cn(
+          "grid grid-cols-[200px_minmax(0,1fr)] gap-5 max-md:grid-cols-1",
+          listSection &&
+            "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]",
+        )}
+      >
+        <nav
+          className={cn(
+            "flex min-w-0 flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto",
+            listSection && "md:max-h-full md:overflow-y-auto",
+          )}
+        >
           {visibleSections.map((s) => {
             const active = section === s.key;
             return (
@@ -242,7 +257,7 @@ export function ProjectSettingsPage() {
           })}
         </nav>
 
-        <div className="min-w-0">
+        <div className={listSection ? listStyles.pane : "min-w-0"}>
           {section === "general" && <GeneralSection project={project} />}
           {section === "readiness" && <ProjectReadinessSection project={project} />}
           {section === "classes" && <ClassesSection project={project} />}

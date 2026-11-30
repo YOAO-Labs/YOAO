@@ -22,7 +22,7 @@ export function ToolUnitTabs({
 }: Props) {
   const visible = TOOL_UNIT_GROUPS.filter((g) => g.available && bindings[g.id] !== undefined);
   return (
-    <div className="mb-3 flex flex-wrap gap-1.5 border-b border-border pb-2">
+    <div className="mb-3 flex flex-wrap gap-1.5 pb-2">
       {visible.map((g) => {
         const ub = bindings[g.id];
         const active = activeUnit === g.id;

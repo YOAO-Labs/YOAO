@@ -160,7 +160,7 @@ function GroupEditor({
         return (
           <div
             key={childPath.join(".")}
-            className="grid gap-2 border-t border-border pt-2 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
+            className="grid gap-2 pt-2 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-2xs text-muted-foreground">字段</span>

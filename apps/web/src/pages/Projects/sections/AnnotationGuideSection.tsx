@@ -599,7 +599,7 @@ function AnnotationGuideProjectBody({
 
   return (
     <section>
-      <div className="border-b border-border px-4 py-3.5">
+      <div className="px-4 py-3.5">
         <h3 className="text-sm font-semibold">标注指引</h3>
         <p className="m-0 mt-1 text-xs text-muted-foreground">
           支持可视化 Markdown、源码和 GFM 表格；拖拽或粘贴图片会上传到当前项目资源。
@@ -624,7 +624,7 @@ function AnnotationGuideProjectBody({
         </Suspense>
 
         {!draft.trim() && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
             <span className="text-xs text-muted-foreground">
               从类别定义、边界规则和复核清单开始。
             </span>

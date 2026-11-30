@@ -68,7 +68,7 @@ export function DirectorySourceChanges({
   const [moving, setMoving] = useState<DatasetSourceChangeOut | null>(null);
   const capture = useSessionGuard();
   return (
-    <section aria-label="本轮增量差异" className="mt-4 border-t border-border pt-4 text-sm">
+    <section aria-label="本轮增量差异" className="mt-4 text-sm">
       <h3 className="text-sm font-semibold">本轮增量差异</h3>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
         对比预检开始时已接纳的样本，内容与观测均核验后才列为相同。本轮未见不代表删除，旧样本、任务和标注保留；使用原图时仍会严格核验。

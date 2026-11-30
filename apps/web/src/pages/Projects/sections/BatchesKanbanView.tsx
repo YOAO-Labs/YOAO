@@ -98,12 +98,12 @@ export function BatchesKanbanView({ batches, isOwner, onTransition }: Props) {
               handleDrop(col.id);
             }}
             className={cn(
-              "flex max-h-[calc(100vh-280px)] min-w-0 flex-col gap-1.5 overflow-y-auto p-2",
+              "flex min-w-0 flex-col gap-1.5 p-2",
               canDrop && "rounded-md outline-1 -outline-offset-1 outline-dashed outline-brand",
               hoverColumn === col.id && canDrop && "bg-brand/10",
             )}
           >
-            <div className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden border-b border-border px-1 pt-0.5 pb-1.5">
+            <div className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden px-1 pt-0.5 pb-1.5">
               <Badge variant={col.variant} dot>
                 {col.label}
               </Badge>

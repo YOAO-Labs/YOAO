@@ -114,7 +114,7 @@ export function DataManagerSummaryStrip({
   return (
     <section
       aria-label="数据概览"
-      className="grid shrink-0 grid-cols-5 gap-px overflow-hidden rounded-md border border-border bg-border max-md:flex max-md:overflow-x-auto"
+      className="grid shrink-0 grid-cols-5 gap-2 max-md:flex max-md:overflow-x-auto max-md:rounded-md max-md:border max-md:border-border"
     >
       {items.map((item) => {
         const drillable = Boolean(item.drill && onDrill);
@@ -140,12 +140,12 @@ export function DataManagerSummaryStrip({
             key={item.label}
             type="button"
             onClick={() => item.drill && onDrill?.(item.drill)}
-            className="min-w-0 bg-card px-3 py-2 text-left transition-colors hover:bg-muted max-md:min-w-36"
+            className="min-w-0 px-3 py-2 text-left transition-colors hover:bg-muted max-md:min-w-36"
           >
             {inner}
           </button>
         ) : (
-          <div key={item.label} className="min-w-0 bg-card px-3 py-2 max-md:min-w-36">
+          <div key={item.label} className="min-w-0 px-3 py-2 max-md:min-w-36">
             {inner}
           </div>
         );
@@ -171,7 +171,7 @@ export function DataManagerAnalyticsContent({
           onSelect={onSelect}
         />
       </div>
-      <details className="border-t border-border" open>
+      <details open>
         <summary className="cursor-pointer py-2 text-sm font-medium text-foreground marker:text-muted-foreground">
           属性完整度与当前模态
         </summary>
@@ -454,7 +454,7 @@ export function DataManagerProjectOverview({
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">需要负责人优先查看的当前信号</p>
             </div>
-            <div className="mt-4 divide-y divide-border">
+            <div className="mt-4">
               <button
                 type="button"
                 className="block w-full px-2 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

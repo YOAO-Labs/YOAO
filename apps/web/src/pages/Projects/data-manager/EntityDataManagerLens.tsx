@@ -1,7 +1,8 @@
 import { ListPagination } from "@/components/ui/ListPagination";
+import { listStyles } from "@/components/ui/listStyles";
 import { useListPageState } from "@/hooks/useListPageState";
 import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -266,7 +267,6 @@ export function EntityDataManagerLens({
   availableScopes,
   onScopeChange,
   onDirtyChange,
-  scrollContainerRef,
 }: {
   projectId: string;
   projectName: string;
@@ -276,8 +276,8 @@ export function EntityDataManagerLens({
   availableScopes: DataManagerEntityScope[];
   onScopeChange: (scope: DataManagerEntityScope) => void;
   onDirtyChange?: (dirty: boolean) => void;
-  scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlState = useUrlFilterState({
     codec: dataManagerUrlCodec,
@@ -839,7 +839,7 @@ export function EntityDataManagerLens({
   }
 
   return (
-    <div className="text-foreground">
+    <div className={listStyles.pane}>
       <DataManagerLensTabs
         scope={scope}
         availableScopes={availableScopes}
@@ -849,7 +849,11 @@ export function EntityDataManagerLens({
           else onScopeChange(nextScope);
         }}
       >
-        <div className="flex flex-col gap-2">
+        <div
+          ref={scrollContainerRef}
+          data-dm-scroll-owner="data"
+          className={`${listStyles.viewport} space-y-2`}
+        >
           <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
             <div
               className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap"
@@ -1188,7 +1192,9 @@ export function EntityDataManagerLens({
                     className={cn(styles.virtualCanvas, "relative min-w-max")}
                     // eslint-disable-next-line no-restricted-syntax -- virtualizer computes the scroll canvas height.
                     style={
-                      { "--dm-virtual-height": `${virtualizer.getTotalSize()}px` } as CSSProperties
+                      {
+                        "--dm-virtual-height": `${virtualizer.getTotalSize()}px`,
+                      } as CSSProperties
                     }
                   >
                     {virtualRows.map((virtualRow) => {
@@ -1268,19 +1274,19 @@ export function EntityDataManagerLens({
                   </div>
                 )}
               </div>
-              <ListPagination
-                label={scope === "objects" ? "对象" : "轨迹"}
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                total={pagination.total}
-                hasNext={pagination.hasNext}
-                loading={activeQ.isFetching}
-                onPageChange={pagination.onPageChange}
-                onPageSizeChange={pagination.setPageSize}
-              />
             </div>
           </div>
         </div>
+        <ListPagination
+          label={scope === "objects" ? "对象" : "轨迹"}
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={pagination.total}
+          hasNext={pagination.hasNext}
+          loading={activeQ.isFetching}
+          onPageChange={pagination.onPageChange}
+          onPageSizeChange={pagination.setPageSize}
+        />
       </DataManagerLensTabs>
 
       <EntityDetailSheet
