@@ -46,6 +46,7 @@ export function ListPagination({
   const sizes = Array.from(new Set<number>([...LIST_PAGE_SIZES, pageSize])).sort((a, b) => a - b);
   return (
     <nav
+      data-slot="list-pagination"
       aria-label={`${label}分页`}
       aria-busy={loading}
       className={cn(

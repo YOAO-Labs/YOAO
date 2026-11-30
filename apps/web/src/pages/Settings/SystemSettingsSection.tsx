@@ -17,7 +17,6 @@ import {
   useUpdateSystemSettings,
 } from "@/hooks/useSystemSettings";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 
@@ -999,7 +998,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
   return (
     <div className="flex flex-col gap-4">
-      <Card>
+      <header>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div>
             <h2 className="m-0 text-base font-semibold">系统设置</h2>
@@ -1031,7 +1030,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
               : "旧版本 API 未提供配置版本，保存时不启用并发校验"}
           </div>
         </div>
-      </Card>
+      </header>
 
       {(saveError || conflict) && (
         <div className="flex flex-col gap-2">
@@ -1053,9 +1052,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
       {GROUPS.map(renderGroup)}
       {search.trim() && visibleDefinitions.length === 0 && !matchesSmtpSearch(search) && (
-        <Card>
-          <div className="p-6 text-center text-sm text-muted-foreground">没有匹配的系统设置</div>
-        </Card>
+        <p className="p-6 text-center text-sm text-muted-foreground">没有匹配的系统设置</p>
       )}
     </div>
   );

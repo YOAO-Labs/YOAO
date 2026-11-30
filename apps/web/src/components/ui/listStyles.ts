@@ -1,7 +1,8 @@
 export const listStyles = {
   page: "flex h-full min-w-0 flex-col",
   pane: "flex min-h-0 min-w-0 flex-1 flex-col",
-  viewport: "min-h-24 min-w-0 flex-1 overflow-auto",
+  viewport:
+    "min-h-24 min-w-0 flex-1 overflow-auto [&~[data-slot=list-pagination]]:pr-16 [&~footer_[data-slot=list-pagination]]:pr-16",
   surface: "overflow-hidden rounded-xl border border-border bg-card",
   scroll: "overflow-x-auto",
   table:
