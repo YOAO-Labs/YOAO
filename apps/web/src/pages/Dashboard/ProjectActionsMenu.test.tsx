@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,12 +12,6 @@ vi.mock("@/api/maskFormats", () => ({
 }));
 vi.mock("@/components/mask-formats/MaskFormatImportWizard", () => ({
   MaskFormatImportWizard: () => <div data-testid="mask-import-wizard" />,
-}));
-vi.mock("@/components/predictions/PredictionImportWizard", () => ({
-  PredictionImportWizard: () => null,
-}));
-vi.mock("@/components/predictions/PredictionPurgeModal", () => ({
-  PredictionPurgeModal: () => null,
 }));
 
 import { maskFormatsApi } from "@/api/maskFormats";
@@ -30,12 +25,14 @@ const project = {
   data_type: "image",
 } as ProjectResponse;
 
+HTMLElement.prototype.scrollIntoView ??= vi.fn();
+
 function LocationProbe() {
   const location = useLocation();
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-function renderMenu(canManage = true, selectedProject = project) {
+function renderMenu(canManage = true, selectedProject = project, secondProject?: ProjectResponse) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -44,6 +41,7 @@ function renderMenu(canManage = true, selectedProject = project) {
       <MemoryRouter>
         <LocationProbe />
         <ProjectActionsMenu project={selectedProject} canManage={canManage} />
+        {secondProject && <ProjectActionsMenu project={secondProject} canManage={canManage} />}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -54,21 +52,22 @@ describe("ProjectActionsMenu", () => {
     vi.mocked(maskFormatsApi.list).mockReset();
   });
 
-  it("opens project data directly and limits the team entry to managers", () => {
+  it("opens project data directly and limits the team entry to managers", async () => {
     renderMenu(false);
     fireEvent.click(screen.getByRole("button", { name: "数据管理" }));
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/projects/project-1/data-manager?section=overview",
     );
     fireEvent.click(screen.getByTitle("更多操作"));
+    expect(await screen.findByRole("menuitem", { name: "导出标注数据" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "成员绩效" })).not.toBeInTheDocument();
   });
 
   it("opens member performance in the selected project", async () => {
     vi.mocked(maskFormatsApi.list).mockResolvedValue([]);
     renderMenu();
-    await act(async () => fireEvent.click(screen.getByTitle("更多操作")));
-    fireEvent.click(screen.getByRole("menuitem", { name: "成员绩效" }));
+    fireEvent.click(screen.getByTitle("更多操作"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "成员绩效" }));
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/projects/project-1/data-manager?section=members",
     );
@@ -104,22 +103,89 @@ describe("ProjectActionsMenu", () => {
     expect(screen.getByTestId("mask-import-wizard")).toBeInTheDocument();
   });
 
-  it("只在选择导出后加载导出弹窗", async () => {
+  it.each([true, false])(
+    "第二个项目的导出弹窗将焦点还给原按钮（管理权限：%s）",
+    async (canManage) => {
+      vi.mocked(maskFormatsApi.list).mockResolvedValue([]);
+      const user = userEvent.setup();
+      renderMenu(canManage, project, {
+        ...project,
+        id: "project-2",
+        name: "第二个项目",
+        data_type: "video",
+      });
+      const [first, second] = screen.getAllByRole("button", { name: /更多操作/ });
+      second.focus();
+      expect(maskFormatsApi.list).not.toHaveBeenCalled();
+      await user.keyboard("{ArrowUp}");
+
+      const menu = await screen.findByRole("menu", { name: "第二个项目的更多操作" });
+      expect(second).toHaveAttribute("aria-controls", menu.id);
+      expect(second).toHaveAttribute("aria-expanded", "true");
+      expect(first).toHaveAttribute("aria-expanded", "false");
+      const exportItem = within(menu).getByRole("menuitem", { name: "导出标注数据" });
+      if (canManage) {
+        await waitFor(() =>
+          expect(within(menu).getByRole("menuitem", { name: "清理预测" })).toHaveFocus(),
+        );
+        await user.keyboard("成");
+        expect(within(menu).getByRole("menuitem", { name: "成员绩效" })).toHaveFocus();
+        await user.keyboard("{ArrowDown}");
+        expect(within(menu).getByRole("menuitem", { name: "在线学习" })).toHaveFocus();
+        await user.keyboard("{Home}");
+        expect(maskFormatsApi.list).toHaveBeenCalledOnce();
+        expect(maskFormatsApi.list).toHaveBeenCalledWith("project-2");
+      } else {
+        expect(within(menu).getAllByRole("menuitem")).toEqual([exportItem]);
+        await user.keyboard("清");
+        expect(maskFormatsApi.list).not.toHaveBeenCalled();
+      }
+      expect(exportItem).toHaveFocus();
+      expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      await user.keyboard("{Enter}");
+      const dialog = await screen.findByRole("dialog", { name: "导出标注数据" });
+      expect(within(dialog).getByRole("button", { name: /Video JSON/i })).toBeInTheDocument();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(second).toHaveFocus());
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(second).toHaveAttribute("aria-expanded", "false");
+    },
+  );
+
+  it("指针切换项目时只展开对应的菜单", async () => {
     vi.mocked(maskFormatsApi.list).mockResolvedValue([]);
-    renderMenu();
-
-    expect(screen.queryByRole("heading", { name: "导出标注数据" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTitle("更多操作"));
-    fireEvent.click(screen.getByRole("menuitem", { name: "导出标注数据" }));
-
-    expect(await screen.findByRole("heading", { name: "导出标注数据" })).toBeInTheDocument();
+    const user = userEvent.setup();
+    renderMenu(true, project, { ...project, id: "project-2", name: "第二个项目" });
+    const [first, second] = screen.getAllByRole("button", { name: /更多操作/ });
+    await user.click(first);
+    await screen.findByRole("menu", { name: "Mask Project的更多操作" });
+    await user.click(second);
+    await screen.findByRole("menu", { name: "第二个项目的更多操作" });
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    await user.click(second);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.click(second);
+    await screen.findByRole("menu", { name: "第二个项目的更多操作" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(second).toHaveFocus());
+    await user.click(second);
+    await user.click(await screen.findByRole("menuitem", { name: "导出标注数据" }));
+    await screen.findByRole("dialog", { name: "导出标注数据" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(maskFormatsApi.list).toHaveBeenCalledTimes(2);
   });
 
   it("opens LiDAR targets for a LiDAR project regardless of its template key", async () => {
     const lidar = { ...project, type_key: "lidar-detection", data_type: "lidar" };
     renderMenu(false, lidar);
     fireEvent.click(screen.getByTitle("更多操作"));
-    fireEvent.click(screen.getByRole("menuitem", { name: "导出标注数据" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "导出标注数据" }));
 
     expect(await screen.findByRole("button", { name: /^原生 JSON/ })).toHaveAttribute(
       "aria-pressed",

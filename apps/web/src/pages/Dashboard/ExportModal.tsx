@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   projectsApi,
   type ExportOptions,
@@ -161,14 +161,22 @@ export function ExportModal({
   onClose,
   projectId,
   projectDataType,
+  returnFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
   projectId: string;
   projectDataType?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   return (
-    <Modal open={open} title="导出标注数据" width={520} onClose={onClose}>
+    <Modal
+      open={open}
+      title="导出标注数据"
+      width={520}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+    >
       <ExportForm
         projectId={projectId}
         projectDataType={projectDataType}

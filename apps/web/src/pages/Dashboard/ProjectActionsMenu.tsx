@@ -1,11 +1,10 @@
-import { lazy, Suspense, useState, type Ref } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import {
   PredictionImportWizard,
   type ImportTarget,
@@ -14,6 +13,9 @@ import { MaskFormatImportWizard } from "@/components/mask-formats/MaskFormatImpo
 import { PredictionPurgeModal } from "@/components/predictions/PredictionPurgeModal";
 import type { ProjectResponse } from "@/api/projects";
 import { maskFormatsApi } from "@/api/maskFormats";
+import type { ProjectMenuRequest } from "./ProjectActionsPopup";
+
+const ProjectActionsPopup = lazy(() => import("./ProjectActionsPopup"));
 
 const ExportModal = lazy(() =>
   import("./ExportModal").then(({ ExportModal: Component }) => ({ default: Component })),
@@ -27,6 +29,10 @@ export function ProjectActionsMenu({
   canManage: boolean;
 }) {
   const navigate = useNavigate();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const triggerId = useId();
+  const menuId = `${triggerId}-menu`;
+  const [menu, setMenu] = useState<ProjectMenuRequest | null>(null);
   const [importTarget, setImportTarget] = useState<ImportTarget | null>(null);
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -54,60 +60,10 @@ export function ProjectActionsMenu({
     }
   };
 
-  const items: DropdownItem[] = [
-    {
-      id: "export",
-      label: "导出标注数据",
-      icon: "download",
-      onSelect: () => setExportOpen(true),
-    },
-    ...(canManage
-      ? ([
-          {
-            id: "member-performance",
-            label: "成员绩效",
-            icon: "users",
-            onSelect: () => navigate(`/projects/${project.id}/data-manager?section=members`),
-          },
-          {
-            id: "online-learning",
-            label: "在线学习",
-            icon: "db",
-            onSelect: () => navigate(`/projects/${project.id}/learning`),
-          },
-          { id: "div-0", divider: true, label: "" },
-          {
-            id: "duplicate",
-            label: "复制项目配置",
-            icon: "copy",
-            onSelect: () => navigate(`/dashboard?new=1&from=${project.id}`),
-          },
-          { id: "div-1", divider: true, label: "" },
-          {
-            id: "import-predictions",
-            label: "导入预测",
-            icon: "upload",
-            onSelect: () => setImportTarget("predictions"),
-          },
-          {
-            id: "purge-predictions",
-            label: "清理预测",
-            icon: "trash",
-            onSelect: () => setPurgeOpen(true),
-          },
-          ...(formatRegistryState === "available"
-            ? [
-                {
-                  id: "import-annotations",
-                  label: "导入标注",
-                  icon: "upload" as const,
-                  onSelect: () => setImportTarget("annotations"),
-                },
-              ]
-            : []),
-        ] as DropdownItem[])
-      : []),
-  ];
+  const openMenu = (request: ProjectMenuRequest) => {
+    setMenu(request);
+    void loadImportCapability();
+  };
 
   return (
     <>
@@ -122,31 +78,58 @@ export function ProjectActionsMenu({
         <Icon name="dataManager" size={12} />
         数据管理
       </Button>
-      <DropdownMenu
-        minWidth={180}
-        items={items}
-        trigger={({ open, toggle, ref }) => (
-          <Button
-            ref={ref as Ref<HTMLButtonElement>}
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!open) void loadImportCapability();
-              toggle();
-            }}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            title="更多操作"
-          >
-            <Icon name="more" size={11} />
-          </Button>
-        )}
-      />
+      <Button
+        ref={triggerRef}
+        id={triggerId}
+        size="sm"
+        title="更多操作"
+        aria-label={`${project.name}的更多操作`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        aria-controls={menu ? menuId : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (menu) setMenu(null);
+          else openMenu({ anchor: event.currentTarget, focus: "first" });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            openMenu({
+              anchor: event.currentTarget,
+              focus: event.key === "ArrowUp" ? "last" : "first",
+            });
+          } else if (event.key === "Escape" && menu) {
+            setMenu(null);
+          }
+        }}
+        onBlur={() => {
+          if (menu && !document.getElementById(menuId)) setMenu(null);
+        }}
+      >
+        <Icon name="more" size={11} />
+      </Button>
+      {menu && (
+        <Suspense fallback={null}>
+          <ProjectActionsPopup
+            request={menu}
+            menuId={menuId}
+            projectId={project.id}
+            canManage={canManage}
+            canImportAnnotations={formatRegistryState === "available"}
+            onExport={() => setExportOpen(true)}
+            onImport={setImportTarget}
+            onPurge={() => setPurgeOpen(true)}
+            onClose={() => setMenu(null)}
+          />
+        </Suspense>
+      )}
       {exportOpen && (
         <Suspense fallback={null}>
           <ExportModal
             open
             onClose={() => setExportOpen(false)}
+            returnFocusRef={triggerRef}
             projectId={project.id}
             projectDataType={project.data_type}
           />
