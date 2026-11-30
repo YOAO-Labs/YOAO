@@ -136,7 +136,7 @@ export function BackendInstanceRow({
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <span title={backend?.last_checked_at ?? undefined}>
           <Badge variant={health.variant}>{health.detail}</Badge>
         </span>

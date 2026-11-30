@@ -79,7 +79,7 @@ export function TrainingResourcePanel({
         {keys.map((key) => {
           const metric = latest?.metrics[key];
           return (
-            <div key={key} className="min-w-0 border-t border-border py-3">
+            <div key={key} className="min-w-0 py-1">
               <dt className="text-2xs text-muted-foreground">{resourceLabels[key]}</dt>
               <dd className="mt-1 font-mono text-sm tabular-nums">
                 {resourceValue(key, metric?.value)}

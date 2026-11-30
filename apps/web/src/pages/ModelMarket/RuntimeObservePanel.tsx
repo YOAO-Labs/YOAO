@@ -150,7 +150,7 @@ export function RuntimeObservePanel(): React.ReactElement {
     <TooltipProvider delayDuration={200}>
       <div className="mb-4">
         <section aria-labelledby="runtime-observe-title" className="space-y-3">
-          <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border py-3">
+          <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 id="runtime-observe-title" className="text-md font-semibold">
                 运行时观测

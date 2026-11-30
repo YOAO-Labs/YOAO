@@ -172,10 +172,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           </Button>
         </div>
       )}
-      <details
-        className="mb-5 border-b border-border pb-4"
-        open={state.selections.length < 2 && !state.error}
-      >
+      <details className="mb-5" open={state.selections.length < 2 && !state.error}>
         <summary className="cursor-pointer text-sm font-medium">
           选择实验{" "}
           <span className="text-xs font-normal text-muted-foreground">

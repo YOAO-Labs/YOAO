@@ -2118,7 +2118,7 @@ function TrainingCreateContent({
                 </p>
               )}
               <details
-                className="mt-5 border-t border-border pt-4 text-xs"
+                className="mt-5 text-xs"
                 onToggle={(event) => setInventoryOpen(event.currentTarget.open)}
               >
                 <summary className="cursor-pointer font-medium">完整原生目录与支持边界</summary>
@@ -2278,7 +2278,7 @@ function TrainingCreateContent({
               </div>
             ))}
           </dl>
-          <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
             {catalog.data?.online
               ? catalog.data.busy
                 ? "执行器正忙，新实验将排队。"

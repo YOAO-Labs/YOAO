@@ -614,7 +614,7 @@ export function DirectInferencePluginModal({
                   </Button>
                 </div>
 
-                <div className="border-t border-border pt-2.5">
+                <div className="pt-1">
                   <div className="flex items-start gap-2">
                     <Checkbox
                       id={evalCheckboxId}

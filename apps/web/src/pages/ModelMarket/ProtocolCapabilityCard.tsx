@@ -28,7 +28,7 @@ export function ProtocolCapabilityCard({
     .slice(0, 4);
 
   return (
-    <section className="flex flex-col gap-2.5 border-t border-border py-3.5">
+    <section className="flex flex-col gap-2.5 py-2">
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-w-0 flex-auto items-baseline gap-2">
           <h3 className="m-0 text-sm font-semibold text-foreground">{task.label}</h3>
@@ -64,7 +64,7 @@ export function ProtocolCapabilityCard({
       )}
 
       {empty && (
-        <div className="flex flex-col gap-2 border-t border-dashed border-border pt-2.5">
+        <div className="flex flex-col gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>
               <strong>典型模型：</strong>

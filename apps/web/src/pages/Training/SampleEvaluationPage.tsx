@@ -240,10 +240,10 @@ function EvaluationContent({
     },
   });
   return (
-    <PageContainer>
+    <PageContainer className={!evaluationId && !state.error ? listStyles.page : undefined}>
       {params.get("returnTo") && (
         <Link
-          className="mb-3 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+          className="mb-3 inline-flex items-center gap-2 self-start text-xs text-muted-foreground hover:text-foreground"
           to={lineageReturn(projectId, params.get("returnTo"))}
         >
           <ArrowLeft className="size-3.5" />
@@ -287,18 +287,18 @@ function EvaluationContent({
       )}
       {!evaluationId && !state.error && (
         <>
-          {list.isPending && (
-            <p role="status" className="text-sm text-muted-foreground">
-              正在加载评估历史…
-            </p>
-          )}
-          {list.error && (
-            <p role="alert" className="text-sm text-status-danger">
-              <CopyableError message={list.error.message} />
-            </p>
-          )}
-          {list.data && !list.error && (
-            <>
+          <div className={listStyles.viewport}>
+            {list.isPending && (
+              <p role="status" className="text-sm text-muted-foreground">
+                正在加载评估历史…
+              </p>
+            )}
+            {list.error && (
+              <p role="alert" className="text-sm text-status-danger">
+                <CopyableError message={list.error.message} />
+              </p>
+            )}
+            {list.data && !list.error && (
               <div className="divide-y divide-border rounded-lg border border-border bg-card">
                 {list.data.items.map((item) => (
                   <Link
@@ -323,17 +323,17 @@ function EvaluationContent({
                   </p>
                 )}
               </div>
-              <PickerPage
-                page={state.page}
-                total={list.data.total}
-                label="评估历史"
-                pageSize={pageSize}
-                loading={list.isFetching}
-                onPageSizeChange={(size) => update({ page_size: String(size), page: undefined })}
-                onChange={(page) => update({ page: String(page) })}
-              />
-            </>
-          )}
+            )}
+          </div>
+          <PickerPage
+            page={state.page}
+            total={list.data?.total ?? 0}
+            label="评估历史"
+            pageSize={pageSize}
+            loading={list.isFetching}
+            onPageSizeChange={(size) => update({ page_size: String(size), page: undefined })}
+            onChange={(page) => update({ page: String(page) })}
+          />
         </>
       )}
       {evaluationId && (
@@ -549,10 +549,7 @@ function EvaluationContent({
                     )}
                 </>
               )}
-              <section
-                className="mt-5 border-t border-border pt-4"
-                aria-labelledby="evaluation-compare"
-              >
+              <section className="mt-5" aria-labelledby="evaluation-compare">
                 <h2 id="evaluation-compare" className="text-sm font-semibold">
                   两个候选比较
                 </h2>
@@ -759,7 +756,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
         ))}
       </dl>
       {"matched_mean_iou" in aggregate && (
-        <div className="mt-4 border-t border-border pt-4">
+        <div className="mt-4">
           <dl className="grid grid-cols-2 gap-4">
             {maskMetrics.map(([key, label]) => (
               <div key={key}>
