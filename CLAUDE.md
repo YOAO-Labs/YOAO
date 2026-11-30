@@ -48,6 +48,16 @@
 - Organize complex workflows around the current item, primary action and actionable results. Put infrequent configuration, history and detailed accounting behind clearly named disclosures; keep active work, errors and required confirmations visible. Auto-open initial setup when no item exists and relevant history when directly linked.
 - For UI verification, screenshots or recordings, open a fresh named `agent-browser` session on an authorized isolated environment with the requested role, state and safe data. Operate real controls; verify visible results, relevant requests and persistence as applicable. Never inject state to simulate success. Inspect any temporary evidence for truthful content and privacy before sharing; only update published assets when explicitly requested. Do not add capture scenarios, scripts, baselines, or CI capture. See [on-demand UI checks and capture](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/update-screenshots).
 
+## UI Layout & Surface Rules
+
+- Default to flat, cardless layouts. Prefer Linear-style restraint in application interfaces.
+- Never nest visually styled cards, even if the inner container does not use the `Card` component.
+- Use `Card` only for independent entities or interactive objects, never as a generic layout wrapper.
+- Compose layouts with CSS Grid and Flexbox before adding visual containers. Use semantic sections, whitespace, alignment, typography, and subtle dividers to establish hierarchy.
+- Use tables, lists, and compact rows for data-dense interfaces.
+- Avoid stacking borders, shadows, backgrounds, rounded corners, and padding across container levels. Preserve existing design tokens and component conventions.
+- **Design gate.** Before completing any frontend task, inspect the rendered UI. Remove nested card styling and any other container styling whose border, background, shadow, and corner radius can be removed without reducing usability. Do not mark the task complete while either remains.
+
 ## Documentation and releases
 
 Before committing, update documentation affected by the change (in this repository or in `YOAO-Labs/YOAO-Docs` as applicable):
@@ -72,16 +82,17 @@ CI workflow files use `<domain>-<action>.yml`; the aggregate remains `ci.yml`. T
 
 Use only the relevant entry. Paths in skills are repository-relative unless linked otherwise.
 
-| Task                                                                    | Entry                                                                        |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Worktree setup, runtime refresh, stuck Celery tasks                     | [yoao-runtime](.agents/skills/yoao-runtime/SKILL.md)                         |
-| App release/version synchronization                                     | [yoao-release](.agents/skills/yoao-release/SKILL.md)                         |
-| On-demand UI verification, screenshots or recordings                    | [yoao-doc-media](.agents/skills/yoao-doc-media/SKILL.md)                     |
-| Workbench layout, preferences, task switching, playback or write guards | [yoao-workbench-state](.agents/skills/yoao-workbench-state/SKILL.md)         |
-| Point-cloud/WebGPU or precise-video qualification                       | [yoao-renderer-validation](.agents/skills/yoao-renderer-validation/SKILL.md) |
-| Python SDK/CLI/TUI capability or API-contract changes                   | [yoao-sdk-contracts](.agents/skills/yoao-sdk-contracts/SKILL.md)             |
-| Preannotation pipeline contracts and worker/backend routing             | [yoao-prediction-pipeline](.agents/skills/yoao-prediction-pipeline/SKILL.md) |
-| Local shadcn/Radix primitive composition or update                      | [shadcn](.agents/skills/shadcn/SKILL.md)                                     |
+| Task                                                                    | Entry                                                                                         |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Worktree setup, runtime refresh, stuck Celery tasks                     | [yoao-runtime](.agents/skills/yoao-runtime/SKILL.md)                                          |
+| App release/version synchronization                                     | [yoao-release](.agents/skills/yoao-release/SKILL.md)                                          |
+| On-demand UI verification, screenshots or recordings                    | [yoao-doc-media](.agents/skills/yoao-doc-media/SKILL.md)                                      |
+| Workbench layout, preferences, task switching, playback or write guards | [yoao-workbench-state](.agents/skills/yoao-workbench-state/SKILL.md)                          |
+| Point-cloud/WebGPU or precise-video qualification                       | [yoao-renderer-validation](.agents/skills/yoao-renderer-validation/SKILL.md)                  |
+| Python SDK/CLI/TUI capability or API-contract changes                   | [yoao-sdk-contracts](.agents/skills/yoao-sdk-contracts/SKILL.md)                              |
+| Preannotation pipeline contracts and worker/backend routing             | [yoao-prediction-pipeline](.agents/skills/yoao-prediction-pipeline/SKILL.md)                  |
+| Local shadcn/Radix primitive composition or update                      | [shadcn](.agents/skills/shadcn/SKILL.md)                                                      |
+| Tasks that request `ui-sdk` or modify existing `@ui-sdk/*` code         | [ui-sdk](.agents/skills/ui-sdk/SKILL.md). Keep using local shadcn/Radix components elsewhere. |
 
 `README.md` covers setup; `DEV.md` covers local commands. Full user, developer, API, and ops guides live in `YOAO-Labs/YOAO-Docs` ([online docs](https://yoao-labs.github.io/YOAO-Docs/)). Use `docs/adr/README.md`, `docs/plans/README.md`, and `docs/research/README.md` to locate decisions, plans, and research in this repository.
 
