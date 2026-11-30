@@ -18,6 +18,8 @@ from app.db.models.prediction import Prediction
 from app.services.labeling_prediction_contract import ApplyPredictionResultRequest
 from app.services.labeling_write_scope import capture_labeling_write_scope
 from app.services.ml_backend import MLBackendService
+from app.services.ml_routing.contracts import RouterMode
+from app.services.ml_routing.router import MLBackendRouter
 from app.services.prediction import PredictionService
 from tests.conftest import create_registry_with_pool
 from tests.factory import create_project, create_task
@@ -211,6 +213,19 @@ async def test_predict_frame_route_records_dual_id(
     pred = (await db_session.execute(stmt)).scalar_one()
     assert pred.ml_backend_id == backend.id
     assert pred.ml_backend_pool_id == pool.id
+
+
+@pytest.mark.asyncio
+async def test_pool_for_registry_resolves_singleton(db_session, super_admin) -> None:
+    """Legacy-id resolver: registry → its singleton pool (for recording requested_pool_id)."""
+    registry, pool = await create_registry_with_pool(db_session, name="bk")
+    await db_session.flush()
+
+    router = MLBackendRouter(db_session, ledger=None, mode=RouterMode.OFF)
+    found = await router.pool_for_registry(registry.id)
+    assert found is not None
+    assert found.id == pool.id
+    assert found.legacy_instance_id == registry.id
 
 
 async def _make_task(db_session, project_id) -> uuid.UUID:

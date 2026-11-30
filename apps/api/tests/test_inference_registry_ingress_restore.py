@@ -25,7 +25,7 @@ from tests.test_inference_backend_dependency_reads_restore import (
     _database_acl,
     _drop_owned_clone,
 )
-from tests.test_inference_registry_ingress_legacy import _server
+from tests.inference_registry_ingress_legacy_helpers import _server
 from tests.test_inference_registry_ingress_native import (
     _CATALOG_FUNCTIONS,
     _CLIENT_FUNCTIONS,

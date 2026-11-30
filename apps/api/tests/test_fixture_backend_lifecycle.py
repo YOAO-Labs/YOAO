@@ -29,13 +29,7 @@ from tests.identity_e2e_support import (
 from tests.seed_owned_scenarios import A, B, _build_owned, _cleanup_owned
 from tests.test_trained_models import seed_source
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.parametrize("kind", ["image", "video"])
@@ -102,7 +96,7 @@ async def test_foreign_learning_deployment_is_preserved_before_fixture_drain(
 ):
     client, db = fixture_and_fenced_http, committed_owner
     run = client.owner_suite.new_run(A)
-    fixture = await _build_owned(client, run)
+    fixture = await _build_owned(owner_fault_http, run)
     registry_id = uuid.UUID(fixture["ml_backend_id"])
     actor = await create_user(
         db,
@@ -200,7 +194,7 @@ async def test_foreign_learning_deployment_is_preserved_before_fixture_drain(
         await db.execute(delete(Project).where(Project.id == project_id))
         await db.execute(delete(User).where(User.id == actor_id))
         await db.commit()
-        response = await _cleanup_owned(client, run)
+        response = await _cleanup_owned(owner_fault_http, run)
         assert response.status_code == 200, response.text
 
 

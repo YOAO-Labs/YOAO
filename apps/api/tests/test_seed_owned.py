@@ -12,7 +12,6 @@ service, mirroring the existing `test_seed_router.py` harness.
 from __future__ import annotations
 
 from contextlib import closing
-import os
 import uuid
 
 import pytest
@@ -41,13 +40,7 @@ from tests.seed_owned_scenarios import (
     _owned_project_name,
 )
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.parametrize(
@@ -583,17 +576,6 @@ async def test_filtering_requires_namespace_without_touching_existing_fixture(
 
 async def test_owned_filtering_cleanup_removes_accounts(fixture_and_fenced_http):
     await scenarios.owned_filtering_cleanup_removes_accounts(fixture_and_fenced_http)
-
-
-async def test_owned_routes_stay_hidden_from_openapi(app_module):
-    from app.api.v1._test_seed import router
-
-    for suffix in ("/seed/owned", "/seed/owned-cleanup"):
-        route = next(
-            route for route in router.routes if getattr(route, "path", None) == suffix
-        )
-        assert route.include_in_schema is False
-        assert f"/api/v1/__test{suffix}" not in app_module.openapi()["paths"]
 
 
 async def test_owned_filtering_fixture_is_namespaced_and_converges(

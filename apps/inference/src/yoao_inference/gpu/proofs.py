@@ -139,6 +139,7 @@ class GPUProofRegistry:
     extra_params: object
     health_meta: object
     last_checked_at: datetime | None
+    auth_revision: int = 0
 
 
 def _native_uuid(value: object) -> uuid.UUID:
@@ -307,6 +308,7 @@ def _parse_proof_registry(value: object) -> GPUProofRegistry:
         "state",
         "last_checked_at",
         "health_meta",
+        "auth_revision",
     }
     if type(value) is not dict or set(value) != expected:
         raise GPUAuthorityUnavailable()
@@ -341,6 +343,10 @@ def _parse_proof_registry(value: object) -> GPUProofRegistry:
             last_checked_at=_native_datetime(
                 value["last_checked_at"],
                 optional=True,
+            ),
+            auth_revision=_native_int(
+                value["auth_revision"],
+                reason="registry_auth_revision_invalid",
             ),
         )
     except GPUAuthorityUnavailable:
@@ -774,6 +780,7 @@ class GPUPreparedIdleEvictionRuntimeSubject:
     token_expires_at: datetime
     require_idle: bool
     db_now: datetime
+    auth_revision: int = 0
 
 
 @dataclass(frozen=True)
@@ -2287,6 +2294,10 @@ def _eviction_terminal_durable_reason(
         or registry.eviction_priority != expected_subject.eviction_priority
         or _registry_gpu_max_concurrency(registry.extra_params)
         != expected_subject.max_concurrency
+        or (
+            isinstance(expected_subject, GPUPreparedIdleEvictionRuntimeSubject)
+            and registry.auth_revision != expected_subject.auth_revision
+        )
     ):
         return "registry_claim_changed"
     return None

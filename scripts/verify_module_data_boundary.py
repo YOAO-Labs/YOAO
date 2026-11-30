@@ -448,7 +448,8 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_inference_backend_endpoint_v1.open_installation_terminal_endpoint(uuid,uuid,text,text,text)": "0399_plugin_terminal_hold.sql",
     "yoao_inference_backend_endpoint_v1.backend_endpoint_policy()": "0399_plugin_terminal_hold.sql",
     "yoao_inference_routing_v1._routing_registry_before_change()": "0399_plugin_terminal_hold.sql",
-    "yoao_inference_gpu_v1.gpu_authority_step(text,text)": "0519_sql_bug_and_lifecycle_fixes.sql",
+    "yoao_inference_gpu_v1._registry_doc(uuid)": "0521_gpu_eviction_auth_revision.sql",
+    "yoao_inference_gpu_v1.gpu_authority_step(text,text)": "0521_gpu_eviction_auth_revision.sql",
     "yoao_inference_gpu_v1.gpu_plugin_terminal_proof_valid(uuid,jsonb)": "0391_gpu_plugin_transition.sql",
     "yoao_inference_gpu_v1.gpu_plugin_prepared_cancellation_valid(uuid,jsonb)": "0392_plugin_prepared_cancellation.sql",
     "yoao_inference_gpu_v1.gpu_plugin_retirement_claim_valid(uuid,jsonb)": "0395_plugin_gpu_retirement.sql",
@@ -1963,6 +1964,7 @@ CURRENT_NAMESPACE_SQL = (
     "0518_sql_collation_and_query_fixes.sql",
     "0519_sql_bug_and_lifecycle_fixes.sql",
     "0520_image_read_lock_contention.sql",
+    "0521_gpu_eviction_auth_revision.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",
@@ -2632,6 +2634,56 @@ _SAVED_SOURCE_FILES = frozenset(
         "tests/test_saved_outputs_source_live.py",
     }
 )
+_FIXTURE_SAVED_SOURCE_FILES = frozenset(
+    {
+        "tests/test_filter_seed.py",
+        "tests/test_fixture_auxiliary_retirement.py",
+        "tests/test_fixture_backend_lifecycle.py",
+        "tests/test_guide_asset_contention.py",
+        "tests/test_identity_e2e_native.py",
+        "tests/test_seed_comment_attachments.py",
+        "tests/test_seed_guide_assets.py",
+        "tests/test_seed_owned.py",
+        "tests/test_seed_router_native.py",
+        "tests/test_seed_task_originals.py",
+        "tests/test_storage_connections_fenced_native.py",
+        "tests/test_video_frame_service_native.py",
+        "tests/test_workspace_e2e_native.py",
+    }
+)
+CI_GPU_NATIVE_TESTS = (
+    "tests/test_gpu_membership_activation.py",
+    "tests/test_gpu_backend_fence.py",
+    "tests/test_gpu_rollout_control.py",
+    "tests/test_gpu_plugin_admission_native.py",
+    "tests/test_gpu_plugin_routing_replacement_native.py",
+    "tests/test_gpu_plugin_terminal_endpoint_native.py",
+    "tests/test_gpu_arbiter_proof_recovery.py",
+    "tests/test_ml_routing_router.py",
+    "tests/test_trained_model_routing_native.py",
+)
+CI_FIXTURE_GOVERNANCE_NATIVE_TESTS = (
+    "tests/test_seed_guide_assets.py",
+    "tests/test_guide_asset_contention.py",
+    "tests/test_seed_task_originals.py",
+    "tests/test_fixture_backend_lifecycle.py",
+    "tests/test_filter_seed.py",
+    "tests/test_project_role_audit.py",
+    "tests/test_storage_connections_fenced_native.py",
+    "tests/test_video_frame_service_native.py",
+    "tests/test_fixture_auxiliary_retirement.py",
+)
+CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS = ("tests/test_seed_comment_attachments.py",)
+CI_FIXTURE_SEED_NATIVE_TESTS = (
+    "tests/test_seed_owned.py",
+    "tests/test_seed_router_native.py",
+)
+CI_NATIVE_ROUTED_TESTS = (
+    *CI_GPU_NATIVE_TESTS,
+    *CI_FIXTURE_GOVERNANCE_NATIVE_TESTS,
+    *CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
+    *CI_FIXTURE_SEED_NATIVE_TESTS,
+)
 _SAVED_SOURCE_NODES = frozenset(
     {
         "tests/test_saved_source_channel_live.py::test_saved_source_registered_binding_probe_and_denial",
@@ -3134,7 +3186,18 @@ TEST_FILES = (
     "tests/test_batch_split_semantics.py",
     "tests/test_project_scene_mode.py",
     "tests/test_operational_ingest_boundaries.py",
-    "tests/test_storage_connections_api.py",
+    *CI_GPU_NATIVE_TESTS,
+    "tests/test_seed_owned.py",
+    "tests/test_seed_comment_attachments.py",
+    "tests/test_seed_guide_assets.py",
+    "tests/test_guide_asset_contention.py",
+    "tests/test_seed_task_originals.py",
+    "tests/test_fixture_backend_lifecycle.py",
+    "tests/test_filter_seed.py",
+    "tests/test_seed_router_native.py",
+    "tests/test_project_role_audit.py",
+    "tests/test_storage_connections_fenced_native.py",
+    "tests/test_video_frame_service_native.py",
     *_RECLAMATION_PROFILES,
 )
 
@@ -8302,7 +8365,9 @@ def main(
         m2b_profile = args.workspace_consumer_profile == "default" and all(
             _is_m2b_default_target(target) for target in test_files
         )
-        saved_source_profile = bool(selected_test_paths & _SAVED_SOURCE_FILES) or any(
+        saved_source_profile = bool(
+            selected_test_paths & (_SAVED_SOURCE_FILES | _FIXTURE_SAVED_SOURCE_FILES)
+        ) or any(
             target.partition("[")[0] in _SAVED_SOURCE_NODES for target in test_files
         )
         source_signatures = ()
@@ -14187,7 +14252,10 @@ SELECT pg_catalog.jsonb_build_object(
                 "AAP_MODULE_DATA_IMPORT_SOURCE_S3_SECRET_KEY": import_source_storage[
                     "secret_key"
                 ],
-                "CONNECTOR_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+                "CONNECTOR_ENCRYPTION_KEY": (
+                    resource_environment.get("CONNECTOR_ENCRYPTION_KEY")
+                    or Fernet.generate_key().decode()
+                ),
                 "AAP_MODULE_DATA_ASSET_SOURCE_S3_ACCESS_KEY": source_storage[
                     "access_key"
                 ],

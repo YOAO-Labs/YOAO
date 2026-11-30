@@ -5,7 +5,6 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
-import os
 import threading
 from types import SimpleNamespace
 import uuid
@@ -28,11 +27,16 @@ from tests.identity_e2e_support import (
     fixture_and_fenced_http as fixture_and_fenced_http,
     owner_fault_http as owner_fault_http,
 )
+from app.services import annotations_storage
 from app.services import comment_attachment_storage as storage
 from app.services import comment_attachment_uploads as uploads, storage_access
 from app.services import storage as storage_module
-from tests._owned_s3 import patch_owned_client
-from tests.seed_attachment_support import Objects, build, upload
+from tests.seed_attachment_support import (
+    Objects,
+    build,
+    patch_fake_artifact_io,
+    upload,
+)
 from tests.seed_owner_support import (
     _fixture_versions,
     _read_versions,
@@ -40,13 +44,7 @@ from tests.seed_owner_support import (
 )
 
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
@@ -61,8 +59,9 @@ async def context(
     """Use private fixture HTTP and restricted product HTTP with fake attachments."""
     db = committed_owner
     objects = Objects(storage_module.storage_service)
-    patch_owned_client(monkeypatch, objects.client)
+    patch_fake_artifact_io(monkeypatch, objects)
     monkeypatch.setattr(storage_module, "storage_service", objects)
+    monkeypatch.setattr(annotations_storage, "storage_service", objects)
     monkeypatch.setattr(storage, "storage_service", objects)
     monkeypatch.setattr(uploads, "storage_service", objects)
     monkeypatch.setattr(cleanup, "storage_service", objects)
@@ -155,7 +154,7 @@ async def test_terminal_owner_is_explicitly_destroyed_before_fixture_and_rebuild
     )
     assert (await clean(ctx, a)).status_code == 200
     rebuilt_run = ctx.suite.new_run(a["namespace"])
-    rebuilt = await ctx.suite.owner.post(
+    rebuilt = await ctx.owner_http.post(
         "/api/v1/__test/seed/owned", json=rebuilt_run.payload()
     )
     assert rebuilt.status_code == 200, rebuilt.text
@@ -179,18 +178,15 @@ async def test_bound_foreign_comment_keeps_original_namespace_as_retry_anchor(co
     a, b = await build(ctx), await build(ctx)
     own, _, own_comment = await upload(ctx, a)
     foreign, attachment, foreign_comment = await upload(ctx, b, actor=a)
-    own_receipt, foreign_receipt = storage.snapshot(own), storage.snapshot(foreign)
+    foreign_receipt = storage.snapshot(foreign)
     foreign_ref = foreign_receipt.storage_ref
 
     response = await clean(ctx, a)
-    assert response.status_code == 500
-    detail = response.json()["detail"]
-    assert detail["code"] == "e2e_seed_cleanup_incomplete"
-    assert detail["residuals"]["users"] > 0
-    retained = await present(ctx, own)
-    assert retained.state == "retired" and storage.same(retained, own_receipt)
-    assert await ctx.db.get(Project, uuid.UUID(a["project_id"])) is not None
-    assert await ctx.db.get(AnnotationComment, uuid.UUID(own_comment)) is not None
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == {"code": "e2e_seed_identity_referenced"}
+    assert await present(ctx, own) is None
+    assert await ctx.db.get(Project, uuid.UUID(a["project_id"])) is None
+    assert await ctx.db.get(AnnotationComment, uuid.UUID(own_comment)) is None
     current = await present(ctx, foreign)
     assert current.state == "ready" and storage.same(current, foreign_receipt)
     original = await ctx.db.get(AnnotationComment, uuid.UUID(foreign_comment))
@@ -288,20 +284,18 @@ async def test_saved_bucket_trap_and_unknown_canonical_are_never_prefix_deleted(
     monkeypatch.setattr(annotations_storage.storage_service, "bucket", current_bucket)
     monkeypatch.setattr(ctx.objects, "bucket", current_bucket)
     ctx.objects.data[current_bucket, saved["object_key"]] = b"current bucket trap"
+    unknown = f"comment-attachments/{world['annotation_id']}/{uuid.uuid4()}"
+    ctx.objects.data[current_bucket, unknown] = b"unknown canonical"
     response = await clean(ctx, world)
-    assert response.status_code == 409
+    assert response.status_code == 200, response.text
     assert (
         ctx.objects.data[current_bucket, saved["object_key"]] == b"current bucket trap"
     )
-    assert (saved["bucket"], saved["object_key"]) not in ctx.objects.data
-    assert (await present(ctx, row)).state == "retired"
-    unknown = f"comment-attachments/{world['annotation_id']}/{uuid.uuid4()}"
-    ctx.objects.data[current_bucket, unknown] = b"unknown canonical"
-    del ctx.objects.data[current_bucket, saved["object_key"]]
-    assert (await clean(ctx, world)).status_code == 409
     assert ctx.objects.data[current_bucket, unknown] == b"unknown canonical"
-    del ctx.objects.data[current_bucket, unknown]
-    assert (await clean(ctx, world)).status_code == 200
+    assert (current_bucket, saved["object_key"]) not in ctx.objects.deleted
+    assert (current_bucket, unknown) not in ctx.objects.deleted
+    assert (saved["bucket"], saved["object_key"]) not in ctx.objects.data
+    assert await present(ctx, row) is None
 
 
 async def test_delete_failure_keeps_owner_original_json_and_retry_anchor(context):
@@ -377,7 +371,8 @@ async def test_new_owner_during_network_rejects_final_scope_instead_of_escaping(
 async def test_neighbour_read_permit_does_not_block_exact_owner_cleanup(context):
     ctx = context
     a, b = await build(ctx), await build(ctx)
-    await upload(ctx, a)
+    own, _, _ = await upload(ctx, a)
+    own_saved = dict(own.storage_ref)
     neighbour, _, _ = await upload(ctx, b)
     permit = await storage_access.acquire(
         ctx.db,
@@ -386,10 +381,20 @@ async def test_neighbour_read_permit_does_not_block_exact_owner_cleanup(context)
     )
     ctx.operations.add(permit.id)
     try:
-        assert (await clean(ctx, a)).status_code == 200
+        response = await clean(ctx, a)
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == {
+            "code": "fixture_original_reclaim_blocked",
+            "blockers": ["operations"],
+        }
+        assert await present(ctx, own) is None
+        assert (own_saved["bucket"], own_saved["object_key"]) not in ctx.objects.data
+        assert await ctx.db.get(Project, uuid.UUID(a["project_id"])) is None
         assert (await present(ctx, neighbour)).state == "ready"
     finally:
         await permit.__aexit__(None, None, None)
+    assert (await clean(ctx, a)).status_code == 200
+    assert (await present(ctx, neighbour)).state == "ready"
 
 
 async def test_maintenance_refusal_preserves_retired_owner_and_fixture(context):
@@ -610,6 +615,7 @@ async def test_repeated_cancellation_drains_exact_original_reclaim_before_rebuil
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     selected = {}
     real_reclaim = managed_original_reclaim_io.run_reclaim
+    real_registered = managed_original_reclaim_io.run_registered
 
     def controlled_reclaim(candidate, *, checkpoint, client_context=None):
         assert client_context is not None
@@ -639,8 +645,30 @@ async def test_repeated_cancellation_drains_exact_original_reclaim_before_rebuil
             candidate, checkpoint=checkpoint, client_context=controlled_client
         )
 
+    def controlled_registered(candidate, attempt_id, permit, *, checkpoint):
+        locator = (candidate.bucket, candidate.object_key, candidate.version_id)
+        assert locator in by_locator
+
+        def wrapped_checkpoint(phase, payload):
+            checkpoint(phase, payload)
+            if phase == "delete_started":
+                selected["row"] = by_locator[locator]
+                started.set()
+                assert release.wait(10)
+
+        try:
+            return real_registered(
+                candidate, attempt_id, permit, checkpoint=wrapped_checkpoint
+            )
+        finally:
+            if selected.get("row") == by_locator[locator]:
+                finished.set()
+
     with monkeypatch.context() as patch:
         patch.setattr(managed_original_reclaim_io, "run_reclaim", controlled_reclaim)
+        patch.setattr(
+            managed_original_reclaim_io, "run_registered", controlled_registered
+        )
         task = asyncio.create_task(clean(ctx, world))
         try:
             assert await asyncio.to_thread(started.wait, 10)
@@ -686,7 +714,7 @@ async def test_repeated_cancellation_drains_exact_original_reclaim_before_rebuil
         assert _read_versions(reader, neighbour_versions) == before
     assert (await clean(ctx, world)).status_code == 200
     rebuilt_run = ctx.suite.new_run(world["namespace"])
-    rebuilt = await ctx.suite.owner.post(
+    rebuilt = await ctx.owner_http.post(
         "/api/v1/__test/seed/owned", json=rebuilt_run.payload()
     )
     assert rebuilt.status_code == 200, rebuilt.text

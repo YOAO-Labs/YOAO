@@ -27,18 +27,25 @@ from tests.test_asset_storage_cleanup_runtime import (
 
 @contextmanager
 def real_source(
-    test_engine, directory, *, s3_credentials, allowlist=None, encryption_key=None
+    test_engine,
+    directory,
+    *,
+    s3_credentials,
+    allowlist=None,
+    encryption_key=None,
+    require_shared_bootstrap: bool = True,
 ):
     _verify_postgres(test_engine.url)
     resources = _verified_resource_manifest(test_engine, test_engine.url)
-    assert (
-        _shared_bootstrap_minio(
-            settings, container_id=os.environ["AAP_MODULE_DATA_MINIO_CONTAINER_ID"]
-        )
-        is not None
-    )
     scheme = "https" if settings.minio_use_ssl else "http"
     storage_origin = f"{scheme}://{settings.minio_endpoint}"
+    minio_container_id = os.environ["AAP_MODULE_DATA_MINIO_CONTAINER_ID"]
+    shared = _shared_bootstrap_minio(settings, container_id=minio_container_id)
+    if require_shared_bootstrap:
+        assert shared is not None
+    elif shared is None:
+        assert minio_container_id
+        assert urlsplit(storage_origin).hostname in {"localhost", "127.0.0.1", "::1"}
     control = make_url(os.environ["AAP_MODULE_DATA_ASSET_SOURCE_URL"])
     physical = make_url(os.environ["AAP_MODULE_DATA_ASSETS_SOURCE_SAVED_IO_URL"])
     for url in (control, physical):
