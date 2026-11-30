@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { useLayoutEffect, useRef } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { useProject } from "@/hooks/useProjects";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePermissions } from "@/hooks/usePermissions";
 import { GeneralSection } from "./sections/GeneralSection";
 import { MembersSection } from "./sections/MembersSection";
@@ -22,41 +24,7 @@ import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNa
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { PageContainer } from "@/components/layout/PageContainer";
 
-const NAV_BUTTON_BASE =
-  "flex cursor-pointer appearance-none items-center gap-2 self-stretch rounded-sm border-0 bg-transparent px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap max-md:flex-[0_0_auto]";
-
-type SectionKey =
-  | "general"
-  | "readiness"
-  | "classes"
-  | "attributes"
-  | "members"
-  | "datasets"
-  | "batches"
-  | "ml-backends"
-  | "rendering"
-  | "video-sampling"
-  | "annotation-guide"
-  | "owner"
-  | "danger";
-
-const SECTIONS: {
-  key: SectionKey;
-  label: string;
-  icon:
-    | "settings"
-    | "users"
-    | "user"
-    | "trash"
-    | "tag"
-    | "rect"
-    | "layers"
-    | "db"
-    | "bot"
-    | "eye"
-    | "book"
-    | "target";
-}[] = [
+const SECTIONS = [
   { key: "general", label: "基本信息", icon: "settings" },
   { key: "readiness", label: "开工准备", icon: "target" },
   { key: "classes", label: "类别与属性", icon: "rect" },
@@ -69,23 +37,7 @@ const SECTIONS: {
   { key: "annotation-guide", label: "标注指引", icon: "book" },
   { key: "owner", label: "负责人", icon: "user" },
   { key: "danger", label: "危险操作", icon: "trash" },
-];
-
-const VALID_SECTIONS: SectionKey[] = [
-  "general",
-  "readiness",
-  "classes",
-  "attributes",
-  "members",
-  "datasets",
-  "batches",
-  "ml-backends",
-  "rendering",
-  "video-sampling",
-  "annotation-guide",
-  "owner",
-  "danger",
-];
+] as const;
 
 export function ProjectSettingsPage() {
   const { id = "" } = useParams<{ id: string }>();
@@ -95,38 +47,33 @@ export function ProjectSettingsPage() {
   const { role } = usePermissions();
   const { data: project, isLoading, error } = useProject(id);
   const isOwner = useIsProjectOwner(project ?? null);
-  const initialSection = (() => {
-    const q = searchParams.get("section");
-    if (!q || !(VALID_SECTIONS as string[]).includes(q)) return "general";
-    if (q === "attributes") return "classes";
-    if (q === "annotation-guide" && !ANNOTATION_GUIDE_UI_ENABLED) return "general";
-    return q as SectionKey;
-  })();
-  const [section, setSection] = useState<SectionKey>(initialSection);
+  const narrow = useMediaQuery("(width < 48rem)");
+  const tablist = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const requested = searchParams.get("section");
-    if (!requested || !(VALID_SECTIONS as string[]).includes(requested)) {
-      setSection("general");
-      return;
-    }
-    if (requested === "attributes") {
-      setSection("classes");
-      return;
-    }
-    if (requested === "annotation-guide" && !ANNOTATION_GUIDE_UI_ENABLED) {
-      setSection("general");
-      return;
-    }
-    setSection(requested as SectionKey);
-  }, [searchParams]);
+  useLayoutEffect(() => {
+    const list = tablist.current;
+    if (!narrow || !list) return;
 
-  const selectSection = (next: SectionKey) => {
-    setSection(next);
-    const params = new URLSearchParams(searchParams);
-    params.set("section", next);
-    setSearchParams(params, { replace: true });
-  };
+    const reveal = () => {
+      const tab = list.querySelector(":focus") ?? list.querySelector('[aria-selected="true"]');
+      if (!tab) return;
+      const rail = list.getBoundingClientRect();
+      const item = tab.getBoundingClientRect();
+      const inset = list.clientLeft + parseFloat(getComputedStyle(list).paddingLeft);
+      const left = item.left - rail.left - inset;
+      const right = item.right - rail.right + inset;
+      if (left < 0) list.scrollLeft += left;
+      else if (right > 0) list.scrollLeft += right;
+    };
+
+    const resize = new ResizeObserver(reveal);
+    resize.observe(list);
+    list.addEventListener("focusin", reveal);
+    return () => {
+      resize.disconnect();
+      list.removeEventListener("focusin", reveal);
+    };
+  }, [narrow, isOwner]);
 
   if (isLoading) {
     return <div className="p-15 text-center text-muted-foreground">加载中...</div>;
@@ -147,11 +94,13 @@ export function ProjectSettingsPage() {
     project.type_key === "image-det" || isVideoProject || isPointCloudProject;
   const visibleSections = SECTIONS.filter((s) => {
     if (s.key === "owner") return role === "super_admin";
-    if (s.key === "danger") return isOwner;
     if (s.key === "video-sampling") return isVideoProject;
     if (s.key === "annotation-guide") return ANNOTATION_GUIDE_UI_ENABLED;
     return true;
   });
+  const requested = searchParams.get("section");
+  const key = requested === "attributes" ? "classes" : requested;
+  const section = visibleSections.find((s) => s.key === key)?.key ?? "general";
 
   return (
     <PageContainer>
@@ -221,28 +170,37 @@ export function ProjectSettingsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[200px_1fr] gap-5 max-md:grid-cols-1">
-        <nav className="flex flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto">
-          {visibleSections.map((s) => {
-            const active = section === s.key;
-            return (
-              <button
-                key={s.key}
-                type="button"
-                data-testid={`settings-tab-${s.key}`}
-                onClick={() => selectSection(s.key)}
-                className={`${NAV_BUTTON_BASE} ${
-                  active ? "bg-muted font-semibold text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                <Icon name={s.icon} size={13} />
-                {s.label}
-              </button>
-            );
-          })}
-        </nav>
+      <Tabs
+        value={section}
+        activation="manual"
+        orientation={narrow ? "horizontal" : "vertical"}
+        onValueChange={(next) => {
+          if (next === null) return;
+          const params = new URLSearchParams(searchParams);
+          params.set("section", next);
+          setSearchParams(params, { replace: true });
+        }}
+        className="grid grid-cols-[200px_1fr] gap-5 max-md:grid-cols-1"
+      >
+        <TabsList
+          ref={tablist}
+          aria-label="项目设置分区"
+          className="flex min-w-0 flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto"
+        >
+          {visibleSections.map(({ key, label, icon }) => (
+            <TabsTab
+              key={key}
+              value={key}
+              data-testid={`settings-tab-${key}`}
+              className="flex cursor-pointer items-center gap-2 self-stretch rounded-sm px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-selected:bg-muted aria-selected:font-semibold aria-selected:text-foreground max-md:shrink-0"
+            >
+              <Icon name={icon} size={13} />
+              {label}
+            </TabsTab>
+          ))}
+        </TabsList>
 
-        <div className="min-w-0">
+        <TabsPanel key={section} value={section} className="min-w-0">
           {section === "general" && <GeneralSection project={project} />}
           {section === "readiness" && <ProjectReadinessSection project={project} />}
           {section === "classes" && <ClassesSection project={project} />}
@@ -251,14 +209,12 @@ export function ProjectSettingsPage() {
           {section === "batches" && <BatchesSection project={project} />}
           {section === "ml-backends" && <MlBackendsSection project={project} />}
           {section === "rendering" && <RenderingConfigSection project={project} />}
-          {section === "video-sampling" && isVideoProject && (
-            <VideoSamplingSection project={project} />
-          )}
+          {section === "video-sampling" && <VideoSamplingSection project={project} />}
           {section === "annotation-guide" && <AnnotationGuideSection project={project} />}
-          {section === "owner" && role === "super_admin" && <OwnerSection project={project} />}
+          {section === "owner" && <OwnerSection project={project} />}
           {section === "danger" && <DangerSection project={project} />}
-        </div>
-      </div>
+        </TabsPanel>
+      </Tabs>
     </PageContainer>
   );
 }

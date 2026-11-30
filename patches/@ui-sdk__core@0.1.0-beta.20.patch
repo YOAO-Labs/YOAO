@@ -1,0 +1,108 @@
+diff --git a/dist/components/tabs/tabs.js b/dist/components/tabs/tabs.js
+index 6d9fbeae85be746382334e9d138fa905426691c9..aca3feb1eeea8f7962847241f5f1f5ce45d2902b 100644
+--- a/dist/components/tabs/tabs.js
++++ b/dist/components/tabs/tabs.js
+@@ -33,7 +33,8 @@ import {
+ import { definePrimitive } from "../../foundation/kernel/primitive.js";
+ import { selects } from "../../foundation/kernel/selects.js";
+ import { live } from "../../foundation/kernel/live.js";
+-import { createChange } from "../../foundation/kernel/input-source.js";
++import { changeFrom } from "../../foundation/kernel/change.js";
++import { bindInputEvents, observedSourceOf } from "../../foundation/kernel/modality.js";
+ import { onProps, subscribe } from "../../foundation/kernel/part.js";
+ function createTabsController() {
+   return createController();
+@@ -56,9 +57,10 @@ function writeIndicator(el, rect) {
+   }
+   el.toggleAttribute("data-visible", rect !== void 0);
+ }
++var tabSource = (reason, event) => resolveSource(reason, event && (() => observedSourceOf(event)));
+ function tabsApiBody(context) {
+   const { id, store, options, element, props } = context;
+-  const change = createChange(context);
++  const change = changeFrom(context, tabSource);
+   const panels = /* @__PURE__ */ new Set();
+   let changed = false;
+   let checked = false;
+@@ -399,6 +401,7 @@ var tabsPrimitive = /* @__PURE__ */ definePrimitive({
+       })
+     }),
+     list: slot({
++      bind: bindInputEvents,
+       role: "tablist",
+       keys: (state) => [
+         ...state.orientation === "vertical" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"],
+diff --git a/dist/foundation/kernel/modality.d.ts b/dist/foundation/kernel/modality.d.ts
+index 395b36cdefc43ec36cef9b640335a0cd2f2e01f2..a10b0a080984ae0ac1ac2c797f207db80de15fd5 100644
+--- a/dist/foundation/kernel/modality.d.ts
++++ b/dist/foundation/kernel/modality.d.ts
+@@ -5,6 +5,8 @@
+  * to call often.
+  */
+ declare function trackInput(): void;
++declare function bindInputEvents(target: Document | HTMLElement): () => void;
++declare const observedSourceOf: typeof sourceOf;
+ /**
+  * How an event came about: a mouse, a finger, a pen or the keyboard. A click
+  * with no pointer or key behind it is `"virtual"`, which may be assistive
+@@ -24,4 +26,4 @@ declare function restoreFocus(el: HTMLElement): void;
+ declare function moveFocus(el: HTMLElement): void;
+ declare const modalityOf: (opener: string) => "keyboard" | "pointer";
+ declare function trackModality(el: HTMLElement, initial: "keyboard" | "pointer", keys?: () => (HTMLElement | undefined)[]): () => void;
+-export { isFocusFromKeyboard, modalityOf, moveFocus, restoreFocus, sourceOf, trackInput, trackModality, };
++export { bindInputEvents, isFocusFromKeyboard, modalityOf, moveFocus, observedSourceOf, restoreFocus, sourceOf, trackInput, trackModality, };
+diff --git a/dist/foundation/kernel/modality.js b/dist/foundation/kernel/modality.js
+index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda273b02d36 100644
+--- a/dist/foundation/kernel/modality.js
++++ b/dist/foundation/kernel/modality.js
+@@ -40,18 +40,24 @@ function notePress(event) {
+   const type = event.pointerType;
+   lastPointer = isSyntheticPointer(event) ? "virtual" : type === "touch" || type === "pen" ? type : "mouse";
+ }
++function bindInputEvents(target) {
++  target.addEventListener("keydown", noteKeydown, true);
++  target.addEventListener("keyup", noteKey, true);
++  target.addEventListener("pointerdown", notePress, true);
++  target.addEventListener("touchstart", notePress, { capture: true, passive: true });
++  return () => {
++    target.removeEventListener("keydown", noteKeydown, true);
++    target.removeEventListener("keyup", noteKey, true);
++    target.removeEventListener("pointerdown", notePress, true);
++    target.removeEventListener("touchstart", notePress, true);
++  };
++}
+ function install() {
+   if (installed || typeof document === "undefined") {
+     return;
+   }
+   installed = true;
+-  document.addEventListener("keydown", noteKeydown, true);
+-  document.addEventListener("keyup", noteKey, true);
+-  document.addEventListener("pointerdown", notePress, true);
+-  document.addEventListener("touchstart", notePress, {
+-    capture: true,
+-    passive: true
+-  });
++  bindInputEvents(document);
+   window.addEventListener("blur", (event) => {
+     if (event.target === window) {
+       windowLeft = true;
+@@ -84,6 +90,9 @@ function clickSource(event) {
+ var currentSource = () => modality === "keyboard" ? "keyboard" : lastPointer;
+ function sourceOf(event) {
+   install();
++  return observedSourceOf(event);
++}
++function observedSourceOf(event) {
+   if (!event) {
+     return currentSource();
+   }
+@@ -175,6 +184,8 @@ function trackModality(el, initial, keys = () => []) {
+   };
+ }
+ export {
++  bindInputEvents,
++  observedSourceOf,
+   isFocusFromKeyboard,
+   modalityOf,
+   moveFocus,

@@ -5,6 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@ui-sdk/core@0.1.0-beta.20':
+    hash: 5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86
+    path: patches/@ui-sdk__core@0.1.0-beta.20.patch
   sonner@2.0.7:
     hash: 81fd75089ccc38fbe30929dca0cde1d0616f0b0faece7472c664f4a703967f75
     path: patches/sonner@2.0.7.patch
@@ -57,10 +60,10 @@ importers:
         version: 4.0.0
       '@ui-sdk/core':
         specifier: 0.1.0-beta.20
-        version: 0.1.0-beta.20
+        version: 0.1.0-beta.20(patch_hash=5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.20
-        version: 0.1.0-beta.20(@types/react@19.2.18)(@ui-sdk/core@0.1.0-beta.20)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
+        version: 0.1.0-beta.20(@types/react@19.2.18)(@ui-sdk/core@0.1.0-beta.20(patch_hash=5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       '@xyflow/react':
         specifier: ^12.11.1
         version: 12.11.1(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(immer@11.1.8)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -8432,11 +8435,11 @@ snapshots:
       '@typescript-eslint/types': 8.59.2
       eslint-visitor-keys: 5.0.1
 
-  '@ui-sdk/core@0.1.0-beta.20': {}
+  '@ui-sdk/core@0.1.0-beta.20(patch_hash=5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86)': {}
 
-  '@ui-sdk/react@0.1.0-beta.20(@types/react@19.2.18)(@ui-sdk/core@0.1.0-beta.20)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)':
+  '@ui-sdk/react@0.1.0-beta.20(@types/react@19.2.18)(@ui-sdk/core@0.1.0-beta.20(patch_hash=5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.20
+      '@ui-sdk/core': 0.1.0-beta.20(patch_hash=5e743801267a2e1bbdd0236421a8d292577281e4a1ef55410f81b6d299f87f86)
       react: 19.2.9
       react-dom: 19.2.9(react@19.2.9)
     optionalDependencies:

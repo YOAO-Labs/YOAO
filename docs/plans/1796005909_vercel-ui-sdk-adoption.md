@@ -6,7 +6,7 @@ The [React upgrade](evidence/1796005909_vercel-ui-sdk-adoption/react-upgrade-run
 
 The maintainer accepted [D, the dataset detail panels](evidence/1796005909_vercel-ui-sdk-adoption/dataset-tabs-run-ledger.md), committed as `229915aa0a`. D adds 27,342 gzip bytes on cold entry, 410 above the threshold. That decision applies only to D.
 
-The maintainer accepted [U, the user-management panels](evidence/1796005909_vercel-ui-sdk-adoption/users-tabs-run-ledger.md), including the 26,962 gzip bytes added on direct entry (30 above the review threshold). The threshold still applies to each later slice. Next is S, the project settings section selector. Annotation and review workbenches remain excluded.
+The maintainer accepted [U, the user-management panels](evidence/1796005909_vercel-ui-sdk-adoption/users-tabs-run-ledger.md), committed as `1cd03be515`, including its 30-byte cold-entry overage. The maintainer also accepted the [S settings selector](evidence/1796005909_vercel-ui-sdk-adoption/project-settings-tabs-run-ledger.md) at 27,513 additional gzip bytes on direct entry, 581 above the review threshold. This decision covers S only. T, P, M and K can proceed in parallel. Both workbenches remain excluded.
 
 [Vercel UI SDK](https://github.com/vercel-labs/ui) provides headless interaction behaviors. It does not replace YOAO's design tokens or provide AI chat components. The [published React adapter](https://registry.npmjs.org/@ui-sdk%2Freact/0.1.0-beta.20) requires React and React DOM `>=19`, accepts `@types/react >=19.2.10`, and peers with `@ui-sdk/core`. The adapter and core are both in beta.
 
@@ -61,8 +61,8 @@ flowchart LR
 
 ### S. Project settings sections
 
-- [ ] Migrate only the section selector in [`ProjectSettingsPage.tsx`](../../apps/web/src/pages/Projects/ProjectSettingsPage.tsx) to manual `/tabs`. Preserve `?section=`, its existing replace-history policy and the `attributes` alias for `classes`. Use the correct arrow axis for the desktop sidebar and the narrow horizontal strip. Do not rewrite the settings forms or workbench rendering preferences.
-- [ ] Extend [the project settings test](../../apps/web/src/pages/Projects/ProjectSettingsPage.test.tsx). Check a video project and an image project. Only applicable sections are focusable; **owner** stays super-admin-only and a non-owner cannot open the page. Moving focus alone must not switch or unmount the current form.
+- [x] Migrate only the section selector in [`ProjectSettingsPage.tsx`](../../apps/web/src/pages/Projects/ProjectSettingsPage.tsx) to manual `/tabs`. The URL still owns `?section=`. A tab selection replaces the current history entry, and `attributes` still opens **类别与属性**. One tablist changes orientation with the layout; the forms and workbench preferences are unchanged.
+- [x] Exercise [the project settings test](../../apps/web/src/pages/Projects/ProjectSettingsPage.test.tsx) and real video and image projects. Only applicable sections were focusable; **负责人** stayed super-admin-only and non-owners could not open settings. Moving focus or resizing across the breakpoint kept the same form, draft and tab nodes.
 
 ### T. Project-template scope filter
 

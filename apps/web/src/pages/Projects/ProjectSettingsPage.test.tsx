@@ -1,7 +1,7 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectResponse } from "@/api/projects";
@@ -36,9 +36,6 @@ vi.mock("./sections/MlBackendsSection", () => ({
 vi.mock("./sections/RenderingConfigSection", () => ({
   RenderingConfigSection: () => <div>rendering-section</div>,
 }));
-vi.mock("./sections/VideoSamplingSection", () => ({
-  VideoSamplingSection: () => <div>video-sampling-section</div>,
-}));
 vi.mock("./sections/AnnotationGuideSection", () => ({
   AnnotationGuideSection: () => <div>annotation-guide-section</div>,
 }));
@@ -70,30 +67,24 @@ function installProjectApi(project: ProjectResponse) {
 
 function LocationProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
   return (
-    <div data-testid="location">
-      {location.pathname}
-      {location.search}
-    </div>
+    <>
+      <output data-testid="location">{location.pathname + location.search}</output>
+      <button onClick={() => navigate(-1)}>浏览器后退</button>
+    </>
   );
 }
 
-function renderSettingsPage(path: string, probes?: ReactNode) {
+function renderSettingsPage(path: string | string[]) {
   return renderWithProviders(
     <Routes>
       <Route path="/projects/:id/settings" element={<ProjectSettingsPage />} />
-      <Route
-        path="/projects/:id/annotate"
-        element={
-          <>
-            <div>workbench-target</div>
-            <LocationProbe />
-          </>
-        }
-      />
+      <Route path="/projects/:id/annotate" element={<div>workbench-target</div>} />
+      <Route path="/dashboard" element={<div>dashboard</div>} />
       <Route path="/unauthorized" element={<div>unauthorized</div>} />
     </Routes>,
-    { initialEntries: [path], children: probes },
+    { initialEntries: typeof path === "string" ? [path] : path, children: <LocationProbe /> },
   );
 }
 
@@ -102,6 +93,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
   resetAuthUser();
 });
 
@@ -150,21 +143,88 @@ describe("ProjectSettingsPage", () => {
     );
   });
 
-  it("uses one combined classes and attributes settings tab", async () => {
-    installProjectApi(projectResponse({ id: "p-image", display_id: "P-IMAGE" }));
+  it("keeps an unsaved video form when moving focus and replaces the section on activation", async () => {
+    const actor = userEvent.setup();
+    installProjectApi(
+      projectResponse({
+        id: "p-video",
+        data_type: "video",
+        video_sampling: { mode: "fps", target_fps: 10 },
+      }),
+    );
+    const entry = "/projects/p-video/settings?section=video-sampling&from=queue";
+    renderSettingsPage(["/dashboard?view=list", entry]);
 
-    renderSettingsPage("/projects/p-image/settings");
+    const sampling = await screen.findByRole("tab", { name: "视频采样", selected: true });
+    const fps = screen.getByRole("spinbutton", { name: /目标 fps/ });
+    await actor.clear(fps);
+    await actor.type(fps, "0");
+    act(() => sampling.focus());
+    await actor.keyboard("{ArrowLeft}");
+    expect(sampling).toHaveFocus();
+    await actor.keyboard("{ArrowUp}");
+    const rendering = screen.getByRole("tab", { name: "工作台规范", selected: false });
+    expect(rendering).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "视频采样" })).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: /目标 fps/ })).toHaveValue(0);
+    expect(screen.getByTestId("location")).toHaveTextContent(entry);
 
-    expect(await screen.findByTestId("settings-tab-classes")).toHaveTextContent("类别与属性");
-    expect(screen.queryByTestId("settings-tab-attributes")).toBeNull();
+    await actor.keyboard("{Enter}");
+    const panel = screen.getByRole("tabpanel", { name: "工作台规范" });
+    expect(panel).toHaveTextContent("rendering-section");
+    expect(rendering).toHaveAttribute("aria-controls", panel.id);
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/projects/p-video/settings?section=rendering&from=queue",
+    );
+    await actor.click(screen.getByRole("button", { name: "浏览器后退" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/dashboard?view=list");
   });
 
-  it("maps old section=attributes links to the combined tab", async () => {
-    installProjectApi(projectResponse({ id: "p-image", display_id: "P-IMAGE" }));
+  it("opens old attributes links without rewriting them and uses horizontal arrows on narrow screens", async () => {
+    const media = window.matchMedia("(width < 48rem)");
+    vi.spyOn(window, "matchMedia").mockReturnValue({ ...media, matches: true });
+    const actor = userEvent.setup();
+    installProjectApi(projectResponse({}));
+    const entry = "/projects/p-image/settings?section=attributes";
+    renderSettingsPage(entry);
 
-    renderSettingsPage("/projects/p-image/settings?section=attributes");
+    const classes = await screen.findByRole("tab", { name: "类别与属性", selected: true });
+    expect(screen.getByRole("tabpanel", { name: "类别与属性" })).toHaveTextContent(
+      "classes-section",
+    );
+    act(() => classes.focus());
+    await actor.keyboard("{ArrowDown}");
+    expect(classes).toHaveFocus();
+    await actor.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "成员管理", selected: false })).toHaveFocus();
+    expect(screen.getByTestId("location")).toHaveTextContent(entry);
+    await actor.keyboard(" ");
+    expect(screen.getByRole("tabpanel", { name: "成员管理" })).toHaveTextContent("members-section");
+  });
 
-    expect(await screen.findByText("classes-section")).toBeInTheDocument();
+  it.each(["owner", "video-sampling"])(
+    "opens basic settings for an unavailable %s link",
+    async (section) => {
+      installProjectApi(projectResponse({}));
+      const entry = `/projects/p-image/settings?section=${section}`;
+      renderSettingsPage(entry);
+
+      expect(await screen.findByRole("tabpanel", { name: "基本信息" })).toHaveTextContent(
+        "general-section",
+      );
+      expect(screen.queryByRole("tab", { name: "负责人" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "视频采样" })).not.toBeInTheDocument();
+      expect(screen.getByTestId("location")).toHaveTextContent(entry);
+    },
+  );
+
+  it("opens the owner section for a super admin who does not own the project", async () => {
+    installProjectApi(projectResponse({}));
+    seedAuthUser(createTestUser({ id: "super-2", role: "super_admin" }));
+    renderSettingsPage("/projects/p-image/settings?section=owner");
+
+    expect(await screen.findByRole("tab", { name: "负责人", selected: true })).toBeVisible();
+    expect(screen.getByRole("tabpanel", { name: "负责人" })).toHaveTextContent("owner-section");
   });
 
   it("keeps a non-owner employee out of project settings", async () => {
