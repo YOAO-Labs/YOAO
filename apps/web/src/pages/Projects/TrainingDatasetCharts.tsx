@@ -124,7 +124,7 @@ export function TrainingDatasetSplitChart({
         <p className="my-6 text-xs text-muted-foreground">没有入包图片。</p>
       )}
       {unknown > 0 && (
-        <p className="mt-3 rounded-md bg-muted p-2 text-2xs text-muted-foreground">
+        <p className="mt-3 border-t border-border pt-2 text-2xs text-muted-foreground">
           划分未知 {unknown} 张 · {((unknown / total) * 100).toFixed(1)}%；比例以全部 {total}{" "}
           张入包图片项为分母。
         </p>
@@ -153,7 +153,7 @@ export function TrainingDatasetClassChart({
   const hovered = shown.find((row) => row.index === active);
   const label = unit === "images" ? "张图片" : "个实例";
   return (
-    <figure aria-label="冻结类别数量图" className="rounded-lg bg-muted/30 p-3">
+    <figure aria-label="冻结类别数量图" className="border-t border-border pt-3">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-2xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
         <div className="flex flex-wrap gap-2">

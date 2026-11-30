@@ -166,7 +166,7 @@ function Heatmap({
           </span>
         </div>
       </div>
-      <div id={`${id}-detail`} className="mt-3 min-h-20 rounded-lg bg-muted/50 p-3 text-xs">
+      <div id={`${id}-detail`} className="mt-3 min-h-20 border-t border-border pt-3 text-xs">
         {active && selected !== undefined ? (
           <>
             <p className="flex justify-between gap-2 font-medium tabular-nums">
@@ -331,7 +331,7 @@ export function TrainingDatasetDetectionCharts({
         </ul>
         <p
           role="status"
-          className="mt-3 rounded-md bg-muted/40 px-3 py-2 text-2xs text-muted-foreground"
+          className="mt-3 border-t border-border pt-2 text-2xs text-muted-foreground"
         >
           {bin
             ? `${bin.label} 个目标的图片：${bin.count} 张，占已知标注图片 ${density.analyzed_members ? ((bin.count / density.analyzed_members) * 100).toFixed(1) : "0.0"}%。`

@@ -96,7 +96,7 @@ function Distribution({
   rows: { key: string; label: string; train: number; val: number }[];
 }) {
   return (
-    <section className="rounded-lg border border-border p-4">
+    <section className="min-w-0 overflow-x-auto">
       <h3 className="mb-2 text-xs font-semibold">{title}</h3>
       <table className={listStyles.table}>
         <thead className="text-muted-foreground">
@@ -394,10 +394,7 @@ function InsightsContent({
         ? baselineChoices.error || baseline.error || compared.error
         : baseline.error || samples.error || filterClasses.error || selectedClass.error;
   return (
-    <section
-      className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5"
-      aria-label="数据版本详情"
-    >
+    <section className="min-w-0" aria-label="数据版本详情">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="break-words text-lg font-semibold tracking-tight">{version.name}</h2>
@@ -448,7 +445,10 @@ function InsightsContent({
         </Button>
       </div>
       {data && (
-        <dl aria-label="冻结版本摘要" className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <dl
+          aria-label="冻结版本摘要"
+          className="mt-4 grid grid-cols-2 gap-3 border-y border-border py-3 lg:grid-cols-5"
+        >
           {[
             ["训练包图片", data.counts.images],
             [data.status === "complete" ? "标注实例" : "已知标注实例", data.counts.instances],
@@ -462,7 +462,7 @@ function InsightsContent({
               data.counts.unique_contents,
             ],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-lg border border-border bg-muted/30 p-3">
+            <div key={label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
             </div>
@@ -616,70 +616,68 @@ function InsightsContent({
               )}
               <details className="mt-3 text-xs">
                 <summary className="cursor-pointer text-muted-foreground">完整类别明细</summary>
-                <div className={listStyles.surface}>
-                  <div className={listStyles.scroll}>
-                    <table className={listStyles.table}>
-                      <thead className="text-muted-foreground">
-                        <tr>
-                          <th className="py-2 font-medium">冻结类别</th>
-                          <th className="py-2 text-right font-medium">训练图片</th>
-                          <th className="py-2 text-right font-medium">验证图片</th>
-                          <th className="py-2 text-right font-medium">训练实例</th>
-                          <th className="py-2 text-right font-medium">验证实例</th>
+                <div className={`${listStyles.scroll} mt-2`}>
+                  <table className={listStyles.table}>
+                    <thead className="text-muted-foreground">
+                      <tr>
+                        <th className="py-2 font-medium">冻结类别</th>
+                        <th className="py-2 text-right font-medium">训练图片</th>
+                        <th className="py-2 text-right font-medium">验证图片</th>
+                        <th className="py-2 text-right font-medium">训练实例</th>
+                        <th className="py-2 text-right font-medium">验证实例</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {classes.data?.items.map((row) => (
+                        <tr key={row.index} className="border-t border-border">
+                          <td className="py-3 pr-3">
+                            <button
+                              className="cursor-pointer text-left hover:underline"
+                              onClick={() =>
+                                showSamples({ data_class: String(row.index), data_change: "all" })
+                              }
+                            >
+                              {row.name}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">
+                            <button
+                              className="cursor-pointer hover:underline disabled:cursor-default"
+                              aria-label={`查看 ${row.name} 训练图片`}
+                              disabled={!row.train_images}
+                              onClick={() =>
+                                showSamples({
+                                  data_class: String(row.index),
+                                  data_split: "train",
+                                  data_change: "all",
+                                })
+                              }
+                            >
+                              {row.train_images}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">
+                            <button
+                              className="cursor-pointer hover:underline disabled:cursor-default"
+                              aria-label={`查看 ${row.name} 验证图片`}
+                              disabled={!row.val_images}
+                              onClick={() =>
+                                showSamples({
+                                  data_class: String(row.index),
+                                  data_split: "val",
+                                  data_change: "all",
+                                })
+                              }
+                            >
+                              {row.val_images}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
+                          <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {classes.data?.items.map((row) => (
-                          <tr key={row.index} className="border-t border-border">
-                            <td className="py-3 pr-3">
-                              <button
-                                className="cursor-pointer text-left hover:underline"
-                                onClick={() =>
-                                  showSamples({ data_class: String(row.index), data_change: "all" })
-                                }
-                              >
-                                {row.name}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">
-                              <button
-                                className="cursor-pointer hover:underline disabled:cursor-default"
-                                aria-label={`查看 ${row.name} 训练图片`}
-                                disabled={!row.train_images}
-                                onClick={() =>
-                                  showSamples({
-                                    data_class: String(row.index),
-                                    data_split: "train",
-                                    data_change: "all",
-                                  })
-                                }
-                              >
-                                {row.train_images}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">
-                              <button
-                                className="cursor-pointer hover:underline disabled:cursor-default"
-                                aria-label={`查看 ${row.name} 验证图片`}
-                                disabled={!row.val_images}
-                                onClick={() =>
-                                  showSamples({
-                                    data_class: String(row.index),
-                                    data_split: "val",
-                                    data_change: "all",
-                                  })
-                                }
-                              >
-                                {row.val_images}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
-                            <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </details>
               {classes.data?.items.length === 0 && (
@@ -701,7 +699,7 @@ function InsightsContent({
           {data.task_statistics?.task === "detect" && (
             <TrainingDatasetDetectionCharts data={data.task_statistics} />
           )}
-          <details className="rounded-xl border border-border p-4 text-xs">
+          <details className="border-t border-border pt-4 text-xs">
             <summary className="cursor-pointer font-medium">统计口径与冻结证据</summary>
             <div className="mt-3 space-y-3 leading-relaxed text-muted-foreground">
               <p>
@@ -713,7 +711,7 @@ function InsightsContent({
                 {data.observations.unknown_contents ?? 0} 张，划分未知{" "}
                 {data.observations.unknown_split ?? 0} 张。
               </p>
-              <div className="rounded-lg bg-muted p-3 text-xs text-foreground">
+              <div className="text-foreground">
                 {data.preparation.recorded ? (
                   <p>
                     冻结准备记录：选中 {data.preparation.summary?.selected ?? 0} · 合格{" "}
@@ -742,7 +740,7 @@ function InsightsContent({
               </p>
             </div>
           </details>
-          <details className="rounded-xl border border-border p-4 text-xs">
+          <details className="border-t border-border pt-4 text-xs">
             <summary className="cursor-pointer font-medium">尺寸与面积分布明细</summary>
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
               <Distribution title="图片逻辑尺寸分布（张）" rows={data.dimension_bins} />

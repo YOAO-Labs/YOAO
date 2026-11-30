@@ -17,7 +17,7 @@ export function TrainingDatasetSourceLineage({ lineage }: Props) {
   const evidence = lineage?.evidence;
   const managed = lineage?.managed_evidence;
   return (
-    <details className="mb-4 rounded-lg border border-border p-3">
+    <details className="mb-4 border-t border-border pt-3">
       <summary className="cursor-pointer text-sm font-medium">
         冻结来源
         <span className="ml-2 text-xs font-normal text-muted-foreground">

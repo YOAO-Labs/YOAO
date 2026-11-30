@@ -521,10 +521,7 @@ export function RoundContent({
                 ))}
               </div>
               {focus && sample && (
-                <section
-                  className="mt-5 rounded-lg border border-border bg-card p-4"
-                  aria-label="候选证据"
-                >
+                <section className="mt-5 border-t border-border pt-4" aria-label="候选证据">
                   <h2 className="mb-3 text-sm font-semibold">
                     候选 #{focus.ordinal + 1} · {armLabel[sample.arm]}
                   </h2>

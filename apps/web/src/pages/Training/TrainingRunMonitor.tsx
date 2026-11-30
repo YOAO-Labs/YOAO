@@ -141,8 +141,8 @@ export function TrainingRunMonitor({
   const stages = ["queued", "preparing", "training", "evaluating", "uploading", "succeeded"];
   const stage = stages.indexOf(run.status);
   return (
-    <article className="min-w-0 rounded-xl border border-border bg-card" aria-label="训练实验详情">
-      <header className="border-b border-border p-4 sm:p-5">
+    <article className="min-w-0" aria-label="训练实验详情">
+      <header className="border-b border-border pb-4 sm:pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -312,7 +312,7 @@ export function TrainingRunMonitor({
           </p>
         )}
       </header>
-      <div className="p-4 sm:p-5">
+      <div className="pt-4 sm:pt-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             查看执行
@@ -560,7 +560,7 @@ export function TrainingRunMonitor({
               每次执行独立保存日志与产物。续训沿用原实验的数据、验证集和参数。
             </p>
             {attempts.map((item) => (
-              <section key={item.id} className="rounded-lg border border-border p-4">
+              <section key={item.id} className="border-t border-border pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="flex items-center gap-2 text-sm font-medium">
                     <Layers className="size-3.5" />第 {item.ordinal} 次执行

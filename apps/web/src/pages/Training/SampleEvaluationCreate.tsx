@@ -343,7 +343,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                 </p>
               )}
               {qualification.data && !qualification.error && (
-                <div className="mt-3 rounded-md bg-status-success-soft p-3 text-xs text-status-success">
+                <div className="mt-3 border-s-2 border-status-success py-2 ps-3 text-xs text-status-success">
                   <p className="flex items-center gap-1.5">
                     <Check className="size-3.5" />
                     部署已通过资格核对

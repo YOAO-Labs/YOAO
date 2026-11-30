@@ -259,7 +259,7 @@ function PreviewContent({
           ? (caps.data?.reason ?? "正在检查原生预览能力…")
           : "";
   return (
-    <section aria-label="原生增强预览" className="mt-6 rounded-lg border border-border bg-card p-4">
+    <section aria-label="原生增强预览" className="mt-6 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <Image className="size-4 text-muted-foreground" />

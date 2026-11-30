@@ -588,7 +588,7 @@ function ProjectLearningPolicyContent({
           </option>
         </select>
       </label>
-      <div className="space-y-5 rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="space-y-5">
         {(policy.error || catalog.error || history.error || error) && (
           <p role="alert" className="text-sm text-status-danger">
             <CopyableError
@@ -766,7 +766,7 @@ function ProjectLearningPolicyContent({
                 。解除配方来源会保留权重选择；更换权重请在配置工作区另存配方后采用。
               </p>
             )}
-            <fieldset disabled={busy} className="space-y-4 rounded-md border border-border p-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4 border-t border-border pt-4">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <h3 className="text-xs font-semibold sm:col-span-2 lg:col-span-3">
                   数据与训练模板

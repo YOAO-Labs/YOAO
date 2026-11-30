@@ -24,7 +24,7 @@ export function TrainingError({ message, onRetry }: { message: string; onRetry: 
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 rounded-lg bg-status-danger-soft p-4 text-xs text-status-danger"
+      className="flex items-start gap-2.5 border-s-2 border-status-danger py-2 ps-3 text-xs text-status-danger"
     >
       <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <p className="min-w-0 flex-1 break-words leading-relaxed">
