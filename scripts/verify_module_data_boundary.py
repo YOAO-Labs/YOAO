@@ -687,15 +687,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_identity_v1.create_seed_persona_account(jsonb)",
         )
     },
-    **{
-        signature: "0426_image_admission_share.sql"
-        for signature in (
-            "yoao_labeling_v1.read_image_task_source_share(uuid,uuid,boolean)",
-            "yoao_assets_v1._image_labeling_task_share(uuid,uuid,boolean)",
-            "yoao_assets_v1._image_owner_source_share(uuid,uuid,uuid,boolean)",
-            "yoao_assets_v1._image_accept_source(uuid,uuid,uuid,uuid,text,text,jsonb,boolean,text)",
-        )
-    },
+    "yoao_assets_v1._image_accept_source(uuid,uuid,uuid,uuid,text,text,jsonb,boolean,text)": "0426_image_admission_share.sql",
     **{
         signature: "0377_workspace_project_snapshots.sql"
         for signature in (
@@ -755,7 +747,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_fixture_v1.retire_auxiliary_original(uuid,uuid,uuid)": "0440_fixture_auxiliary_retirement.sql",
     "yoao_fixture_v1.guard_auxiliary_retirement()": "0440_fixture_auxiliary_retirement.sql",
     "yoao_assets_v1.guard_scale_fixture_originals(uuid,uuid[])": "0432_assets_scale_fixture_guard.sql",
-    "yoao_labeling_v1.lock_task_original_pointer(uuid,text)": "0432_labeling_original_read.sql",
+    "yoao_labeling_v1.lock_task_original_pointer(uuid,text)": "0520_image_read_lock_contention.sql",
     "yoao_jobs_v1.guard_fixture_project_jobs(uuid[])": "0436_fixture_jobs_join.sql",
     "yoao_jobs_v1.guard_fixture_dataset_jobs(uuid[])": "0465_worker_job_dataset_scope.sql",
     "yoao_jobs_v1.fixture_dataset_job_scope(uuid,text,jsonb,uuid,uuid)": "0437_fixture_reclaim_job_scope.sql",
@@ -1007,7 +999,6 @@ FUNCTION_BODY_ARTIFACTS = {
     **{
         signature: "0432_assets_images_source_authority.sql"
         for signature in (
-            "yoao_assets_v1.begin_image_original_actor(uuid,uuid,uuid,text,text)",
             "yoao_assets_v1.begin_image_original_worker(uuid,bigint,uuid,text,text)",
             "yoao_assets_v1.begin_image_original_system(text,uuid,text,text)",
             "yoao_assets_v1.begin_image_original_backfill(uuid,bigint,uuid,uuid,text,uuid,text,text)",
@@ -1067,13 +1058,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_labeling_v1.scan_image_task_sources(jsonb,uuid,integer)",
         )
     },
-    **{
-        signature: "0446_fixture_native_media_claims.sql"
-        for signature in (
-            "yoao_assets_v1.claim_image_media(uuid,uuid,integer,text[])",
-            "yoao_assets_v1.claim_video_media(uuid,uuid,integer,text[])",
-        )
-    },
+    "yoao_assets_v1.claim_video_media(uuid,uuid,integer,text[])": "0446_fixture_native_media_claims.sql",
     **{
         signature: "0446_fixture_native_media_garbage.sql"
         for signature in (
@@ -1295,6 +1280,21 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_labeling_v1.read_dataset_task_creation(uuid)",
             "yoao_labeling_v1.prepare_dataset_task_creation(uuid,jsonb)",
             "yoao_labeling_v1.advance_dataset_task_creation(uuid,integer)",
+        )
+    },
+    **{
+        signature: "0520_image_read_lock_contention.sql"
+        for signature in (
+            "yoao_labeling_v1.read_image_task_source(uuid,uuid,boolean)",
+            "yoao_labeling_v1.read_image_task_source_share(uuid,uuid,boolean)",
+            "yoao_labeling_v1.observe_image_task_source(uuid,text,jsonb)",
+            "yoao_assets_v1._image_labeling_task_share(uuid,uuid,boolean)",
+            "yoao_assets_v1._image_owner_source_share(uuid,uuid,uuid,boolean)",
+            "yoao_assets_v1._image_owner_source(uuid,uuid,uuid,boolean)",
+            "yoao_assets_v1._image_observe_owner(text,uuid,text,jsonb)",
+            "yoao_assets_v1.begin_image_original_actor(uuid,uuid,uuid,text,text)",
+            "yoao_assets_v1.observe_image_source(uuid,uuid,uuid,text,jsonb)",
+            "yoao_assets_v1.claim_image_media(uuid,uuid,integer,text[])",
         )
     },
 }
@@ -1962,6 +1962,7 @@ CURRENT_NAMESPACE_SQL = (
     "0517_jobs_list_platform_storage.sql",
     "0518_sql_collation_and_query_fixes.sql",
     "0519_sql_bug_and_lifecycle_fixes.sql",
+    "0520_image_read_lock_contention.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",
@@ -6404,12 +6405,6 @@ def _installed_function_body_sha256(
             if expected.count(before) != 1 or after in expected:
                 raise RuntimeError(f"frozen SQL patch source differs: {signature}")
             expected = expected.replace(before, after, 1)
-    if signature == "yoao_assets_v1._image_owner_source_share(uuid,uuid,uuid,boolean)":
-        task_item = "WHERE item.id = (v_task_data ->> 'dataset_item_id')::uuid\n                FOR "
-        before, after = task_item + "UPDATE NOWAIT;", task_item + "SHARE NOWAIT;"
-        if expected.count(before) != 1 or after in expected:
-            raise RuntimeError("frozen image Task Item admission fence differs")
-        expected = expected.replace(before, after, 1)
     if signature == "yoao_labeling_v1.mask_edit_command(jsonb)":
         marker = "    v_operation := p_request ->> 'operation';\n"
         if expected.count(marker) != 1:
