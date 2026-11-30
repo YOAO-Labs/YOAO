@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MeResponse } from "@/api/auth";
@@ -93,11 +94,22 @@ function LocationProbe() {
       >
         外部导航
       </button>
+      <button type="button" onClick={() => navigate(-1)}>
+        后退
+      </button>
     </>
   );
 }
 
 describe("AIPreAnnotateJobsPage", () => {
+  beforeAll(() => {
+    if (typeof Element.prototype.getAnimations === "function") return;
+    Element.prototype.getAnimations = () => [];
+    return () => {
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    };
+  });
+
   beforeEach(() => {
     localStorage.removeItem("token");
     localStorage.removeItem("auth-storage");
@@ -121,11 +133,10 @@ describe("AIPreAnnotateJobsPage", () => {
     });
   });
 
-  it("渲染页面标题与两个 tab", () => {
+  it("没有 tab 参数时显示图像面板", () => {
     renderUI();
-    expect(screen.getByText("AI 任务历史")).toBeInTheDocument();
-    expect(screen.getByText("图像")).toBeInTheDocument();
-    expect(screen.getByText("视频")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "图像", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "图像" })).toBeVisible();
   });
 
   it("加载态 → 显示加载中文本", () => {
@@ -202,10 +213,44 @@ describe("AIPreAnnotateJobsPage", () => {
     );
   });
 
-  it("点击「视频」tab → 渲染 VideoTrackerPanel", async () => {
+  it("点击视频标签显示视频面板", async () => {
     renderUI();
-    fireEvent.click(screen.getByText("视频"));
-    expect(await screen.findByTestId("video-tracker-panel")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "视频" }));
+    expect(screen.getByRole("tabpanel", { name: "视频" })).toHaveTextContent("video-panel");
+    expect(screen.queryByRole("tabpanel", { name: "图像" })).not.toBeInTheDocument();
+  });
+
+  it("方向键只移动焦点；确认后才读取另一面板，后退恢复原深链接", async () => {
+    const user = userEvent.setup();
+    const filters = "project_id=p9&status=failed&q=car&page=2&video_status=pending_review";
+    mockAsyncJobsList.mockResolvedValue({ items: [], total: 41 });
+    renderUI(`/ai-pre/jobs?tab=video&${filters}`);
+
+    const video = screen.getByRole("tab", { name: "视频", selected: true });
+    const image = screen.getByRole("tab", { name: "图像" });
+    video.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(image).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "视频" })).toHaveTextContent("video-panel-p9");
+    expect(screen.getByTestId("location-search")).toHaveTextContent(`?tab=video&${filters}`);
+    expect(mockAsyncJobsList).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    expect(image).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "图像" })).toHaveAttribute(
+      "id",
+      image.getAttribute("aria-controls"),
+    );
+    expect(screen.getByTestId("location-search")).toHaveTextContent(`?tab=image&${filters}`);
+    expect(mockAsyncJobsList).toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: "p9", status: "failed", search: "car", offset: 20 }),
+      { signal: expect.any(AbortSignal) },
+    );
+
+    await user.click(screen.getByRole("button", { name: "后退" }));
+    expect(screen.getByTestId("location-search")).toHaveTextContent(`?tab=video&${filters}`);
+    expect(video).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "视频" })).toBeVisible();
   });
 
   it("从 URL 恢复图像项目、状态、q 和 one-based page", async () => {

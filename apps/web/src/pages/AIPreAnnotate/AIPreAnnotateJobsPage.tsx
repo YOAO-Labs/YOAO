@@ -5,6 +5,7 @@ import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -12,7 +13,6 @@ import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { TabRow } from "@/components/ui/TabRow";
 import { asyncJobsApi, type AsyncJob, type AsyncJobStatus } from "@/api/asyncJobs";
 import { VideoTrackerJobsPanel } from "@/pages/ModelMarket/VideoTrackerJobsPage";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -23,7 +23,8 @@ import styles from "./AIPreAnnotateJobsPage.module.css";
 
 type StatusFilter = "" | AsyncJobStatus;
 
-const JOB_TABS = ["图像", "视频"];
+const JOB_TAB_CLASS =
+  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-muted aria-selected:text-foreground";
 const IMAGE_JOB_KINDS = ["batch_predict", "prediction_retry"];
 const STATUS_ORDER: AsyncJobStatus[] = ["pending", "running", "completed", "failed", "cancelled"];
 
@@ -44,27 +45,30 @@ export default function AIPreAnnotateJobsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "video" ? "video" : "image";
   const projectId = searchParams.get("project_id") ?? undefined;
-  const setTab = (next: "image" | "video") => {
-    setSearchParams((prev) => {
-      const n = new URLSearchParams(prev);
-      n.set("tab", next);
-      return n;
-    });
+  const setTab = (next: typeof tab | null) => {
+    if (next === null) return;
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", next);
+    setSearchParams(params);
   };
 
   return (
-    <div className={styles.page}>
-      <TabRow
-        tabs={JOB_TABS}
-        active={tab === "video" ? "视频" : "图像"}
-        onChange={(label) => setTab(label === "视频" ? "video" : "image")}
-      />
-      {tab === "video" ? (
-        <VideoTrackerJobsPanel projectId={projectId} />
-      ) : (
+    <Tabs className={styles.page} value={tab} activation="manual" onValueChange={setTab}>
+      <TabsList aria-label="任务类型" className="inline-flex items-center gap-1">
+        <TabsTab value="image" className={JOB_TAB_CLASS}>
+          图像
+        </TabsTab>
+        <TabsTab value="video" className={JOB_TAB_CLASS}>
+          视频
+        </TabsTab>
+      </TabsList>
+      <TabsPanel value="image">
         <ImageJobsPanel projectId={projectId} />
-      )}
-    </div>
+      </TabsPanel>
+      <TabsPanel value="video">
+        <VideoTrackerJobsPanel projectId={projectId} />
+      </TabsPanel>
+    </Tabs>
   );
 }
 
