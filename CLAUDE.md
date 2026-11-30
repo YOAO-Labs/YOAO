@@ -72,18 +72,16 @@ CI workflow files use `<domain>-<action>.yml`; the aggregate remains `ci.yml`. T
 
 Use only the relevant entry. Paths in skills are repository-relative unless linked otherwise.
 
-| Task                                                                    | Entry                                                                            |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Worktree setup, runtime refresh, stuck Celery tasks                     | [yoao-runtime](.agents/skills/yoao-runtime/SKILL.md)                             |
-| App release/version synchronization                                     | [yoao-release](.agents/skills/yoao-release/SKILL.md)                             |
-| On-demand UI verification, screenshots or recordings                    | [yoao-doc-media](.agents/skills/yoao-doc-media/SKILL.md)                         |
-| Workbench layout, preferences, task switching, playback or write guards | [yoao-workbench-state](.agents/skills/yoao-workbench-state/SKILL.md)             |
-| Point-cloud/WebGPU or precise-video qualification                       | [yoao-renderer-validation](.agents/skills/yoao-renderer-validation/SKILL.md)     |
-| Python SDK/CLI/TUI capability or API-contract changes                   | [yoao-sdk-contracts](.agents/skills/yoao-sdk-contracts/SKILL.md)                 |
-| Preannotation pipeline contracts and worker/backend routing             | [yoao-prediction-pipeline](.agents/skills/yoao-prediction-pipeline/SKILL.md)     |
-| Local shadcn/Radix primitive composition or update                      | [shadcn](.agents/skills/shadcn/SKILL.md)                                         |
-| Visual audit or improvement of an existing product screen               | [redesign-existing-projects](.agents/skills/redesign-existing-projects/SKILL.md) |
-| Public landing/marketing surface                                        | [design-taste-frontend](.agents/skills/design-taste-frontend/SKILL.md)           |
+| Task                                                                    | Entry                                                                        |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Worktree setup, runtime refresh, stuck Celery tasks                     | [yoao-runtime](.agents/skills/yoao-runtime/SKILL.md)                         |
+| App release/version synchronization                                     | [yoao-release](.agents/skills/yoao-release/SKILL.md)                         |
+| On-demand UI verification, screenshots or recordings                    | [yoao-doc-media](.agents/skills/yoao-doc-media/SKILL.md)                     |
+| Workbench layout, preferences, task switching, playback or write guards | [yoao-workbench-state](.agents/skills/yoao-workbench-state/SKILL.md)         |
+| Point-cloud/WebGPU or precise-video qualification                       | [yoao-renderer-validation](.agents/skills/yoao-renderer-validation/SKILL.md) |
+| Python SDK/CLI/TUI capability or API-contract changes                   | [yoao-sdk-contracts](.agents/skills/yoao-sdk-contracts/SKILL.md)             |
+| Preannotation pipeline contracts and worker/backend routing             | [yoao-prediction-pipeline](.agents/skills/yoao-prediction-pipeline/SKILL.md) |
+| Local shadcn/Radix primitive composition or update                      | [shadcn](.agents/skills/shadcn/SKILL.md)                                     |
 
 `README.md` covers setup; `DEV.md` covers local commands. Full user, developer, API, and ops guides live in `YOAO-Labs/YOAO-Docs` ([online docs](https://yoao-labs.github.io/YOAO-Docs/)). Use `docs/adr/README.md`, `docs/plans/README.md`, and `docs/research/README.md` to locate decisions, plans, and research in this repository.
 
