@@ -2,7 +2,9 @@
 
 ## Status and scope
 
-`apps/web` now uses React 19.2.9. No UI SDK package is installed. See the [React upgrade checks and limits](evidence/1796005909_vercel-ui-sdk-adoption/react-upgrade-run-ledger.md). The next decision is whether to run the single-route pilot. Wider adoption needs a separate review of its results.
+The [React upgrade](evidence/1796005909_vercel-ui-sdk-adoption/react-upgrade-run-ledger.md) landed separately as `21500221a3`. The [jobs tabs pilot](evidence/1796005909_vercel-ui-sdk-adoption/jobs-tabs-run-ledger.md) passed local acceptance on `/ai-pre/jobs` and was committed as `d6f730ed0b`. Its lazy route added 26.3 KiB of gzip-compressed JavaScript. Cold login loaded no SDK code.
+
+The maintainer accepted the jobs pilot and authorized starting D, the five panels on the dataset detail page. The expansion covers the management application, not the annotation or review workbench. Later slices wait for D's acceptance.
 
 [Vercel UI SDK](https://github.com/vercel-labs/ui) provides headless interaction behaviors. It does not replace YOAO's design tokens or provide AI chat components. The [published React adapter](https://registry.npmjs.org/@ui-sdk%2Freact/0.1.0-beta.20) requires React and React DOM `>=19`, accepts `@types/react >=19.2.10`, and peers with `@ui-sdk/core`. The adapter and core are both in beta.
 
@@ -15,15 +17,84 @@
 
 ## 2. Pilot the image and video job tabs
 
-After step 1 passes and the pilot is approved, change only the tab strip and panels in [`AIPreAnnotateJobsPage.tsx`](../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx). Today `/ai-pre/jobs` uses `TabRow` buttons and conditionally mounts one panel. Other `TabRow` callers select form values or workbench tools rather than panels. Do not change the shared `TabRow` or the shared shadcn tabs to run this trial.
+The pilot replaces one use of `TabRow` in [`AIPreAnnotateJobsPage.tsx`](../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx). The shared `TabRow` also has consumers with different semantics, including user-management panels and workbench tool choices. Neither `TabRow` nor the shared shadcn tabs changed.
 
-- [ ] Recheck published peers and release notes. Pin `@ui-sdk/react` and `@ui-sdk/core` to the same reviewed beta in `apps/web/package.json` and `pnpm-lock.yaml`. Import only [`@ui-sdk/react/tabs`](https://ui-sdk.dev/docs/react/components/tabs) in the lazy jobs route. No global provider, agent bridge, or new styling package.
-- [ ] Use controlled `Tabs`, `TabsList`, `TabsTab`, and `TabsPanel`. The URL remains the sole owner of `image` or `video`. Preserve `project_id`, filters, pagination, deep links, and browser history. Use manual activation: arrows move focus; Enter, Space, or a click selects. Moving focus alone must not navigate, mount a panel, or fetch its data.
-- [ ] Extend [the existing route test](../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.test.tsx). In an isolated browser, open a filtered image deep link, switch to video by keyboard, go Back, and reload. Check the selected tab, accessible panel name, visible rows, retained query parameters, and requests for the active panel only. Check focus visibility in both themes using existing semantic tokens.
-- [ ] Compare the production build with the React-only build. No SDK code should load on the login route. Record the jobs-route transfer delta, run `pnpm --filter web size` and `pnpm --filter web lint:css-tokens`, and review the interaction before merging.
+- [x] Pin `@ui-sdk/react` and `@ui-sdk/core` to `0.1.0-beta.20` after checking peers and [release notes](https://github.com/vercel-labs/ui/releases/tag/%40ui-sdk%2Freact%400.1.0-beta.20). Import only [`@ui-sdk/react/tabs`](https://ui-sdk.dev/docs/react/components/tabs) in the lazy jobs route. No global provider, agent bridge, or new styling package.
+- [x] Control the tabs from the URL. Preserve the project, filters, pagination, deep links and browser history. Use manual activation: arrows move focus; Enter, Space or a click selects. Moving focus alone must not navigate, mount a panel or fetch its data.
+- [x] Extend [the route test](../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.test.tsx) and verify the real page with an authenticated browser, both themes, active-panel requests, Back and reload.
+- [x] Compare the lazy-route transfer against the React-only build, check that login loads no SDK code, verify the SDK stylesheet under production CSP and pass the existing size and CSS-token checks.
 
-## 3. Decide whether to expand
+## 3. What counts as coverage
 
-Compare the pilot with YOAO's [existing Radix tabs](../../apps/web/src/components/shadcn/ui/tabs.tsx). Keyboard navigation alone does not justify a second library if the installed tabs meet the same need. Keep the SDK only if the pilot identifies a reusable behavior worth the additional dependency and maintenance, without a focus, routing, or bundle regression.
+Give each route family in the [router](../../apps/web/src/App.tsx) a decision: migrate a named interaction, keep the current control for a stated reason, or exclude it because the workbench owns it. Count a migration only after its browser and bundle checks pass. A route with one migrated control is not an SDK-only page.
 
-If accepted, name the next control and its acceptance test before migrating it. Keep SDK imports inside the owning control and existing `components/ui` contracts at shared boundaries. Do not migrate dialogs, workbench shortcuts, canvas input, or enable agent-driven actions as part of the tabs decision. If the pilot fails, revert the jobs-route and SDK dependency change together. The independently verified React upgrade stays in place.
+Choose route-owned imports over a global replacement. SDK parts own keyboard focus and selection mechanics. YOAO still owns labels, theme tokens, URLs, permissions, queries, drafts and writes. Import the pinned `@ui-sdk/react/<control>` subpath in the lazy feature that uses it. Do not add an app provider, SDK barrel export, theme reset, `/agent`, document-wide shortcuts, or a second store. Keep native HTML and Radix where they already deliver the interaction. In particular, [Radix tabs](../../apps/web/src/components/shadcn/ui/tabs.tsx) already support manual activation.
+
+**Workbench boundary.** `/projects/:id/annotate` and `/projects/:id/review` both mount `FullScreenWorkbench`. Do not change `pages/Workbench`, `components/workbench`, canvas input, Dockview, timelines, shortcuts, drafts, or persisted workbench preferences. This exclusion follows consumers, not directory names. The [workbench settings dialog](../../apps/web/src/pages/Workbench/shell/WorkbenchSettingsDialog.tsx) uses shared shadcn tabs. Its shell also uses the shared `Modal`, `DropdownMenu` and `Tooltip`; `ToastRack`, `DecisionDialogHost` and `BugReportDrawer` run in both shells. Leave those implementations and the root `WhatsNewDialog` alone. A management page may open a workbench deep link without changing its destination or return URL.
+
+## 4. Proposed delivery order
+
+Each letter is a separately reviewable change, not a release or an open PR. **J** is the accepted jobs pilot. **D** tests the first shared SDK chunk across two lazy routes. U, T, P and M then have disjoint owners. Verify role-scoped panels before S adds responsive navigation. Verify focus handoff on one route before K brings a new control into the management shell.
+
+```mermaid
+flowchart LR
+    J["J · Jobs pilot"] --> D["D · Dataset panels"]
+    D --> U["U · User panels"]
+    U --> S["S · Project settings"]
+    D --> T["T · Template scope"]
+    D --> P["P · Pipeline choices"]
+    D --> M["M · Project actions"]
+    M --> K["K · Global search"]
+```
+
+### D. Dataset detail panels
+
+- [ ] Replace the five navigation buttons in [`DatasetDetailPage.tsx`](../../apps/web/src/pages/Datasets/DatasetDetailPage.tsx) with `/tabs`. They switch content in the same document but currently expose `aria-current="page"` and no tab-to-panel relationship. Keep `parseDatasetDetailUrl` and `patch` as the state owner. Leave the item inspector outside the panels.
+- [ ] Extend [the dataset detail test](../../apps/web/src/pages/Datasets/DatasetDetailPage.test.tsx). In a browser, open a filtered dataset on page two. Arrow to **关联版本** without changing the URL or fetching versions. Enter selects it and fetches the versions. Back and reload restore the original filters, page and view. Closing an inspected item returns focus to its opener. Do not disable existing dataset-level queries to make the request check pass.
+
+### U. User-management panels
+
+- [ ] Replace only the `TabRow` call in [`UsersPage.tsx`](../../apps/web/src/pages/Users/UsersPage.tsx) with `/tabs`. Use `members`, `roles`, `groups` and `invitations` as values, not translated labels containing live counts. Keep the member toolbar, dialogs and role-scoped invitation queries under their existing owners.
+- [ ] Extend [the users page test](../../apps/web/src/pages/Users/UsersPage.test.tsx). Starting with filtered members, focus **邀请记录** without loading it. Select it, then go Back. The same member filters and page return. A project admin still sees only their invitation scope; a count update does not move focus.
+
+### S. Project settings sections
+
+- [ ] Migrate only the section selector in [`ProjectSettingsPage.tsx`](../../apps/web/src/pages/Projects/ProjectSettingsPage.tsx) to manual `/tabs`. Preserve `?section=`, its existing replace-history policy and the `attributes` alias for `classes`. Use the correct arrow axis for the desktop sidebar and the narrow horizontal strip. Do not rewrite the settings forms or workbench rendering preferences.
+- [ ] Extend [the project settings test](../../apps/web/src/pages/Projects/ProjectSettingsPage.test.tsx). Check a video project and an image project. Only applicable sections are focusable; **owner** stays super-admin-only and a non-owner cannot open the page. Moving focus alone must not switch or unmount the current form.
+
+### T. Project-template scope filter
+
+- [ ] Replace the four scope toggles on [`/project-templates`](../../apps/web/src/pages/ProjectTemplates/ProjectTemplatesPage.tsx) with `/segmented-control`. They filter one list, not four panels. Give the radio group one tab stop and the accessible name **模板范围**. Keep the URL codec, search debounce and pagination reset. Do not change shared `FilterToggle`.
+- [ ] Extend [the template list test](../../apps/web/src/pages/ProjectTemplates/ProjectTemplatesPage.test.tsx). Search by name, change scope by arrow key, then go Back. The request must carry the chosen scope and matching search. **全部** omits the API scope filter; it must not broaden edit or delete permissions.
+
+### P. Preannotation pipeline choices
+
+- [ ] Use `/combobox` for searchable multiple selection in [`ChipMultiSelect.tsx`](../../apps/web/src/pages/AIPreAnnotate/components/ChipMultiSelect.tsx). Its real consumers are the project [stage card](../../apps/web/src/pages/AIPreAnnotate/components/StageCard.tsx) on `/ai-pre` and the global [stage inspector](../../apps/web/src/pages/AIPreAnnotate/components/GlobalStageInspector.tsx) on `/ai-pre/pipelines`. Keep the caller's selected keys and conflict warnings. Offer explicit creation only for fields that accept free text. Closing the popup or confirming Chinese IME composition must not create a key.
+- [ ] Exercise [the project form](../../apps/web/src/pages/AIPreAnnotate/components/ProjectDetailPanel.test.tsx) and [global library](../../apps/web/src/pages/AIPreAnnotate/GlobalPipelineLibraryPage.test.tsx). In each editor, pick an existing value, add and remove a custom key where allowed, and clear the field. Check conflicts and the existing meaning of an empty selection. Save and reopen a disposable configuration; compare the persisted keys. Do not run inference to test a selector.
+
+### M. Dashboard project actions
+
+- [ ] Replace the use of `DropdownMenu` in [`ProjectActionsMenu.tsx`](../../apps/web/src/pages/Dashboard/ProjectActionsMenu.tsx) with `/menu`. Add typeahead for visible actions. Leave the shared menu, row navigation, role checks, capability lookup on open and lazy export dialog intact.
+- [ ] Extend [the project actions test](../../apps/web/src/pages/Dashboard/ProjectActionsMenu.test.tsx). On the second project row, navigate the menu by keyboard and open **导出标注数据**. Escape closes the dialog and restores focus to that row's trigger, not the first row. Repeat with a user without management rights. Focusing an action must neither navigate nor start an export, import or purge.
+
+### K. Management-shell search
+
+- [ ] In [`TopBar.tsx`](../../apps/web/src/components/shell/TopBar.tsx), load [`CommandPalette.tsx`](../../apps/web/src/components/CommandPalette.tsx) only on open. Put `/command` inside the existing YOAO dialog contract; the list owns highlighted results and the dialog owns focus containment and dismissal. Remove the palette's duplicate window key handler. Keep Ctrl/Cmd+K scoped to the management shell. Keep [`useGlobalSearch`](../../apps/web/src/hooks/useGlobalSearch.ts) as the only query owner; use `filter={false}` so the SDK does not filter server results again.
+- [ ] Extend [the top-bar test](../../apps/web/src/components/shell/TopBar.test.tsx) and cover the palette interaction. In a fresh browser, first open a management page without opening search: no command chunk or search request. Open by shortcut, type a known dataset name, arrow to the result and press Enter. Exactly one navigation occurs. Escape without selecting must restore focus without navigating. Test IME composition, empty results and a slower previous query. The management shortcut must not fire in the workbench.
+
+## 5. Disposition of the other routes and controls
+
+- **Management lists.** U changes the `/users` panel selector, not member editing or offboarding. On `/annotate` and `/review`, the queues are in scope, the editors they open are not. Keep their filters, pagination, batch decisions and return links. On `/datasets`, `/storage`, `/audit` and `/bugs`, keep native disclosures, list controls and existing detail dialogs. D changes the detail panels on `/datasets/:datasetId`, not list mechanics or media preview. Revisit a list control only when a page can name a missing interaction.
+- **Model and training pages.** Keep Radix on [`/model-market`](../../apps/web/src/pages/ModelMarket/ModelMarketPage.tsx), `/training`, `/projects/:id/learning` and `/projects/:id/learning/*`. The market already supports manual activation and a role-restricted runtime panel. Project learning intentionally keeps its data panel mounted. Keep the [Data Manager lenses](../../apps/web/src/pages/Projects/data-manager/DataManagerLensTabs.tsx) on `/projects/:id/data-manager`; a switch changes the entity scope and available views. No SDK conversion of tables, graphs, training monitors or pipeline canvases.
+- **Dashboards and account settings.** On `/dashboard`, only M and the on-demand K are proposed. `/overview`, `/me/performance`, `/admin/people`, `/admin/analytics` and `/admin/health` keep their charts, native fields and drill-downs. `/settings` keeps its unsaved-system-settings guard and its workbench preferences. S is limited to `/projects/:id/settings` section navigation. Keep shell notifications, sidebar links, buttons and feedback dialogs on their existing controls.
+- **Authentication, access denial and redirects.** `/login`, `/register`, `/forgot-password`, `/reset-password` and `/verify-email` keep native submission, autofill and validation. `/unauthorized` needs no SDK control of its own. Preserve the root landing, `/projects` redirect, `/model-market/video-jobs` alias and unmatched-route fallback. Do not count redirects or passive content as migrations.
+
+When adding a screen, refresh this inventory against `rg -n 'path=' apps/web/src/App.tsx`. For a new control family, check `jq -r '.exports | keys[]' apps/web/node_modules/@ui-sdk/react/package.json` against the lockfile before proposing it. An upstream demo or a similar component name is not a reason to replace a working control.
+
+## 6. Acceptance and rollback for every slice
+
+1. Record the existing interaction and the specific improvement on the target page. Exercise the owner's named test and relevant callers. Keep route codecs, API payloads, authorization and the existing push/replace history policy outside the SDK. Do not introduce a parallel adapter that switches between Radix and SDK at runtime.
+2. Drive the built SPA with `agent-browser` in a fresh, isolated worktree environment using real accounts and API data. Check keyboard and pointer paths, visible focus, accessible names and relationships, both themes and a narrow viewport. For overlays, check the topmost Escape, focus restoration and nested-dialog handoff. The production `style-src` must accept the SDK's nonce without `unsafe-inline`. Keep semantic tokens and the existing `pnpm --filter web lint:css-tokens` gate.
+3. Compare production builds of the slice and its immediate base with the [pilot's route-transfer method](evidence/1796005909_vercel-ui-sdk-adoption/jobs-tabs-run-ledger.md). Use the Vite manifest, source maps and cold browser requests; chunk names alone do not prove isolation. Record gzip bytes on direct entry and on first use of the new control. Check jobs-to-target navigation separately so cached shared bytes are not counted twice. Run `pnpm --filter web size` against the [existing budgets](../../apps/web/.size-limit.json).
+4. **Stop conditions:** any SDK code on cold login or either cold workbench route; a new SDK request from an unrelated route; or any breached existing budget. Exercise both editor modes after visiting a migrated page as well: no new document key handler, overlay, or focus trap may remain active there. Growth above the pilot's **26,932 gzip bytes** on a target path pauses expansion for an explicit cost decision. This is a review threshold, not a per-route allowance or a latency target.
+5. Append the actual outcomes to the linked plan evidence directory. Keep the slice open until the maintainer reviews the live interaction. On failure, revert that slice's route imports, markup and styling, not the shared controls or the React upgrade. Remove the SDK dependencies and SDK-specific nonce integration only if the last SDK consumer is removed. Update the user guide and changelog when a user-visible change lands, not for this proposal.
