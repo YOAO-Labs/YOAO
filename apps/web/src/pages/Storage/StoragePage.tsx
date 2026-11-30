@@ -82,7 +82,7 @@ function VideoAssetFailuresPanel() {
   return (
     <div className="mt-4">
       <Card>
-        <div className="flex justify-between gap-3 border-b border-border px-4 py-3.5">
+        <div className="flex justify-between gap-3 px-4 py-3.5">
           <div>
             <h3 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
               视频资产失败

@@ -68,11 +68,8 @@ export function ManagedOriginalReferenceAuditPanel({ onDenied }: { onDenied: () 
 function AuditDisclosure({ onDenied }: { onDenied: () => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <details
-      className="border-t border-border"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">周期引用核对</summary>
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-2 text-sm font-medium">周期引用核对</summary>
       {open && <AuditOwner onDenied={onDenied} />}
     </details>
   );
@@ -154,7 +151,7 @@ function AuditOwner({ onDenied }: { onDenied: () => void }) {
   };
 
   return (
-    <div className="min-w-0 space-y-3 border-t border-border p-3 text-sm">
+    <div className="min-w-0 space-y-3 py-2 text-sm">
       <p className={hint}>
         每日自动核对已登记退休原件的数据库引用与保留关系，不读取或删除对象，不自动回收。完整缓存的周期清理由独立维护任务处理。
       </p>

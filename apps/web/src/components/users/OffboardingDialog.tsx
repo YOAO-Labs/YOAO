@@ -136,7 +136,7 @@ function UserSummary({ user }: { user: UserResponse }) {
         )}
       </div>
       {!isActive && (
-        <div className="mt-3 grid gap-1 border-t border-border pt-2.5 text-xs text-muted-foreground sm:grid-cols-2">
+        <div className="mt-3 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
           <span>停用时间：{formatDateTime(user.disabled_at)}</span>
           <span>停用原因：{user.disabled_reason || "未填写"}</span>
         </div>
@@ -227,11 +227,11 @@ function ProjectCard({
       {presentRoles.length === 0 ? (
         <div className="text-xs text-muted-foreground">该用户在此项目没有需要交接的责任。</div>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="space-y-4">
           {presentRoles.map((role) => {
             const rolePreview = project.roles[role];
             return (
-              <div key={role} className="py-2.5">
+              <div key={role}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold">{ROLE_LABELS[role]}</div>
@@ -280,7 +280,7 @@ function ProjectCard({
         </div>
       )}
 
-      <div className="mt-3 border-t border-border pt-2.5">
+      <div className="mt-4">
         <div className="mb-1.5 text-2xs font-semibold text-muted-foreground">任务状态与锁</div>
         <TaskSummary project={project} />
       </div>
@@ -290,7 +290,7 @@ function ProjectCard({
 
 function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
   return (
-    <div className="border-t border-border pt-3.5">
+    <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-semibold">API Key</div>
         <Badge variant={preview.api_keys.some((key) => !key.revoked_at) ? "warning" : "outline"}>
@@ -340,7 +340,7 @@ function CommitResult({ result, onClose }: { result: OffboardingResult; onClose:
       </div>
 
       {result.transfers.length > 0 && (
-        <div className="border-t border-border pt-3.5">
+        <div>
           <div className="mb-2 text-sm font-semibold">已交接责任</div>
           <div className="divide-y divide-border text-xs">
             {result.transfers.map((transfer, index) => (
@@ -364,7 +364,7 @@ function CommitResult({ result, onClose }: { result: OffboardingResult; onClose:
           <div className="mb-2 text-xs text-muted-foreground">
             紧急停用保留了以下未交接项目、批次和任务，后续可从已停用用户中继续处理。
           </div>
-          <div className="divide-y divide-status-caution/30 text-xs">
+          <div className="text-xs">
             {result.unresolved.map((item, index) => (
               <div key={`${item.project_id}-${item.role}-${index}`} className="py-2">
                 <div className="font-medium">

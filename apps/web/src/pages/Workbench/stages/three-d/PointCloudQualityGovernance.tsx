@@ -225,7 +225,7 @@ export function PointCloudQualityGovernance({
         )}
       </div>
 
-      <div className="mt-3 border-t border-border pt-3">
+      <div className="mt-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="font-medium text-foreground">最新冻结评估</div>
@@ -257,7 +257,7 @@ export function PointCloudQualityGovernance({
             {REASON_LABEL[String(latest.gate_reasons[0]?.reason)] ?? "候选没有可晋级的阈值变更"}
           </p>
         )}
-        <div className="mt-3 divide-y divide-border">
+        <div className="mt-3">
           {targets.map((target) => (
             <div key={`${target.code}:${target.class_name ?? "all"}`} className="py-2 text-xs">
               <div className="flex items-center justify-between gap-2 font-medium text-foreground">

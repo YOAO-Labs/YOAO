@@ -39,7 +39,6 @@ const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-brand/10 text-brand`;
 const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-status-danger`;
 
 const SECTION_CLASS = "grid gap-2";
-const SECTION_DIVIDED_CLASS = "border-t border-border pt-2.5";
 const SECTION_HEADER_CLASS = "flex items-center justify-between gap-2";
 const SECTION_TITLE_CLASS = "text-xs font-semibold tracking-[0.02em] text-muted-foreground";
 const SECTION_COUNT_CLASS = "text-xs text-muted-foreground";
@@ -434,7 +433,7 @@ export function VideoTrackCardContent({
         </div>
       </div>
 
-      <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)}>
+      <div className={SECTION_CLASS}>
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>当前帧</span>
           {frameChip}
@@ -512,7 +511,7 @@ export function VideoTrackCardContent({
         </div>
       </div>
 
-      <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)}>
+      <div className={SECTION_CLASS}>
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>关键帧</span>
           <span className={cn("mono", SECTION_COUNT_CLASS)}>{geom.keyframes.length}</span>
@@ -648,7 +647,7 @@ export function VideoTrackCardContent({
       </div>
 
       {hasAttributes && (
-        <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)} data-floating-panel-no-drag>
+        <div className={SECTION_CLASS} data-floating-panel-no-drag>
           <VideoAttributesEditor
             schema={attributeSchema}
             className={selectedTrack.class_name}

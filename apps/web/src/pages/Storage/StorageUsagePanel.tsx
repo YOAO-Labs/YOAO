@@ -127,7 +127,7 @@ function StorageUsageOwner() {
         )}
         {data && (
           <>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm">
               <span>
                 已统计{" "}
                 <span className="tabular-nums font-medium">
@@ -192,7 +192,7 @@ function StorageUsageOwner() {
                 setError("当前账号无权管理周期盘点，请重新确认权限。");
               }}
             />
-            <details className="border-t border-border">
+            <details>
               <summary ref={summaryRef} className="cursor-pointer px-4 py-3 text-sm font-medium">
                 查看各桶统计与时间
               </summary>

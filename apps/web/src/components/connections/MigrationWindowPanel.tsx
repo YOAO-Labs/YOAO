@@ -797,7 +797,7 @@ export function MigrationWindowSelect({
       onToggle={(event) => {
         if (event.currentTarget.open) setEnabled(true);
       }}
-      className="border-t border-border pt-3"
+      className="pt-2"
     >
       <summary className="cursor-pointer text-sm font-medium">可选：在迁移窗口内建立清单</summary>
       <div className="mt-3 space-y-3">

@@ -185,7 +185,7 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
 
   return (
     <section aria-labelledby="ml-operations-title">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
         <div>
           <h3 id="ml-operations-title" className="m-0 text-sm font-semibold">
             ML 服务认证与维护
@@ -332,7 +332,7 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
             </div>
           </>
         )}
-        <div className="space-y-2 border-t border-border pt-3">
+        <div className="space-y-2">
           <h4 className="text-xs font-semibold">镜像与容器维护</h4>
           {operations.isPending ? (
             <p className="text-xs text-muted-foreground">正在读取维护能力…</p>

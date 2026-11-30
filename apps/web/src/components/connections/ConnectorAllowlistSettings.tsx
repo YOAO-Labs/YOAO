@@ -128,7 +128,7 @@ export function ConnectorAllowlistSettings() {
   if (query.isError || (!query.isLoading && !query.data)) {
     return (
       <Card>
-        <div className="border-b border-border px-4 py-3">
+        <div className="px-4 py-3">
           <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
         </div>
         <div className="flex flex-col gap-3 p-4">
@@ -150,7 +150,7 @@ export function ConnectorAllowlistSettings() {
   if (query.isLoading || !initialized) {
     return (
       <Card>
-        <div className="border-b border-border px-4 py-3">
+        <div className="px-4 py-3">
           <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
         </div>
         <div className="p-4 text-sm text-muted-foreground">加载中...</div>
@@ -169,7 +169,7 @@ export function ConnectorAllowlistSettings() {
   return (
     <>
       <Card>
-        <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex items-start justify-between gap-3 px-4 py-3">
           <div className="flex flex-col gap-1">
             <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
             <p className="m-0 text-xs leading-relaxed text-muted-foreground">
@@ -219,7 +219,7 @@ export function ConnectorAllowlistSettings() {
             </Field>
           </FieldGroup>
 
-          <div className="divide-y divide-border" aria-label="当前白名单条目">
+          <div aria-label="当前白名单条目">
             {entries.length === 0 ? (
               <div className="py-4 text-center text-sm text-muted-foreground">
                 当前为空，保存后所有连接器创建、更新、测试与导入都会被拒绝。

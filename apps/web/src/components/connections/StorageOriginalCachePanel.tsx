@@ -121,7 +121,7 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
             </p>
           )}
           {usage && (
-            <div className="mt-4 border-t border-border pt-3">
+            <div className="mt-4">
               <p className="text-sm">
                 已计费{" "}
                 <span className="font-medium tabular-nums">{cacheBytes(usage.charged_bytes)}</span>{" "}
@@ -159,11 +159,7 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
             </div>
           )}
           {confirm && (
-            <div
-              className="mt-3 border-t border-border pt-3 text-sm"
-              role="region"
-              aria-label="确认清理原图缓存"
-            >
+            <div className="mt-4 text-sm" role="region" aria-label="确认清理原图缓存">
               <p>
                 清理这次观测前已登记的最多 100
                 份完整副本；正在上传或读取的副本会跳过。后台逐步删除，来源原件、预览和标注保留。

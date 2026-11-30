@@ -208,10 +208,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                 <p className="text-muted-foreground">此页暂无可见来源。</p>
               )}
               {sourceData.items.map((source) => (
-                <article
-                  key={source.source_id}
-                  className="min-w-0 border-t border-border py-3 leading-relaxed"
-                >
+                <article key={source.source_id} className="min-w-0 py-2 leading-relaxed">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="min-w-0 break-words text-sm font-semibold">
                       {source.dataset_id ? (
@@ -252,7 +249,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               <details
                 open={historyOpen}
                 onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-                className="border-t border-border pt-3"
+                className="pt-2"
               >
                 <summary className="cursor-pointer text-sm font-semibold">
                   关联后台任务历史 · {sourceData.jobs.total}

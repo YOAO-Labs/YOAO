@@ -265,7 +265,7 @@ function InventoryOwner({ revision }: { revision: number }) {
               30 天。
             </p>
           </div>
-          <details className="border-t border-border pt-3">
+          <details>
             <summary className="cursor-pointer text-sm font-medium">高级：读取预算</summary>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               {LIMIT_FIELDS.map(([key, label, min, max, , hint]) => (

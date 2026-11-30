@@ -58,8 +58,7 @@ const BUTTON_CLASS =
   "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60";
 const PRIMARY_BUTTON_CLASS =
   "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60";
-const GROUP_HEADER_CLASS =
-  "flex items-start justify-between gap-3 border-b border-border px-4 py-3";
+const GROUP_HEADER_CLASS = "flex items-start justify-between gap-3 px-4 pt-3";
 const FIELD_LABEL_CLASS = "mb-1 text-xs font-medium text-muted-foreground";
 const BYTES_PER_GIB = 1_073_741_824n;
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -899,7 +898,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
   if (isLoading || !data) {
     return (
       <section>
-        <div className="border-b border-border px-4 py-3 text-sm font-semibold">系统设置</div>
+        <div className="px-4 py-3 text-sm font-semibold">系统设置</div>
         <div className="p-4 text-sm text-muted-foreground">
           {isLoading ? "加载中..." : null}
           {error && <ErrorBanner>{errorMessage(error)}</ErrorBanner>}
@@ -1011,7 +1010,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
           </div>
           <Badge variant="outline">环境：{data.environment}</Badge>
         </div>
-        <div className="border-t border-border px-4 py-3">
+        <div className="px-4 pb-3">
           <label className="relative block" htmlFor="system-settings-search">
             <Icon
               name="search"
@@ -1087,7 +1086,7 @@ function SettingRow({
   const sourceLabel = metadata.source === "override" ? "后台覆盖" : "部署默认";
   const range = rangeLabel(metadata);
   return (
-    <div className="border-b border-border pb-3.5">
+    <div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1194,7 +1193,7 @@ function SmtpFields({
   const update = <K extends keyof SmtpDraft>(key: K, value: SmtpDraft[K]) =>
     onChange({ ...draft, [key]: value });
   return (
-    <div className="border-b border-border pb-3.5">
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-sm font-medium">SMTP 邮件</h3>
         <Badge variant={data.smtp.configured ? "success" : "outline"} dot>

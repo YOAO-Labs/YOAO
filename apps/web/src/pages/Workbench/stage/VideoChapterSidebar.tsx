@@ -263,7 +263,7 @@ export function VideoChapterSidebar({
         </div>
       )}
 
-      <div className="divide-y divide-border">
+      <div>
         {sortedChapters.map((chapter, idx) => {
           const isInside = frameIndex >= chapter.start_frame && frameIndex <= chapter.end_frame;
           const isHovered = hoveredChapterId === chapter.id;
@@ -339,7 +339,7 @@ export function VideoChapterSidebar({
       </div>
 
       {editing && (
-        <div data-testid="video-chapter-form" className="grid gap-1.5 border-t border-border pt-2">
+        <div data-testid="video-chapter-form" className="grid gap-1.5 pt-2">
           <input
             type="text"
             placeholder="章节标题"

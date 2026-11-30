@@ -594,7 +594,7 @@ export function MaskQcPanel({
       )}
 
       {activeIssue && (
-        <div className="mt-1 flex flex-col gap-2 border-t border-border pt-2">
+        <div className="mt-1 flex flex-col gap-2 pt-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">问题对比</span>
             <button
@@ -751,7 +751,7 @@ export function MaskQcPanel({
             </>
           )}
           {canDecideTrackerRegion && (
-            <div className="flex flex-col gap-1 border-t border-border pt-2">
+            <div className="flex flex-col gap-1 pt-1">
               <span className="text-2xs text-muted-foreground">
                 只处理质检区域内的追踪候选差异；区域外与其它帧候选保持待审。
               </span>
@@ -839,7 +839,7 @@ export function MaskQcPanel({
               <span className="text-2xs text-muted-foreground">当前区域暂无评论。</span>
             )}
             {issueComments.map((feedback) => (
-              <div key={feedback.id} className="border-t border-border py-1.5 text-2xs">
+              <div key={feedback.id} className="py-1.5 text-2xs">
                 <div className="flex items-center gap-1 text-muted-foreground">
                   <span>{feedback.author_name ?? "未知用户"}</span>
                   {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}

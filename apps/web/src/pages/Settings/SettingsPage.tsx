@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
+import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -57,7 +58,7 @@ const INPUT_CLASS =
 const INPUT_BUTTON_CLASS =
   "w-auto cursor-pointer rounded-md border border-border bg-card px-3.5 py-2 text-sm text-foreground disabled:cursor-not-allowed";
 const ACTIONS_END_CLASS = "flex justify-end";
-const SECTION_HEADER_CLASS = "flex items-center justify-between border-b border-border px-4 py-3";
+const SECTION_HEADER_CLASS = "flex items-center justify-between px-4 py-3";
 
 export function SettingsPage() {
   const { role } = usePermissions();
@@ -85,16 +86,27 @@ export function SettingsPage() {
     sections.find((item) => item.key === searchParams.get("section"))?.key ?? "profile";
 
   return (
-    <PageContainer>
+    <PageContainer className={section === "apikeys" ? listStyles.page : undefined}>
       <header className="mb-4">
         <h1 className="mb-1 text-xl font-semibold">设置</h1>
         <p className="text-sm text-muted-foreground">管理你的账号信息与平台配置</p>
       </header>
 
-      <div className="grid grid-cols-[200px_1fr] gap-4 max-[760px]:grid-cols-1">
+      <div
+        className={clsx(
+          "grid grid-cols-[200px_minmax(0,1fr)] gap-4 max-[760px]:grid-cols-1",
+          section === "apikeys" &&
+            "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-[760px]:grid-rows-[auto_minmax(0,1fr)]",
+        )}
+      >
         <nav>
           <Card>
-            <ul className="m-0 list-none p-1.5">
+            <ul
+              className={clsx(
+                "m-0 list-none p-1.5",
+                section === "apikeys" && "max-[760px]:flex max-[760px]:overflow-x-auto",
+              )}
+            >
               {sections.map((s) => {
                 const active = section === s.key;
                 return (
@@ -121,7 +133,7 @@ export function SettingsPage() {
           </Card>
         </nav>
 
-        <div className="min-w-0">
+        <div className={clsx("min-w-0", section === "apikeys" && listStyles.pane)}>
           {section === "profile" && <ProfileSection />}
           {section === "workbench" && <WorkbenchPreferencesSection />}
           {section === "apikeys" && <ApiKeysSection />}
@@ -542,7 +554,7 @@ function WorkbenchPreferencesSection() {
 
 function ApiKeysSection() {
   return (
-    <section>
+    <section className={listStyles.pane}>
       <SectionHeader title="API 密钥" />
       <ApiKeysPanel active />
     </section>
