@@ -30,7 +30,7 @@
 
 .brandTitle {
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .brandSubtitle {
@@ -54,7 +54,7 @@
 
 .description {
   margin: 0 0 18px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sc-muted-foreground);
 }
 
@@ -79,7 +79,7 @@
   box-sizing: border-box;
   width: 100%;
   padding: 8px 11px;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--sc-foreground);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
@@ -155,14 +155,14 @@
 
 .mismatchText {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .primaryButton {
   width: 100%;
   padding: 9px 0;
   margin-top: 6px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: #fff;
   cursor: pointer;
@@ -178,7 +178,7 @@
 
 .loginPrompt {
   margin-top: 16px;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: center;
 }
 
@@ -236,6 +236,6 @@
   align-items: center;
   padding-inline-start: 11px;
   margin-bottom: 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   border-inline-start: 2px solid var(--sc-status-danger);
 }

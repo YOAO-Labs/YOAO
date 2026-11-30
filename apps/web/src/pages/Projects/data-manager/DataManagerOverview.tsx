@@ -267,7 +267,7 @@ function OverviewMetric({
   const content = (
     <>
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
+      <div className="mt-1 font-sans text-2xl font-semibold tabular-nums text-foreground">
         {value}
       </div>
       <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
@@ -467,7 +467,7 @@ export function DataManagerProjectOverview({
                 }
               >
                 <div className="text-xs text-muted-foreground">低置信 AI 候选</div>
-                <div className="mt-1 font-mono text-xl tabular-nums">
+                <div className="mt-1 font-sans text-xl font-semibold tabular-nums">
                   {(summary.ai_review.low_confidence_prediction_shapes ?? 0).toLocaleString()}
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">点击查看对应任务</div>
@@ -480,7 +480,7 @@ export function DataManagerProjectOverview({
                 }
               >
                 <div className="text-xs text-muted-foreground">问题积压</div>
-                <div className="mt-1 font-mono text-xl tabular-nums">
+                <div className="mt-1 font-sans text-xl font-semibold tabular-nums">
                   {feedback.toLocaleString()}
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">按任务查看未解决问题</div>

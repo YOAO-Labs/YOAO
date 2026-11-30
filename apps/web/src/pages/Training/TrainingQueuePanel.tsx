@@ -86,7 +86,7 @@ export function TrainingQueuePanel({
                 <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", color)} />
                 {label}
               </dt>
-              <dd className="mt-2 font-mono text-stat font-medium tabular-nums tracking-tight">
+              <dd className="mt-2 font-sans text-stat font-semibold tabular-nums tracking-tight">
                 {count ?? "—"}
               </dd>
             </div>

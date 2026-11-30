@@ -31,7 +31,7 @@
   border-radius: var(--radius-sm);
   background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .select:disabled {
@@ -85,6 +85,6 @@
 
 .note {
   color: var(--sc-muted-foreground);
-  font-size: 10.5px;
+  font-size: 10px;
   line-height: 1.4;
 }

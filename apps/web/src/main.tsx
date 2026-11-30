@@ -9,6 +9,8 @@ import { initThemeFromStorage } from "./hooks/useTheme";
 import { bindAuthQueryCache } from "./stores/authQueryCache";
 import { bindAuthStorage } from "./stores/authStore";
 import { bindSettingsHistoryGuard } from "./pages/Settings/useUnsavedSettingsGuard";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./styles/shadcn.css";
 
 const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN as string | undefined;

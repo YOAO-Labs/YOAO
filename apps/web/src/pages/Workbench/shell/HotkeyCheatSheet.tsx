@@ -58,7 +58,7 @@ const STAGE_TEXT_CLASS: Record<HotkeyStage, string> = {
   threed: "text-stage-threed",
 };
 const SECTION_TITLE_CLASS =
-  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-xs font-bold uppercase tracking-[0.04em] text-foreground";
+  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-xs font-semibold uppercase tracking-[0.04em] text-foreground";
 
 interface HotkeyCheatSheetProps {
   open: boolean;
@@ -643,7 +643,7 @@ export function HotkeyCheatSheet({
     if (digitRows.length === 0 && (!showAttributes || filteredAttr.length === 0)) return null;
     return (
       <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
-        <div className="text-xs font-bold uppercase tracking-[0.04em] text-foreground">
+        <div className="text-xs font-semibold uppercase tracking-[0.04em] text-foreground">
           项目类别与属性
         </div>
         <p className="mt-1 text-xs text-muted-foreground">

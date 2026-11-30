@@ -57,24 +57,29 @@
   --color-chart-3: var(--sc-chart-3);
   --color-chart-4: var(--sc-chart-4);
 
+  --font-sans: var(--sc-font-sans);
+  --font-mono: var(--sc-font-mono);
+
   --text-3xs: 8px;
-  --text-3xs--line-height: inherit;
+  --text-3xs--line-height: 10px;
   --text-micro: 9px;
-  --text-micro--line-height: inherit;
+  --text-micro--line-height: 12px;
   --text-2xs: 10px;
-  --text-2xs--line-height: inherit;
-  --text-xs: 11px;
-  --text-xs--line-height: inherit;
-  --text-sm: 13px;
-  --text-sm--line-height: inherit;
+  --text-2xs--line-height: 14px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: var(--sc-text-sm);
+  --text-sm--line-height: var(--sc-leading-sm);
   --text-ui: 14px;
-  --text-ui--line-height: inherit;
-  --text-md: 15px;
-  --text-md--line-height: inherit;
-  --text-stat: 22px;
-  --text-stat--line-height: inherit;
+  --text-ui--line-height: 20px;
+  --text-md: 16px;
+  --text-md--line-height: 24px;
+  --text-xl: 24px;
+  --text-xl--line-height: 32px;
+  --text-stat: 24px;
+  --text-stat--line-height: 32px;
   --text-control-xl: 28px;
-  --text-control-xl--line-height: inherit;
+  --text-control-xl--line-height: 36px;
 
   --radius-sm: calc(var(--sc-radius) - 2px);
   --radius-md: var(--sc-radius);
@@ -173,10 +178,18 @@
   --sc-code-bg: #ececef;
   --sc-code-fg: #18181b;
 
-  --font:
-    "Geist", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
-    "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --font-mono: "Geist Mono", "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
+  --sc-font-sans:
+    "Geist Variable", "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system,
+    BlinkMacSystemFont, sans-serif;
+  --sc-font-mono:
+    "Geist Mono Variable", "Geist Mono", "Noto Sans SC", "SF Mono", "JetBrains Mono", Menlo,
+    Consolas, monospace;
+  --sc-font-size-body: 14px;
+  --sc-line-height-body: 20px;
+  --sc-text-sm: 14px;
+  --sc-leading-sm: 20px;
+  --font: var(--sc-font-sans);
+  --font-mono: var(--sc-font-mono);
   --radius-pill: 9999px;
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.06);
   --shadow-md: 0 2px 8px rgba(24, 24, 27, 0.08), 0 1px 2px rgba(24, 24, 27, 0.05);
@@ -245,6 +258,13 @@
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.46), 0 2px 6px rgba(0, 0, 0, 0.32);
 }
 
+[data-density="workbench"] {
+  --sc-font-size-body: 13px;
+  --sc-line-height-body: 18px;
+  --sc-text-sm: 13px;
+  --sc-leading-sm: 18px;
+}
+
 @layer base {
   * {
     box-sizing: border-box;
@@ -265,8 +285,9 @@
 
   body {
     min-width: 320px;
-    font-family: var(--font);
-    font-size: 13px;
+    font-family: var(--sc-font-sans);
+    font-size: var(--sc-font-size-body);
+    line-height: var(--sc-line-height-body);
     font-variant-numeric: tabular-nums;
     color: var(--sc-foreground);
     background: var(--sc-background);

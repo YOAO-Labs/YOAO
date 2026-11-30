@@ -210,7 +210,7 @@ export default function IssueCreateDialogContent({
         className="fixed left-1/2 top-1/2 z-workbench-modal flex max-h-[88vh] w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-auto rounded-lg border border-border bg-card p-4 shadow-xl outline-none"
       >
         <div className="flex items-center justify-between border-b border-border pb-2">
-          <DialogTitle className="inline-flex items-center gap-1.5 text-sm font-bold text-foreground">
+          <DialogTitle className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
             <Icon name="flag" size={14} /> 标记问题
             <span aria-hidden="true">(Issue)</span>
           </DialogTitle>

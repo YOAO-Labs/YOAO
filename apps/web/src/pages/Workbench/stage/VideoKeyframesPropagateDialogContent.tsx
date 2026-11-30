@@ -93,7 +93,7 @@ export default function VideoKeyframesPropagateDialogContent({
         className="fixed left-1/2 top-1/2 z-workbench-modal grid w-[340px] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[10px] border border-border bg-card p-4 shadow-lg outline-none"
       >
         <div className="flex items-center justify-between">
-          <DialogTitle className="text-sm font-bold">复制框到后续帧</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">复制框到后续帧</DialogTitle>
           <DialogClose
             aria-label="关闭"
             className="cursor-pointer border-0 bg-transparent text-sm text-muted-foreground"

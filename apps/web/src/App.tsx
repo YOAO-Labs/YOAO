@@ -235,11 +235,17 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
     patchFetchForBugCapture();
     initBugReportCapture();
   }, []);
+  useEffect(() => {
+    document.documentElement.dataset.density = "workbench";
+    return () => {
+      delete document.documentElement.dataset.density;
+    };
+  }, []);
   useHeartbeat();
   useFabAutoHideDriver();
 
   return (
-    <div className={styles.fullScreenWorkbench}>
+    <div className={styles.fullScreenWorkbench} data-density="workbench">
       <Suspense fallback={<PageLoader />}>
         <WorkbenchPage mode={mode} />
       </Suspense>

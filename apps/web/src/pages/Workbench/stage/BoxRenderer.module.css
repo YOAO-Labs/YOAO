@@ -36,7 +36,7 @@
   border-radius: 3px;
   background: var(--box-color);
   color: white;
-  font-size: 10.5px;
+  font-size: 10px;
   pointer-events: none;
   white-space: nowrap;
 }

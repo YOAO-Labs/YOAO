@@ -852,7 +852,7 @@ function MembersSummary({
             {loading ? (
               <Skeleton className="mt-1 h-6 w-16" />
             ) : (
-              <strong className="mt-1 block truncate font-mono text-lg font-semibold text-foreground">
+              <strong className="mt-1 block truncate font-sans text-lg font-semibold tabular-nums text-foreground">
                 {label === "首审通过率" ? rateText(metric) : metricText(metric, unit)}
               </strong>
             )}

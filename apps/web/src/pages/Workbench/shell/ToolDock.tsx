@@ -26,7 +26,7 @@ const TOOL_BTN_HOVER = "hover:bg-muted hover:text-foreground";
 const TOOL_BTN_ACTIVE = "border-brand bg-brand text-brand-foreground shadow-sm";
 const TOOL_BTN_DISABLED = "cursor-not-allowed opacity-40";
 const HOTKEY_BADGE_CLASS =
-  "pointer-events-none absolute bottom-px right-[3px] text-3xs font-bold leading-none text-muted-foreground/60";
+  "pointer-events-none absolute bottom-px right-[3px] text-3xs font-semibold leading-none text-muted-foreground/60";
 const HOTKEY_BADGE_ACTIVE = "text-brand-foreground/80";
 const DIVIDER_CLASS = "my-1.5 h-px w-[26px] shrink-0 bg-border";
 const VIDEO_SECTION_CLASS = "flex shrink-0 flex-col items-center gap-1.5";

@@ -43,7 +43,7 @@ export function ForgotPasswordPage() {
           <div className="flex size-8 items-center justify-center rounded-md bg-brand text-white">
             <Icon name="key" size={16} />
           </div>
-          <span className="text-lg font-bold">忘记密码</span>
+          <span className="text-lg font-semibold">忘记密码</span>
         </div>
 
         <div className="rounded-2xl border border-border bg-card px-8 py-7 shadow-xl">

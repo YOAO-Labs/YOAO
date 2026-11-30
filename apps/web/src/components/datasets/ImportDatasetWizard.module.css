@@ -108,7 +108,7 @@
   padding: 8px 11px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
@@ -138,7 +138,7 @@
 .segmentButton {
   padding: 6px 12px;
   color: var(--sc-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
@@ -184,7 +184,7 @@
 .dropTitle {
   margin-bottom: 4px;
   color: var(--sc-foreground);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .accentText {
@@ -198,7 +198,7 @@
 }
 
 .dropHint {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .hiddenInput {
@@ -264,7 +264,7 @@
 
 .fileRow {
   padding: 6px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .fileRow:not(:last-child),
@@ -311,7 +311,7 @@
 .summaryPanel {
   display: flex;
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--sc-muted);
 }
 
@@ -327,7 +327,7 @@
 
 .progressItem {
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .successIcon,
@@ -417,7 +417,7 @@
   margin-top: 6px;
   overflow: auto;
   scrollbar-gutter: stable;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .errorRow {
@@ -433,7 +433,7 @@
 .zipError {
   padding: 10px 12px;
   color: var(--sc-destructive);
-  font-size: 12.5px;
+  font-size: 13px;
   background: color-mix(in srgb, var(--sc-destructive) 14%, transparent);
   border: 1px solid var(--sc-destructive);
   border-radius: var(--radius-md);
@@ -442,7 +442,7 @@
 .connectionJobHint {
   padding: 10px 12px;
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);

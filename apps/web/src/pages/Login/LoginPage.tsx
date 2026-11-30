@@ -99,7 +99,7 @@ export function LoginPage() {
             className="size-8 shrink-0 rounded-md"
           />
           <div>
-            <div className="text-base font-bold">YOAO</div>
+            <div className="text-base font-semibold">YOAO</div>
             <div className="text-xs text-muted-foreground">You Only Annotate Once</div>
           </div>
         </div>

@@ -534,7 +534,7 @@ export function ReviewPage() {
                 返回全部批次
               </button>
             )}
-            <h1 className="m-0 text-xl font-bold">
+            <h1 className="m-0 text-xl font-semibold">
               {selectedBatch ? selectedBatch.batch_name : "质检审核"}
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">

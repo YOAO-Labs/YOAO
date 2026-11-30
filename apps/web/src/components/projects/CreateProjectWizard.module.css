@@ -95,7 +95,7 @@
 .stepperLabel {
   margin-left: 6px;
   color: var(--sc-muted-foreground);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -158,7 +158,7 @@
   outline: none;
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 13.5px;
+  font-size: 14px;
   font-family: inherit;
   transition: border-color 0.15s;
 }
@@ -235,18 +235,18 @@
 
 .sectionHint {
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sectionHintTall {
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
 }
 
 .schemaError {
   color: var(--sc-destructive);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .aiToggle {
@@ -324,7 +324,7 @@
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   text-align: center;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .datasetList,
@@ -406,7 +406,7 @@
 }
 
 .choiceTitle {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -424,7 +424,7 @@
 
 .splitTitle {
   margin-bottom: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 

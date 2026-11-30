@@ -18,8 +18,8 @@ import type { PageKey } from "@/types";
 import type { IconName } from "@/components/ui/Icon";
 
 const NAV_ITEM_CLASS =
-  "flex items-center gap-2.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm font-normal text-muted-foreground no-underline cursor-pointer select-none transition-[background-color,border-color,color,box-shadow,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.99] focus-visible:ring-[3px] focus-visible:ring-ring/20";
-const NAV_ITEM_ACTIVE_CLASS = "border-border bg-card font-medium text-foreground surface-shadow-sm";
+  "flex items-center gap-2.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm font-medium text-muted-foreground no-underline cursor-pointer select-none transition-[background-color,border-color,color,box-shadow,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.99] focus-visible:ring-[3px] focus-visible:ring-ring/20";
+const NAV_ITEM_ACTIVE_CLASS = "border-border bg-card text-foreground surface-shadow-sm";
 const BADGE_BASE =
   "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-2xs font-medium";
 const BADGE_AI = "bg-status-info-soft text-status-info";

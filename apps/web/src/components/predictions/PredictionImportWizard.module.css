@@ -116,7 +116,7 @@
   border-top: 1px solid var(--sc-border);
   padding-top: 8px;
   font-size: 12px;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .fileDetails {

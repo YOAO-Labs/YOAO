@@ -428,9 +428,9 @@ export function TrainingRunMonitor({
               )}
               <div className={segmentation ? "col-span-2 sm:col-span-1" : undefined}>
                 <p className="text-xs text-muted-foreground">本次已上报轮次</p>
-                <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
+                <p className="mt-1 font-sans text-stat font-semibold tabular-nums tracking-tight">
                   {latest?.epoch ?? "—"}
-                  <span className="ml-1 text-xs text-muted-foreground">轮</span>
+                  <span className="ml-1 text-xs font-normal text-muted-foreground">轮</span>
                 </p>
               </div>
             </div>
