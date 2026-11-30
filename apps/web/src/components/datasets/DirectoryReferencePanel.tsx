@@ -632,7 +632,7 @@ function DirectoryReferencePanelOwner({
             </p>
           )}
           {browsePath !== null && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-muted p-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2">
               <span>目录：{browsePath || "根目录"}</span>
               {dirs.data?.entries.map((d) => (
                 <Button

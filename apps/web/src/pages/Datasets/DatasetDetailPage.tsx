@@ -446,7 +446,10 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
         </div>
       )}
       <TabsPanel value="data">
-        <section aria-label="数据浏览" className="rounded-lg border border-border bg-card">
+        <section
+          aria-label="数据浏览"
+          className={state.view === "table" ? "rounded-lg border border-border bg-card" : undefined}
+        >
           {!archived && freezeFilter && freezeFilter.signature === location.key && (
             <Modal
               open
@@ -692,7 +695,7 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
                 files.data?.items.map((item) => (
                   <button
                     key={item.id}
-                    className="min-w-0 rounded-md border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="min-w-0 rounded-md border border-border bg-card p-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={(e) => {
                       selectedTrigger.current = e.currentTarget;
                       patch({ item: item.id });

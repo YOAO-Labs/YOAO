@@ -224,7 +224,7 @@ export function DirectoryRegistrationProgress({
       </p>
       {run && (
         <>
-          <details className="my-4 rounded-md bg-muted/50 p-3">
+          <details className="my-4 border-t border-border pt-4">
             <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               预检统计与体量{" "}
               <span className="ml-2 text-xs font-normal text-muted-foreground">

@@ -79,9 +79,9 @@ export function DirectorySourceChanges({
         </p>
       ) : (
         <>
-          <dl className="my-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+          <dl className="my-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
             {Object.entries(labels).map(([key, label]) => (
-              <div key={key} className="rounded-md bg-muted/50 p-3">
+              <div key={key}>
                 <dt className="text-xs leading-relaxed text-muted-foreground">{label}</dt>
                 <dd className="mt-1 text-md font-semibold tabular-nums">
                   {data?.counts[key] ?? "—"}
