@@ -31,6 +31,7 @@ from app.db.models.ml_backend_pool import MLBackendServicePool
 from app.db.models.ml_backend_registry import MLBackendRegistry
 from app.db.models.prediction import INTERACTIVE_ACCEPT_PREDICTION_SOURCE
 from app.db.models.task import Task
+from app.db.owner_orm_compat import mark_missing_identity
 from app.services.labeling_core_read_relations import (
     annotation_row,
     get_core_row,
@@ -139,7 +140,7 @@ async def _read_lineage_row(
 
     row = await owner_read(row_id)
     if row is None and cached_state is not None and cached_state.expired:
-        db.sync_session._remove_newly_deleted([cached_state])
+        mark_missing_identity(db.sync_session, cached_state)
     return row
 
 

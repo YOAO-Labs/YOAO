@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, event, inspect as sa_inspect, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import make_transient_to_detached
 
 from app.db.models.ml_backend_pool import MLBackendPoolMember, MLBackendServicePool
 from app.db.models.ml_backend_registry import MLBackendRegistry, ProjectMLBackendPool
@@ -216,3 +217,243 @@ async def test_prediction_input_publication_and_reclaim_as_ordinary_login(
                 )
     finally:
         await engine.dispose()
+
+
+def _lineage_identity_state(row, session) -> dict[str, object]:
+    state = sa_inspect(row)
+    return {
+        "persistent": state.persistent,
+        "deleted": state.deleted,
+        "detached": state.detached,
+        "attached": row in session,
+        "expired": state.expired,
+    }
+
+
+async def _attach_without_sql(session, instance):
+    make_transient_to_detached(instance)
+    return await session.merge(instance, load=False)
+
+
+async def test_strict_login_inference_lineage_identity_expiry_missing_and_rollback(
+    test_engine,
+):
+    from app.services.ai_mask_accept import _read_lineage_row, _resolve_routing_lineage
+
+    async with _world(test_engine) as (owner, api, _world_data, url):
+        async with owner.begin() as seed:
+            backend, pool = await create_registry_with_pool(
+                seed,
+                name=f"lineage-strict-{uuid.uuid4().hex}",
+                url=f"http://lineage-strict-{uuid.uuid4().hex}.invalid",
+                enabled_pool=True,
+            )
+            registry_id, pool_id = backend.id, pool.id
+            registry_name, registry_url = backend.name, backend.url
+            pool_name = pool.name
+
+        routing_request = SimpleNamespace(
+            routing=SimpleNamespace(
+                backend_instance_id=registry_id,
+                backend_pool_id=pool_id,
+            )
+        )
+        try:
+            async with owner() as legacy, api() as strict:
+                assert await strict.scalar(text("SELECT session_user")) == url.username
+                for relation in ("ml_backend_registry", "ml_backend_service_pools"):
+                    await _assert_denied(
+                        strict, f"SELECT id FROM public.{relation} LIMIT 1"
+                    )
+
+                legacy_registry = await legacy.get(MLBackendRegistry, registry_id)
+                legacy_pool = await legacy.get(MLBackendServicePool, pool_id)
+                assert legacy_registry is not None and legacy_pool is not None
+
+                cached_registry = await _attach_without_sql(
+                    strict,
+                    MLBackendRegistry(
+                        id=registry_id,
+                        name=registry_name,
+                        url=registry_url,
+                        state="connected",
+                    ),
+                )
+                cached_pool = await _attach_without_sql(
+                    strict,
+                    MLBackendServicePool(
+                        id=pool_id,
+                        name=pool_name,
+                        enabled=True,
+                        legacy_instance_id=registry_id,
+                    ),
+                )
+
+                statements: list[str] = []
+                flushes: list[int] = []
+
+                def record_sql(_conn, _cursor, statement, _params, _context, _many):
+                    statements.append(statement.lower())
+
+                original_flush = strict.flush
+
+                async def trace_flush(*args, **kwargs):
+                    flushes.append(1)
+                    return await original_flush(*args, **kwargs)
+
+                strict_engine = strict.bind.sync_engine
+                strict.flush = trace_flush
+                event.listen(strict_engine, "before_cursor_execute", record_sql)
+                try:
+                    strict.expire(cached_registry, ["name"])
+                    strict.expire(cached_pool, ["name"])
+                    assert not sa_inspect(cached_registry).expired
+                    assert not sa_inspect(cached_pool).expired
+                    topology = InferenceTopologyData(strict)
+                    assert (
+                        await _read_lineage_row(
+                            strict,
+                            MLBackendRegistry,
+                            registry_id,
+                            topology.registry_reference,
+                        )
+                        is cached_registry
+                    )
+                    assert (
+                        await _read_lineage_row(
+                            strict,
+                            MLBackendServicePool,
+                            pool_id,
+                            topology.pool_reference,
+                        )
+                        is cached_pool
+                    )
+                    assert await _resolve_routing_lineage(strict, routing_request) == (
+                        registry_id,
+                        pool_id,
+                    )
+                    assert statements == []
+                    assert flushes == []
+
+                    strict.expire(cached_registry)
+                    strict.expire(cached_pool)
+                    assert await _resolve_routing_lineage(strict, routing_request) == (
+                        registry_id,
+                        pool_id,
+                    )
+                    assert any(
+                        "yoao_inference_topology_v1.registry_reference" in sql
+                        for sql in statements
+                    )
+                    assert any(
+                        "yoao_inference_topology_v1.pool_reference" in sql
+                        for sql in statements
+                    )
+                    assert flushes == []
+
+                    async with owner.begin() as deleter:
+                        await deleter.execute(
+                            delete(MLBackendPoolMember).where(
+                                MLBackendPoolMember.pool_id == pool_id
+                            )
+                        )
+                        await deleter.execute(
+                            delete(MLBackendServicePool).where(
+                                MLBackendServicePool.id == pool_id
+                            )
+                        )
+                        await deleter.execute(
+                            delete(MLBackendRegistry).where(
+                                MLBackendRegistry.id == registry_id
+                            )
+                        )
+
+                    legacy_sp = await legacy.begin_nested()
+                    strict_sp = await strict.begin_nested()
+                    legacy.expire(legacy_registry)
+                    legacy.expire(legacy_pool)
+                    strict.expire(cached_registry)
+                    strict.expire(cached_pool)
+                    statements.clear()
+                    flushes.clear()
+
+                    assert await legacy.get(MLBackendRegistry, registry_id) is None
+                    assert await legacy.get(MLBackendServicePool, pool_id) is None
+                    assert await _resolve_routing_lineage(strict, routing_request) == (
+                        None,
+                        None,
+                    )
+                    assert _lineage_identity_state(
+                        cached_registry, strict
+                    ) == _lineage_identity_state(legacy_registry, legacy)
+                    assert _lineage_identity_state(
+                        cached_pool, strict
+                    ) == _lineage_identity_state(legacy_pool, legacy)
+                    assert sa_inspect(cached_registry).deleted is True
+                    assert sa_inspect(cached_pool).deleted is True
+                    assert cached_registry not in strict and cached_pool not in strict
+                    assert flushes == []
+                    assert not any(
+                        "ml_backend_registry" in sql
+                        or "ml_backend_service_pools" in sql
+                        or "update " in sql
+                        or "delete " in sql
+                        for sql in statements
+                    )
+
+                    statements.clear()
+                    await legacy_sp.rollback()
+                    await strict_sp.rollback()
+                    assert _lineage_identity_state(
+                        cached_registry, strict
+                    ) == _lineage_identity_state(legacy_registry, legacy)
+                    assert _lineage_identity_state(
+                        cached_pool, strict
+                    ) == _lineage_identity_state(legacy_pool, legacy)
+                    assert cached_registry in strict and cached_pool in strict
+                    assert not any(
+                        "ml_backend_registry" in sql
+                        or "ml_backend_service_pools" in sql
+                        for sql in statements
+                    )
+
+                    assert await legacy.get(MLBackendRegistry, registry_id) is None
+                    assert await legacy.get(MLBackendServicePool, pool_id) is None
+                    assert await _resolve_routing_lineage(strict, routing_request) == (
+                        None,
+                        None,
+                    )
+                    assert cached_registry not in strict and cached_pool not in strict
+                    statements.clear()
+                    await legacy.rollback()
+                    await strict.rollback()
+                    assert _lineage_identity_state(
+                        cached_registry, strict
+                    ) == _lineage_identity_state(legacy_registry, legacy)
+                    assert _lineage_identity_state(
+                        cached_pool, strict
+                    ) == _lineage_identity_state(legacy_pool, legacy)
+                    assert cached_registry in strict and cached_pool in strict
+                    assert not any(
+                        "ml_backend_registry" in sql
+                        or "ml_backend_service_pools" in sql
+                        for sql in statements
+                    )
+                finally:
+                    strict.flush = original_flush
+                    event.remove(strict_engine, "before_cursor_execute", record_sql)
+        finally:
+            async with owner.begin() as cleanup:
+                await cleanup.execute(
+                    delete(MLBackendPoolMember).where(
+                        MLBackendPoolMember.pool_id == pool_id
+                    )
+                )
+                await cleanup.execute(
+                    delete(MLBackendServicePool).where(
+                        MLBackendServicePool.id == pool_id
+                    )
+                )
+                await cleanup.execute(
+                    delete(MLBackendRegistry).where(MLBackendRegistry.id == registry_id)
+                )

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 import uuid
 from types import SimpleNamespace
 
@@ -241,3 +243,46 @@ def test_upgrade_gate_rejects_an_unqualified_version(monkeypatch):
         RuntimeError, match=r"Unsupported SQLAlchemy owner ORM contract \(2\.0\.50\)"
     ):
         owner_orm_compat._assert_installed_contract()
+
+
+def test_private_owner_orm_hooks_stay_inside_owner_orm_compat():
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    compat_path = app_root / "db" / "owner_orm_compat.py"
+    forbidden_attrs = frozenset(
+        {
+            "_remove_newly_deleted",
+            "_do_post_synchronize_fetch",
+            "_do_post_synchronize_evaluate",
+            "_eval_condition_from_statement",
+            "_compile_options",
+            "_for_refresh_state",
+            "_only_load_props",
+        }
+    )
+    forbidden_imports = frozenset(
+        {
+            "BulkORMDelete",
+            "BulkORMUpdate",
+            "BulkUDCompileState",
+            "ORMCompileState",
+        }
+    )
+    violations: list[str] = []
+    for path in sorted(app_root.rglob("*.py")):
+        if path == compat_path:
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        relative = path.relative_to(app_root.parent)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in forbidden_attrs:
+                violations.append(f"{relative}:{node.lineno} accesses .{node.attr}")
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in forbidden_imports:
+                        violations.append(
+                            f"{relative}:{node.lineno} imports {alias.name}"
+                        )
+    assert not violations, (
+        "SQLAlchemy private owner ORM hooks must stay inside "
+        "app/db/owner_orm_compat.py:\n" + "\n".join(violations)
+    )
