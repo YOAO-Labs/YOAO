@@ -280,7 +280,7 @@
 }
 
 .choicePopup {
-  width: var(--anchor-width);
+  width: max(12rem, var(--anchor-width));
   max-width: calc(100vw - 16px);
   max-height: min(15rem, var(--available-height));
   padding: 4px;

@@ -60,7 +60,7 @@ describe("StageCard 阶段配置与运行态", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderCard({ onChange });
-    const input = screen.getByRole("combobox", { name: /^父框类别/ });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
     await user.type(input, "per");
     expect(await screen.findByRole("option", { name: "person" })).toBeVisible();
     expect(screen.queryByRole("option", { name: "car" })).toBeNull();
@@ -82,7 +82,7 @@ describe("StageCard 阶段配置与运行态", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderCard({ onChange, conflictKeys: new Set(["vehicle_color"]) });
-    const input = screen.getByRole("combobox", { name: /^写回属性键/ });
+    const input = await screen.findByRole("combobox", { name: /^写回属性键/ });
     await user.type(input, "vehicle");
     await user.click(await screen.findByRole("option", { name: "车辆颜色" }));
     expect(onChange.mock.lastCall?.[1].write.keys).toEqual(["vehicle_color"]);
@@ -95,7 +95,7 @@ describe("StageCard 阶段配置与运行态", () => {
 
   it("模型未声明输出属性时，写回键回落项目属性", async () => {
     renderCard();
-    await userEvent.type(screen.getByRole("combobox", { name: /^写回属性键/ }), "color");
+    await userEvent.type(await screen.findByRole("combobox", { name: /^写回属性键/ }), "color");
     expect(await screen.findByRole("option", { name: "color" })).toBeVisible();
   });
 
@@ -289,7 +289,7 @@ describe("StageCard 阶段配置与运行态", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderCard({ onChange, parentClassOptions: ["truck"] });
-    const input = screen.getByRole("combobox", { name: /^父框类别/ });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
     await user.type(input, "truck");
     await user.click(await screen.findByRole("option", { name: "truck" }));
     await user.type(input, "叉车");
@@ -305,7 +305,7 @@ describe("StageCard 阶段配置与运行态", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderCard({ onChange });
-    const input = screen.getByRole("combobox", { name: /^父框类别/ });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
     await user.type(input, "叉车");
     await user.keyboard("{ArrowDown}");
     fireEvent.compositionStart(input);

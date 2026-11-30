@@ -399,7 +399,7 @@ describe("ProjectDetailPanel", () => {
     const param = within(form.getByTestId(`schema-field-${cropCase.params_key}`));
     fireEvent.change(param.getByRole("spinbutton"), { target: { value: "3" } });
     const user = userEvent.setup();
-    await user.type(screen.getByRole("combobox", { name: /^父框类别/ }), "plate");
+    await user.type(await screen.findByRole("combobox", { name: /^父框类别/ }), "plate");
     await user.click(await screen.findByRole("option", { name: "plate" }));
     await user.type(screen.getByRole("combobox", { name: /^写回属性键/ }), "识别");
     await user.click(await screen.findByRole("option", { name: "识别文本" }));
@@ -438,7 +438,7 @@ describe("ProjectDetailPanel", () => {
     await screen.findByRole("button", { name: /plate.*\[4\]/ });
     await user.click(screen.getByRole("button", { name: "添加源模型下游" }));
     await screen.findByText("识别");
-    await user.type(screen.getByRole("combobox", { name: /^写回属性键/ }), "识别");
+    await user.type(await screen.findByRole("combobox", { name: /^写回属性键/ }), "识别");
     await user.click(await screen.findByRole("option", { name: "识别文本" }));
     await user.click(screen.getByRole("button", { name: "清空" }));
     await user.type(screen.getByRole("combobox", { name: /^父框类别/ }), "临时类别");

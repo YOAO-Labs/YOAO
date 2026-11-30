@@ -184,7 +184,7 @@ describe("GlobalPipelineLibraryPage", () => {
       target: { value: "bk-global-det::det" },
     });
     const user = userEvent.setup();
-    const classes = screen.getByRole("combobox", { name: /^类别白名单/ });
+    const classes = await screen.findByRole("combobox", { name: /^类别白名单/ });
     await user.type(classes, "truck");
     await user.click(await screen.findByRole("option", { name: "[7] truck" }));
     await user.keyboard("{Escape}");
