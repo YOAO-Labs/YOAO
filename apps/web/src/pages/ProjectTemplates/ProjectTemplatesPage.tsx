@@ -1,11 +1,9 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
-
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { ListPagination } from "@/components/ui/ListPagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
@@ -15,8 +13,9 @@ import {
   useDuplicateProjectTemplate,
   useProjectTemplates,
 } from "@/hooks/useProjectTemplates";
-import type { ProjectTemplateOut, TemplateScope } from "@/api/projectTemplates";
+import type { ProjectTemplateOut } from "@/api/projectTemplates";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useListPagination } from "@/hooks/useListPagination";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 
 import { CreateFromProjectDialog } from "./CreateFromProjectDialog";
@@ -26,6 +25,8 @@ import styles from "./ProjectTemplatesPage.module.css";
 import {
   EMPTY_PROJECT_TEMPLATES_URL_STATE,
   PROJECT_TEMPLATE_FILTER_KEYS,
+  type ProjectTemplateScope,
+  TEMPLATE_SCOPE_VALUES,
   projectTemplatesUrlCodec,
   templateScopeForApi,
 } from "./projectTemplatesUrlState";
@@ -36,14 +37,11 @@ const CreateProjectWizard = lazy(() =>
   })),
 );
 
-const TABS = ["我的模板", "组织模板", "公共模板", "全部"] as const;
-type TabLabel = (typeof TABS)[number];
-
-const SCOPE_BY_TAB: Record<TabLabel, TemplateScope | undefined> = {
-  我的模板: "private",
-  组织模板: "organization",
-  公共模板: "public",
-  全部: undefined,
+const SCOPE_LABELS: Record<ProjectTemplateScope, string> = {
+  private: "我的模板",
+  organization: "组织模板",
+  public: "公共模板",
+  all: "全部",
 };
 
 export function ProjectTemplatesPage() {
@@ -75,15 +73,6 @@ export function ProjectTemplatesPage() {
     localSearchWriteRef.current === null && search.trim() !== currentUrl.query
       ? currentUrl.query
       : debouncedSearch;
-
-  const activeTab =
-    currentUrl.scope === "organization"
-      ? "组织模板"
-      : currentUrl.scope === "public"
-        ? "公共模板"
-        : currentUrl.scope === "all"
-          ? "全部"
-          : "我的模板";
 
   const scopeFilter = templateScopeForApi(currentUrl.scope);
   const list = useProjectTemplates(
@@ -149,11 +138,6 @@ export function ProjectTemplatesPage() {
     localSearchWriteRef.current = next.trim();
     urlState.patch({ query: next });
   };
-  const updateTab = (next: string) => {
-    const tab = next as TabLabel;
-    const scope = SCOPE_BY_TAB[tab];
-    urlState.patch({ scope: scope ?? "all" }, { replace: false });
-  };
 
   const isSuperAdmin = me?.role === "super_admin";
 
@@ -177,17 +161,24 @@ export function ProjectTemplatesPage() {
       </div>
 
       <div className={styles.toolbar}>
-        <FilterGroup label="范围" hideLabel aria-label="模板范围">
-          {TABS.map((option) => (
-            <FilterToggle
-              key={option}
-              active={activeTab === option}
-              onClick={() => updateTab(option)}
+        <SegmentedControl
+          aria-label="模板范围"
+          className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-muted p-1"
+          value={currentUrl.scope}
+          onValueChange={(scope) => {
+            if (scope !== null) urlState.patch({ scope }, { replace: false });
+          }}
+        >
+          {TEMPLATE_SCOPE_VALUES.map((scope) => (
+            <SegmentedControlItem
+              key={scope}
+              value={scope}
+              className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-primary data-checked:text-primary-foreground"
             >
-              {option}
-            </FilterToggle>
+              {SCOPE_LABELS[scope]}
+            </SegmentedControlItem>
           ))}
-        </FilterGroup>
+        </SegmentedControl>
         <div className={styles.grow} />
         <SearchInput
           value={search}
@@ -202,7 +193,7 @@ export function ProjectTemplatesPage() {
       ) : templates.length === 0 ? (
         <div className={styles.empty}>
           暂无模板
-          {activeTab === "我的模板" ? "，点击「新建模板」开始" : ""}
+          {currentUrl.scope === "private" ? "，点击「新建模板」开始" : ""}
         </div>
       ) : (
         <div className={styles.grid}>

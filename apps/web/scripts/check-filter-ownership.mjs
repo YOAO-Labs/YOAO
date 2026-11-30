@@ -7,7 +7,6 @@ const surfaces = [
   ["super administrator", "pages/Dashboard/AdminProjectsDashboard.tsx", "FilterGroup"],
   ["viewer projects", "pages/Dashboard/ViewerDashboard.tsx", "FilterGroup"],
   ["datasets", "pages/Datasets/DatasetsPage.tsx", "FilterGroup"],
-  ["templates", "pages/ProjectTemplates/ProjectTemplatesPage.tsx", "FilterGroup"],
   ["annotation queue", "pages/Annotate/AnnotatePage.tsx", "FilterGroup"],
   ["bug reports", "pages/Bugs/BugsPage.tsx", "FilterGroup"],
   ["review assignee", "pages/Review/ReviewPage.tsx", "FilterGroup"],
