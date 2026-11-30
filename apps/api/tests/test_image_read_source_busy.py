@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from types import SimpleNamespace
 import uuid
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,8 +20,10 @@ from app.api.v1.tasks import list as tasks_list_api
 from app.db.models.dataset import Dataset, DatasetItem
 from app.db.models.project_member import ProjectMember
 from app.db.models.task import Task
-from app.services import assets_images
+from app.services import assets_images, image_pyramid_originals
+from app.services.content_snapshot import ContentError
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.original_sources import OriginalSource, TaskRelation
 from tests.factory import create_project
 from tests.test_identity_auth_native import _cleanup, _seed
 
@@ -640,5 +644,126 @@ async def test_unauthorized_actor_and_write_admission_fences_remain_strict(
             assert admitted["ok"] is True
             await reader_db.rollback()
             await admission_db.rollback()
+    finally:
+        await _cleanup_task_world(test_engine, world)
+
+
+async def test_image_pyramid_originals_wait_on_brief_task_lock_and_reject_long_lock(
+    test_engine, monkeypatch
+):
+    observed = {"etag": "etag-223", "byte_size": 128, "version_id": None}
+    world = await _seed_task_world(test_engine, observed_identity=observed)
+    actor = _actor_facts(world.annotator, role="employee")
+    key_id = uuid.uuid4()
+    key = (
+        "hash",
+        ("annotations:read",),
+        datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    proof = SimpleNamespace(actor_id=actor.id, key_id=key_id, key_proof=key)
+    source = OriginalSource(
+        owner_kind="dataset_asset",
+        content_id=uuid.uuid4(),
+        sha256=hashlib.sha256(b"issue-223").hexdigest(),
+        size_bytes=128,
+        media_type="image",
+        item_id=world.item_id,
+        relation=TaskRelation(
+            world.task_id,
+            world.project_id,
+            None,
+            world.file_path,
+            "image",
+            None,
+            world.item_id,
+            None,
+            None,
+            world.item_id,
+            (),
+        ),
+        bucket="annotations",
+        object_key=world.file_path,
+        endpoint_url="http://127.0.0.1:9000",
+        location_id=uuid.uuid4(),
+        location_revision=1,
+        maintenance_revision=1,
+        ownership_facts=("owner",),
+        item_facts=None,
+        replica_facts=None,
+        location_facts=None,
+    )
+
+    async def fake_capture(_db, _actor, _request):
+        return proof
+
+    async def fake_actor_and_key(_db, _actor_id, _key_id, _scope, _proof=None):
+        return actor, key
+
+    async def fake_pin(
+        _db, _kind, _identifier, *, lock=False, wait_for_task=False, wait_for_item=False
+    ):
+        return source
+
+    monkeypatch.setattr(
+        image_pyramid_originals.access, "capture_credentials", fake_capture
+    )
+    monkeypatch.setattr(
+        image_pyramid_originals.access, "actor_and_key", fake_actor_and_key
+    )
+    monkeypatch.setattr(image_pyramid_originals.access, "check_clock", lambda *_: None)
+    monkeypatch.setattr(image_pyramid_originals, "pin", fake_pin)
+
+    try:
+        async with world.maker() as writer_db, world.maker() as api_db:
+            await writer_db.execute(
+                text("SELECT id FROM public.tasks WHERE id = :id FOR UPDATE"),
+                {"id": world.task_id},
+            )
+
+            async def commit_soon() -> None:
+                await asyncio.sleep(0.15)
+                await writer_db.commit()
+
+            committer = asyncio.create_task(commit_soon())
+            try:
+                authority = await image_pyramid_originals.authorize(
+                    api_db,
+                    world.task_id,
+                    actor,
+                    Request({"type": "http", "headers": []}),
+                )
+            finally:
+                await committer
+            await api_db.commit()
+
+        async with world.maker() as writer_db, world.maker() as api_db:
+            await writer_db.execute(
+                text("SELECT id FROM public.tasks WHERE id = :id FOR UPDATE"),
+                {"id": world.task_id},
+            )
+
+            async def commit_soon_again() -> None:
+                await asyncio.sleep(0.15)
+                await writer_db.commit()
+
+            committer = asyncio.create_task(commit_soon_again())
+            try:
+                checked = await image_pyramid_originals.check(
+                    api_db, authority, lock=True
+                )
+            finally:
+                await committer
+            assert checked == source
+            await api_db.commit()
+
+        async with world.maker() as blocker_db, world.maker() as api_db:
+            await blocker_db.execute(
+                text("SELECT id FROM public.tasks WHERE id = :id FOR UPDATE"),
+                {"id": world.task_id},
+            )
+            with pytest.raises(ContentError, match="content_busy"):
+                await image_pyramid_originals.check(api_db, authority, lock=True)
+            await api_db.rollback()
+            await blocker_db.rollback()
     finally:
         await _cleanup_task_world(test_engine, world)
