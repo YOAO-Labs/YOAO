@@ -2,6 +2,7 @@ import { storageAccessDenied } from "./storageQueryState";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
 import type { StorageLocationOut } from "@/api/generated/types.gen";
@@ -167,38 +168,49 @@ function ConsoleOwner() {
   return (
     <>
       {returnLink}
-      <nav aria-label="存储管理视图" className="mb-4 flex flex-wrap gap-2">
-        <Button
-          aria-pressed={tab === "locations"}
-          variant={tab === "locations" ? "primary" : "default"}
-          onClick={() => patch({ tab: "locations" })}
-        >
-          存储位置
-        </Button>
-        <Button
-          aria-pressed={tab === "bindings"}
-          variant={tab === "bindings" ? "primary" : "default"}
-          onClick={() => patch({ tab: "bindings" })}
-        >
-          用途映射
-        </Button>
-        <Button
-          aria-pressed={tab === "migration"}
-          variant={tab === "migration" ? "primary" : "default"}
-          onClick={() => patch({ tab: "migration" })}
-        >
-          迁移准备
-        </Button>
-        {role === "super_admin" && (
-          <Button
-            aria-pressed={tab === "agents"}
-            variant={tab === "agents" ? "primary" : "default"}
-            onClick={() => patch({ tab: "agents" })}
-          >
-            站点与 Agent
-          </Button>
-        )}
-      </nav>
+      <Tabs
+        value={tab}
+        onValueChange={(next) => patch({ tab: next })}
+        activation="manual"
+        className="mb-4"
+      >
+        <TabsList aria-label="存储管理视图" className="flex flex-wrap gap-2">
+          <TabsTab
+            value="locations"
+            render={(props) => (
+              <Button {...props} variant={tab === "locations" ? "primary" : "default"}>
+                存储位置
+              </Button>
+            )}
+          />
+          <TabsTab
+            value="bindings"
+            render={(props) => (
+              <Button {...props} variant={tab === "bindings" ? "primary" : "default"}>
+                用途映射
+              </Button>
+            )}
+          />
+          <TabsTab
+            value="migration"
+            render={(props) => (
+              <Button {...props} variant={tab === "migration" ? "primary" : "default"}>
+                迁移准备
+              </Button>
+            )}
+          />
+          {role === "super_admin" && (
+            <TabsTab
+              value="agents"
+              render={(props) => (
+                <Button {...props} variant={tab === "agents" ? "primary" : "default"}>
+                  站点与 Agent
+                </Button>
+              )}
+            />
+          )}
+        </TabsList>
+      </Tabs>
       {tab === "agents" ? (
         <SiteAgentsPanel />
       ) : tab === "migration" ? (

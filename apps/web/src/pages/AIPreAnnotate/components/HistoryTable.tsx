@@ -120,6 +120,8 @@ export function HistoryTable({ items, isLoading }: Props) {
   const pageBatchIds = pageItems.map((it) => it.batch_id);
   const allOnPageSelected =
     pageBatchIds.length > 0 && pageBatchIds.every((id) => selectedIds.has(id));
+  const someOnPageSelected =
+    pageBatchIds.length > 0 && pageBatchIds.some((id) => selectedIds.has(id));
   const togglePageAll = () => {
     setSelectedIds((s) => {
       const n = new Set(s);
@@ -221,6 +223,11 @@ export function HistoryTable({ items, isLoading }: Props) {
                     <tr className={styles.headerRow}>
                       <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>
                         <input
+                          ref={(node) => {
+                            if (node) {
+                              node.indeterminate = someOnPageSelected && !allOnPageSelected;
+                            }
+                          }}
                           type="checkbox"
                           aria-label="全选当前页"
                           checked={allOnPageSelected}
@@ -264,9 +271,14 @@ export function HistoryTable({ items, isLoading }: Props) {
                       const totalTasks = g.batches.reduce((s, b) => s + b.total_tasks, 0);
                       return (
                         <Fragment key={g.id}>
-                          <tr onClick={() => toggleProject(g.id)} className={styles.groupRow}>
+                          <tr className={styles.groupRow}>
                             <td colSpan={8} className={styles.groupCell}>
-                              <span className={styles.groupLabel}>
+                              <button
+                                type="button"
+                                aria-expanded={!isCollapsed}
+                                onClick={() => toggleProject(g.id)}
+                                className={`${styles.groupLabel} w-full cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit`}
+                              >
                                 <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                                 <strong>{g.name}</strong>
                                 {g.displayId && (
@@ -278,7 +290,7 @@ export function HistoryTable({ items, isLoading }: Props) {
                                     <span className={styles.failedCount}>· {totalFailed} 失败</span>
                                   )}
                                 </span>
-                              </span>
+                              </button>
                             </td>
                           </tr>
                           {!isCollapsed &&

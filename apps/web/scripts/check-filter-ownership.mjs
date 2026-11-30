@@ -21,7 +21,7 @@ const surfaces = [
   ["audit", "pages/Audit/AuditPage.tsx", "FilterPanel"],
   ["task batch scope", "pages/Workbench/shell/TaskQueuePanel.tsx", "FilterGroup"],
   ["AI frame/source/confidence", "pages/Workbench/shell/AIInspectorPanel.tsx", "FilterGroup"],
-  ["offline queue", "pages/Workbench/shell/OfflineQueueDrawer.tsx", "FilterGroup"],
+  ["offline queue", "pages/Workbench/shell/OfflineQueueDrawerContent.tsx", "FilterGroup"],
   ["discussion issues", "pages/Workbench/shell/DiscussionIssuesTab.tsx", "FilterGroup"],
   ["comment read scope", "pages/Workbench/shell/CommentsPanel.tsx", "FilterGroup"],
   ["mask QC", "pages/Workbench/shell/MaskQcPanel.tsx", "FilterGroup"],

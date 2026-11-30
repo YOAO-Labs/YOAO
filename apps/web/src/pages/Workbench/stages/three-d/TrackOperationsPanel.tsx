@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+const LazyTrackOperationControl = lazy(() => import("./TrackOperationControl"));
 
 import { ApiError } from "@/api/client";
 import {
@@ -286,20 +288,17 @@ export function TrackOperationsPanel({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label="轨迹生命周期操作">
-            {(Object.keys(OPERATION_LABEL) as Operation[]).map((item) => (
-              <Button
-                key={item}
-                size="sm"
-                variant={operation === item ? "primary" : "default"}
-                aria-pressed={operation === item}
-                disabled={readOnly || (!detailQuery.isLoading && !availableCommands.includes(item))}
-                onClick={() => selectOperation(item)}
-              >
-                {OPERATION_LABEL[item]}
-              </Button>
-            ))}
-          </div>
+          <Suspense fallback={null}>
+            <LazyTrackOperationControl
+              value={operation}
+              options={(Object.keys(OPERATION_LABEL) as Operation[]).map((item) => ({
+                value: item,
+                label: OPERATION_LABEL[item],
+                disabled: readOnly || (!detailQuery.isLoading && !availableCommands.includes(item)),
+              }))}
+              onChange={(next) => selectOperation(next as Operation)}
+            />
+          </Suspense>
 
           <div className="space-y-3">
             {operation === "split" && (

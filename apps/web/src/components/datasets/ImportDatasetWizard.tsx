@@ -1,5 +1,8 @@
+import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -342,12 +345,6 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     });
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer?.files?.length) handleAddFiles(e.dataTransfer.files);
-  };
-
   const ensureDataset = async (current: () => boolean): Promise<string | null> => {
     if (targetDatasetId) return targetDatasetId;
     const payload = {
@@ -672,7 +669,6 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
           onSetSourcePath={handleSetSourcePath}
           onSetRecursive={setRecursive}
           onSetIncludeGlobs={setIncludeGlobs}
-          onDrop={handleDrop}
           onRemove={(idx) => setFiles((arr) => arr.filter((_, i) => i !== idx))}
         />
       )}
@@ -822,22 +818,25 @@ function Step1({
         />
       </div>
       <div>
-        <label className={styles.label}>数据类型</label>
-        <div className={styles.segmented}>
-          {DATA_TYPES.map((t) => {
-            const active = dataType === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setDataType(t.key)}
-                className={cx(styles.segmentButton, active && styles.segmentButtonActive)}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+        <span className={styles.label}>数据类型</span>
+        <SegmentedControl
+          aria-label="数据类型"
+          value={dataType}
+          onValueChange={(next) => {
+            if (next) setDataType(next);
+          }}
+          className={styles.segmented}
+        >
+          {DATA_TYPES.map((t) => (
+            <SegmentedControlItem
+              key={t.key}
+              value={t.key}
+              className={cx(styles.segmentButton, dataType === t.key && styles.segmentButtonActive)}
+            >
+              {t.label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </div>
       {dataType === "point_cloud" && (
         <div>
@@ -881,7 +880,6 @@ function Step2({
   onSetSourcePath,
   onSetRecursive,
   onSetIncludeGlobs,
-  onDrop,
   onRemove,
   onManageStorage,
 }: {
@@ -899,13 +897,9 @@ function Step2({
   onSetSourcePath: (path: string) => void;
   onSetRecursive: (value: boolean) => void;
   onSetIncludeGlobs: (value: string) => void;
-  onDrop: (e: DragEvent<HTMLDivElement>) => void;
   onRemove: (idx: number) => void;
   onManageStorage: () => void;
 }) {
-  const filesInputRef = useRef<HTMLInputElement>(null);
-  const zipInputRef = useRef<HTMLInputElement>(null);
-  const [hover, setHover] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
 
@@ -925,63 +919,55 @@ function Step2({
 
   return (
     <div className={styles.stackMedium}>
-      <div className={styles.modeTabs}>
-        {(
-          [
-            { key: "files", label: "多文件" },
-            { key: "zip", label: "ZIP 包 (≤200MB)" },
-            { key: "connection", label: "连接器导入" },
-          ] as const
-        ).map((opt) => {
-          const active = mode === opt.key;
-          return (
-            <button
+      <Tabs
+        value={mode}
+        onValueChange={(next) => {
+          if (next === "files" || next === "zip" || next === "connection") setMode(next);
+        }}
+      >
+        <TabsList className={styles.modeTabs} aria-label="上传方式">
+          {(
+            [
+              { key: "files", label: "多文件" },
+              { key: "zip", label: "ZIP 包 (≤200MB)" },
+              { key: "connection", label: "连接器导入" },
+            ] as const
+          ).map((opt) => (
+            <TabsTab
               key={opt.key}
-              type="button"
-              onClick={() => setMode(opt.key)}
+              value={opt.key}
               className={cx(
                 styles.segmentButton,
                 styles.modeButton,
-                active && styles.segmentButtonActive,
+                mode === opt.key && styles.segmentButtonActive,
               )}
             >
               {opt.label}
-            </button>
-          );
-        })}
-      </div>
+            </TabsTab>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {mode === "files" && (
         <>
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setHover(true);
+          <FileInput
+            multiple
+            value={[]}
+            onValueChange={(picked) => {
+              if (picked.length > 0) onAddFiles(picked);
             }}
-            onDragLeave={() => setHover(false)}
-            onDrop={(e) => {
-              setHover(false);
-              onDrop(e);
-            }}
-            onClick={() => filesInputRef.current?.click()}
-            className={cx(styles.dropZone, hover && styles.dropZoneHover)}
           >
-            <Icon name="upload" size={22} className={styles.uploadIcon} />
-            <div className={styles.dropTitle}>
-              拖拽文件到此处，或<span className={styles.accentText}> 点击选择</span>
-            </div>
-            <div className={styles.dropHint}>支持图像 / 视频 / 任意二进制；单文件 ≤ 5GB</div>
-            <input
-              ref={filesInputRef}
-              type="file"
-              multiple
-              className={styles.hiddenInput}
-              onChange={(e) => {
-                if (e.target.files) onAddFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-          </div>
+            <FileInputDropzone className={styles.dropZone}>
+              <Icon name="upload" size={22} className={styles.uploadIcon} />
+              <div className={styles.dropTitle}>
+                拖拽文件到此处，或
+                <FileInputTrigger className="ml-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-brand underline-offset-2 hover:underline">
+                  点击选择
+                </FileInputTrigger>
+              </div>
+              <div className={styles.dropHint}>支持图像 / 视频 / 任意二进制；单文件 ≤ 5GB</div>
+            </FileInputDropzone>
+          </FileInput>
 
           {files.length > 0 && (
             <div className={styles.filePanel}>
@@ -1011,39 +997,30 @@ function Step2({
 
       {mode === "zip" && (
         <>
-          <div
-            onClick={() => zipInputRef.current?.click()}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setHover(true);
+          <FileInput
+            accept=".zip,application/zip"
+            value={[]}
+            onValueChange={(picked) => {
+              handleZipPick(picked[0] ?? null);
             }}
-            onDragLeave={() => setHover(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setHover(false);
-              const f = e.dataTransfer?.files?.[0];
-              handleZipPick(f ?? null);
+            onReject={(rejected) => {
+              if (rejected.length > 0) setZipError("请选择 .zip 格式的压缩包");
             }}
-            className={cx(styles.dropZone, hover && styles.dropZoneHover)}
           >
-            <Icon name="upload" size={22} className={styles.uploadIcon} />
-            <div className={styles.dropTitle}>
-              拖入或<span className={styles.accentText}> 点击选择</span> ZIP 包
-            </div>
-            <div className={styles.dropHint}>
-              整包 ≤ 200MB；包内文件数 ≤ 5000；自动跳过 __MACOSX/ 与隐藏文件
-            </div>
-            <input
-              ref={zipInputRef}
-              type="file"
-              accept=".zip,application/zip"
-              className={styles.hiddenInput}
-              onChange={(e) => {
-                handleZipPick(e.target.files?.[0] ?? null);
-                e.target.value = "";
-              }}
-            />
-          </div>
+            <FileInputDropzone className={styles.dropZone}>
+              <Icon name="upload" size={22} className={styles.uploadIcon} />
+              <div className={styles.dropTitle}>
+                拖入或
+                <FileInputTrigger className="mx-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-brand underline-offset-2 hover:underline">
+                  点击选择
+                </FileInputTrigger>
+                ZIP 包
+              </div>
+              <div className={styles.dropHint}>
+                整包 ≤ 200MB；包内文件数 ≤ 5000；自动跳过 __MACOSX/ 与隐藏文件
+              </div>
+            </FileInputDropzone>
+          </FileInput>
 
           {zipError && (
             <p role="alert" className="mt-2 text-xs font-medium text-status-danger">

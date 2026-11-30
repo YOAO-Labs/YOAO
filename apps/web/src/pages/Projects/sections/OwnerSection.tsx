@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -78,33 +79,39 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
             选择新的项目负责人（仅 project_admin 可作为目标）
           </div>
           <div className="max-h-80 overflow-y-auto rounded-md border border-border">
-            {candidates.length === 0 && (
+            {candidates.length === 0 ? (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 暂无可选 project_admin
               </div>
+            ) : (
+              <RadioGroup
+                aria-label="选择新的项目负责人"
+                value={selected ?? ""}
+                onValueChange={(next) => setSelected(next || null)}
+              >
+                {candidates.map((u) => {
+                  const active = selected === u.id;
+                  const isCurrent = u.id === project.owner_id;
+                  return (
+                    <Radio
+                      key={u.id}
+                      value={u.id}
+                      disabled={isCurrent}
+                      className={`${CANDIDATE_ITEM_BASE} data-disabled:cursor-not-allowed data-disabled:opacity-50 ${active ? "bg-brand/10" : "bg-transparent"}`}
+                    >
+                      <UserAvatar user={u} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium">{u.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {u.email}
+                          {isCurrent ? " · 当前负责人" : ""}
+                        </div>
+                      </div>
+                    </Radio>
+                  );
+                })}
+              </RadioGroup>
             )}
-            {candidates.map((u) => {
-              const active = selected === u.id;
-              const isCurrent = u.id === project.owner_id;
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  disabled={isCurrent}
-                  onClick={() => setSelected(u.id)}
-                  className={`${CANDIDATE_ITEM_BASE} ${active ? "bg-brand/10" : "bg-transparent"}`}
-                >
-                  <UserAvatar user={u} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{u.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {u.email}
-                      {isCurrent ? " · 当前负责人" : ""}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setModalOpen(false)}>

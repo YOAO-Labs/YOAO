@@ -6,7 +6,8 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
-import { TabRow } from "@/components/ui/TabRow";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useToastStore } from "@/components/ui/Toast";
 import { useProject, useUpdateProject } from "@/hooks/useProjects";
 import {
@@ -54,16 +55,11 @@ import styles from "./ProjectDetailPanel.module.css";
 
 const PipelineGraphCanvas = lazy(() => import("./PipelineGraphCanvas"));
 
-const PREDICT_MODE_TABS = ["跳过已预标", "覆盖", "追加"];
+const PREDICT_MODES: readonly PredictMode[] = ["skip_predicted", "overwrite", "append"];
 const PREDICT_MODE_LABELS: Record<PredictMode, string> = {
   skip_predicted: "跳过已预标",
   overwrite: "覆盖",
   append: "追加",
-};
-const PREDICT_MODE_BY_LABEL: Record<string, PredictMode> = {
-  跳过已预标: "skip_predicted",
-  覆盖: "overwrite",
-  追加: "append",
 };
 
 const PIPELINE_SCOPE_LABELS: Record<ProjectPipelineScope, string> = {
@@ -950,36 +946,52 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
                 <span className={styles.fieldHint}> · 覆盖会删除已有 AI 标注</span>
               )}
             </span>
-            <TabRow
-              tabs={PREDICT_MODE_TABS}
-              active={PREDICT_MODE_LABELS[predictMode]}
-              onChange={(label) => {
-                const m = PREDICT_MODE_BY_LABEL[label];
-                if (m) setPredictMode(m);
-              }}
-            />
+            <SegmentedControl
+              aria-label="已预标任务处理方式"
+              value={predictMode}
+              onValueChange={(next) => setPredictMode(next as PredictMode)}
+              className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
+            >
+              {PREDICT_MODES.map((mode) => (
+                <SegmentedControlItem
+                  key={mode}
+                  value={mode}
+                  className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                >
+                  {PREDICT_MODE_LABELS[mode]}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
           </div>
 
           {selectedBatchIds.size > 1 && (
-            <div role="radiogroup" aria-label="并发模式" className={styles.concurrencyGroup}>
-              <label className={styles.radioLabel}>
-                <input
-                  type="radio"
-                  name="concurrency"
-                  checked={concurrency === "serial"}
-                  onChange={() => setConcurrency("serial")}
-                />
-                串行（依次入队）
-              </label>
-              <label className={styles.radioLabel}>
-                <input
-                  type="radio"
-                  name="concurrency"
-                  checked={concurrency === "parallel"}
-                  onChange={() => setConcurrency("parallel")}
-                />
-                并行（同时入队）
-              </label>
+            <div className={styles.concurrencyGroup}>
+              <RadioGroup
+                aria-label="并发模式"
+                value={concurrency}
+                onValueChange={(next) => {
+                  if (next) setConcurrency(next as ConcurrencyMode);
+                }}
+                className="flex flex-wrap items-center gap-3"
+              >
+                {(
+                  [
+                    ["serial", "串行（依次入队）"],
+                    ["parallel", "并行（同时入队）"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Radio
+                    key={value}
+                    value={value}
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground"
+                  >
+                    <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
+                      <RadioIndicator className="size-2 rounded-full bg-brand" />
+                    </span>
+                    {label}
+                  </Radio>
+                ))}
+              </RadioGroup>
               {summary?.ml_backend_max_concurrency != null && (
                 <span className={styles.mutedInline}>
                   （模型服务最多 {summary.ml_backend_max_concurrency} 并发）

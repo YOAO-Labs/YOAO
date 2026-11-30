@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { clsx } from "clsx";
+import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -74,15 +76,6 @@ export function Step5Datasets({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [splitAfterJobs, linkJobIds]);
 
-  const toggle = (id: string) => {
-    setForm((s) => ({
-      ...s,
-      datasetIds: s.datasetIds.includes(id)
-        ? s.datasetIds.filter((x) => x !== id)
-        : [...s.datasetIds, id],
-    }));
-  };
-
   const onContinue = async () => {
     if (form.datasetIds.length === 0) {
       onNext(0);
@@ -142,14 +135,20 @@ export function Step5Datasets({
       )}
 
       {!isLoading && datasets.length > 0 && (
-        <div className={styles.datasetList}>
+        <Listbox
+          multiple
+          aria-label="选择要关联的数据集"
+          value={form.datasetIds}
+          onValueChange={(next) => setForm((s) => ({ ...s, datasetIds: next }))}
+          className={styles.datasetList}
+        >
           {datasets.map((d) => {
             const checked = form.datasetIds.includes(d.id);
             return (
-              <button
+              <ListboxItem
                 key={d.id}
-                type="button"
-                onClick={() => toggle(d.id)}
+                value={d.id}
+                label={d.name}
                 className={clsx(styles.choiceButton, checked && styles.choiceButtonChecked)}
               >
                 <span className={clsx(styles.checkMark, checked && styles.checkMarkChecked)}>
@@ -163,49 +162,51 @@ export function Step5Datasets({
                     {d.has_scenes ? " · 时序" : ""}
                   </div>
                 </span>
-              </button>
+              </ListboxItem>
             );
           })}
-        </div>
+        </Listbox>
       )}
 
       {form.datasetIds.length > 0 && (
         <div className={styles.splitPanel}>
           <div className={styles.splitTitle}>关联后的初始分包</div>
-          <div className={styles.splitOptions}>
-            <label className={styles.radioLabel}>
-              <input
-                type="radio"
-                checked={form.splitStrategy === "none"}
-                onChange={() => setForm((s) => ({ ...s, splitStrategy: "none" }))}
-              />
+          <RadioGroup
+            aria-label="关联后的初始分包"
+            value={form.splitStrategy}
+            onValueChange={(next) =>
+              setForm((s) => ({
+                ...s,
+                splitStrategy: next as FormState["splitStrategy"],
+                splitNBatches: next === "random" ? Math.max(2, s.splitNBatches) : s.splitNBatches,
+              }))
+            }
+            className={styles.splitOptions}
+          >
+            <Radio value="none" className={styles.radioLabel}>
+              <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
+                <RadioIndicator className="size-2 rounded-full bg-brand" />
+              </span>
               暂不分包
-            </label>
+            </Radio>
             {projectHasScenes && (
-              <label className={styles.radioLabel}>
-                <input
-                  type="radio"
-                  checked={form.splitStrategy === "by_scene"}
-                  onChange={() => setForm((s) => ({ ...s, splitStrategy: "by_scene" }))}
-                />
+              <Radio value="by_scene" className={styles.radioLabel}>
+                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
+                  <RadioIndicator className="size-2 rounded-full bg-brand" />
+                </span>
                 按 scene 分包
-              </label>
+              </Radio>
             )}
-            <label className={styles.radioLabel}>
-              <input
-                type="radio"
-                checked={form.splitStrategy === "random"}
-                onChange={() =>
-                  setForm((s) => ({
-                    ...s,
-                    splitStrategy: "random",
-                    splitNBatches: Math.max(2, s.splitNBatches),
-                  }))
-                }
-              />
-              随机切分为
+            <div className={styles.radioLabel}>
+              <Radio value="random" className="inline-flex cursor-pointer items-center gap-1.5">
+                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
+                  <RadioIndicator className="size-2 rounded-full bg-brand" />
+                </span>
+                随机切分为
+              </Radio>
               <input
                 type="number"
+                aria-label="随机切分批次数"
                 min={2}
                 max={20}
                 value={form.splitStrategy === "random" ? form.splitNBatches : 3}
@@ -220,8 +221,8 @@ export function Step5Datasets({
                 className={clsx(styles.input, styles.batchCountInput)}
               />
               个批次
-            </label>
-          </div>
+            </div>
+          </RadioGroup>
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import { useId } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { Icon } from "@/components/ui/Icon";
-import { TabRow } from "@/components/ui/TabRow";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { type TextOutputMode } from "@/hooks/usePreannotation";
 import { SchemaForm } from "@/pages/Workbench/components/SchemaForm";
@@ -10,16 +10,11 @@ import { PresetRow } from "./PresetRow";
 import type { PreannotateConfig, useCropRecognitionConfig } from "./usePreannotateConfig";
 import styles from "./ProjectDetailPanel.module.css";
 
-const OUTPUT_MODE_TABS = ["□ 框", "○ 掩膜", "⊕ 全部"];
+const ALL_OUTPUT_MODES: readonly TextOutputMode[] = ["box", "mask", "both"];
 const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
   box: "□ 框",
   mask: "○ 掩膜",
   both: "⊕ 全部",
-};
-const OUTPUT_MODE_BY_LABEL: Record<string, TextOutputMode> = {
-  "□ 框": "box",
-  "○ 掩膜": "mask",
-  "⊕ 全部": "both",
 };
 
 const GEOMETRIC_TASK_LABELS: Record<string, string> = {
@@ -254,27 +249,43 @@ export function PreannotateConfigForm({
               ? cfg.textOutputOptions.length > 1 && (
                   <div className={styles.field}>
                     <span className={styles.fieldLabel}>输出形态</span>
-                    <TabRow
-                      tabs={cfg.textOutputOptions.map((o) => OUTPUT_MODE_LABELS[o])}
-                      active={OUTPUT_MODE_LABELS[cfg.outputMode]}
-                      onChange={(label) => {
-                        const m = OUTPUT_MODE_BY_LABEL[label];
-                        if (m) cfg.setOutputMode(m);
-                      }}
-                    />
+                    <SegmentedControl
+                      aria-label="输出形态"
+                      value={cfg.outputMode}
+                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                      className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
+                    >
+                      {cfg.textOutputOptions.map((mode) => (
+                        <SegmentedControlItem
+                          key={mode}
+                          value={mode}
+                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                        >
+                          {OUTPUT_MODE_LABELS[mode]}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
                   </div>
                 )
               : cfg.panelShape.showOutputMode && (
                   <div className={styles.field}>
                     <span className={styles.fieldLabel}>输出形态</span>
-                    <TabRow
-                      tabs={OUTPUT_MODE_TABS}
-                      active={OUTPUT_MODE_LABELS[cfg.outputMode]}
-                      onChange={(label) => {
-                        const m = OUTPUT_MODE_BY_LABEL[label];
-                        if (m) cfg.setOutputMode(m);
-                      }}
-                    />
+                    <SegmentedControl
+                      aria-label="输出形态"
+                      value={cfg.outputMode}
+                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                      className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
+                    >
+                      {ALL_OUTPUT_MODES.map((mode) => (
+                        <SegmentedControlItem
+                          key={mode}
+                          value={mode}
+                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                        >
+                          {OUTPUT_MODE_LABELS[mode]}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
                   </div>
                 ))}
         </>

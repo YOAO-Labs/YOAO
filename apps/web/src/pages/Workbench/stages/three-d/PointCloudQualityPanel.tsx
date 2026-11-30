@@ -1,6 +1,8 @@
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Crosshair, MessageSquareText, RefreshCw, X } from "lucide-react";
+
+const LazyPointCloudQualityTabs = lazy(() => import("./PointCloudQualityTabs"));
 
 import type {
   PointCloudQualityConfig,
@@ -192,22 +194,9 @@ export function PointCloudQualityPanel({
         </Button>
       </header>
 
-      <div className="grid grid-cols-2 border-b border-border p-2">
-        <Button
-          size="sm"
-          variant={tab === "issues" ? "default" : "ghost"}
-          onClick={() => setTab("issues")}
-        >
-          问题
-        </Button>
-        <Button
-          size="sm"
-          variant={tab === "governance" ? "default" : "ghost"}
-          onClick={() => setTab("governance")}
-        >
-          规则治理
-        </Button>
-      </div>
+      <Suspense fallback={null}>
+        <LazyPointCloudQualityTabs tab={tab} onChange={setTab} />
+      </Suspense>
 
       {tab === "issues" && (
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">

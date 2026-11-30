@@ -379,7 +379,7 @@ describe("ExportModal", () => {
 
     expect(screen.getByText("KITTI 3D")).toBeInTheDocument();
     expect(screen.getByText("Multi-camera COCO")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^nuScenes/ })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: /^nuScenes/ })).toBeEnabled();
     expect(screen.getByText("Point Mask")).toBeInTheDocument();
     expect(screen.queryByText("COCO")).not.toBeInTheDocument();
 

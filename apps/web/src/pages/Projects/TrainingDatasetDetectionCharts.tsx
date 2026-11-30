@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from "react";
-import { Button } from "@/components/ui/Button";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type {
   TrainingDatasetDetectionStatistics,
   TrainingDatasetStatisticHeatmap,
@@ -45,19 +45,37 @@ function Heatmap({
       setLocked((value) => !value);
       return;
     }
-    const directions: Record<string, [number, number]> = {
-      ArrowLeft: [-1, 0],
-      ArrowRight: [1, 0],
-      ArrowUp: [0, -1],
-      ArrowDown: [0, 1],
-    };
-    const direction = directions[event.key];
-    if (!direction || !width || !height) return;
+    if (!width || !height) return;
+    let nextPoint: { x: number; y: number } | null = null;
+    if (event.key === "Home") {
+      nextPoint = event.ctrlKey || event.metaKey ? { x: 0, y: 0 } : { x: 0, y: point.y };
+    } else if (event.key === "End") {
+      nextPoint =
+        event.ctrlKey || event.metaKey
+          ? { x: width - 1, y: height - 1 }
+          : { x: width - 1, y: point.y };
+    } else if (event.key === "PageUp") {
+      nextPoint = { x: point.x, y: 0 };
+    } else if (event.key === "PageDown") {
+      nextPoint = { x: point.x, y: height - 1 };
+    } else {
+      const directions: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const direction = directions[event.key];
+      if (direction) {
+        nextPoint = {
+          x: Math.max(0, Math.min(width - 1, point.x + direction[0])),
+          y: Math.max(0, Math.min(height - 1, point.y + direction[1])),
+        };
+      }
+    }
+    if (!nextPoint) return;
     event.preventDefault();
-    setActive({
-      x: Math.max(0, Math.min(width - 1, point.x + direction[0])),
-      y: Math.max(0, Math.min(height - 1, point.y + direction[1])),
-    });
+    setActive(nextPoint);
     setLocked(true);
   };
   return (
@@ -66,25 +84,29 @@ function Heatmap({
         {title}
       </figcaption>
       <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{description}</p>
-      <div role="group" aria-label={`${title}色阶`} className="mt-3 flex gap-1">
+      <SegmentedControl
+        aria-label={`${title}色阶`}
+        value={scale}
+        onValueChange={(next) => {
+          if (next === "linear" || next === "sqrt") setScale(next);
+        }}
+        className="mt-3 flex gap-1"
+      >
         {(
           [
             ["linear", "线性色阶"],
             ["sqrt", "增强稀疏区域"],
           ] as const
         ).map(([value, label]) => (
-          <Button
+          <SegmentedControlItem
             key={value}
-            size="xs"
-            variant="ghost"
-            aria-pressed={scale === value}
-            className={scale === value ? "bg-muted text-foreground" : "text-muted-foreground"}
-            onClick={() => setScale(value)}
+            value={value}
+            className="cursor-pointer rounded-md border border-transparent px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-checked:bg-muted data-checked:text-foreground"
           >
             {label}
-          </Button>
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
       <div className={`mx-auto mt-3 max-w-64 ${color}`}>
         <p className="mb-1 text-2xs text-muted-foreground">{yLabel} ↓</p>
         <svg

@@ -1,4 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  createTransfer,
+  definePrimitive,
+  type TransferDraft,
+  type TransferLists,
+} from "@ui-sdk/core";
+import { createParts } from "@ui-sdk/react/primitive";
 import { Badge } from "@/components/ui/Badge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
@@ -21,6 +28,9 @@ const COLUMNS: {
   { id: "archived", label: "已归档", variant: "default" },
 ];
 
+const COLUMN_ORDER = COLUMNS.map((c) => c.id);
+const COLUMN_LABELS = new Map(COLUMNS.map((c) => [c.id, c.label]));
+
 const VALID_TRANSITIONS: Record<string, Set<string>> = {
   draft: new Set(["active"]),
   active: new Set(["annotating", "pre_annotated", "archived"]),
@@ -31,6 +41,88 @@ const VALID_TRANSITIONS: Record<string, Set<string>> = {
   rejected: new Set(["active", "archived", "reviewing"]),
   archived: new Set(["active"]),
 };
+
+type KanbanOptions = {
+  lists?: TransferLists;
+  canMove?: boolean;
+  statusById?: Record<string, string>;
+  labelById?: Record<string, string>;
+  onMoveCard?: (batchId: string, targetStatus: string) => void;
+};
+
+const kanbanPrimitive = definePrimitive({
+  name: "batches-kanban",
+  options: {
+    lists: "value",
+    canMove: "boolean",
+    statusById: "value",
+    labelById: "value",
+    onMoveCard: "callback",
+  },
+  state: (options: KanbanOptions) => ({
+    lists: options.lists ?? ({} as TransferLists),
+    moving: null as TransferDraft | null,
+  }),
+  api: (context) => {
+    const transfer = createTransfer(context, {
+      key: "lists",
+      draft: "moving",
+      order: () => COLUMN_ORDER,
+      disabled: () => !context.options().canMove,
+      accepts: (key, list) => {
+        const currentStatus = context.options().statusById?.[key];
+        if (!currentStatus) return false;
+        return currentStatus === list || Boolean(VALID_TRANSITIONS[currentStatus]?.has(list));
+      },
+      label: (key) => context.options().labelById?.[key] ?? key,
+      listLabel: (list) => COLUMN_LABELS.get(list) ?? list,
+      set: (nextLists, details) => {
+        if (details.from !== details.to) {
+          context.options().onMoveCard?.(details.key, details.to);
+        }
+        context.store.set({ lists: nextLists });
+        return true;
+      },
+    });
+    return { transfer, canMove: () => Boolean(context.options().canMove) };
+  },
+  slots: (slot) => ({
+    root: slot({ role: "region" }),
+    column: slot<{ value: string }>({
+      props: { value: "string" },
+      bind: (el, { api, props }) => api.transfer.bindList(el, props.value),
+    }),
+    card: slot<{ value: string }>({
+      props: { value: "string" },
+      attrs: (state, { api, props }) => ({
+        tabindex: api.canMove() ? "0" : undefined,
+        "aria-grabbed": api.transfer.moving(state, props.value) ? "true" : undefined,
+        "data-moving": api.transfer.moving(state, props.value) ? "" : undefined,
+        "data-dragging": api.transfer.dragging(state, props.value) ? "" : undefined,
+      }),
+      on: {
+        keydown: (event, { api, props }) => {
+          api.transfer.keydown(event, props.value);
+        },
+        pointerdown: (event, { api, props }) => {
+          api.transfer.pointerdown(event, props.value);
+        },
+      },
+      bind: (el, { api, props }) => api.transfer.bindItem(el, props.value),
+    }),
+  }),
+  agent: { actions: [] },
+});
+
+const {
+  Root: KanbanRoot,
+  Column: KanbanColumn,
+  Card: KanbanCardSlot,
+} = createParts(kanbanPrimitive, {
+  root: "div",
+  column: "div",
+  card: "div",
+});
 
 interface Props {
   batches: BatchResponse[];
@@ -43,48 +135,74 @@ export function BatchesKanbanView({ batches, isOwner, onTransition }: Props) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [hoverColumn, setHoverColumn] = useState<string | null>(null);
 
-  const grouped = COLUMNS.reduce<Record<string, BatchResponse[]>>((acc, col) => {
-    acc[col.id] = batches.filter((b) => b.status === col.id);
-    return acc;
-  }, {});
-
-  const draggingBatch = draggingId ? (batches.find((b) => b.id === draggingId) ?? null) : null;
-
-  const handleDrop = (targetStatus: string) => {
-    if (!draggingBatch) return;
-    if (draggingBatch.status === targetStatus) {
-      setDraggingId(null);
-      setHoverColumn(null);
-      return;
+  const batchById = useMemo(() => new Map(batches.map((b) => [b.id, b])), [batches]);
+  const lists = useMemo<TransferLists>(() => {
+    const acc: TransferLists = {};
+    for (const col of COLUMNS) {
+      acc[col.id] = batches.filter((b) => b.status === col.id).map((b) => b.id);
     }
-    const allowed = VALID_TRANSITIONS[draggingBatch.status];
+    return acc;
+  }, [batches]);
+  const statusById = useMemo(
+    () => Object.fromEntries(batches.map((b) => [b.id, b.status])),
+    [batches],
+  );
+  const labelById = useMemo(
+    () => Object.fromEntries(batches.map((b) => [b.id, `${b.display_id} ${b.name}`])),
+    [batches],
+  );
+
+  const draggingBatch = draggingId ? (batchById.get(draggingId) ?? null) : null;
+
+  const commitTransition = (batch: BatchResponse, targetStatus: string) => {
+    if (batch.status === targetStatus) return;
+    const allowed = VALID_TRANSITIONS[batch.status];
     if (!allowed?.has(targetStatus)) {
       pushToast({
         msg: "不合法的状态迁移",
-        sub: `不能从「${COLUMNS.find((col) => col.id === draggingBatch.status)?.label ?? draggingBatch.status}」转到「${COLUMNS.find((col) => col.id === targetStatus)?.label ?? targetStatus}」`,
+        sub: `不能从「${COLUMN_LABELS.get(batch.status) ?? batch.status}」转到「${COLUMN_LABELS.get(targetStatus) ?? targetStatus}」`,
         kind: "warning",
       });
-      setDraggingId(null);
-      setHoverColumn(null);
       return;
     }
-    onTransition(draggingBatch, targetStatus);
+    onTransition(batch, targetStatus);
+  };
+
+  const handleDrop = (targetStatus: string) => {
+    if (!draggingBatch) return;
+    commitTransition(draggingBatch, targetStatus);
     setDraggingId(null);
     setHoverColumn(null);
   };
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] items-start gap-2 p-2">
+    <KanbanRoot
+      aria-label="批次状态看板"
+      lists={lists}
+      canMove={isOwner}
+      statusById={statusById}
+      labelById={labelById}
+      onMoveCard={(batchId, targetStatus) => {
+        const targetBatch = batchById.get(batchId);
+        if (targetBatch) commitTransition(targetBatch, targetStatus);
+      }}
+      className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] items-start gap-2 p-2"
+    >
       {COLUMNS.map((col) => {
-        const items = grouped[col.id] ?? [];
+        const ids = lists[col.id] ?? [];
+        const items = ids
+          .map((id) => batchById.get(id))
+          .filter((b): b is BatchResponse => b !== undefined);
         const canDrop =
           isOwner &&
           draggingBatch !== null &&
           draggingBatch.status !== col.id &&
           VALID_TRANSITIONS[draggingBatch.status]?.has(col.id);
         return (
-          <div
+          <KanbanColumn
             key={col.id}
+            value={col.id}
+            aria-label={col.label}
             onDragOver={(e) => {
               if (!isOwner || !draggingBatch) return;
               e.preventDefault();
@@ -125,10 +243,10 @@ export function BatchesKanbanView({ batches, isOwner, onTransition }: Props) {
                 }}
               />
             ))}
-          </div>
+          </KanbanColumn>
         );
       })}
-    </div>
+    </KanbanRoot>
   );
 }
 
@@ -149,12 +267,14 @@ function KanbanCard({
     (u): u is NonNullable<typeof u> => u !== null,
   );
   return (
-    <div
+    <KanbanCardSlot
+      value={batch.id}
       draggable={isOwner}
       onDragStart={() => onDragStart()}
       onDragEnd={() => onDragEnd()}
+      aria-label={`${batch.display_id} ${batch.name}`}
       className={cn(
-        "flex cursor-default flex-col gap-1.5 rounded-sm border border-border bg-card px-2.5 py-2",
+        "flex cursor-default flex-col gap-1.5 rounded-sm border border-border bg-card px-2.5 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring data-moving:border-brand data-moving:ring-2 data-moving:ring-brand/40",
         isOwner && "cursor-grab",
         isDragging && "opacity-50",
       )}
@@ -173,6 +293,6 @@ function KanbanCard({
       <div className="text-2xs text-muted-foreground">
         {batch.completed_tasks}/{batch.total_tasks} 个任务
       </div>
-    </div>
+    </KanbanCardSlot>
   );
 }

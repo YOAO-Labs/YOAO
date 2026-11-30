@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { storageApi, type StorageFaultFilter } from "@/api/storage";
 import type {
   StorageFaultOut,
@@ -209,21 +210,28 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
         只读已保存观测，不探测原件。没有记录不代表实时健康；恢复仅证明同一范围曾实际成功。
       </p>
       {data && <ObservationRates value={data.rates} />}
-      <div role="group" aria-label="故障状态" className="flex flex-wrap items-center gap-2">
-        {FILTERS.map(([value, label]) => (
-          <Button
-            key={value}
-            size="sm"
-            variant={state === value ? "primary" : "default"}
-            aria-pressed={state === value}
-            onClick={() => {
-              setState(value);
-              setOffset(0);
-            }}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          aria-label="故障状态"
+          value={state}
+          onValueChange={(next) => {
+            setState(next as StorageFaultFilter);
+            setOffset(0);
+          }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          {FILTERS.map(([value, label]) => (
+            <SegmentedControlItem
+              key={value}
+              value={value}
+              render={(props) => (
+                <Button {...props} size="sm" variant={state === value ? "primary" : "default"}>
+                  {label}
+                </Button>
+              )}
+            />
+          ))}
+        </SegmentedControl>
         {data && (
           <span className="text-xs text-muted-foreground">
             未恢复 {data.counts.active} · 已恢复 {data.counts.recovered}

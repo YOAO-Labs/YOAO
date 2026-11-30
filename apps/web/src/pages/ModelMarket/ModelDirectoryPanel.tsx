@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import {
   classSourceLabel,
   isImageDetectionEntry,
@@ -415,28 +416,29 @@ function VariantOptions({
   if (group.entries.length === 1) return <VariantLabels group={group} />;
 
   return (
-    <div
-      role="group"
+    <SegmentedControl
       aria-label={`${group.name} ${group.series} 型号规格`}
+      value={entry.id}
+      onValueChange={(next) => {
+        if (next) onSelect(next);
+      }}
       className="flex flex-wrap gap-1.5"
     >
       {group.entries.map((variant) => (
-        <button
+        <SegmentedControlItem
           key={variant.id}
-          type="button"
+          value={variant.id}
           title={
             Object.entries(variant.model_variants ?? {})
               .map(([key, value]) => `${key}=${value}`)
               .join(" · ") || "默认规格"
           }
-          aria-pressed={variant.id === entry.id}
-          onClick={() => onSelect(variant.id)}
-          className={`min-w-7 rounded border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${variant.id === entry.id ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+          className={`min-w-7 cursor-pointer rounded border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${variant.id === entry.id ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
         >
           {variantLabel(variant)}
-        </button>
+        </SegmentedControlItem>
       ))}
-    </div>
+    </SegmentedControl>
   );
 }
 

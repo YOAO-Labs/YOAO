@@ -525,11 +525,8 @@ describe("Dataset detail workbench", () => {
       "href",
       "/datasets?page=4",
     );
-    expect(screen.getByRole("button", { name: "网格视图" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "表格视图" }));
+    expect(screen.getByRole("radio", { name: "网格视图" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "表格视图" }));
     expect(screen.getByTestId("location")).toHaveTextContent("page=3");
     expect(screen.getByTestId("location")).not.toHaveTextContent("view=grid");
     expect(screen.getByText("含 Scene", { exact: false })).toBeVisible();
@@ -558,7 +555,7 @@ describe("Dataset detail workbench", () => {
     await user.click(screen.getByRole("button", { name: "返回先前筛选" }));
     expect(screen.getByTestId("location").textContent).toBe(path);
     expect(screen.getByRole("tab", { name: "数据", selected: true })).toBeVisible();
-    expect(screen.getByRole("button", { name: "网格视图", pressed: true })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "网格视图", checked: true })).toBeVisible();
   });
   it("loads a deep-linked item directly instead of searching all sample pages", async () => {
     mount("/datasets/dataset-one?item=outside");
@@ -783,7 +780,9 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
     selected: { id: "scene-a", display_id: "S1", name: "街道 A" },
   });
   mount("/datasets/dataset-one?scene_id=scene-a&extension=png");
-  await screen.findByRole("option", { name: "街道 A" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A"),
+  );
   expect(datasetsApi.listItems).toHaveBeenCalledWith(
     "dataset-one",
     expect.objectContaining({ scene_id: "scene-a", extension: "png" }),
@@ -792,7 +791,7 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
   fireEvent.click(screen.getByRole("button", { name: "清除更多条件" }));
   await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("extension="));
   expect(screen.getByTestId("location")).toHaveTextContent("scene_id=scene-a");
-  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("scene-a");
+  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A");
 });
 
 it("offers the complete current filter in a centered project choice", async () => {

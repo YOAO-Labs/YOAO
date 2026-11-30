@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type {
   TrainingDatasetClassPage,
   TrainingDatasetInsightOverview,
@@ -157,9 +158,10 @@ export function TrainingDatasetClassChart({
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-2xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
         <div className="flex flex-wrap gap-2">
-          <div
-            role="group"
+          <SegmentedControl
             aria-label="类别图计数单位"
+            value={unit}
+            onValueChange={(next) => setUnit(next as "images" | "instances")}
             className="flex rounded-md border border-border p-0.5"
           >
             {(
@@ -168,22 +170,26 @@ export function TrainingDatasetClassChart({
                 ["images", "图片"],
               ] as const
             ).map(([value, name]) => (
-              <Button
+              <SegmentedControlItem
                 key={value}
-                size="xs"
-                variant="ghost"
-                className={
-                  unit === value
-                    ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
-                    : "text-muted-foreground"
-                }
-                aria-pressed={unit === value}
-                onClick={() => setUnit(value)}
-              >
-                {name}
-              </Button>
+                value={value}
+                render={(props) => (
+                  <Button
+                    {...props}
+                    size="xs"
+                    variant="ghost"
+                    className={
+                      unit === value
+                        ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    {name}
+                  </Button>
+                )}
+              />
             ))}
-          </div>
+          </SegmentedControl>
           <label className="sr-only" htmlFor={`${id}-split`}>
             类别图划分
           </label>

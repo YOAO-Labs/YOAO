@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -99,25 +100,32 @@ export function SettingsPage() {
             "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-[760px]:grid-rows-[auto_minmax(0,1fr)]",
         )}
       >
-        <nav>
+        <nav aria-label="设置导航">
           <Card>
-            <ul
-              className={clsx(
-                "m-0 list-none p-1.5",
-                section === "apikeys" && "max-[760px]:flex max-[760px]:overflow-x-auto",
-              )}
+            <Tabs
+              orientation="vertical"
+              activation="manual"
+              value={section}
+              onValueChange={(next) => {
+                if (!next || next === section) return;
+                const params = new URLSearchParams(searchParams);
+                params.set("section", next);
+                setSearchParams(params, { replace: true });
+              }}
             >
-              {sections.map((s) => {
-                const active = section === s.key;
-                return (
-                  <li key={s.key}>
-                    <button
-                      onClick={() => {
-                        if (active) return;
-                        const params = new URLSearchParams(searchParams);
-                        params.set("section", s.key);
-                        setSearchParams(params, { replace: true });
-                      }}
+              <TabsList
+                aria-label="设置分类"
+                className={clsx(
+                  "flex flex-col p-1.5",
+                  section === "apikeys" && "max-[760px]:flex-row max-[760px]:overflow-x-auto",
+                )}
+              >
+                {sections.map((s) => {
+                  const active = section === s.key;
+                  return (
+                    <TabsTab
+                      key={s.key}
+                      value={s.key}
                       className={clsx(
                         "flex w-full cursor-pointer appearance-none items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2.5 text-left text-sm font-medium max-[760px]:whitespace-nowrap",
                         active ? "bg-muted font-semibold text-foreground" : "text-muted-foreground",
@@ -125,11 +133,11 @@ export function SettingsPage() {
                     >
                       <Icon name={s.icon} size={13} />
                       {s.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                    </TabsTab>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
           </Card>
         </nav>
 

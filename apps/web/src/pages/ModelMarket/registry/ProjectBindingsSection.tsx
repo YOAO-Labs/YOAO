@@ -3,6 +3,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -275,22 +276,31 @@ function BindingToolbar({
           />
         </div>
         <span className="text-2xs text-muted-foreground">视图</span>
-        <Button
-          size="sm"
-          variant={isByProject ? "primary" : "ghost"}
-          onClick={() => patchUrl({ bindingView: "by-project" })}
-          aria-pressed={isByProject}
+        <SegmentedControl
+          aria-label="关联视图"
+          value={isByProject ? "by-project" : "by-pool"}
+          onValueChange={(next) =>
+            patchUrl({ bindingView: next === "by-pool" ? "by-pool" : "by-project" })
+          }
+          className="inline-flex items-center gap-1"
         >
-          按项目
-        </Button>
-        <Button
-          size="sm"
-          variant={!isByProject ? "primary" : "ghost"}
-          onClick={() => patchUrl({ bindingView: "by-pool" })}
-          aria-pressed={!isByProject}
-        >
-          按服务池
-        </Button>
+          <SegmentedControlItem
+            value="by-project"
+            render={(props) => (
+              <Button {...props} size="sm" variant={isByProject ? "primary" : "ghost"}>
+                按项目
+              </Button>
+            )}
+          />
+          <SegmentedControlItem
+            value="by-pool"
+            render={(props) => (
+              <Button {...props} size="sm" variant={!isByProject ? "primary" : "ghost"}>
+                按服务池
+              </Button>
+            )}
+          />
+        </SegmentedControl>
         <span
           className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground"
           title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"

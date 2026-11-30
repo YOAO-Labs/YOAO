@@ -8,6 +8,19 @@ if (!Element.prototype.getAnimations) {
   Element.prototype.getAnimations = () => [];
 }
 
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function () {};
+}
+if (!HTMLElement.prototype.hidePopover) {
+  HTMLElement.prototype.hidePopover = function () {};
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = function () {};
+}
+if (!Element.prototype.checkVisibility) {
+  Element.prototype.checkVisibility = () => true;
+}
+
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -69,6 +82,15 @@ if (!g.sessionStorage || typeof g.sessionStorage.setItem !== "function") {
     writable: true,
     configurable: true,
   });
+}
+if (typeof globalThis.CSS === "undefined") {
+  Object.defineProperty(globalThis, "CSS", {
+    value: { supports: () => false },
+    writable: true,
+    configurable: true,
+  });
+} else if (typeof globalThis.CSS.supports !== "function") {
+  globalThis.CSS.supports = () => false;
 }
 afterEach(() => {
   globalThis.localStorage?.clear();

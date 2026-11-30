@@ -1,3 +1,10 @@
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from "@ui-sdk/react/slider";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -309,19 +316,26 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
               </span>
             </label>
             <div className="flex min-h-9 items-center gap-3">
-              <input
-                type="range"
+              <Slider
                 min={0.3}
                 max={0.95}
                 step={0.05}
                 value={iouThreshold}
                 disabled={!canManage}
-                onChange={(e) => setIouThreshold(Number(e.target.value))}
-                onPointerUp={(e) => commitIou(Number((e.currentTarget as HTMLInputElement).value))}
-                onKeyUp={(e) => commitIou(Number((e.currentTarget as HTMLInputElement).value))}
-                onBlur={(e) => commitIou(Number(e.currentTarget.value))}
-                className="flex-1 accent-violet-500"
-              />
+                onValueChange={(next) => setIouThreshold(next)}
+                onValueCommit={(next) => commitIou(next)}
+                className="flex-1"
+              >
+                <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none data-disabled:cursor-not-allowed data-disabled:opacity-50">
+                  <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
+                    <SliderIndicator className="h-full rounded-full bg-brand" />
+                    <SliderThumb
+                      aria-label="AI 框去重阈值"
+                      className="size-4 rounded-full border-2 border-brand bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                    />
+                  </SliderTrack>
+                </SliderControl>
+              </Slider>
               <span className={cn("mono", "min-w-[48px] text-right text-sm text-foreground")}>
                 {iouThreshold.toFixed(2)}
               </span>

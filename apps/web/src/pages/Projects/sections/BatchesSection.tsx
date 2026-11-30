@@ -4,6 +4,15 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from "@ui-sdk/react/slider";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
@@ -547,29 +556,32 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5">
             <h3 className="text-sm font-semibold">批次管理</h3>
             <div className="flex flex-wrap items-center gap-1.5">
-              <div
-                role="tablist"
-                aria-label="批次视图"
-                className="inline-flex overflow-hidden rounded-md border border-border bg-muted"
+              <Tabs
+                value={view}
+                onValueChange={(next) => setView(next as "list" | "kanban")}
+                activation="manual"
               >
-                {(["list", "kanban"] as const).map((v) => (
-                  <button
-                    key={v}
-                    role="tab"
-                    aria-selected={view === v}
-                    onClick={() => setView(v)}
-                    className={cn(
-                      "inline-flex h-8 cursor-pointer items-center gap-1.5 appearance-none border-0 bg-transparent px-3 text-xs text-muted-foreground",
-                      view === v && "bg-card text-foreground",
-                      v === "list" && "border-r border-border",
-                    )}
-                    title={v === "list" ? "列表视图" : "看板视图（按状态分列）"}
-                  >
-                    <Icon name={v === "list" ? "list" : "grid"} size={11} />
-                    {v === "list" ? "列表" : "看板"}
-                  </button>
-                ))}
-              </div>
+                <TabsList
+                  aria-label="批次视图"
+                  className="inline-flex overflow-hidden rounded-md border border-border bg-muted"
+                >
+                  {(["list", "kanban"] as const).map((v) => (
+                    <TabsTab
+                      key={v}
+                      value={v}
+                      className={cn(
+                        "inline-flex h-8 cursor-pointer items-center gap-1.5 appearance-none border-0 bg-transparent px-3 text-xs text-muted-foreground",
+                        view === v && "bg-card text-foreground",
+                        v === "list" && "border-r border-border",
+                      )}
+                      title={v === "list" ? "列表视图" : "看板视图（按状态分列）"}
+                    >
+                      <Icon name={v === "list" ? "list" : "grid"} size={11} />
+                      {v === "list" ? "列表" : "看板"}
+                    </TabsTab>
+                  ))}
+                </TabsList>
+              </Tabs>
               <Button
                 size="sm"
                 variant="ghost"
@@ -1038,34 +1050,58 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
               placeholder={nBatches === 1 ? "例如：第 1 批" : "Batch"}
             />
           </label>
-          <div className="flex gap-2">
-            <Button
-              variant={!shuffle ? "primary" : "default"}
-              onClick={() => setShuffle(false)}
-              title="按任务导入顺序切分（不打乱）"
-            >
-              顺序切分
-            </Button>
-            <Button
-              variant={shuffle ? "primary" : "default"}
-              onClick={() => setShuffle(true)}
-              title="随机打乱后切分"
-            >
-              打乱切分
-            </Button>
-          </div>
+          <SegmentedControl
+            aria-label="切分方式"
+            value={shuffle ? "shuffle" : "sequential"}
+            onValueChange={(next) => setShuffle(next === "shuffle")}
+            className="flex gap-2"
+          >
+            <SegmentedControlItem
+              value="sequential"
+              render={(props) => (
+                <Button
+                  {...props}
+                  variant={!shuffle ? "primary" : "default"}
+                  title="按任务导入顺序切分（不打乱）"
+                >
+                  顺序切分
+                </Button>
+              )}
+            />
+            <SegmentedControlItem
+              value="shuffle"
+              render={(props) => (
+                <Button {...props} variant={shuffle ? "primary" : "default"} title="随机打乱后切分">
+                  打乱切分
+                </Button>
+              )}
+            />
+          </SegmentedControl>
 
-          <label className="flex flex-col gap-1 text-sm">
-            优先级: {priority}
-            <input
-              type="range"
+          <div className="flex flex-col gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span>优先级</span>
+              <span className="mono text-xs text-muted-foreground">{priority}</span>
+            </div>
+            <Slider
               min={0}
               max={100}
+              step={1}
               value={priority}
-              onChange={(e) => setPriority(Number(e.target.value))}
+              onValueChange={(next) => setPriority(next)}
               className="w-full"
-            />
-          </label>
+            >
+              <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none">
+                <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
+                  <SliderIndicator className="h-full rounded-full bg-brand" />
+                  <SliderThumb
+                    aria-label="优先级"
+                    className="size-4 rounded-full border-2 border-brand bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                  />
+                </SliderTrack>
+              </SliderControl>
+            </Slider>
+          </div>
 
           <div className="flex justify-end gap-2">
             <Button onClick={() => setShowCreate(false)}>取消</Button>

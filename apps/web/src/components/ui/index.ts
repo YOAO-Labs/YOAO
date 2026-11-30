@@ -5,7 +5,6 @@ export { Card } from "./Card";
 export { Avatar } from "./Avatar";
 export { ProgressBar } from "./ProgressBar";
 export { SearchInput } from "./SearchInput";
-export { TabRow } from "./TabRow";
 export { Sparkline } from "./Sparkline";
 export { StatCard } from "./StatCard";
 export { ToastRack, useToastStore } from "./Toast";

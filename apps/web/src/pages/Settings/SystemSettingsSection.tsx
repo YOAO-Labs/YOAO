@@ -2,6 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { clsx } from "clsx";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 
 import {
   type SystemSettingKey,
@@ -1274,38 +1275,40 @@ function SmtpFields({
       </div>
       <div className="mt-3">
         <div className={FIELD_LABEL_CLASS}>SMTP 密码</div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
+        <SegmentedControl
+          aria-label="SMTP 密码操作"
+          value={draft.passwordMode}
+          onValueChange={(next) => update("passwordMode", next as SmtpDraft["passwordMode"])}
+          className="flex flex-wrap gap-2"
+        >
+          <SegmentedControlItem
+            value="preserve"
             className={clsx(
               BUTTON_CLASS,
               draft.passwordMode === "preserve" && "border-primary text-primary",
             )}
-            onClick={() => update("passwordMode", "preserve")}
           >
             保留已保存密码
-          </button>
-          <button
-            type="button"
+          </SegmentedControlItem>
+          <SegmentedControlItem
+            value="change"
             className={clsx(
               BUTTON_CLASS,
               draft.passwordMode === "change" && "border-primary text-primary",
             )}
-            onClick={() => update("passwordMode", "change")}
           >
             更换密码
-          </button>
-          <button
-            type="button"
+          </SegmentedControlItem>
+          <SegmentedControlItem
+            value="clear"
             className={clsx(
               BUTTON_CLASS,
               draft.passwordMode === "clear" && "border-status-danger text-status-danger",
             )}
-            onClick={() => update("passwordMode", "clear")}
           >
             清除密码
-          </button>
-        </div>
+          </SegmentedControlItem>
+        </SegmentedControl>
         {draft.passwordMode === "change" && (
           <input
             type="password"

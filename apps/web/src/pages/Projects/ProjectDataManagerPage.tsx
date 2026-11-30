@@ -2,6 +2,7 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -1438,36 +1439,33 @@ function TaskDataManagerPage({
                   >
                     {sort[0]?.direction === "desc" ? "降序" : "升序"}
                   </Button>
-                  <div
-                    role="group"
+                  <SegmentedControl
                     aria-label="结果布局"
+                    value={layout}
+                    onValueChange={(next) => setLayout(next as "list" | "gallery")}
                     className="flex shrink-0 rounded-sm border border-border"
                   >
-                    <button
-                      type="button"
+                    <SegmentedControlItem
+                      value="list"
                       aria-label="列表视图"
-                      aria-pressed={layout === "list"}
                       className={cn(
-                        "inline-flex size-9 items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         layout === "list" && "bg-muted text-foreground",
                       )}
-                      onClick={() => setLayout("list")}
                     >
                       <Icon name="list" size={14} />
-                    </button>
-                    <button
-                      type="button"
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      value="gallery"
                       aria-label="画廊视图"
-                      aria-pressed={layout === "gallery"}
                       className={cn(
-                        "inline-flex size-9 items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         layout === "gallery" && "bg-muted text-foreground",
                       )}
-                      onClick={() => setLayout("gallery")}
                     >
                       <Icon name="grid" size={14} />
-                    </button>
-                  </div>
+                    </SegmentedControlItem>
+                  </SegmentedControl>
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button>列设置</Button>

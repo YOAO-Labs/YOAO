@@ -1,3 +1,12 @@
+import {
+  Pagination,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationList,
+  PaginationNext,
+  PaginationPrevious,
+} from "@ui-sdk/react/pagination";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
@@ -44,11 +53,21 @@ export function ListPagination({
   const showTotal = total != null && !(loading && total === 0);
   const canNext = hasNext ?? (pages != null && page + 1 < pages);
   const sizes = Array.from(new Set<number>([...LIST_PAGE_SIZES, pageSize])).sort((a, b) => a - b);
+  const showNumbered = hasNext === undefined && showTotal && pages != null && pages > 1;
+  const pageCount = Math.max(pages ?? 1, canNext ? page + 2 : page + 1);
+
   return (
-    <nav
+    <Pagination
       data-slot="list-pagination"
       aria-label={`${label}分页`}
       aria-busy={loading}
+      page={Math.min(Math.max(1, page + 1), pageCount)}
+      pageCount={pageCount}
+      disabled={loading}
+      onPageChange={(nextPage) => {
+        if (loading) return;
+        onPageChange(nextPage - 1);
+      }}
       className={cn(
         "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 px-3 py-3 text-xs text-muted-foreground sm:px-4",
         className,
@@ -77,25 +96,46 @@ export function ListPagination({
           </select>
           行
         </label>
-        <Button
-          type="button"
-          size="xs"
-          aria-label={previousLabel}
-          disabled={loading || page <= 0}
-          onClick={() => onPageChange(page - 1)}
-        >
-          上一页
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          aria-label={nextLabel}
-          disabled={loading || !canNext}
-          onClick={() => onPageChange(page + 1)}
-        >
-          下一页
-        </Button>
+        <PaginationList className="m-0 flex list-none flex-wrap items-center gap-1 p-0">
+          {({ items }) => (
+            <>
+              <PaginationItem>
+                <PaginationPrevious
+                  aria-label={previousLabel}
+                  render={(props) => (
+                    <Button {...props} type="button" size="xs" disabled={loading || page <= 0}>
+                      上一页
+                    </Button>
+                  )}
+                />
+              </PaginationItem>
+              {showNumbered &&
+                items.map((item) => (
+                  <PaginationItem key={item}>
+                    {typeof item === "number" ? (
+                      <PaginationLink
+                        page={item}
+                        className="inline-flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-sm border border-transparent px-1.5 text-xs tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground data-current:border-border data-current:bg-muted data-current:font-semibold data-current:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+                      />
+                    ) : (
+                      <PaginationEllipsis className="px-1 text-xs text-muted-foreground" />
+                    )}
+                  </PaginationItem>
+                ))}
+              <PaginationItem>
+                <PaginationNext
+                  aria-label={nextLabel}
+                  render={(props) => (
+                    <Button {...props} type="button" size="xs" disabled={loading || !canNext}>
+                      下一页
+                    </Button>
+                  )}
+                />
+              </PaginationItem>
+            </>
+          )}
+        </PaginationList>
       </div>
-    </nav>
+    </Pagination>
   );
 }

@@ -146,7 +146,7 @@ describe("ProjectActionsMenu", () => {
 
       await user.keyboard("{Enter}");
       const dialog = await screen.findByRole("dialog", { name: "导出标注数据" });
-      expect(within(dialog).getByRole("button", { name: /Video JSON/i })).toBeInTheDocument();
+      expect(within(dialog).getByRole("checkbox", { name: /Video JSON/i })).toBeInTheDocument();
       expect(dialog.contains(document.activeElement)).toBe(true);
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -187,12 +187,9 @@ describe("ProjectActionsMenu", () => {
     fireEvent.click(screen.getByTitle("更多操作"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "导出标注数据" }));
 
-    expect(await screen.findByRole("button", { name: /^原生 JSON/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: /^Point Mask/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^COCO 通用/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: /^原生 JSON/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^Point Mask/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /^COCO 通用/ })).not.toBeInTheDocument();
   });
 
   it("未验证 adapter 不暴露标注导入", async () => {

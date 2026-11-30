@@ -1,3 +1,18 @@
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@ui-sdk/react/accordion";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+} from "@ui-sdk/react/drawer";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -10,7 +25,6 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
-  type MouseEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -324,22 +338,24 @@ function SortOptions({
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <div className="flex gap-0.5">
+      <SegmentedControl
+        aria-label={label}
+        value={value}
+        onValueChange={(next) => {
+          if (next) onChange(next);
+        }}
+        className="flex gap-0.5"
+      >
         {opts.map((o) => (
-          <button
+          <SegmentedControlItem
             key={o.v}
-            type="button"
-            onClick={() => onChange(o.v)}
-            className={`cursor-pointer appearance-none rounded-sm border border-border px-2.5 py-1 text-xs ${
-              value === o.v
-                ? "bg-brand/10 font-semibold text-brand"
-                : "bg-card font-normal text-foreground"
-            }`}
+            value={o.v}
+            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-2.5 py-1 text-xs font-normal text-foreground data-checked:bg-brand/10 data-checked:font-semibold data-checked:text-brand"
           >
             {o.label}
-          </button>
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
     </div>
   );
 }
@@ -459,9 +475,6 @@ function PersonDrawer({
   const { data, isLoading } = useAdminPersonDetail(userId, period, project);
 
   const [drill, setDrill] = useState<{ type: "reject" | "class"; value: string } | null>(null);
-  const toggleDrill = (type: "reject" | "class", value: string) => {
-    setDrill((cur) => (cur && cur.type === type && cur.value === value ? null : { type, value }));
-  };
 
   const drillToProject = (projectId: string) => {
     navigate(`/review?project=${projectId}&assignee=${userId}`);
@@ -477,24 +490,28 @@ function PersonDrawer({
   );
 
   return (
-    <div onClick={onClose} className="fixed inset-0 z-modal flex justify-end bg-black/40">
-      <div
-        onClick={(e: MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-        className="flex w-[min(540px,100%)] flex-col border-l border-border bg-card"
-      >
+    <Drawer
+      open
+      side="right"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DrawerBackdrop className="bg-black/40" />
+      <DrawerContent className="flex h-full w-[min(540px,100%)] flex-col border-l border-border bg-card shadow-lg outline-none">
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
-          <div className="text-sm font-semibold">{data?.name ?? "成员详情"}</div>
-          <button
-            type="button"
-            onClick={onClose}
+          <DrawerTitle className="m-0 text-sm font-semibold">
+            {data?.name ?? "成员详情"}
+          </DrawerTitle>
+          <DrawerClose
             aria-label="关闭"
             className="cursor-pointer appearance-none border-0 bg-transparent text-muted-foreground"
           >
             <Icon name="x" size={16} />
-          </button>
+          </DrawerClose>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {isLoading || !data ? (
             <div className="p-8 text-center text-muted-foreground">加载中...</div>
           ) : (
@@ -577,43 +594,56 @@ function PersonDrawer({
                     )}
                   </div>
                   <div className="py-2">
-                    {data.reject_reason_breakdown.map((r) => {
-                      const label =
-                        REJECT_REASON_TYPE_LABELS[
-                          r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
-                        ] ?? r.reason_type;
-                      const active = drill?.type === "reject" && drill.value === r.reason_type;
-                      const rowBody = (
-                        <>
-                          <span>{label}</span>
-                          <span className="tabular-nums text-muted-foreground">
-                            {r.count} · {r.pct}%
-                          </span>
-                        </>
-                      );
-                      return project ? (
-                        <div key={r.reason_type}>
-                          <button
-                            type="button"
-                            className={DISTRIBUTION_LINK_CLASS}
-                            onClick={() => toggleDrill("reject", r.reason_type)}
-                          >
-                            {rowBody}
-                          </button>
-                          {active && (
-                            <DrillTaskList
-                              projectId={project}
-                              assigneeId={userId}
-                              rejectReasonType={r.reason_type}
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        <div key={r.reason_type} className={DISTRIBUTION_ROW_CLASS}>
-                          {rowBody}
-                        </div>
-                      );
-                    })}
+                    {project ? (
+                      <Accordion
+                        aria-label="Reject 原因下钻"
+                        value={drill?.type === "reject" ? [drill.value] : []}
+                        onValueChange={(values) =>
+                          setDrill(values[0] ? { type: "reject", value: values[0] } : null)
+                        }
+                      >
+                        {data.reject_reason_breakdown.map((r) => {
+                          const label =
+                            REJECT_REASON_TYPE_LABELS[
+                              r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
+                            ] ?? r.reason_type;
+                          return (
+                            <AccordionItem key={r.reason_type} value={r.reason_type}>
+                              <AccordionHeader className="m-0 font-normal">
+                                <AccordionTrigger className={DISTRIBUTION_LINK_CLASS}>
+                                  <span>{label}</span>
+                                  <span className="tabular-nums text-muted-foreground">
+                                    {r.count} · {r.pct}%
+                                  </span>
+                                </AccordionTrigger>
+                              </AccordionHeader>
+                              <AccordionPanel>
+                                <DrillTaskList
+                                  projectId={project}
+                                  assigneeId={userId}
+                                  rejectReasonType={r.reason_type}
+                                />
+                              </AccordionPanel>
+                            </AccordionItem>
+                          );
+                        })}
+                      </Accordion>
+                    ) : (
+                      data.reject_reason_breakdown.map((r) => {
+                        const label =
+                          REJECT_REASON_TYPE_LABELS[
+                            r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
+                          ] ?? r.reason_type;
+                        return (
+                          <div key={r.reason_type} className={DISTRIBUTION_ROW_CLASS}>
+                            <span>{label}</span>
+                            <span className="tabular-nums text-muted-foreground">
+                              {r.count} · {r.pct}%
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </Card>
               )}
@@ -627,39 +657,44 @@ function PersonDrawer({
                     )}
                   </div>
                   <div className="py-2">
-                    {data.class_distribution.map((c) => {
-                      const active = drill?.type === "class" && drill.value === c.class_name;
-                      const rowBody = (
-                        <>
+                    {project ? (
+                      <Accordion
+                        aria-label="类别覆盖下钻"
+                        value={drill?.type === "class" ? [drill.value] : []}
+                        onValueChange={(values) =>
+                          setDrill(values[0] ? { type: "class", value: values[0] } : null)
+                        }
+                      >
+                        {data.class_distribution.map((c) => (
+                          <AccordionItem key={c.class_name} value={c.class_name}>
+                            <AccordionHeader className="m-0 font-normal">
+                              <AccordionTrigger className={DISTRIBUTION_LINK_CLASS}>
+                                <span>{c.class_name}</span>
+                                <span className="tabular-nums text-muted-foreground">
+                                  {c.count} · {c.pct}%
+                                </span>
+                              </AccordionTrigger>
+                            </AccordionHeader>
+                            <AccordionPanel>
+                              <DrillTaskList
+                                projectId={project}
+                                assigneeId={userId}
+                                classNameFilter={c.class_name}
+                              />
+                            </AccordionPanel>
+                          </AccordionItem>
+                        ))}
+                      </Accordion>
+                    ) : (
+                      data.class_distribution.map((c) => (
+                        <div key={c.class_name} className={DISTRIBUTION_ROW_CLASS}>
                           <span>{c.class_name}</span>
                           <span className="tabular-nums text-muted-foreground">
                             {c.count} · {c.pct}%
                           </span>
-                        </>
-                      );
-                      return project ? (
-                        <div key={c.class_name}>
-                          <button
-                            type="button"
-                            className={DISTRIBUTION_LINK_CLASS}
-                            onClick={() => toggleDrill("class", c.class_name)}
-                          >
-                            {rowBody}
-                          </button>
-                          {active && (
-                            <DrillTaskList
-                              projectId={project}
-                              assigneeId={userId}
-                              classNameFilter={c.class_name}
-                            />
-                          )}
                         </div>
-                      ) : (
-                        <div key={c.class_name} className={DISTRIBUTION_ROW_CLASS}>
-                          {rowBody}
-                        </div>
-                      );
-                    })}
+                      ))
+                    )}
                     {(() => {
                       const sum = data.class_distribution.reduce((s, c) => s + c.pct, 0);
                       const other = Math.max(0, 100 - sum);
@@ -698,8 +733,8 @@ function PersonDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DrawerContent>
+    </Drawer>
   );
 }
 

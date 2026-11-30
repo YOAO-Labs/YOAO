@@ -1,3 +1,5 @@
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { randomId } from "@/utils/id";
@@ -487,30 +489,33 @@ function InsightsContent({
           )}
         </div>
       )}
-      <nav className="mt-4 flex gap-2 border-b border-border pb-3" aria-label="数据洞察视图">
-        {(
-          [
-            ["overview", "概览与类别"],
-            ["samples", "冻结样本"],
-            ["compare", "版本比较"],
-          ] as const
-        ).map(([value, label]) => (
-          <Button
-            key={value}
-            size="sm"
-            variant="ghost"
-            className={
-              view === value
-                ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
-                : "text-muted-foreground"
-            }
-            aria-pressed={view === value}
-            onClick={() => update({ data_view: value })}
-          >
-            {label}
-          </Button>
-        ))}
-      </nav>
+      <Tabs
+        activation="manual"
+        value={view}
+        onValueChange={(next) => {
+          if (next === "overview" || next === "samples" || next === "compare") {
+            update({ data_view: next });
+          }
+        }}
+      >
+        <TabsList className="mt-4 flex gap-2 border-b border-border pb-3" aria-label="数据洞察视图">
+          {(
+            [
+              ["overview", "概览与类别"],
+              ["samples", "冻结样本"],
+              ["compare", "版本比较"],
+            ] as const
+          ).map(([value, label]) => (
+            <TabsTab
+              key={value}
+              value={value}
+              className="cursor-pointer rounded-md border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-selected:bg-chart-1/10 data-selected:text-chart-1"
+            >
+              {label}
+            </TabsTab>
+          ))}
+        </TabsList>
+      </Tabs>
       {!ready && (
         <p className="mt-4 text-sm text-muted-foreground">
           版本构建完成后可查看冻结数据洞察。
@@ -1014,53 +1019,37 @@ function InsightsContent({
                 ))}
               </select>
             </label>
-            <label className="grid gap-1.5 text-xs">
-              冻结类别
-              <select
-                className={inputClass}
-                value={rawClass}
-                onChange={(event) => update({ data_class: event.target.value, data_page: "0" })}
-              >
-                <option value="">全部冻结类别</option>
-                {classIndex !== undefined &&
-                  !filterClasses.data?.items.some((row) => row.index === classIndex) && (
-                    <option value={rawClass}>
-                      {selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`}
-                    </option>
-                  )}
-                {filterClasses.data?.items.map((row) => (
-                  <option key={row.index} value={row.index}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">查找更多冻结类别</summary>
-            <label className="mt-2 block">
-              搜索冻结类别
-              <input
-                className={`${inputClass} mt-1 max-w-sm`}
-                value={filterSearch}
-                onChange={(event) => {
-                  setFilterSearch(event.target.value);
-                  setFilterPage(0);
-                }}
-              />
-            </label>
-            <Pages
-              label="筛选类别"
-              size={filterPageSize}
-              onSizeChange={(value) =>
-                update({ data_filter_page_size: String(value), data_filter_page: "0" })
+            <AsyncPaginatedCombobox
+              label="冻结类别"
+              value={rawClass}
+              onValueChange={(next) => update({ data_class: next ?? "", data_page: "0" })}
+              staticOptions={[{ value: "", label: "全部冻结类别" }]}
+              selectedFallbackLabel={
+                classIndex !== undefined
+                  ? (selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`)
+                  : undefined
               }
-              page={filterPage}
-              total={filterClasses.data?.total ?? 0}
+              options={(filterClasses.data?.items ?? []).map((row) => ({
+                value: String(row.index),
+                label: row.name,
+              }))}
+              placeholder="搜索或选择冻结类别"
+              clearable={Boolean(rawClass)}
+              clearLabel="清除冻结类别筛选"
+              search={filterSearch}
+              onSearchChange={(next) => {
+                setFilterSearch(next);
+                setFilterPage(0);
+              }}
               loading={filterClasses.isFetching}
-              onChange={setFilterPage}
+              page={filterPage}
+              pageCount={Math.max(1, Math.ceil((filterClasses.data?.total ?? 0) / filterPageSize))}
+              total={filterClasses.data?.total ?? 0}
+              onPageChange={setFilterPage}
+              previousPageLabel="上一页筛选类别"
+              nextPageLabel="下一页筛选类别"
             />
-          </details>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
               筛选在服务端分页前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。

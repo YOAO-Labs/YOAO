@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw, Search, X } from "lucide-react";
+
+const LazyHotkeyStageFilter = lazy(() => import("./HotkeyStageFilter"));
 import type { AttributeSchema } from "@/api/projects";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { HighlightText } from "@/components/ui/HighlightText";
@@ -812,48 +814,16 @@ export function HotkeyCheatSheet({
                 </button>
               )}
             </div>
-            <div
-              role="radiogroup"
-              aria-label="工作台类型"
-              className="flex rounded-md border border-border p-0.5 text-xs"
-            >
-              {(
-                [
-                  ["current", `当前工作台（${HOTKEY_STAGE_LABEL[currentStage]}）`],
-                  ["all", "全部类型"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-label={
-                    value === "current"
-                      ? `当前工作台（${HOTKEY_STAGE_LABEL[currentStage]}）`
-                      : label
-                  }
-                  aria-checked={stageFilter === value}
-                  onClick={() => setStageFilter(value)}
-                  className={`flex-1 rounded-[4px] px-2 py-1 transition-none ${
-                    stageFilter === value
-                      ? "bg-card font-medium text-foreground shadow-none"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {value === "current" ? (
-                    <>
-                      {"当前工作台（"}
-                      <span className={`font-medium ${STAGE_TEXT_CLASS[currentStage]}`}>
-                        {HOTKEY_STAGE_LABEL[currentStage]}
-                      </span>
-                      {"）"}
-                    </>
-                  ) : (
-                    label
-                  )}
-                </button>
-              ))}
-            </div>
+            {open && (
+              <Suspense fallback={null}>
+                <LazyHotkeyStageFilter
+                  stageFilter={stageFilter}
+                  currentStage={currentStage}
+                  stageTextClass={STAGE_TEXT_CLASS[currentStage]}
+                  onChange={setStageFilter}
+                />
+              </Suspense>
+            )}
             <TabsList
               aria-label="快捷键分类"
               className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0 md:flex-col md:items-stretch"

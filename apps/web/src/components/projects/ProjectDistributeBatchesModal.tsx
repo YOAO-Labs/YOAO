@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
+import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ApiError } from "@/api/client";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { Modal } from "@/components/ui/Modal";
@@ -123,32 +125,31 @@ export function ProjectDistributeBatchesModal({ projectId, batchIds, onClose }: 
         依次分配给所选标注员或审核员。每个批次的每项职责最多分配一人；未选择人员的职责不变。
       </div>
 
-      <div className={styles.scopeTabs}>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setScope("unassigned");
-            setPreview(null);
-          }}
+      <SegmentedControl
+        aria-label="分派覆盖范围"
+        value={scope}
+        disabled={busy}
+        onValueChange={(next) => {
+          setScope(next as "unassigned" | "all");
+          setPreview(null);
+        }}
+        className={styles.scopeTabs}
+      >
+        <SegmentedControlItem
+          value="unassigned"
           className={clsx(styles.scopeChip, scope === "unassigned" && styles.scopeChipActive)}
           title="只填补未分派的职责，不覆盖已有负责人"
         >
           仅未分派的职责
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setScope("all");
-            setPreview(null);
-          }}
+        </SegmentedControlItem>
+        <SegmentedControlItem
+          value="all"
           className={clsx(styles.scopeChip, scope === "all" && styles.scopeChipActive)}
           title={batchIds ? "覆盖所选批次中的已有分派" : "覆盖所有非归档批次（含已分派）"}
         >
           {batchIds ? "覆盖选中批次的分派" : "覆盖全部批次"}
-        </button>
-      </div>
+        </SegmentedControlItem>
+      </SegmentedControl>
 
       {preview && (
         <DistributionPreview
@@ -301,30 +302,48 @@ function Column({
           {title}
         </Badge>
       </div>
-      {members.length === 0 && <div className={styles.emptyMembers}>暂无成员</div>}
-      {members.map((m) => {
-        const checked = selected.has(m.user_id);
-        return (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onToggle(m.user_id)}
-            className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
-          >
-            <span className={clsx(styles.checkMark, checked && styles.checkMarkChecked)}>
-              {checked && <Icon name="check" size={10} />}
-            </span>
-            <UserAvatar
-              size="sm"
-              user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
-            />
-            <span className={styles.memberText}>
-              <span className={styles.memberName}>{m.user_name}</span>
-              <span className={styles.memberEmail}>{m.user_email}</span>
-            </span>
-          </button>
-        );
-      })}
+      {members.length === 0 ? (
+        <div className={styles.emptyMembers}>暂无成员</div>
+      ) : (
+        <Listbox
+          multiple
+          aria-label={title}
+          value={Array.from(selected)}
+          onValueChange={(next) => {
+            const nextSet = new Set(next);
+            for (const id of selected) {
+              if (!nextSet.has(id)) onToggle(id);
+            }
+            for (const id of nextSet) {
+              if (!selected.has(id)) onToggle(id);
+            }
+          }}
+        >
+          {members.map((m) => {
+            const checked = selected.has(m.user_id);
+            return (
+              <ListboxItem
+                key={m.id}
+                value={m.user_id}
+                label={`${m.user_name} ${m.user_email}`}
+                className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
+              >
+                <span className={clsx(styles.checkMark, checked && styles.checkMarkChecked)}>
+                  {checked && <Icon name="check" size={10} />}
+                </span>
+                <UserAvatar
+                  size="sm"
+                  user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
+                />
+                <span className={styles.memberText}>
+                  <span className={styles.memberName}>{m.user_name}</span>
+                  <span className={styles.memberEmail}>{m.user_email}</span>
+                </span>
+              </ListboxItem>
+            );
+          })}
+        </Listbox>
+      )}
     </div>
   );
 }

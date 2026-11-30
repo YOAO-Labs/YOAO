@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -118,10 +119,11 @@ export function TrainingQueuePanel({
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 py-2">
-          <div
+          <SegmentedControl
             className="flex flex-wrap gap-0.5 rounded-md bg-muted/60 p-1"
-            role="group"
             aria-label="筛选训练状态"
+            value={state}
+            onValueChange={(next) => onFilter({ state: next as QueueState })}
           >
             {(
               [
@@ -131,21 +133,26 @@ export function TrainingQueuePanel({
                 ["all", "全部实验"],
               ] as const
             ).map(([key, label]) => (
-              <Button
+              <SegmentedControlItem
                 key={key}
-                size="sm"
-                variant="ghost"
-                aria-pressed={state === key}
-                className={cn(
-                  "h-7 px-2.5 text-xs hover:translate-y-0",
-                  state === key && "bg-background text-foreground shadow-sm hover:bg-background",
+                value={key}
+                render={(props) => (
+                  <Button
+                    {...props}
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 px-2.5 text-xs hover:translate-y-0",
+                      state === key &&
+                        "bg-background text-foreground shadow-sm hover:bg-background",
+                    )}
+                  >
+                    {label}
+                  </Button>
                 )}
-                onClick={() => onFilter({ state: key })}
-              >
-                {label}
-              </Button>
+              />
             ))}
-          </div>
+          </SegmentedControl>
           <select
             aria-label="筛选训练器"
             value={framework}

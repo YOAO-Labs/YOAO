@@ -1,7 +1,7 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
 import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -27,9 +27,14 @@ import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
 import { displayClassName } from "../stage/colors";
 import { AttributeForm, getMissingRequired } from "./AttributeForm";
-import { PreannotateConfigForm } from "@/pages/AIPreAnnotate/components/PreannotateConfigForm";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
 import { type PreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
+
+const LazyPreannotateConfigForm = lazy(() =>
+  import("@/pages/AIPreAnnotate/components/PreannotateConfigForm").then((m) => ({
+    default: m.PreannotateConfigForm,
+  })),
+);
 import {
   AI_PANEL_HEADER_CLASS,
   AI_PANEL_ICON_CLASS,
@@ -867,14 +872,16 @@ export function AIPredictionPopover({
                 这里的改动用于下一轮，不会改变上方本次请求或重试输入。
               </p>
             )}
-            <PreannotateConfigForm
-              cfg={cfg}
-              backends={backends}
-              selectedBackendId={selectedBackendId}
-              onSelectBackend={onSelectBackend}
-              projectMlBackendId={projectMlBackendId}
-              backendSelectorLabel={phase === "idle" ? "本次后端" : "下一轮后端"}
-            />
+            <Suspense fallback={null}>
+              <LazyPreannotateConfigForm
+                cfg={cfg}
+                backends={backends}
+                selectedBackendId={selectedBackendId}
+                onSelectBackend={onSelectBackend}
+                projectMlBackendId={projectMlBackendId}
+                backendSelectorLabel={phase === "idle" ? "本次后端" : "下一轮后端"}
+              />
+            </Suspense>
             {phase !== "idle" && (
               <Button
                 type="button"

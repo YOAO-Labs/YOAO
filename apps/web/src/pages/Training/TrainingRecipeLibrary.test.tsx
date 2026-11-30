@@ -68,7 +68,8 @@ it("captures the expected head, preserves edits on conflict and requires an expl
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "保存为配方" }));
-  await user.selectOptions(screen.getByLabelText("配方保存位置"), "recipe");
+  await user.click(screen.getByRole("combobox", { name: "配方保存位置" }));
+  await user.click(await screen.findByRole("option", { name: /原配方/ }));
   await user.type(screen.getByLabelText("配方名称"), "保留编辑");
   await user.type(screen.getByLabelText("配方说明"), "说明");
   vi.mocked(trainingRecipesApi.save).mockRejectedValueOnce(new ApiError(409, "配方出现新修订"));

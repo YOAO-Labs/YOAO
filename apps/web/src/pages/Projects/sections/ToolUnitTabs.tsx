@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Icon } from "@/components/ui/Icon";
 import { clsx } from "clsx";
 import { TOOL_UNIT_GROUPS, type ProjectDataType, type ToolUnitId } from "@/constants/toolUnits";
@@ -22,50 +23,56 @@ export function ToolUnitTabs({
 }: Props) {
   const visible = TOOL_UNIT_GROUPS.filter((g) => g.available && bindings[g.id] !== undefined);
   return (
-    <div className="mb-3 flex flex-wrap gap-1.5 pb-2">
-      {visible.map((g) => {
-        const ub = bindings[g.id];
-        const active = activeUnit === g.id;
-        const enabled = !!ub?.enabled;
-        const label = toolUnitLabel(g.id, g.label, dataType);
-        return (
-          <div
-            key={g.id}
-            className={clsx(
-              "inline-flex items-center gap-1 rounded-md border border-transparent bg-transparent px-1 py-0.5",
-              active && "border-brand bg-brand/10",
-              !enabled && "[&_button]:opacity-50",
-            )}
-          >
-            {allowToggle && onToggle && (
-              <input
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => onToggle(g.id, e.target.checked)}
-                className="mx-0.5 ml-1 cursor-pointer accent-brand"
-                title={enabled ? "点击禁用此工具单位" : "点击启用此工具单位"}
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => onSelect(g.id)}
+    <Tabs
+      value={activeUnit}
+      onValueChange={(next) => onSelect(next as ToolUnitId)}
+      activation="manual"
+    >
+      <TabsList className="mb-3 flex flex-wrap gap-1.5 pb-2" aria-label="工具单位">
+        {visible.map((g) => {
+          const ub = bindings[g.id];
+          const active = activeUnit === g.id;
+          const enabled = !!ub?.enabled;
+          const label = toolUnitLabel(g.id, g.label, dataType);
+          return (
+            <div
+              key={g.id}
               className={clsx(
-                "inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 py-1 text-xs text-foreground hover:bg-muted",
-                active && "font-medium text-brand",
+                "inline-flex items-center gap-1 rounded-md border border-transparent bg-transparent px-1 py-0.5",
+                active && "border-brand bg-brand/10",
+                !enabled && "[&_button]:opacity-50",
               )}
             >
-              <Icon name={g.icon} size={12} />
-              <span>{label}</span>
-              {ub && ub.classRows.length > 0 && (
-                <span className="rounded-sm bg-border px-1.5 py-px text-2xs text-muted-foreground">
-                  {ub.classRows.length}
-                </span>
+              {allowToggle && onToggle && (
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => onToggle(g.id, e.target.checked)}
+                  className="mx-0.5 ml-1 cursor-pointer accent-brand"
+                  aria-label={enabled ? `禁用 ${label}` : `启用 ${label}`}
+                  title={enabled ? "点击禁用此工具单位" : "点击启用此工具单位"}
+                />
               )}
-            </button>
-          </div>
-        );
-      })}
-    </div>
+              <TabsTab
+                value={g.id}
+                className={clsx(
+                  "inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 py-1 text-xs text-foreground hover:bg-muted",
+                  active && "font-medium text-brand",
+                )}
+              >
+                <Icon name={g.icon} size={12} />
+                <span>{label}</span>
+                {ub && ub.classRows.length > 0 && (
+                  <span className="rounded-sm bg-border px-1.5 py-px text-2xs text-muted-foreground">
+                    {ub.classRows.length}
+                  </span>
+                )}
+              </TabsTab>
+            </div>
+          );
+        })}
+      </TabsList>
+    </Tabs>
   );
 }
 

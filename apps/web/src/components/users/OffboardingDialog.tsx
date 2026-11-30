@@ -1,4 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -637,40 +638,51 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
             </div>
           )}
 
-          <div className="grid gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              className={`rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "handoff" ? "border-brand bg-status-info-alt-soft" : "border-border bg-card hover:bg-muted"}`}
-              onClick={() => {
-                setMode("handoff");
+          <RadioGroup
+            aria-label="停用方式"
+            value={mode}
+            disabled={historical || offboard.isPending || previewQuery.isFetching}
+            onValueChange={(next) => {
+              if (next === "handoff" || next === "emergency_suspend") {
+                setMode(next);
                 setFormError(null);
-              }}
-              disabled={historical || offboard.isPending || previewQuery.isFetching}
+              }
+            }}
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            <label
+              className={`cursor-pointer rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "handoff" ? "border-brand bg-status-info-alt-soft" : "border-border bg-card hover:bg-muted"}`}
             >
               <div className="flex items-center gap-2 text-sm font-semibold">
+                <Radio
+                  value="handoff"
+                  className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border bg-card data-checked:border-[4px] data-checked:border-brand"
+                >
+                  <RadioIndicator />
+                </Radio>
                 <Icon name="arrowRight" size={14} className="text-brand" /> 正常离职交接
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 按项目分别选择接收人，完成责任转移后停用账号。
               </div>
-            </button>
-            <button
-              type="button"
-              className={`rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "emergency_suspend" ? "border-status-caution bg-status-caution-soft" : "border-border bg-card hover:bg-muted"}`}
-              onClick={() => {
-                setMode("emergency_suspend");
-                setFormError(null);
-              }}
-              disabled={historical || offboard.isPending || previewQuery.isFetching}
+            </label>
+            <label
+              className={`cursor-pointer rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "emergency_suspend" ? "border-status-caution bg-status-caution-soft" : "border-border bg-card hover:bg-muted"}`}
             >
               <div className="flex items-center gap-2 text-sm font-semibold">
+                <Radio
+                  value="emergency_suspend"
+                  className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border bg-card data-checked:border-[4px] data-checked:border-status-caution"
+                >
+                  <RadioIndicator />
+                </Radio>
                 <Icon name="shieldAlert" size={14} className="text-status-caution" /> 紧急停用
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 立即阻断登录并吊销 API Key，未交接责任保留到后续处理。
               </div>
-            </button>
-          </div>
+            </label>
+          </RadioGroup>
 
           {preview.projects.length === 0 ? (
             <div className="rounded-lg border border-border bg-muted px-3.5 py-4 text-sm text-muted-foreground">

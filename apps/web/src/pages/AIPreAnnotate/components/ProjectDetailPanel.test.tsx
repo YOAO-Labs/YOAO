@@ -650,7 +650,7 @@ describe("ProjectDetailPanel", () => {
     fireEvent.change(screen.getByPlaceholderText(/car, person/), {
       target: { value: "car, person" },
     });
-    fireEvent.click(screen.getByLabelText(/并行/));
+    fireEvent.click(screen.getByRole("radio", { name: /并行/ }));
     fireEvent.click(screen.getByRole("button", { name: /跑预标.*2 批/ }));
 
     await waitFor(() => {

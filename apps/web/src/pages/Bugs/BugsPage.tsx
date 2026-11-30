@@ -4,6 +4,7 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { bugReportsApi, type BugReportDetail } from "@/api/bug-reports";
 import { useToastStore } from "@/components/ui/Toast";
 import { Icon } from "@/components/ui/Icon";
@@ -422,12 +423,18 @@ export function BugsPage() {
               </div>
             )}
 
-            <div className={styles.statusActions}>
+            <SegmentedControl
+              aria-label="问题状态"
+              value={detail.status}
+              onValueChange={(next) => {
+                if (next && next !== detail.status) void updateStatus(detail.id, next);
+              }}
+              className={styles.statusActions}
+            >
               {STATUS_OPTIONS.map((s) => (
-                <button
+                <SegmentedControlItem
                   key={s}
-                  onClick={() => updateStatus(detail.id, s)}
-                  disabled={detail.status === s}
+                  value={s}
                   className={
                     detail.status === s
                       ? `${styles.statusButton} ${styles.statusButtonActive}`
@@ -435,9 +442,9 @@ export function BugsPage() {
                   }
                 >
                   {statusLabel[s]}
-                </button>
+                </SegmentedControlItem>
               ))}
-            </div>
+            </SegmentedControl>
 
             <div className={styles.commentsSection}>
               <div className={styles.sectionTitle}>评论 ({detail.comments?.length ?? 0})</div>

@@ -3,6 +3,7 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -45,43 +46,54 @@ export function EmployeeDashboard() {
   return (
     <div>
       <div className="sticky top-0 z-local-1 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-7 py-3">
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="工作模式">
-          <Button
-            role="tab"
-            aria-selected={tab === "annotate"}
-            variant={tab === "annotate" ? "primary" : "default"}
-            size="sm"
-            onClick={() => setTab("annotate")}
-            data-testid="employee-tab-annotate"
-          >
-            <Icon name="target" size={12} />
-            标注工作
-          </Button>
-          <Button
-            role="tab"
-            aria-selected={tab === "review"}
-            variant={tab === "review" ? "primary" : "default"}
-            size="sm"
-            onClick={() => setTab("review")}
-            data-testid="employee-tab-review"
-          >
-            <Icon name="check" size={12} />
-            质检工作
-          </Button>
-          {viewerProjects.length > 0 && (
-            <Button
-              role="tab"
-              aria-selected={tab === "browse"}
-              variant={tab === "browse" ? "primary" : "default"}
-              size="sm"
-              onClick={() => setTab("browse")}
-              data-testid="employee-tab-browse"
-            >
-              <Icon name="folder" size={12} />
-              浏览项目
-            </Button>
-          )}
-        </div>
+        <Tabs value={tab} onValueChange={(next) => setTab(next as WorkTab)} activation="manual">
+          <TabsList className="flex items-center gap-1.5" aria-label="工作模式">
+            <TabsTab
+              value="annotate"
+              render={(props) => (
+                <Button
+                  {...props}
+                  variant={tab === "annotate" ? "primary" : "default"}
+                  size="sm"
+                  data-testid="employee-tab-annotate"
+                >
+                  <Icon name="target" size={12} />
+                  标注工作
+                </Button>
+              )}
+            />
+            <TabsTab
+              value="review"
+              render={(props) => (
+                <Button
+                  {...props}
+                  variant={tab === "review" ? "primary" : "default"}
+                  size="sm"
+                  data-testid="employee-tab-review"
+                >
+                  <Icon name="check" size={12} />
+                  质检工作
+                </Button>
+              )}
+            />
+            {viewerProjects.length > 0 && (
+              <TabsTab
+                value="browse"
+                render={(props) => (
+                  <Button
+                    {...props}
+                    variant={tab === "browse" ? "primary" : "default"}
+                    size="sm"
+                    data-testid="employee-tab-browse"
+                  >
+                    <Icon name="folder" size={12} />
+                    浏览项目
+                  </Button>
+                )}
+              />
+            )}
+          </TabsList>
+        </Tabs>
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => navigate("/annotate", { state: location.state })}>
             标注列表

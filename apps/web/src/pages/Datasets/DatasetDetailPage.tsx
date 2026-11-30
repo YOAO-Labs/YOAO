@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ArrowLeft, Grid2X2, List, Upload } from "lucide-react";
 import {
   datasetsApi,
@@ -536,22 +537,39 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                     冻结当前筛选
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  aria-label="表格视图"
-                  aria-pressed={state.view === "table"}
-                  onClick={() => patch({ view: undefined })}
+                <SegmentedControl
+                  aria-label="内容展示视图"
+                  value={state.view}
+                  onValueChange={(next) => patch({ view: next === "grid" ? "grid" : undefined })}
+                  className="inline-flex items-center gap-1"
                 >
-                  <List className="size-3.5" />
-                </Button>
-                <Button
-                  size="sm"
-                  aria-label="网格视图"
-                  aria-pressed={state.view === "grid"}
-                  onClick={() => patch({ view: "grid" })}
-                >
-                  <Grid2X2 className="size-3.5" />
-                </Button>
+                  <SegmentedControlItem
+                    value="table"
+                    aria-label="表格视图"
+                    render={(props) => (
+                      <Button
+                        {...props}
+                        size="sm"
+                        variant={state.view === "table" ? "primary" : "default"}
+                      >
+                        <List className="size-3.5" />
+                      </Button>
+                    )}
+                  />
+                  <SegmentedControlItem
+                    value="grid"
+                    aria-label="网格视图"
+                    render={(props) => (
+                      <Button
+                        {...props}
+                        size="sm"
+                        variant={state.view === "grid" ? "primary" : "default"}
+                      >
+                        <Grid2X2 className="size-3.5" />
+                      </Button>
+                    )}
+                  />
+                </SegmentedControl>
               </div>
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 py-2 text-xs text-muted-foreground">

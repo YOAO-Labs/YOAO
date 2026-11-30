@@ -1,4 +1,5 @@
 import { ListPagination } from "@/components/ui/ListPagination";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
@@ -58,7 +59,6 @@ export function AuditPage() {
   const { state: filters, issues, patch } = urlState;
   const [targetIdDraft, setTargetIdDraft] = useState(filters.targetId);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [actorQuery, setActorQuery] = useState("");
   const [detailKeyDraft, setDetailKeyDraft] = useState(filters.detailKey);
   const [detailValueDraft, setDetailValueDraft] = useState(filters.detailValue);
   const syncingTextDrafts = useRef({ targetId: false, detailKey: false, detailValue: false });
@@ -422,41 +422,25 @@ export function AuditPage() {
                   ))}
                 </FilterSelect>
               </label>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <span className="text-xs font-medium text-muted-foreground">操作人</span>
-                <Input
-                  aria-label="搜索审计操作人"
-                  placeholder="搜索姓名或邮箱"
-                  value={actorQuery}
-                  onChange={(event) => setActorQuery(event.target.value)}
-                  className="h-8"
-                />
-                <FilterSelect
-                  aria-label="审计操作人"
-                  value={actorId}
-                  onChange={(e) => {
-                    patch({ actorId: e.target.value, page: 1 }, { replace: false });
+                <AsyncPaginatedCombobox
+                  label="审计操作人"
+                  value={actorId || null}
+                  onValueChange={(next) => {
+                    patch({ actorId: next ?? "", page: 1 }, { replace: false });
                   }}
-                  className="w-full"
-                >
-                  <option value="">全部用户</option>
-                  {actorId && !usersData.some((user) => user.id === actorId) && (
-                    <option value={actorId}>当前指定用户</option>
-                  )}
-                  {usersData
-                    .filter(
-                      (user) =>
-                        user.id === actorId ||
-                        `${user.name} ${user.email}`
-                          .toLocaleLowerCase()
-                          .includes(actorQuery.trim().toLocaleLowerCase()),
-                    )
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} · {u.email}
-                      </option>
-                    ))}
-                </FilterSelect>
+                  options={usersData.map((u) => ({
+                    value: u.id,
+                    label: `${u.name} · ${u.email}`,
+                    keywords: [u.name, u.email],
+                  }))}
+                  selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
+                  placeholder="全部用户（搜索姓名或邮箱）"
+                  emptyText="没有匹配的操作人"
+                  clearable
+                  clearLabel="清除操作人筛选"
+                />
               </div>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
                 对象 ID

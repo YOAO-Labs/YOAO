@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { AttributesMeta, AttributeMetaEntry } from "@/types";
 import { Switch } from "@/components/ui/Switch";
-import { usePopover } from "@/hooks/usePopover";
 import type { DirtyTracker } from "../state/useDirtyTracker";
+
+const LazyAttributeDescriptionPopover = lazy(() => import("./AttributeDescriptionPopover"));
 
 const INPUT_CLASS =
   "appearance-none rounded-[3px] border border-border bg-card px-1.5 py-1 text-xs text-foreground";
@@ -392,63 +391,30 @@ export function AttributeForm({
 }
 
 function DescriptionPopover({ description }: { description: string }) {
-  const pop = usePopover();
-  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const [engaged, setEngaged] = useState(false);
+
+  const fallbackButton = (
+    <button
+      type="button"
+      onMouseEnter={() => setEngaged(true)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setEngaged(true);
+      }}
+      aria-label={`查看说明：${description.slice(0, 50)}`}
+      className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
+    >
+      i
+    </button>
+  );
+
+  if (!engaged) {
+    return <span className="relative inline-flex">{fallbackButton}</span>;
+  }
 
   return (
-    <span
-      ref={(node) => {
-        containerRef.current = node;
-        pop.anchorRef.current = node;
-      }}
-      onMouseEnter={() => pop.setOpen(true)}
-      onMouseLeave={() => pop.close()}
-      className="relative inline-flex"
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          pop.toggle();
-        }}
-        aria-label={`查看说明：${description.slice(0, 50)}`}
-        className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
-      >
-        i
-      </button>
-      {pop.open && (
-        <div
-          ref={pop.popoverRef as React.MutableRefObject<HTMLDivElement | null>}
-          role="tooltip"
-          className="absolute left-0 top-[calc(100%+4px)] z-workbench-modal min-w-[180px] max-w-[280px] rounded border border-border bg-card px-2.5 py-2 text-xs leading-normal text-foreground shadow-lg [pointer-events:auto]"
-        >
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              a: ({ href, children }) => (
-                <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand">
-                  {children}
-                </a>
-              ),
-              p: ({ children }) => <p className="mb-1.5">{children}</p>,
-              ul: ({ children }) => <ul className="mb-1.5 pl-4">{children}</ul>,
-              ol: ({ children }) => <ol className="mb-1.5 pl-4">{children}</ol>,
-              code: ({ children }) => (
-                <code className="rounded-[3px] border border-border bg-muted px-1 py-px font-mono text-xs text-muted-foreground">
-                  {children}
-                </code>
-              ),
-              strong: ({ children }) => (
-                <strong className="font-semibold text-foreground">{children}</strong>
-              ),
-              em: ({ children }) => <em className="text-muted-foreground">{children}</em>,
-              li: ({ children }) => <li className="mb-0.5">{children}</li>,
-            }}
-          >
-            {description}
-          </ReactMarkdown>
-        </div>
-      )}
-    </span>
+    <Suspense fallback={<span className="relative inline-flex">{fallbackButton}</span>}>
+      <LazyAttributeDescriptionPopover description={description} initialOpen />
+    </Suspense>
   );
 }

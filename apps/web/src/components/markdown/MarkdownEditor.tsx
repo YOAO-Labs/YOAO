@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
 import {
   cloneElement,
@@ -1181,35 +1182,33 @@ function MarkdownEditorDocument({
         handleEditorBlur(event.nativeEvent)
       }
     >
-      <div className={styles.modeBar} role="tablist" aria-label="Markdown 编辑模式">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "edit"}
-          className={mode === "edit" ? styles.modeButtonActive : styles.modeButton}
-          onClick={() => setMode("edit")}
-        >
-          {MARKDOWN_EDITOR_LABELS.edit}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "source"}
-          className={mode === "source" ? styles.modeButtonActive : styles.modeButton}
-          onClick={() => setMode("source")}
-        >
-          {MARKDOWN_EDITOR_LABELS.source}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "preview"}
-          className={mode === "preview" ? styles.modeButtonActive : styles.modeButton}
-          onClick={() => setMode("preview")}
-        >
-          {MARKDOWN_EDITOR_LABELS.preview}
-        </button>
-      </div>
+      <Tabs
+        value={mode}
+        onValueChange={(next) => {
+          if (next === "edit" || next === "source" || next === "preview") setMode(next);
+        }}
+      >
+        <TabsList className={styles.modeBar} aria-label="Markdown 编辑模式">
+          <TabsTab
+            value="edit"
+            className={mode === "edit" ? styles.modeButtonActive : styles.modeButton}
+          >
+            {MARKDOWN_EDITOR_LABELS.edit}
+          </TabsTab>
+          <TabsTab
+            value="source"
+            className={mode === "source" ? styles.modeButtonActive : styles.modeButton}
+          >
+            {MARKDOWN_EDITOR_LABELS.source}
+          </TabsTab>
+          <TabsTab
+            value="preview"
+            className={mode === "preview" ? styles.modeButtonActive : styles.modeButton}
+          >
+            {MARKDOWN_EDITOR_LABELS.preview}
+          </TabsTab>
+        </TabsList>
+      </Tabs>
 
       <div className={mode === "preview" ? styles.editorSurfaceHidden : undefined}>
         <div ref={setOverlayContainer} className={styles.overlayHost}>

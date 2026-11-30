@@ -385,13 +385,12 @@ describe("UsersPage", () => {
     await screen.findByText("Alice");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: /邀请成员/ }));
-    await screen.findByText(target.display_id, { selector: "option" });
     fireEvent.change(screen.getByPlaceholderText("newuser@your-org.com"), {
       target: { value: " Tom+Review@Example.ORG " },
     });
-    fireEvent.change(screen.getByPlaceholderText("输入或选择项目名称"), {
-      target: { value: target.name },
-    });
+    const projectInput = screen.getByPlaceholderText("输入或选择项目名称");
+    await actor.click(projectInput);
+    await actor.click(await screen.findByRole("option", { name: new RegExp(target.display_id) }));
     fireEvent.change(screen.getByLabelText(/^项目职责/), { target: { value: "reviewer" } });
     fireEvent.change(screen.getByPlaceholderText("例如：标注组A"), {
       target: { value: "  质检组  " },

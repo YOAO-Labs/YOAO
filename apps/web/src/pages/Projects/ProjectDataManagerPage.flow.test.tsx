@@ -373,7 +373,7 @@ describe("ProjectDataManagerPage task data", () => {
     await waitFor(() => expect(captured.taskQueries).toHaveLength(1));
 
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    await user.click(screen.getByRole("button", { name: /标注员 task\.assignee/ }));
+    await user.click(screen.getByRole("option", { name: /标注员 task\.assignee/ }));
 
     expect(captured.taskQueries).toHaveLength(1);
     expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();

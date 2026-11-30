@@ -78,7 +78,7 @@ it("requires preview, shows workload, and discards a stale plan before retrying"
       />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: /Worker/ }));
+  fireEvent.click(screen.getByRole("option", { name: /Worker/ }));
   fireEvent.click(screen.getByRole("button", { name: "预览分派" }));
   await screen.findByText("新增待办 3 · 已有待办 5");
   expect(api.applyAssignment).not.toHaveBeenCalled();

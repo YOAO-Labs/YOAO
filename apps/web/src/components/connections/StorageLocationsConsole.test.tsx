@@ -26,7 +26,7 @@ it("opens migration preparation without requesting other tab data or losing URL 
     "href",
     "/datasets?dataset=d",
   );
-  fireEvent.click(screen.getByRole("button", { name: "存储位置" }));
+  fireEvent.click(screen.getByRole("tab", { name: "存储位置" }));
   expect(screen.getByTestId("url")).toHaveTextContent("page=3");
   expect(screen.getByTestId("url")).toHaveTextContent("page_size=50");
 });
@@ -48,7 +48,7 @@ it("opens Agent management without fetching another tab and preserves existing d
   expect(api.location).not.toHaveBeenCalled();
   expect(storage.bindings).not.toHaveBeenCalled();
   expect(migration.list).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "存储位置" }));
+  fireEvent.click(screen.getByRole("tab", { name: "存储位置" }));
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
   expect(screen.getByTestId("url")).toHaveTextContent("page=3&page_size=50");
   expect(screen.getByTestId("url")).toHaveTextContent("returnTo=");

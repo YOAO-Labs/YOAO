@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { StorageLocationAccessFields } from "@/components/connections/StorageLocationAccessFields";
 import { StorageCacheFields } from "@/components/connections/StorageCacheFields";
@@ -302,47 +303,34 @@ function SiteAgentsOwner() {
           </div>
         </div>
         <div className="grid gap-2 p-4 sm:max-w-md">
-          <label className="grid gap-1 text-sm">
-            站点筛选
-            <select
-              className={field}
-              value={siteId}
-              aria-describedby={siteHint}
-              onChange={(e) => patch({ agent_site: e.target.value || null, agents_page: null })}
-            >
-              <option value="">全部站点</option>
-              {siteId && !siteOptions.some((site) => site.id === siteId) && (
-                <option value={siteId}>{siteId}</option>
-              )}
-              {siteOptions.map((site) => (
-                <option key={site.id} value={site.id}>
-                  {site.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="grid gap-1 text-sm">
+            <span>站点筛选</span>
+            <AsyncPaginatedCombobox
+              label="站点筛选"
+              value={siteId || null}
+              onValueChange={(next) => patch({ agent_site: next || null, agents_page: null })}
+              options={siteOptions.map((site) => ({
+                value: site.id,
+                label: site.name,
+                keywords: [site.id],
+              }))}
+              selectedFallbackLabel={siteId || undefined}
+              placeholder="全部站点"
+              emptyText="没有匹配的站点"
+              describedBy={siteHint}
+              clearable
+              clearLabel="清除站点筛选"
+              loading={sites.isPending}
+              loadingMore={sites.isFetchingNextPage}
+              hasMore={!!sites.hasNextPage}
+              onLoadMore={() => void sites.fetchNextPage()}
+              loadMoreLabel="加载更多站点"
+              error={sites.error ? `无法读取站点。${errorMessage(sites.error)}` : null}
+            />
+          </div>
           <p id={siteHint} className={hint}>
             站点按页加载；未找到目标时可继续加载站点。
           </p>
-          {sites.hasNextPage && (
-            <Button
-              size="sm"
-              disabled={sites.isFetchingNextPage}
-              onClick={() => void sites.fetchNextPage()}
-            >
-              加载更多站点
-            </Button>
-          )}
-          {sites.isPending && (
-            <p role="status" className={hint}>
-              正在加载站点…
-            </p>
-          )}
-          {sites.error && (
-            <p role="alert" className="text-xs text-status-danger">
-              无法读取站点。{errorMessage(sites.error)}
-            </p>
-          )}
         </div>
         {agents.isPending ? (
           <p role="status" className="p-4 text-sm text-muted-foreground">
