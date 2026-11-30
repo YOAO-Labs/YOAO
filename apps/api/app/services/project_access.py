@@ -41,6 +41,7 @@ from app.db.enums import (
 )
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
+from app.db.owner_orm_compat import mark_missing_identity
 from app.services.task_creation_contract import (
     ProjectManagerFacts,
     decode_creation_reply,
@@ -227,7 +228,7 @@ async def _load_after_expired_project_disappeared(
     actor_id: uuid.UUID | None,
     project_id: uuid.UUID,
 ) -> Project | None:
-    db.sync_session._remove_newly_deleted([inspect(cached)])
+    mark_missing_identity(db.sync_session, inspect(cached))
     if db.autoflush:
         await db.flush()
     values = await _workspace_project_values(
