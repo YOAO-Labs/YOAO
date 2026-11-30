@@ -160,7 +160,7 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
           )}
           {confirm && (
             <div
-              className="mt-3 rounded-md border border-border p-3 text-sm"
+              className="mt-3 border-t border-border pt-3 text-sm"
               role="region"
               aria-label="确认清理原图缓存"
             >

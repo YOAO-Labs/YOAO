@@ -210,7 +210,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               {sourceData.items.map((source) => (
                 <article
                   key={source.source_id}
-                  className="min-w-0 rounded-md border border-border p-3 leading-relaxed"
+                  className="min-w-0 border-t border-border py-3 leading-relaxed"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="min-w-0 break-words text-sm font-semibold">
@@ -252,7 +252,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               <details
                 open={historyOpen}
                 onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-                className="rounded-md border border-border p-3"
+                className="border-t border-border pt-3"
               >
                 <summary className="cursor-pointer text-sm font-semibold">
                   关联后台任务历史 · {sourceData.jobs.total}

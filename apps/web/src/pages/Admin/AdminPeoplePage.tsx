@@ -763,7 +763,7 @@ function DrillTaskList({
         tasks.map((t) => (
           <div
             key={t.id}
-            className="flex items-center justify-between rounded-md bg-muted px-2 py-1 text-xs"
+            className="flex items-center justify-between border-b border-border px-2 py-1 text-xs last:border-b-0"
           >
             <span className="mono">{t.display_id}</span>
             <span className="text-muted-foreground">{t.status}</span>

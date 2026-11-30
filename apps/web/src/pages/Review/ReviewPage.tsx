@@ -158,7 +158,7 @@ function QueryErrorState({
 }) {
   return (
     <div
-      className={`flex flex-col items-center gap-2 rounded-md border border-border bg-card p-10 text-center ${compact ? "m-2 p-6" : ""}`}
+      className={`flex flex-col items-center gap-2 text-center ${compact ? "p-6" : "p-10"}`}
       role="alert"
     >
       <Icon name="warning" size={compact ? 20 : 28} className="text-status-danger" />

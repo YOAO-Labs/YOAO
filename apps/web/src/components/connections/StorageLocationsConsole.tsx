@@ -624,13 +624,13 @@ function ConsoleOwner() {
                             尚无探测记录；声明能力尚未在节点核验。
                           </p>
                         ) : (
-                          <ul className="space-y-2 text-xs">
+                          <ul className="divide-y divide-border text-xs">
                             {probeData?.map((probe) => {
                               const stale =
                                 new Date(probe.expires_at).getTime() <= now ||
                                 probe.code === "stale";
                               return (
-                                <li key={probe.node_id} className="rounded-md bg-muted p-2">
+                                <li key={probe.node_id} className="py-2">
                                   <div className="text-sm font-medium">
                                     {probe.node_id} ·{" "}
                                     {stale ? "已过期" : probe.ok ? "探测通过" : "探测未通过"} ·{" "}

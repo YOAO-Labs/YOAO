@@ -3,7 +3,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -485,7 +484,7 @@ export function CapabilityCatalogPanel() {
 
   return (
     <div className="mb-4">
-      <Card>
+      <section>
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <Icon name="layers" size={14} className="text-muted-foreground" />
@@ -667,7 +666,7 @@ export function CapabilityCatalogPanel() {
             )}
           </>
         )}
-      </Card>
+      </section>
     </div>
   );
 }

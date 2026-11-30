@@ -513,8 +513,8 @@ export function DirectInferencePluginModal({
                 </p>
               </div>
 
-              <fieldset className="flex flex-col gap-2.5 rounded-md border border-border bg-card p-3">
-                <legend className="px-1 text-xs font-medium text-foreground">
+              <fieldset className="flex min-w-0 flex-col gap-2.5">
+                <legend className="mb-2 text-xs font-medium text-foreground">
                   受控模型兼容性授权
                 </legend>
                 <p className="text-xs leading-normal text-muted-foreground">

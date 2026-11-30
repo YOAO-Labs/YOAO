@@ -34,7 +34,7 @@ export function QueryPausedState({
     <div
       role="status"
       aria-live="polite"
-      className={`flex flex-col items-center gap-2 rounded-md border border-border bg-status-caution-soft text-center text-muted-foreground ${compact ? "m-2 p-6" : "p-10"}`}
+      className={`flex flex-col items-center gap-2 text-center text-muted-foreground ${compact ? "p-4" : "p-10"}`}
     >
       <Icon name="pause" size={compact ? 20 : 28} className="text-status-caution" />
       <div className="text-sm font-semibold text-foreground">等待网络连接</div>
@@ -48,7 +48,7 @@ export function QueryPausedNotice({ resource }: { resource: string }) {
     <div
       role="status"
       aria-live="polite"
-      className="mb-3 flex items-center gap-2 rounded-md border border-border bg-status-caution-soft px-3 py-2.5 text-xs"
+      className="mb-3 flex items-center gap-2 border-l-2 border-status-caution px-3 py-2.5 text-xs"
     >
       <Icon name="pause" size={14} className="shrink-0 text-status-caution" />
       <span className="text-muted-foreground">{pausedMessage(resource, true)}</span>

@@ -219,16 +219,16 @@ export function ConnectorAllowlistSettings() {
             </Field>
           </FieldGroup>
 
-          <div className="flex flex-col gap-2" aria-label="当前白名单条目">
+          <div className="divide-y divide-border" aria-label="当前白名单条目">
             {entries.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">
+              <div className="py-4 text-center text-sm text-muted-foreground">
                 当前为空，保存后所有连接器创建、更新、测试与导入都会被拒绝。
               </div>
             ) : (
               entries.map((entry) => (
                 <div
                   key={entry}
-                  className="flex min-h-10 items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-1.5"
+                  className="flex min-h-10 items-center justify-between gap-3 py-1.5"
                 >
                   <code className="min-w-0 break-all text-sm text-foreground">{entry}</code>
                   <Button

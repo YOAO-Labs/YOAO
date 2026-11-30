@@ -441,7 +441,7 @@ function RetentionControls({
         </Button>
       </div>
       {editor && !denied && (
-        <div className="space-y-3 rounded-md border border-border p-3">
+        <div className="space-y-3 border-t border-border pt-3">
           <h3 className="text-sm font-medium">
             {editor === "policy"
               ? "调整本条保留期限"

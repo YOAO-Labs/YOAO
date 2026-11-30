@@ -205,10 +205,7 @@ export function VideoChapterSidebar({
   if (!datasetItemId) return null;
 
   return (
-    <div
-      data-testid="video-chapter-sidebar"
-      className="grid gap-2 p-2.5 px-3 border border-border rounded-lg bg-card"
-    >
+    <div data-testid="video-chapter-sidebar" className="grid gap-2 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-semibold">章节</span>
@@ -249,7 +246,7 @@ export function VideoChapterSidebar({
       {timelineDraftArmed && !editing && (
         <div
           data-testid="video-chapter-draft-hint"
-          className="flex items-center gap-1.5 py-1.5 px-2 rounded-lg bg-brand/10 text-brand text-xs"
+          className="flex items-center gap-1.5 py-1.5 text-xs text-brand"
         >
           <Icon name="scan" size={12} />
           在时间轴上按住拖动圈选章节范围…
@@ -266,7 +263,7 @@ export function VideoChapterSidebar({
         </div>
       )}
 
-      <div className="grid gap-1.5">
+      <div className="divide-y divide-border">
         {sortedChapters.map((chapter, idx) => {
           const isInside = frameIndex >= chapter.start_frame && frameIndex <= chapter.end_frame;
           const isHovered = hoveredChapterId === chapter.id;
@@ -280,9 +277,9 @@ export function VideoChapterSidebar({
               onMouseEnter={() => onHoverChapter?.(chapter.id)}
               onMouseLeave={() => onHoverChapter?.(null)}
               className={cn(
-                "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 items-center py-2 px-2.5 border border-border rounded-lg bg-background",
-                isInside && "!border-brand bg-brand/10",
-                isHovered && !isInside && "!border-brand/60 bg-muted",
+                "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-l-2 border-l-transparent px-2.5 py-2",
+                isInside && "border-l-brand bg-brand/10",
+                isHovered && !isInside && "border-l-brand/60 bg-muted",
               )}
             >
               <svg className="w-2.5 h-2.5 rounded-full" viewBox="0 0 10 10" aria-hidden="true">
@@ -342,10 +339,7 @@ export function VideoChapterSidebar({
       </div>
 
       {editing && (
-        <div
-          data-testid="video-chapter-form"
-          className="grid gap-1.5 p-2 px-2.5 border border-brand rounded-lg bg-brand/5"
-        >
+        <div data-testid="video-chapter-form" className="grid gap-1.5 border-t border-border pt-2">
           <input
             type="text"
             placeholder="章节标题"

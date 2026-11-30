@@ -143,11 +143,11 @@ export function StorageMaintenanceDetails({ data }: { data: Impact }) {
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               责任按保存位置统计，包含在途、失败与退休记录。同一文件可能对应多份责任，数量不是物理对象数；当前用途绑定只决定后续新分配。
             </p>
-            <details className="mt-3 rounded-lg border border-border">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
+            <details className="mt-3 border-t border-border">
+              <summary className="cursor-pointer py-2 text-sm font-medium">
                 查看九用途责任明细
               </summary>
-              <div className="border-t border-border px-3 py-1">
+              <div className="py-1">
                 <ImpactRows
                   rows={[
                     ["标注文件", `${c.target_annotations} 条`],

@@ -256,7 +256,7 @@ function FilesystemLocationsPanelOwner({
       </ul>
       {editing && !storageAccessDenied(locations.error) && (
         <div
-          className="mt-3 rounded-md border border-border p-3"
+          className="mt-3 border-t border-border pt-3"
           aria-label={`配置使用范围 ${editing.name}`}
         >
           <h3 className="text-sm font-medium">{editing.name} · 配置使用范围</h3>

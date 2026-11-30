@@ -57,7 +57,7 @@ export function BackendInstanceRow({
   ].some((value) => value != null);
 
   return (
-    <article className="rounded-lg border border-border bg-background px-3.5 py-3">
+    <article className="py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
@@ -250,7 +250,7 @@ function InstanceMetric({
   detail: string;
 }): ReactNode {
   return (
-    <div className="flex min-w-0 items-start gap-2 rounded-md bg-muted/35 px-2.5 py-2">
+    <div className="flex min-w-0 items-start gap-2 py-2">
       <MetricIcon
         className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
         strokeWidth={1.6}

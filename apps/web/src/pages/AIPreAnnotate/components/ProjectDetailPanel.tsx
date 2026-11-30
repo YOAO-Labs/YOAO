@@ -704,7 +704,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
         projectId={projectId}
       />
 
-      <Card>
+      <section>
         <div className={styles.cardHeader}>
           <strong className={styles.sectionTitle}>待预标批次（{batches.length}）</strong>
           {batches.length > 0 && (
@@ -759,9 +759,9 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
             </ul>
           )}
         </div>
-      </Card>
+      </section>
 
-      <Card>
+      <section>
         <div className={styles.runPanel}>
           <strong className={styles.sectionTitle}>
             {selectedBatchIds.size > 0
@@ -1045,7 +1045,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
             )}
           </div>
         </div>
-      </Card>
+      </section>
 
       <HistoryTable key={projectId} items={projectQueue} isLoading={queueQ.isLoading} />
     </div>

@@ -236,9 +236,8 @@
 }
 
 .resolution {
-  padding: 8px;
-  border-radius: var(--radius-md);
-  background: var(--sc-card);
+  padding-top: 8px;
+  border-top: 1px solid var(--sc-border);
 }
 
 .mediumText,

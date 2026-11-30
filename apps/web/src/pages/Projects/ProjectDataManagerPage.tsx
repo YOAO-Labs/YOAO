@@ -1348,7 +1348,7 @@ function TaskDataManagerPage({
             </aside>
 
             <div className="flex min-w-0 flex-col gap-2">
-              <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border bg-card p-2.5">
+              <section className="flex shrink-0 flex-col gap-2 border-b border-border p-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-0.5">
                   <div>
                     <div className="text-sm font-semibold">{selectedView?.name ?? "任务视图"}</div>

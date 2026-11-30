@@ -306,7 +306,7 @@ export function MyBatchesCard() {
         {batchesQuery.isError && hasBatchData && (
           <div
             role="alert"
-            className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-status-caution-soft px-3 py-2 text-xs"
+            className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 border-l-2 border-status-caution px-3 py-2 text-xs"
           >
             <span className="text-muted-foreground">
               <strong className="mr-1 text-status-caution">批次更新失败</strong>

@@ -58,7 +58,7 @@ function QueryErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" className="rounded-lg border border-border bg-card p-6">
+    <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
       <h1 className="text-lg font-semibold">无法加载{resource}</h1>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
@@ -80,7 +80,7 @@ function RefreshNotice({
   return (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-status-caution-soft p-3"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-l-2 border-status-caution px-3 py-2"
     >
       <p className="m-0 text-sm">
         <strong className="mr-2 text-status-caution">{resource}更新失败</strong>
@@ -187,9 +187,11 @@ export function ReviewerDashboard() {
       </div>
 
       {(stats.pending_tasks.length > 0 || (stats.reviewing_batches?.length ?? 0) > 0) && (
-        <Card className="mb-4">
+        <section className="mb-4" aria-labelledby="review-priorities-title">
           <div className={CARD_HEADER_PLAIN}>
-            <h2 className={CARD_TITLE}>优先处理</h2>
+            <h2 id="review-priorities-title" className={CARD_TITLE}>
+              优先处理
+            </h2>
             <p className="m-0 mt-1 text-xs text-muted-foreground">
               入口直接定位到当前待复核或返修重提任务
             </p>
@@ -232,7 +234,7 @@ export function ReviewerDashboard() {
               </Button>
             )}
           </div>
-        </Card>
+        </section>
       )}
 
       <SectionDivider label="产能" hint="待审 / 今日 / 单题耗时" />

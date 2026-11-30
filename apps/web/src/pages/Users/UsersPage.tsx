@@ -12,7 +12,6 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard } from "@/components/ui/StatCard";
@@ -369,7 +368,7 @@ function UsersPageContent() {
         />
       </div>
 
-      <Card>
+      <div className="min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
           <TabsList aria-label="用户管理页签" className="flex flex-wrap items-center gap-1">
             {tabs.map(([value, label]) => (
@@ -884,7 +883,7 @@ function UsersPageContent() {
         )}
 
         {tab === "roles" && (
-          <TabsPanel value="roles" className="grid grid-cols-2 gap-3 p-4">
+          <TabsPanel value="roles" className="grid gap-3 py-4 md:grid-cols-2">
             {roleKeys.map((rk) => {
               const perms = ROLE_PERMISSIONS[rk];
               const permsSet = new Set<Permission>(perms);
@@ -946,7 +945,7 @@ function UsersPageContent() {
               return (
                 <div
                   key={g.id}
-                  className="mb-2 flex items-center justify-between rounded-md border border-border bg-card px-3.5 py-3"
+                  className="flex items-center justify-between gap-3 border-b border-border py-3"
                 >
                   <div className="flex items-center gap-3">
                     <Icon name="folder" size={18} className="text-muted-foreground" />
@@ -987,7 +986,7 @@ function UsersPageContent() {
             <InvitationListPanel />
           </TabsPanel>
         )}
-      </Card>
+      </div>
 
       <InviteUserModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
       <BulkInviteModal open={bulkInviteOpen} onClose={() => setBulkInviteOpen(false)} />

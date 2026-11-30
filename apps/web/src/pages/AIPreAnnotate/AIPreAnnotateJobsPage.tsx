@@ -7,7 +7,6 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
@@ -231,7 +230,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
   }, [jobsQ.data, lastPage, page, searchDraftPending, setSearchParams]);
 
   return (
-    <Card>
+    <section aria-label="图像任务历史">
       <div className={styles.cardHeader}>
         <span className="shrink-0">图片预标任务 ({total})</span>
         <FilterGroup compact label="筛选" hideLabel className="flex-wrap">
@@ -336,7 +335,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           }}
         />
       )}
-    </Card>
+    </section>
   );
 }
 

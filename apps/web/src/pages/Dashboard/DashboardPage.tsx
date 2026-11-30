@@ -429,10 +429,12 @@ export function DashboardPage() {
         />
       </div>
 
-      <Card>
+      <section aria-labelledby="my-projects-title">
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
           <div className="flex items-center gap-3 max-[900px]:flex-wrap">
-            <h3 className="text-sm font-semibold">我的项目</h3>
+            <h3 id="my-projects-title" className="text-sm font-semibold">
+              我的项目
+            </h3>
             <FilterGroup label="状态" hideLabel>
               {FILTERS.map((option) => (
                 <FilterToggle
@@ -556,7 +558,7 @@ export function DashboardPage() {
             onPageSizeChange={(page_size) => patchUrl({ page_size, page: 1 }, { replace: false })}
           />
         )}
-      </Card>
+      </section>
 
       <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3 max-[900px]:grid-cols-1">
         <Card>

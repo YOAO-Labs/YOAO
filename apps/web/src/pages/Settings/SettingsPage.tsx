@@ -226,7 +226,7 @@ function ProfileSection() {
           {requiresPasswordChange && (
             <div
               role="alert"
-              className="rounded-md border border-status-warning/40 bg-status-warning-soft px-3 py-2 text-sm text-foreground"
+              className="border-l-2 border-status-warning px-3 py-2 text-sm text-foreground"
             >
               管理员为你生成了临时密码，请先设置个人密码。
             </div>
@@ -542,10 +542,10 @@ function WorkbenchPreferencesSection() {
 
 function ApiKeysSection() {
   return (
-    <Card>
+    <section>
       <SectionHeader title="API 密钥" />
       <ApiKeysPanel active />
-    </Card>
+    </section>
   );
 }
 
@@ -683,12 +683,7 @@ function ReadOnly({
     <div>
       <div className={LABEL_CLASS}>{label}</div>
       <div className="flex items-center gap-2">
-        <div
-          className={clsx(
-            "flex-1 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground",
-            mono && "mono",
-          )}
-        >
+        <div className={clsx("min-w-0 flex-1 break-words text-sm text-foreground", mono && "mono")}>
           {value}
         </div>
         {hint}
@@ -833,7 +828,7 @@ function AvatarField() {
 
 function ErrorBanner({ msg }: { msg: string }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border border-rose-500 bg-status-danger-soft px-3 py-2 text-sm text-status-danger">
+    <div className="flex items-center gap-2 border-l-2 border-status-danger px-3 py-2 text-sm text-status-danger">
       <Icon name="warning" size={13} />
       {msg}
     </div>

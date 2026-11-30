@@ -90,9 +90,9 @@ export function WorkPriorityCard({
         <h2 className="m-0 text-sm font-semibold">优先处理</h2>
         <p className="m-0 mt-1 text-xs text-muted-foreground">根据你的任务状态和项目截止日期排序</p>
       </div>
-      <div className="grid gap-2 p-3 md:grid-cols-3">
+      <div className="grid divide-y divide-border px-4 md:grid-cols-3 md:divide-x md:divide-y-0">
         {continuation && (
-          <div className="rounded-md border border-brand/30 bg-brand/10 p-3">
+          <div className="py-3 md:pr-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-brand">
               <Icon name="play" size={13} /> 继续上次工作
             </div>
@@ -109,7 +109,7 @@ export function WorkPriorityCard({
           </div>
         )}
         {rejected && (
-          <div className="rounded-md border border-status-danger/30 bg-status-danger-soft p-3">
+          <div className="py-3 md:px-3 md:first:pl-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-status-danger">
               <Icon name="warning" size={13} /> 退回待处理
             </div>
@@ -128,7 +128,7 @@ export function WorkPriorityCard({
           </div>
         )}
         {dueProject && (
-          <div className="rounded-md border border-status-caution/30 bg-status-caution-soft p-3">
+          <div className="py-3 md:pl-3 md:first:pl-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-status-caution">
               <Icon name="clock" size={13} /> 即将到期
             </div>

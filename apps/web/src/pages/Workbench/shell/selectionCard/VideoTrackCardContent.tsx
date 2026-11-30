@@ -59,8 +59,7 @@ const TRACKER_JOB_ROW_CLASS = "flex items-center gap-1.5";
 const HEADER_ACTIONS_CLASS = "flex items-center gap-1";
 const ICON_BUTTON_CLASS = "size-7! p-0! justify-center! rounded-lg!";
 
-const KF_TABLE_CLASS =
-  "border border-border rounded-lg overflow-x-clip overflow-y-auto max-h-[232px] bg-background";
+const KF_TABLE_CLASS = "max-h-[232px] overflow-x-clip overflow-y-auto";
 const KF_HEADER_CLASS =
   "sticky top-0 z-local-1 grid grid-cols-[44px_max-content_1fr] gap-2 min-h-[30px] px-2 py-1.5 border-b border-border bg-background text-2xs font-semibold text-muted-foreground [&_span:last-child]:text-right";
 const KF_ROW_CLASS =

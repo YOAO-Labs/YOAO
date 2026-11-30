@@ -898,13 +898,13 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
   if (isLoading || !data) {
     return (
-      <Card>
+      <section>
         <div className="border-b border-border px-4 py-3 text-sm font-semibold">系统设置</div>
         <div className="p-4 text-sm text-muted-foreground">
           {isLoading ? "加载中..." : null}
           {error && <ErrorBanner>{errorMessage(error)}</ErrorBanner>}
         </div>
-      </Card>
+      </section>
     );
   }
 
@@ -921,10 +921,15 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
     }
 
     return (
-      <Card key={group.key}>
+      <section key={group.key} aria-labelledby={`system-group-${group.key}`}>
         <div className={GROUP_HEADER_CLASS}>
           <div>
-            <h3 className="m-0 text-sm font-semibold text-foreground">{group.label}</h3>
+            <h3
+              id={`system-group-${group.key}`}
+              className="m-0 text-sm font-semibold text-foreground"
+            >
+              {group.label}
+            </h3>
             <p className="m-0 mt-1 text-xs text-muted-foreground">{group.description}</p>
           </div>
           <Badge variant={groupDirty ? "warning" : "outline"}>
@@ -989,7 +994,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
             </div>
           </fieldset>
         </form>
-      </Card>
+      </section>
     );
   };
 
@@ -1082,9 +1087,7 @@ function SettingRow({
   const sourceLabel = metadata.source === "override" ? "后台覆盖" : "部署默认";
   const range = rangeLabel(metadata);
   return (
-    <div
-      className={clsx("rounded-md border border-border p-3", changed && "border-status-warning/60")}
-    >
+    <div className="border-b border-border pb-3.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1094,6 +1097,7 @@ function SettingRow({
             <Badge variant={metadata.source === "override" ? "accent" : "outline"}>
               {sourceLabel}
             </Badge>
+            {changed && <Badge variant="warning">未保存</Badge>}
             {!metadata.in_range && <Badge variant="warning">当前值超出编辑范围</Badge>}
           </div>
           <p className="m-0 mt-1 text-xs leading-5 text-muted-foreground">
@@ -1151,7 +1155,7 @@ function SettingRow({
             {definition.input === "bytes" && " bytes（编辑时使用 GiB，保存精确换算）"}
           </div>
         </div>
-        <div className="rounded-md bg-muted/50 px-3 py-2 text-xs leading-5 text-muted-foreground">
+        <div className="text-xs leading-5 text-muted-foreground">
           <div>
             <span className="font-medium text-foreground">当前有效值：</span>
             {effective}
@@ -1190,7 +1194,7 @@ function SmtpFields({
   const update = <K extends keyof SmtpDraft>(key: K, value: SmtpDraft[K]) =>
     onChange({ ...draft, [key]: value });
   return (
-    <div className="rounded-md border border-border p-3">
+    <div className="border-b border-border pb-3.5">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-sm font-medium">SMTP 邮件</h3>
         <Badge variant={data.smtp.configured ? "success" : "outline"} dot>

@@ -15,7 +15,6 @@ import type {
 import { projectsApi } from "@/api/projects";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -220,7 +219,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <Card>
+      <section aria-label="视频任务历史">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div>
             <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
@@ -388,7 +387,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
             }}
           />
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

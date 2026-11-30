@@ -5,7 +5,6 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
@@ -406,10 +405,12 @@ export function AdminProjectsDashboard() {
         />
       </div>
 
-      <Card>
+      <section aria-labelledby="all-projects-title">
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
           <div className="flex items-center gap-3 max-[900px]:flex-wrap">
-            <h3 className="text-sm font-semibold">全部项目</h3>
+            <h3 id="all-projects-title" className="text-sm font-semibold">
+              全部项目
+            </h3>
             <FilterGroup label="状态" hideLabel>
               {FILTERS.map((option) => (
                 <FilterToggle
@@ -532,7 +533,7 @@ export function AdminProjectsDashboard() {
             onPageSizeChange={(page_size) => patchUrl({ page_size, page: 1 }, { replace: false })}
           />
         )}
-      </Card>
+      </section>
     </PageContainer>
   );
 }

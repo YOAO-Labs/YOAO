@@ -69,7 +69,7 @@ function AuditDisclosure({ onDenied }: { onDenied: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="rounded-md border border-border"
+      className="border-t border-border"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer px-3 py-2 text-sm font-medium">周期引用核对</summary>

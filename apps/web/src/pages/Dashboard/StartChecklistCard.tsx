@@ -188,13 +188,13 @@ export function StartChecklistCard({
           跳过
         </Button>
       </div>
-      <div className="grid gap-2 p-3">
+      <div className="divide-y divide-border px-4">
         {steps.map((step) => {
           const done = step.id === "guide" ? visibleGuideRead : step.done;
           return (
             <div
               key={step.id}
-              className={`flex items-center gap-3 rounded-md border px-3 py-2.5 ${done ? "border-status-positive/30 bg-status-positive-soft/40" : "border-border bg-card"}`}
+              className="flex items-center gap-3 py-2.5"
               data-testid={`start-checklist-step-${step.id}`}
             >
               <span
@@ -271,17 +271,14 @@ export function StartChecklistCard({
         </div>
       )}
       {guideOpen && guideExists && (
-        <div
-          className="border-t border-border bg-muted/30 px-4 py-3"
-          data-testid="start-checklist-guide"
-        >
+        <div className="border-t border-border px-4 py-3" data-testid="start-checklist-guide">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="text-sm font-semibold">项目标注指引</div>
             <Button size="sm" variant="ghost" onClick={() => setGuideOpen(false)}>
               收起
             </Button>
           </div>
-          <div className="max-h-[32rem] overflow-auto rounded-md border border-border bg-card p-3">
+          <div className="max-h-[32rem] overflow-auto py-2">
             <GuideMarkdownView
               content={project.annotation_guide!.trim()}
               resolveImage={resolveImage}
