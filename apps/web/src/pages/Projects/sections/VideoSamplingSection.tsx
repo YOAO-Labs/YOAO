@@ -177,10 +177,7 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
           </div>
         )}
 
-        <div
-          className="mt-3 rounded-md border border-border bg-muted px-3 py-2.5 text-sm text-muted-foreground"
-          data-testid="video-sampling-preview"
-        >
+        <div className="mt-3 text-sm text-muted-foreground" data-testid="video-sampling-preview">
           {previewText(draft)}
         </div>
 

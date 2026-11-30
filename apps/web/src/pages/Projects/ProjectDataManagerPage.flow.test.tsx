@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
 import type { ProjectTaskQueryPayload } from "@/api/taskViews";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
@@ -478,8 +479,9 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
     expect(currentView()).toBe("saved:v1");
   });
 
-  it("maintains task actions bubble container styling consistently across selection states to prevent layout shift", async () => {
+  it("keeps selection and permitted actions together as tasks are selected and cleared", async () => {
     installDataManagerApi({
+      capabilities: [...READ_CAPABILITIES, "export.annotations"],
       tasks: [
         createDataManagerTask({
           id: "task-bubble-1",
@@ -487,25 +489,40 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
         }),
       ],
     });
+    server.use(
+      http.get("*/api/v1/projects/p1/ml-backends", () => HttpResponse.json([])),
+      http.get("*/api/v1/projects/p1/members", () => HttpResponse.json([])),
+      http.get("*/api/v1/projects/p1/model-catalog", () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 200 }),
+      ),
+      http.get("*/api/v1/auth/me/preferences", () =>
+        HttpResponse.json({ ai: {}, ui: {}, workbench: DEFAULT_WORKBENCH_PREFERENCES }),
+      ),
+    );
 
     renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
     expect(await screen.findByText("T-bubble-1")).toBeInTheDocument();
 
-    const actionsContainer = document.querySelector("[data-dm-task-actions]")!;
-    expect(actionsContainer).toBeInTheDocument();
-    expect(actionsContainer).toHaveClass("rounded-lg", "border", "p-2.5");
-    expect(screen.getByText("可勾选任务进行批量操作")).toBeInTheDocument();
+    const actions = within(screen.getByRole("group", { name: "任务批量操作" }));
+    const clear = actions.getByRole("button", { name: "清除任务选择" });
+    const exportTasks = await actions.findByRole("button", { name: "导出" });
+    expect(actions.getByText("可勾选任务进行批量操作")).toBeVisible();
+    expect(clear).toBeDisabled();
+    expect(exportTasks).toBeDisabled();
 
     const checkbox = screen.getByRole("checkbox", { name: "选择任务 T-bubble-1" });
     fireEvent.click(checkbox);
 
-    expect(await screen.findByText(/已选择 1 \/ 200 个任务/)).toBeInTheDocument();
-    expect(actionsContainer).toHaveClass("rounded-lg", "border", "p-2.5");
-    const clearBtn = screen.getByRole("button", { name: "清除任务选择" });
-    expect(clearBtn).not.toHaveClass("invisible");
+    expect(await actions.findByText("已选择 1 / 200 个任务")).toBeVisible();
+    expect(actions.getAllByText(/已选(?:择)? 1(?: \/ 200)? 个任务/)).toHaveLength(1);
+    expect(clear).toBeEnabled();
+    expect(exportTasks).toBeEnabled();
+    expect(actions.getByRole("button", { name: "分派" })).toBeDisabled();
+    expect(actions.getByRole("button", { name: "运行预标" })).toBeDisabled();
 
-    fireEvent.click(clearBtn);
-    expect(await screen.findByText("可勾选任务进行批量操作")).toBeInTheDocument();
-    expect(actionsContainer).toHaveClass("rounded-lg", "border", "p-2.5");
+    fireEvent.click(clear);
+    expect(await actions.findByText("可勾选任务进行批量操作")).toBeVisible();
+    expect(clear).toBeDisabled();
+    expect(exportTasks).toBeDisabled();
   });
 });

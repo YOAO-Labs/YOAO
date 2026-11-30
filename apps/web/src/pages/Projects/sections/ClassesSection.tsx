@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import { Icon } from "@/components/ui/Icon";
 import { Switch } from "@/components/ui/Switch";
@@ -360,7 +359,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
   };
 
   return (
-    <Card>
+    <section>
       <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5">
         <h3 className="text-sm font-semibold">类别与属性</h3>
         <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -553,7 +552,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
         existingClassNames={(activeBinding?.classRows ?? []).map((r) => r.name)}
         existingAttrKeys={(activeBinding?.attributeFields ?? []).map((f) => f.key).filter(Boolean)}
       />
-    </Card>
+    </section>
   );
 }
 

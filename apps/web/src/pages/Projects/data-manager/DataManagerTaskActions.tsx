@@ -524,89 +524,83 @@ export function DataManagerTaskActions({
 
   return (
     <>
-      <div
-        data-testid="data-manager-task-actions"
-        className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2"
-      >
-        <Badge variant={hasSelection ? "accent" : "outline"}>已选 {ids.length} 个任务</Badge>
-        {tooMany && <span className="text-xs text-status-danger">最多支持 200 个任务</span>}
-        <div className="ml-auto flex flex-wrap gap-2">
-          <Button
-            data-testid="data-manager-assign"
-            size="sm"
-            disabled={!hasSelection || busy !== null || !canManage}
-            title={canManage ? undefined : "需要项目成员管理权限"}
-            onClick={openAssignment}
-          >
-            分派
-          </Button>
-          <Button
-            data-testid="data-manager-export"
-            size="sm"
-            disabled={!hasSelection || busy !== null || !canExport}
-            title={canExport ? undefined : "需要项目导出权限"}
-            onClick={openExport}
-          >
-            导出
-          </Button>
-          <Button
-            data-testid="data-manager-preannotate"
-            size="sm"
-            variant="ai"
-            disabled={!hasSelection || busy !== null || !canManage}
-            title={canManage ? undefined : "需要项目成员管理权限"}
-            onClick={openPreannotate}
-          >
-            {busy === "preannotate" ? "创建预标…" : "运行预标"}
-          </Button>
-        </div>
-        {assignmentResult && (
-          <div role="status" className="basis-full flex flex-wrap items-center gap-2 text-xs">
-            <Badge variant="success">已更新 {assignmentResult.succeeded.length} 个任务</Badge>
-            {assignmentResult.failed_count > 0 && (
-              <span className="text-status-danger">失败 {assignmentResult.failed_count}</span>
-            )}
-            {assignmentResult.skipped_count > 0 && (
-              <span className="text-muted-foreground">未变化 {assignmentResult.skipped_count}</span>
-            )}
-            <span className="text-muted-foreground">分派结果已保存</span>
-          </div>
-        )}
-        {actionError && !assignmentOpen && !exportOpen && !preannotateOpen && (
-          <div role="alert" className="basis-full text-xs text-status-danger">
-            <CopyableError message={actionError} />
-          </div>
-        )}
-        {(exportJobId || preannotateJobId) && (
-          <div className="basis-full flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            {exportJobId && (
-              <ActionJobStatus
-                label="导出作业"
-                jobId={exportJobId}
-                taskIds={exportJobRequestRef.current?.task_ids ?? []}
-                query={exportJobQ}
-                busy={busy !== null}
-                onRerun={() => {
-                  if (exportJobRequestRef.current) void runExport(exportJobRequestRef.current);
-                }}
-              />
-            )}
-            {preannotateJobId && (
-              <ActionJobStatus
-                label="预标作业"
-                jobId={preannotateJobId}
-                taskIds={preannotateJobRequestRef.current?.task_ids ?? []}
-                query={preannotateJobQ}
-                busy={busy !== null}
-                onRerun={() => {
-                  const request = preannotateJobRequestRef.current;
-                  if (request) void runPreannotate(request, request.task_ids);
-                }}
-              />
-            )}
-          </div>
-        )}
+      {tooMany && <span className="text-xs text-status-danger">最多支持 200 个任务</span>}
+      <div data-testid="data-manager-task-actions" className="ml-auto flex flex-wrap gap-2">
+        <Button
+          data-testid="data-manager-assign"
+          size="sm"
+          disabled={!hasSelection || busy !== null || !canManage}
+          title={canManage ? undefined : "需要项目成员管理权限"}
+          onClick={openAssignment}
+        >
+          分派
+        </Button>
+        <Button
+          data-testid="data-manager-export"
+          size="sm"
+          disabled={!hasSelection || busy !== null || !canExport}
+          title={canExport ? undefined : "需要项目导出权限"}
+          onClick={openExport}
+        >
+          导出
+        </Button>
+        <Button
+          data-testid="data-manager-preannotate"
+          size="sm"
+          variant="ai"
+          disabled={!hasSelection || busy !== null || !canManage}
+          title={canManage ? undefined : "需要项目成员管理权限"}
+          onClick={openPreannotate}
+        >
+          {busy === "preannotate" ? "创建预标…" : "运行预标"}
+        </Button>
       </div>
+      {assignmentResult && (
+        <div role="status" className="basis-full flex flex-wrap items-center gap-2 text-xs">
+          <Badge variant="success">已更新 {assignmentResult.succeeded.length} 个任务</Badge>
+          {assignmentResult.failed_count > 0 && (
+            <span className="text-status-danger">失败 {assignmentResult.failed_count}</span>
+          )}
+          {assignmentResult.skipped_count > 0 && (
+            <span className="text-muted-foreground">未变化 {assignmentResult.skipped_count}</span>
+          )}
+          <span className="text-muted-foreground">分派结果已保存</span>
+        </div>
+      )}
+      {actionError && !assignmentOpen && !exportOpen && !preannotateOpen && (
+        <div role="alert" className="basis-full text-xs text-status-danger">
+          <CopyableError message={actionError} />
+        </div>
+      )}
+      {(exportJobId || preannotateJobId) && (
+        <div className="basis-full flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {exportJobId && (
+            <ActionJobStatus
+              label="导出作业"
+              jobId={exportJobId}
+              taskIds={exportJobRequestRef.current?.task_ids ?? []}
+              query={exportJobQ}
+              busy={busy !== null}
+              onRerun={() => {
+                if (exportJobRequestRef.current) void runExport(exportJobRequestRef.current);
+              }}
+            />
+          )}
+          {preannotateJobId && (
+            <ActionJobStatus
+              label="预标作业"
+              jobId={preannotateJobId}
+              taskIds={preannotateJobRequestRef.current?.task_ids ?? []}
+              query={preannotateJobQ}
+              busy={busy !== null}
+              onRerun={() => {
+                const request = preannotateJobRequestRef.current;
+                if (request) void runPreannotate(request, request.task_ids);
+              }}
+            />
+          )}
+        </div>
+      )}
 
       <Modal
         open={assignmentOpen}

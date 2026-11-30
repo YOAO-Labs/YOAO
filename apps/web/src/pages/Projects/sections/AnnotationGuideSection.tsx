@@ -1,7 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { useUpdateProject } from "@/hooks/useProjects";
@@ -599,7 +598,7 @@ function AnnotationGuideProjectBody({
   const saveButtonLabel = saveStatus === "failed" ? "重试保存" : "保存";
 
   return (
-    <Card>
+    <section>
       <div className="border-b border-border px-4 py-3.5">
         <h3 className="text-sm font-semibold">标注指引</h3>
         <p className="m-0 mt-1 text-xs text-muted-foreground">
@@ -625,7 +624,7 @@ function AnnotationGuideProjectBody({
         </Suspense>
 
         {!draft.trim() && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
             <span className="text-xs text-muted-foreground">
               从类别定义、边界规则和复核清单开始。
             </span>
@@ -690,6 +689,6 @@ function AnnotationGuideProjectBody({
           </Button>
         </div>
       </div>
-    </Card>
+    </section>
   );
 }
