@@ -94,7 +94,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
       </p>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {Object.entries(metrics).map(([key, value]) => (
-          <div key={key} className="rounded-md bg-background p-2">
+          <div key={key} className="min-w-0 py-2">
             <dt className="text-muted-foreground">{metricLabel(key)}</dt>
             <dd className="mt-1 font-mono">{numeric(value)}</dd>
           </div>
@@ -857,12 +857,12 @@ function ModelsContent({
           }}
         >
           {selectedTask === "all" && (
-            <p className="border-t border-border p-4 text-xs text-muted-foreground">
+            <p className="p-4 text-xs text-muted-foreground">
               选择目标检测或实例分割，可使用对应默认模型预标注并查看切换记录。
             </p>
           )}
           {mode === "list" && (current?.model_version_id || jobId) && (
-            <section aria-label="使用默认预标模型" className="border-t border-border p-4">
+            <section aria-label="使用默认预标模型" className="p-4">
               <h3 className="text-sm font-semibold">使用默认预标模型</h3>
               {current && (
                 <p className="mt-2 break-all text-xs text-muted-foreground">
@@ -1010,15 +1010,15 @@ function ModelsContent({
             </section>
           )}
           {mode === "list" && modelTask && (
-            <details className="border-t border-border p-4 text-xs">
+            <details className="p-4 text-xs">
               <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 默认预标切换记录
               </summary>
-              <div className="mt-3 space-y-2">
+              <div className="mt-3 divide-y divide-border">
                 {releases.data?.items.map((release) => (
                   <div
                     key={release.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 py-3"
                   >
                     <span className="inline-flex flex-wrap items-center gap-1">
                       第 {release.generation} 次切换 · {modelName(release)}
@@ -1110,10 +1110,7 @@ function ModelsContent({
           )}
           {activeModel && (
             <div
-              className={cn(
-                "min-w-0 space-y-4",
-                !publicationOnly && "mt-5 rounded-xl border border-border bg-card p-4 sm:p-5",
-              )}
+              className={cn("min-w-0 space-y-4", !publicationOnly && "mt-5 px-4 sm:px-5")}
               role="region"
               aria-label="模型版本详情"
             >
@@ -1343,7 +1340,7 @@ function ModelsContent({
                 </div>
               </details>
               {detail.data?.deployments.map((deployment) => (
-                <div key={deployment.id} className="mt-4 rounded-md border border-border p-3">
+                <div key={deployment.id} className="pt-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant={

@@ -247,9 +247,9 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
               {state === "active" ? "暂无未恢复的故障观测。" : "此页暂无匹配的故障观测。"}
             </p>
           )}
-          <ul className="m-0 list-none space-y-3 p-0">
+          <ul className="m-0 list-none divide-y divide-border p-0">
             {data.items.map((fault) => (
-              <li key={fault.id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
+              <li key={fault.id} className="min-w-0 space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-sm font-semibold">{CATEGORIES[fault.category]}</h4>
                   <Badge variant={fault.state === "recovered" ? "success" : "warning"}>

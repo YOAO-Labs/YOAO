@@ -23,6 +23,8 @@ import { ProjectReadinessSection } from "./sections/ProjectReadinessSection";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { listStyles } from "@/components/ui/listStyles";
+import { cn } from "@/lib/utils";
 
 const SECTIONS = [
   { key: "general", label: "基本信息", icon: "settings" },
@@ -102,8 +104,10 @@ export function ProjectSettingsPage() {
   const key = requested === "attributes" ? "classes" : requested;
   const section = visibleSections.find((s) => s.key === key)?.key ?? "general";
 
+  const listSection = section === "batches" || section === "members" || section === "datasets";
+
   return (
-    <PageContainer>
+    <PageContainer className={listSection ? listStyles.page : undefined}>
       <div className="mb-4">
         <button
           type="button"
@@ -180,12 +184,19 @@ export function ProjectSettingsPage() {
           params.set("section", next);
           setSearchParams(params, { replace: true });
         }}
-        className="grid grid-cols-[200px_1fr] gap-5 max-md:grid-cols-1"
+        className={cn(
+          "grid grid-cols-[200px_minmax(0,1fr)] gap-5 max-md:grid-cols-1",
+          listSection &&
+            "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]",
+        )}
       >
         <TabsList
           ref={tablist}
           aria-label="项目设置分区"
-          className="flex min-w-0 flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto"
+          className={cn(
+            "flex min-w-0 flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto",
+            listSection && "md:max-h-full md:overflow-y-auto",
+          )}
         >
           {visibleSections.map(({ key, label, icon }) => (
             <TabsTab
@@ -200,7 +211,11 @@ export function ProjectSettingsPage() {
           ))}
         </TabsList>
 
-        <TabsPanel key={section} value={section} className="min-w-0">
+        <TabsPanel
+          key={section}
+          value={section}
+          className={listSection ? listStyles.pane : "min-w-0"}
+        >
           {section === "general" && <GeneralSection project={project} />}
           {section === "readiness" && <ProjectReadinessSection project={project} />}
           {section === "classes" && <ClassesSection project={project} />}

@@ -235,7 +235,7 @@ export function DistributionPreview({
         {preview.only_unassigned && <span>只处理未分派</span>}
       </div>
       {preview.recipient_summary && preview.recipient_summary.length > 0 && (
-        <div className="rounded border border-border bg-card px-2 py-1.5">
+        <div className="pt-1.5">
           {preview.recipient_summary.map((item) => (
             <div key={item.user_id} className="flex justify-between gap-2 py-0.5">
               <span>
@@ -250,10 +250,7 @@ export function DistributionPreview({
         </div>
       )}
       {visibleItems.map((item) => (
-        <div
-          key={item.batch_id}
-          className="flex items-center justify-between gap-2 border-t border-border pt-1.5"
-        >
+        <div key={item.batch_id} className="flex items-center justify-between gap-2 pt-1.5">
           <span className="min-w-0 truncate">
             {item.display_id} · {item.name} · 任务 {item.task_count}
           </span>

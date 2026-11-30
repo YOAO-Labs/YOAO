@@ -149,11 +149,9 @@ function StatisticsResult({
         标签数量按已保存、活跃且未取消的标注对象计数，包含相机标注；不代表样本数、视频帧数或预测数量。
       </p>
       {labels.length === 0 ? (
-        <p className="rounded-md bg-muted p-4 text-sm text-muted-foreground">
-          当前范围暂无已保存的标签标注。
-        </p>
+        <p className="py-4 text-sm text-muted-foreground">当前范围暂无已保存的标签标注。</p>
       ) : (
-        <div className={listStyles.surface}>
+        <>
           <div className={listStyles.scroll}>
             <table className={listStyles.table} aria-label="项目标签数量">
               <thead>
@@ -200,7 +198,7 @@ function StatisticsResult({
               }}
             />
           )}
-        </div>
+        </>
       )}
     </div>
   );

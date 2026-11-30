@@ -275,10 +275,10 @@ export function BugsPage() {
       )}
 
       <div className={detailId ? styles.layoutWithDetail : styles.layout}>
-        <div className={`${listStyles.surface} min-w-0 self-start`}>
+        <div className={listStyles.pane}>
           {loading && <div className={styles.emptyState}>加载中...</div>}
           {!loading && items.length === 0 && <div className={styles.emptyState}>暂无反馈</div>}
-          <div className={listStyles.scroll}>
+          <div className={listStyles.viewport}>
             <table className={`${listStyles.table} min-w-[540px]`}>
               <thead>
                 <tr className={styles.headerRow}>

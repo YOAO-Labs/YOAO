@@ -304,7 +304,7 @@ export function DatasetQualityPanel({
               </p>
             )}
             {!active && (
-              <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 border-t border-border pt-3 text-sm tabular-nums">
+              <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 text-sm tabular-nums">
                 {Object.entries({
                   checked_count: "已检测",
                   skipped_count: "未检测",

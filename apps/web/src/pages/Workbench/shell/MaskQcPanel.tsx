@@ -594,7 +594,7 @@ export function MaskQcPanel({
       )}
 
       {activeIssue && (
-        <div className="mt-1 flex flex-col gap-2 rounded-md border border-border bg-card p-2">
+        <div className="mt-1 flex flex-col gap-2 pt-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">问题对比</span>
             <button
@@ -607,7 +607,7 @@ export function MaskQcPanel({
             </button>
           </div>
           {stale && (
-            <div className="rounded border border-border bg-muted px-2 py-1 text-2xs text-muted-foreground">
+            <div className="border-l-2 border-status-caution pl-2 text-2xs text-muted-foreground">
               此问题引用旧版本，仅可查看，不能修改状态。
             </div>
           )}
@@ -689,41 +689,41 @@ export function MaskQcPanel({
           {compare && (
             <>
               <div className="grid grid-cols-2 gap-1 text-2xs">
-                <div className="rounded bg-muted px-2 py-1">
+                <div className="py-1">
                   当前 v{compare.current.annotation_version} · {compare.current.source}
                 </div>
-                <div className="rounded bg-muted px-2 py-1">
+                <div className="py-1">
                   基线 v{compare.baseline.annotation_version} · {compare.baseline.source}
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-1 text-center text-2xs">
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">IoU</div>
                   <div className="font-semibold text-foreground">{(iou! * 100).toFixed(1)}%</div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">Dice</div>
                   <div className="font-semibold text-foreground">{(dice! * 100).toFixed(1)}%</div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">变化</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.changed_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">当前面积</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.current_area_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">基线面积</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.baseline_area_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">帧</div>
                   <div className="font-semibold text-foreground">
                     {compare.current.frame_index ?? "图片"}
@@ -751,7 +751,7 @@ export function MaskQcPanel({
             </>
           )}
           {canDecideTrackerRegion && (
-            <div className="flex flex-col gap-1 rounded border border-border bg-muted p-2">
+            <div className="flex flex-col gap-1 pt-1">
               <span className="text-2xs text-muted-foreground">
                 只处理质检区域内的追踪候选差异；区域外与其它帧候选保持待审。
               </span>
@@ -839,10 +839,7 @@ export function MaskQcPanel({
               <span className="text-2xs text-muted-foreground">当前区域暂无评论。</span>
             )}
             {issueComments.map((feedback) => (
-              <div
-                key={feedback.id}
-                className="rounded border border-border bg-muted px-2 py-1.5 text-2xs"
-              >
+              <div key={feedback.id} className="py-1.5 text-2xs">
                 <div className="flex items-center gap-1 text-muted-foreground">
                   <span>{feedback.author_name ?? "未知用户"}</span>
                   {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}

@@ -4,7 +4,6 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useCapabilityInstances } from "@/api/mlCapabilities";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -386,7 +385,7 @@ export default function GlobalPipelineLibraryPage() {
 
   return (
     <div className={styles.page}>
-      <Card>
+      <section aria-label="编排编辑器">
         <div className={styles.toolbar}>
           <div className={styles.toolbarGroup}>
             <label className={styles.field}>
@@ -553,11 +552,13 @@ export default function GlobalPipelineLibraryPage() {
             )}
           </div>
         </div>
-      </Card>
+      </section>
 
-      <Card>
+      <section aria-labelledby="named-pipeline-library">
         <div className={styles.libraryHeader}>
-          <strong className={styles.sectionTitle}>命名编排库（公共 / 组织）</strong>
+          <h2 id="named-pipeline-library" className={styles.sectionTitle}>
+            命名编排库（公共 / 组织）
+          </h2>
           <span className={styles.hint}>列出公共和组织编排；可加载到画布编辑，或删除。</span>
         </div>
         {projectPipelinesQ.isLoading ? (
@@ -612,7 +613,7 @@ export default function GlobalPipelineLibraryPage() {
           onPageChange={libraryPagination.setPage}
           onPageSizeChange={libraryPagination.setPageSize}
         />
-      </Card>
+      </section>
     </div>
   );
 }

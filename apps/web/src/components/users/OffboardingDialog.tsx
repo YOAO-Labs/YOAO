@@ -136,7 +136,7 @@ function UserSummary({ user }: { user: UserResponse }) {
         )}
       </div>
       {!isActive && (
-        <div className="mt-3 grid gap-1 border-t border-border pt-2.5 text-xs text-muted-foreground sm:grid-cols-2">
+        <div className="mt-3 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
           <span>停用时间：{formatDateTime(user.disabled_at)}</span>
           <span>停用原因：{user.disabled_reason || "未填写"}</span>
         </div>
@@ -152,7 +152,7 @@ function TaskSummary({ project }: { project: OffboardingProjectPreview }) {
   }
   const statuses = ["pending", "in_progress", "review", "rejected", "locked"];
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
+    <div className="overflow-x-auto">
       <table className="w-full min-w-[520px] text-xs">
         <thead className="bg-muted text-left text-muted-foreground">
           <tr>
@@ -214,7 +214,7 @@ function ProjectCard({
       )}
 
       {project.blockers.length > 0 && (
-        <div className="mb-3 flex flex-col gap-1 rounded-md border border-status-caution/30 bg-status-caution-soft px-3 py-2 text-xs text-status-caution">
+        <div className="mb-3 flex flex-col gap-1 border-l-2 border-status-caution pl-3 text-xs text-status-caution">
           {project.blockers.map((blocker) => (
             <div key={`${blocker.code}-${blocker.message}`} className="flex gap-1.5">
               <Icon name="warning" size={12} className="mt-0.5 shrink-0" />
@@ -227,11 +227,11 @@ function ProjectCard({
       {presentRoles.length === 0 ? (
         <div className="text-xs text-muted-foreground">该用户在此项目没有需要交接的责任。</div>
       ) : (
-        <div className="flex flex-col gap-2.5">
+        <div className="space-y-4">
           {presentRoles.map((role) => {
             const rolePreview = project.roles[role];
             return (
-              <div key={role} className="rounded-md border border-border bg-muted/40 px-3 py-2.5">
+              <div key={role}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold">{ROLE_LABELS[role]}</div>
@@ -280,7 +280,7 @@ function ProjectCard({
         </div>
       )}
 
-      <div className="mt-3 border-t border-border pt-2.5">
+      <div className="mt-4">
         <div className="mb-1.5 text-2xs font-semibold text-muted-foreground">任务状态与锁</div>
         <TaskSummary project={project} />
       </div>
@@ -290,7 +290,7 @@ function ProjectCard({
 
 function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
   return (
-    <div className="rounded-lg border border-border bg-card p-3.5">
+    <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-semibold">API Key</div>
         <Badge variant={preview.api_keys.some((key) => !key.revoked_at) ? "warning" : "outline"}>
@@ -300,12 +300,9 @@ function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
       {preview.api_keys.length === 0 ? (
         <div className="text-xs text-muted-foreground">该用户没有 API Key。</div>
       ) : (
-        <div className="flex flex-col gap-1.5">
+        <div className="divide-y divide-border">
           {preview.api_keys.map((key) => (
-            <div
-              key={key.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted px-2.5 py-2 text-xs"
-            >
+            <div key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
               <Icon name="key" size={12} className="text-muted-foreground" />
               <span className="font-medium">{key.name}</span>
               <span className="mono text-muted-foreground">{key.key_prefix}</span>
@@ -343,13 +340,13 @@ function CommitResult({ result, onClose }: { result: OffboardingResult; onClose:
       </div>
 
       {result.transfers.length > 0 && (
-        <div className="rounded-lg border border-border bg-card p-3.5">
+        <div>
           <div className="mb-2 text-sm font-semibold">已交接责任</div>
-          <div className="flex flex-col gap-1.5 text-xs">
+          <div className="divide-y divide-border text-xs">
             {result.transfers.map((transfer, index) => (
               <div
                 key={`${transfer.project_id}-${transfer.role}-${index}`}
-                className="flex items-center justify-between gap-2 rounded-md bg-muted px-2.5 py-2"
+                className="flex items-center justify-between gap-2 py-2"
               >
                 <span>{ROLE_LABELS[transfer.role as OffboardingRole] ?? transfer.role}</span>
                 <span className="text-muted-foreground">
@@ -367,12 +364,9 @@ function CommitResult({ result, onClose }: { result: OffboardingResult; onClose:
           <div className="mb-2 text-xs text-muted-foreground">
             紧急停用保留了以下未交接项目、批次和任务，后续可从已停用用户中继续处理。
           </div>
-          <div className="flex flex-col gap-1.5 text-xs">
+          <div className="text-xs">
             {result.unresolved.map((item, index) => (
-              <div
-                key={`${item.project_id}-${item.role}-${index}`}
-                className="rounded-md border border-status-caution/20 bg-card/60 px-2.5 py-2"
-              >
+              <div key={`${item.project_id}-${item.role}-${index}`} className="py-2">
                 <div className="font-medium">
                   {ROLE_LABELS[item.role as OffboardingRole] ?? item.role ?? "未分类责任"}
                 </div>

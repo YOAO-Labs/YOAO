@@ -46,10 +46,11 @@ export function ListPagination({
   const sizes = Array.from(new Set<number>([...LIST_PAGE_SIZES, pageSize])).sort((a, b) => a - b);
   return (
     <nav
+      data-slot="list-pagination"
       aria-label={`${label}分页`}
       aria-busy={loading}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-border px-3 py-3 text-xs text-muted-foreground sm:px-4",
+        "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 px-3 py-3 text-xs text-muted-foreground sm:px-4",
         className,
       )}
     >

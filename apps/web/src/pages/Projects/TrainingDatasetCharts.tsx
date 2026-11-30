@@ -124,7 +124,7 @@ export function TrainingDatasetSplitChart({
         <p className="my-6 text-xs text-muted-foreground">没有入包图片。</p>
       )}
       {unknown > 0 && (
-        <p className="mt-3 rounded-md bg-muted p-2 text-2xs text-muted-foreground">
+        <p className="mt-3 text-2xs text-muted-foreground">
           划分未知 {unknown} 张 · {((unknown / total) * 100).toFixed(1)}%；比例以全部 {total}{" "}
           张入包图片项为分母。
         </p>
@@ -153,7 +153,7 @@ export function TrainingDatasetClassChart({
   const hovered = shown.find((row) => row.index === active);
   const label = unit === "images" ? "张图片" : "个实例";
   return (
-    <figure aria-label="冻结类别数量图" className="rounded-lg bg-muted/30 p-3">
+    <figure aria-label="冻结类别数量图">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-2xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
         <div className="flex flex-wrap gap-2">
@@ -250,10 +250,7 @@ export function TrainingDatasetClassChart({
       {!shown.length && (
         <p className="mt-4 text-xs text-muted-foreground">没有可展示的冻结类别。</p>
       )}
-      <p
-        role="status"
-        className="mt-3 min-h-8 border-t border-border pt-2 text-2xs leading-relaxed text-muted-foreground"
-      >
+      <p role="status" className="mt-3 min-h-8 text-2xs leading-relaxed text-muted-foreground">
         {hovered
           ? `${hovered.name}：训练 ${hovered[`train_${unit}`]} ${label} · 验证 ${hovered[`val_${unit}`]} ${label}。点击查看对应冻结图片。`
           : "悬停或聚焦查看分区数量，点击类别柱查看冻结样本；完整类别可继续翻页。"}

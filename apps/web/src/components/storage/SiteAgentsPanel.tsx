@@ -285,7 +285,7 @@ function SiteAgentsOwner() {
   return (
     <>
       <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4">
           <div className="min-w-0">
             <h2 className="text-md font-semibold">站点与 Agent</h2>
             <p className={`mt-1 ${hint}`}>管理站点连接，再将 Agent 报告的受控根登记为存储位置。</p>
@@ -301,7 +301,7 @@ function SiteAgentsOwner() {
             </Button>
           </div>
         </div>
-        <div className="grid gap-2 border-b border-border p-4 sm:max-w-md">
+        <div className="grid gap-2 p-4 sm:max-w-md">
           <label className="grid gap-1 text-sm">
             站点筛选
             <select
@@ -603,7 +603,7 @@ function SiteAgentsOwner() {
                   暂停派发后不再领取新任务；已有任务可完成。轮换身份须等待活动任务结束。
                 </p>
               )}
-              <section className="space-y-2 border-t border-border pt-4">
+              <section className="space-y-2">
                 <h3 className="text-sm font-semibold">受控根</h3>
                 {!agent.roots.length ? (
                   <p className={hint}>
@@ -612,11 +612,11 @@ function SiteAgentsOwner() {
                       : "尚未报告受控根，请启动 Agent 并等待心跳。"}
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border rounded-md border border-border">
+                  <ul className="divide-y divide-border">
                     {agent.roots.map((root) => (
                       <li
                         key={root.root_handle}
-                        className="flex flex-wrap items-center justify-between gap-2 p-3"
+                        className="flex flex-wrap items-center justify-between gap-2 py-3"
                       >
                         <div className="min-w-0">
                           <span className="break-all font-medium">{root.root_handle}</span>
@@ -634,7 +634,7 @@ function SiteAgentsOwner() {
                   </ul>
                 )}
               </section>
-              <section className="space-y-2 border-t border-border pt-4">
+              <section className="space-y-2">
                 <h3 className="text-sm font-semibold">关联存储位置</h3>
                 {locations.isPending ? (
                   <p role="status" className={hint}>

@@ -91,7 +91,7 @@ function DatasetsList() {
   const rows = result.data?.items ?? [];
   const cell = "border-b border-border px-4 py-3 text-left text-sm";
   return (
-    <PageContainer>
+    <PageContainer className={listStyles.page}>
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">数据集</h1>
@@ -133,139 +133,146 @@ function DatasetsList() {
           </Button>
         </div>
       )}
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-3">
-          <FilterGroup label="数据集筛选" hideLabel className="items-start gap-3">
-            <label className="grid gap-1 text-sm">
-              数据集状态
-              <FilterSelect
-                aria-label="数据集状态"
-                aria-describedby={stateHint}
-                value={state.state}
-                onChange={(event) =>
-                  patch({ state: event.target.value as typeof state.state, page: 0 })
-                }
-              >
-                <option value="active">活动</option>
-                <option value="archived">已归档</option>
-                <option value="all">全部</option>
-              </FilterSelect>
-              <span id={stateHint} className="text-xs leading-relaxed text-muted-foreground">
-                归档保留内容，可在详情中恢复。
-              </span>
-            </label>
-            <label className="grid gap-1 text-sm">
-              数据类型
-              <FilterSelect
-                aria-label="数据类型"
-                value={state.data_type ?? ""}
-                onChange={(e) =>
-                  patch({
-                    data_type: (e.target.value as typeof state.data_type) || undefined,
-                    page: 0,
-                  })
-                }
-              >
-                <option value="">全部类型</option>
-                {Object.entries(typeLabels)
-                  .filter(([key]) => key !== "other")
-                  .map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-              </FilterSelect>
-            </label>
-          </FilterGroup>
-          <SearchInput
-            placeholder="搜索数据集..."
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              patch({ query: value, page: 0 });
-            }}
-            width={240}
-          />
-        </div>
-        {result.error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-2 p-4 text-xs text-status-danger"
-          >
-            {result.error.message}
-            <Button size="sm" onClick={() => void result.refetch()}>
-              重试数据集
-            </Button>
+      <Card className={listStyles.pane}>
+        <div className={listStyles.viewport}>
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3">
+            <FilterGroup label="数据集筛选" hideLabel className="items-start gap-3">
+              <label className="grid gap-1 text-sm">
+                数据集状态
+                <FilterSelect
+                  aria-label="数据集状态"
+                  aria-describedby={stateHint}
+                  value={state.state}
+                  onChange={(event) =>
+                    patch({ state: event.target.value as typeof state.state, page: 0 })
+                  }
+                >
+                  <option value="active">活动</option>
+                  <option value="archived">已归档</option>
+                  <option value="all">全部</option>
+                </FilterSelect>
+                <span id={stateHint} className="text-xs leading-relaxed text-muted-foreground">
+                  归档保留内容，可在详情中恢复。
+                </span>
+              </label>
+              <label className="grid gap-1 text-sm">
+                数据类型
+                <FilterSelect
+                  aria-label="数据类型"
+                  value={state.data_type ?? ""}
+                  onChange={(e) =>
+                    patch({
+                      data_type: (e.target.value as typeof state.data_type) || undefined,
+                      page: 0,
+                    })
+                  }
+                >
+                  <option value="">全部类型</option>
+                  {Object.entries(typeLabels)
+                    .filter(([key]) => key !== "other")
+                    .map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                </FilterSelect>
+              </label>
+            </FilterGroup>
+            <SearchInput
+              placeholder="搜索数据集..."
+              value={query}
+              onChange={(value) => {
+                setQuery(value);
+                patch({ query: value, page: 0 });
+              }}
+              width={240}
+            />
           </div>
-        )}
-        <div className="overflow-x-auto">
-          <table className={`${listStyles.table} min-w-full`}>
-            <thead>
-              <tr>
-                {["数据集", "类型", "样本数", "关联项目", "最近变更", ""].map((label, i) => (
-                  <th key={i} className={`${cell} bg-muted font-medium text-muted-foreground`}>
-                    {label}
-                  </th>
+          {result.error && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 p-4 text-xs text-status-danger"
+            >
+              {result.error.message}
+              <Button size="sm" onClick={() => void result.refetch()}>
+                重试数据集
+              </Button>
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className={`${listStyles.table} min-w-full`}>
+              <thead>
+                <tr>
+                  {["数据集", "类型", "样本数", "关联项目", "最近变更", ""].map((label, i) => (
+                    <th key={i} className={`${cell} bg-muted font-medium text-muted-foreground`}>
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {result.isLoading && (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                      正在加载数据集…
+                    </td>
+                  </tr>
+                )}
+                {rows.map((ds) => (
+                  <tr key={ds.id}>
+                    <td className={cell}>
+                      <Link
+                        className="inline-flex items-center gap-2 font-medium text-primary hover:underline"
+                        to={datasetDetailPath(ds.id, location.search)}
+                      >
+                        <Database className="size-3.5 shrink-0" />
+                        {ds.name}
+                      </Link>
+                      {ds.archived_at && (
+                        <Badge variant="outline" className="ml-2">
+                          已归档
+                        </Badge>
+                      )}
+                      <p className="mt-1 max-w-80 truncate text-muted-foreground">
+                        {ds.description || ds.display_id}
+                      </p>
+                    </td>
+                    <td className={cell}>
+                      <Badge variant="outline">{typeLabels[ds.data_type] ?? ds.data_type}</Badge>
+                      {ds.has_scenes && (
+                        <span className="ml-2 text-muted-foreground">含 Scene</span>
+                      )}
+                    </td>
+                    <td className={`${cell} tabular-nums`}>{ds.file_count.toLocaleString()}</td>
+                    <td className={`${cell} tabular-nums`}>{ds.project_count}</td>
+                    <td className={`${cell} text-muted-foreground`}>
+                      {new Date(ds.updated_at).toLocaleDateString("zh-CN")}
+                    </td>
+                    <td className={cell}>
+                      <Link
+                        className="text-primary hover:underline"
+                        to={datasetDetailPath(ds.id, location.search)}
+                      >
+                        查看详情
+                      </Link>
+                    </td>
+                  </tr>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.isLoading && (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
-                    正在加载数据集…
-                  </td>
-                </tr>
-              )}
-              {rows.map((ds) => (
-                <tr key={ds.id}>
-                  <td className={cell}>
-                    <Link
-                      className="inline-flex items-center gap-2 font-medium text-primary hover:underline"
-                      to={datasetDetailPath(ds.id, location.search)}
-                    >
-                      <Database className="size-3.5 shrink-0" />
-                      {ds.name}
-                    </Link>
-                    {ds.archived_at && (
-                      <Badge variant="outline" className="ml-2">
-                        已归档
-                      </Badge>
-                    )}
-                    <p className="mt-1 max-w-80 truncate text-muted-foreground">
-                      {ds.description || ds.display_id}
-                    </p>
-                  </td>
-                  <td className={cell}>
-                    <Badge variant="outline">{typeLabels[ds.data_type] ?? ds.data_type}</Badge>
-                    {ds.has_scenes && <span className="ml-2 text-muted-foreground">含 Scene</span>}
-                  </td>
-                  <td className={`${cell} tabular-nums`}>{ds.file_count.toLocaleString()}</td>
-                  <td className={`${cell} tabular-nums`}>{ds.project_count}</td>
-                  <td className={`${cell} text-muted-foreground`}>
-                    {new Date(ds.updated_at).toLocaleDateString("zh-CN")}
-                  </td>
-                  <td className={cell}>
-                    <Link
-                      className="text-primary hover:underline"
-                      to={datasetDetailPath(ds.id, location.search)}
-                    >
-                      查看详情
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-              {!result.isLoading && !result.error && !rows.length && (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
-                    {state.query || state.data_type || state.location_id || state.state !== "active"
-                      ? "没有匹配的数据集"
-                      : "暂无数据集，接入服务器目录或上传文件开始"}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                {!result.isLoading && !result.error && !rows.length && (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                      {state.query ||
+                      state.data_type ||
+                      state.location_id ||
+                      state.state !== "active"
+                        ? "没有匹配的数据集"
+                        : "暂无数据集，接入服务器目录或上传文件开始"}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
         <ListPagination
           label="数据集"

@@ -536,10 +536,7 @@ function ExportForm({
                     onToggle={() => toggleTarget(o.value)}
                   />
                 ) : (
-                  <div
-                    key={o.label}
-                    className="overflow-hidden rounded-md border border-border bg-muted"
-                  >
+                  <div key={o.label}>
                     <button
                       type="button"
                       onClick={() => setYoloExpanded((v) => !v)}
@@ -561,7 +558,7 @@ function ExportForm({
                       </span>
                     </button>
                     {yoloExpanded && (
-                      <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
+                      <div className="flex flex-col gap-1.5 pl-4">
                         {o.members.map((m) => (
                           <CheckCard
                             key={m.value}
@@ -590,7 +587,7 @@ function ExportForm({
         (targets.includes("coco-multicamera") ||
           targets.includes("kitti") ||
           targets.includes("nuscenes")) && (
-          <div className="flex flex-col gap-2 rounded-md border border-border bg-muted px-3 py-2.5">
+          <div className="flex flex-col gap-2 pt-3">
             {targets.includes("kitti") && (
               <>
                 <label

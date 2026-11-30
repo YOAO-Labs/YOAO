@@ -400,7 +400,7 @@ function DirectoryReferencePanelOwner({
           </p>
         )}
         {source && (
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-relaxed text-muted-foreground">
             <span className="break-all">目录：{source.relative_path || "位置根目录"}</span>
             <span>
               {source.ownership_mode === "reference" ? "原地引用" : "托管复制"} ·{" "}
@@ -435,7 +435,7 @@ function DirectoryReferencePanelOwner({
             )}
           </div>
         )}
-        <details hidden={archived} className="mt-3 border-t border-border pt-3" open={!source}>
+        <details hidden={archived} className="mt-3" open={!source}>
           <summary className={disclosure}>
             新增来源{" "}
             <span className="ml-2 text-xs font-normal text-muted-foreground">
@@ -632,7 +632,7 @@ function DirectoryReferencePanelOwner({
             </p>
           )}
           {browsePath !== null && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-muted p-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <span>目录：{browsePath || "根目录"}</span>
               {dirs.data?.entries.map((d) => (
                 <Button

@@ -180,11 +180,8 @@ export function ManagedOriginalReclaimPanel(props: Props) {
 function ReclaimDisclosure(props: Props) {
   const [open, setOpen] = useState(false);
   return (
-    <details
-      className="rounded-md border border-border"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">受控回收</summary>
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-2 text-sm font-medium">受控回收</summary>
       {open && <ReclaimOwner {...props} />}
     </details>
   );
@@ -388,7 +385,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
   };
 
   return (
-    <div className="min-w-0 space-y-3 border-t border-border p-3 text-sm">
+    <div className="min-w-0 space-y-3 py-2 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className={hint}>
           每次仅处理绑定的一个准确版本；同键其他版本、外部原件、缓存和训练副本不在本次删除范围。

@@ -158,7 +158,7 @@ function QueryErrorState({
 }) {
   return (
     <div
-      className={`flex flex-col items-center gap-2 rounded-md border border-border bg-card p-10 text-center ${compact ? "m-2 p-6" : ""}`}
+      className={`flex flex-col items-center gap-2 text-center ${compact ? "p-6" : "p-10"}`}
       role="alert"
     >
       <Icon name="warning" size={compact ? 20 : 28} className="text-status-danger" />
@@ -495,9 +495,9 @@ export function ReviewPage() {
   const showOverview = !hasQueueSelection && sidebarBatches.length > 0;
 
   return (
-    <div className="mx-auto box-border grid h-full max-w-[1480px] grid-cols-[300px_1fr] gap-4 px-6 py-5 text-foreground max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:p-4">
-      <aside className="max-h-[calc(100vh-80px)] self-stretch overflow-auto rounded-md border border-border bg-card max-[900px]:max-h-none">
-        <div className="border-b border-border px-3.5 py-3">
+    <div className="mx-auto box-border grid h-full max-w-[1480px] grid-cols-[300px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-4 px-6 py-5 text-foreground max-[900px]:grid-cols-1 max-[900px]:grid-rows-[auto_minmax(min-content,1fr)] max-[900px]:p-4">
+      <aside className="self-stretch overflow-auto rounded-md border border-border bg-card max-[900px]:max-h-[25dvh]">
+        <div className="px-3.5 py-3">
           <div className="text-sm font-semibold">项目 · 批次</div>
           <div className="mt-0.5 text-xs text-muted-foreground">按项目分组的待审核批次</div>
         </div>
@@ -521,7 +521,7 @@ export function ReviewPage() {
         )}
       </aside>
 
-      <section className="max-h-[calc(100vh-80px)] min-w-0 overflow-auto max-[900px]:max-h-none">
+      <section className={`${listStyles.pane} overflow-auto`}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div className="min-w-0">
             {hasQueueSelection && (
@@ -660,7 +660,7 @@ export function ReviewPage() {
           />
         ) : tasks.length === 0 ? (
           <>
-            <div className="p-15 text-center text-muted-foreground">
+            <div className={`${listStyles.viewport} p-15 text-center text-muted-foreground`}>
               <Icon name="check" size={40} className="mx-auto mb-3 opacity-30" />
               <div className="text-sm">
                 {selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
@@ -716,7 +716,7 @@ export function ReviewPage() {
                 </div>
               )}
             </div>
-            <div className={listStyles.surface}>
+            <div className={listStyles.viewport}>
               {tasks.map((t) => (
                 <TaskRow
                   key={t.id}
@@ -726,21 +726,21 @@ export function ReviewPage() {
                   onOpen={() => openTask(t.id)}
                 />
               ))}
-              <ListPagination
-                label="任务"
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                total={pagination.total}
-                count={tasks.length}
-                hasNext={pagination.hasNext}
-                loading={taskListQuery.isFetchingNextPage || isLoading}
-                onPageChange={(page) => {
-                  setLoadMoreRequested(page > pagination.page);
-                  void pagination.onPageChange(page);
-                }}
-                onPageSizeChange={pagination.setPageSize}
-              />
             </div>
+            <ListPagination
+              label="任务"
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              total={pagination.total}
+              count={tasks.length}
+              hasNext={pagination.hasNext}
+              loading={taskListQuery.isFetchingNextPage || isLoading}
+              onPageChange={(page) => {
+                setLoadMoreRequested(page > pagination.page);
+                void pagination.onPageChange(page);
+              }}
+              onPageSizeChange={pagination.setPageSize}
+            />
           </>
         )}
       </section>

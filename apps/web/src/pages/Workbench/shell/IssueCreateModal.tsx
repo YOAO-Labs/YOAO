@@ -308,7 +308,7 @@ function IssueCreateSession({
         )}
 
         {pixelMode && videoContext && frame !== undefined && (
-          <div className="flex flex-col gap-2 rounded border border-border bg-muted p-2 text-xs">
+          <div className="flex flex-col gap-2 text-xs">
             <span data-testid="issue-context-object" className="text-muted-foreground">
               {anchor?.annotationId
                 ? `对象：${issueObjectLabel(anchor.annotationId, anchor.annotationLabel)}${videoContext.annotation_version ? ` · 版本 ${videoContext.annotation_version}` : ""}`

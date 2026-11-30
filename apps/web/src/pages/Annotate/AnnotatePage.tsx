@@ -522,7 +522,7 @@ export function AnnotatePage() {
           />
         ) : tasks.length === 0 ? (
           <>
-            <div className={styles.emptyState}>
+            <div className={`${styles.emptyState} ${listStyles.viewport}`}>
               <Icon name="inbox" size={40} className={styles.emptyIcon} />
               <div className={styles.emptyTitle}>
                 {rejectedOnly ? "该批次没有待重做任务" : "该批次暂无任务"}
@@ -545,25 +545,25 @@ export function AnnotatePage() {
               <span>共 {total} 个任务</span>
               <span className={styles.taskListHint}>点击行打开画布 · 进度自动保存</span>
             </div>
-            <div className={listStyles.surface}>
+            <div className={listStyles.viewport}>
               {tasks.map((t) => (
                 <TaskRow key={t.id} task={t} onOpen={() => openWorkbench(t.id)} />
               ))}
-              <ListPagination
-                label="任务"
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                total={pagination.total}
-                count={tasks.length}
-                hasNext={pagination.hasNext}
-                loading={taskListQuery.isFetchingNextPage || tasksLoading}
-                onPageChange={(page) => {
-                  setLoadMoreRequested(page > pagination.page);
-                  void pagination.onPageChange(page);
-                }}
-                onPageSizeChange={pagination.setPageSize}
-              />
             </div>
+            <ListPagination
+              label="任务"
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              total={pagination.total}
+              count={tasks.length}
+              hasNext={pagination.hasNext}
+              loading={taskListQuery.isFetchingNextPage || tasksLoading}
+              onPageChange={(page) => {
+                setLoadMoreRequested(page > pagination.page);
+                void pagination.onPageChange(page);
+              }}
+              onPageSizeChange={pagination.setPageSize}
+            />
           </>
         )}
       </section>

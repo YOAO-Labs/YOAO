@@ -114,7 +114,7 @@ export function DataManagerSummaryStrip({
   return (
     <section
       aria-label="数据概览"
-      className="grid shrink-0 grid-cols-5 gap-px overflow-hidden rounded-md border border-border bg-border max-md:flex max-md:overflow-x-auto"
+      className="grid shrink-0 grid-cols-5 gap-2 max-md:flex max-md:overflow-x-auto max-md:rounded-md max-md:border max-md:border-border"
     >
       {items.map((item) => {
         const drillable = Boolean(item.drill && onDrill);
@@ -140,12 +140,12 @@ export function DataManagerSummaryStrip({
             key={item.label}
             type="button"
             onClick={() => item.drill && onDrill?.(item.drill)}
-            className="min-w-0 bg-card px-3 py-2 text-left transition-colors hover:bg-muted max-md:min-w-36"
+            className="min-w-0 px-3 py-2 text-left transition-colors hover:bg-muted max-md:min-w-36"
           >
             {inner}
           </button>
         ) : (
-          <div key={item.label} className="min-w-0 bg-card px-3 py-2 max-md:min-w-36">
+          <div key={item.label} className="min-w-0 px-3 py-2 max-md:min-w-36">
             {inner}
           </div>
         );
@@ -171,11 +171,11 @@ export function DataManagerAnalyticsContent({
           onSelect={onSelect}
         />
       </div>
-      <details className="rounded-lg border border-border bg-card" open>
-        <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-foreground marker:text-muted-foreground">
+      <details open>
+        <summary className="cursor-pointer py-2 text-sm font-medium text-foreground marker:text-muted-foreground">
           属性完整度与当前模态
         </summary>
-        <div className="grid gap-5 border-t border-border p-3 md:grid-cols-2">
+        <div className="grid gap-5 py-3 md:grid-cols-2">
           {isLoading || !summary ? (
             Array.from({ length: 2 }, (_, index) => (
               <Skeleton key={index} className="h-16 w-full" />
@@ -189,7 +189,7 @@ export function DataManagerAnalyticsContent({
                     summary.attributes.map((attribute) => (
                       <div
                         key={`${attribute.tool_unit_id}.${attribute.key}`}
-                        className="rounded-md border border-border bg-background p-2"
+                        className="min-w-0 py-1"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="truncate font-medium">{attribute.label}</span>
@@ -454,10 +454,10 @@ export function DataManagerProjectOverview({
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">需要负责人优先查看的当前信号</p>
             </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="mt-4">
               <button
                 type="button"
-                className="rounded-md border border-border p-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block w-full px-2 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() =>
                   onDrill?.({
                     field: "ai.low_confidence_prediction_shape_count",
@@ -474,7 +474,7 @@ export function DataManagerProjectOverview({
               </button>
               <button
                 type="button"
-                className="rounded-md border border-border p-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block w-full px-2 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() =>
                   onDrill?.({ field: "feedback.unresolved_count", op: "gt", value: "0" })
                 }

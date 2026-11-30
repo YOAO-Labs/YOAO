@@ -138,11 +138,7 @@
 }
 
 .acceptanceStatus {
-  padding: 11px 12px;
   margin: 0 0 16px;
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
 }
 
 .acceptanceStatusTitle {
@@ -238,10 +234,8 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 8px 11px;
+  padding-inline-start: 11px;
   margin-bottom: 14px;
   font-size: 12.5px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid #ef4444;
-  border-radius: var(--radius-md);
+  border-inline-start: 2px solid var(--sc-status-danger);
 }

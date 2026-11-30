@@ -12,7 +12,6 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard } from "@/components/ui/StatCard";
@@ -313,7 +312,7 @@ function UsersPageContent() {
 
   return (
     <Tabs
-      render={<PageContainer />}
+      render={<PageContainer className={tab === "roles" ? undefined : listStyles.page} />}
       value={tab}
       activation="manual"
       onValueChange={(next) => {
@@ -369,8 +368,8 @@ function UsersPageContent() {
         />
       </div>
 
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+      <div className={tab === "roles" ? "min-w-0" : listStyles.pane}>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <TabsList aria-label="用户管理页签" className="flex flex-wrap items-center gap-1">
             {tabs.map(([value, label]) => (
               <TabsTab
@@ -520,7 +519,7 @@ function UsersPageContent() {
 
         {tab === "members" && (projectFilter || filters.role || groupFilter) && (
           <div
-            className="flex flex-wrap gap-1.5 border-b border-border px-4 py-2"
+            className="flex flex-wrap gap-1.5 px-4 py-2"
             role="group"
             aria-label="已应用的成员筛选"
           >
@@ -561,7 +560,7 @@ function UsersPageContent() {
         )}
 
         {tab === "members" && (
-          <TabsPanel value="members">
+          <TabsPanel value="members" className={listStyles.pane}>
             {selectedUserIds.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
                 <span>已选择 {selectedUserIds.length} 名成员（可跨页累计）</span>
@@ -577,7 +576,7 @@ function UsersPageContent() {
                 </div>
               </div>
             )}
-            <div className="overflow-x-auto">
+            <div className={listStyles.viewport}>
               <table className={`${listStyles.table} min-w-[1040px]`}>
                 <thead>
                   <tr>
@@ -884,7 +883,7 @@ function UsersPageContent() {
         )}
 
         {tab === "roles" && (
-          <TabsPanel value="roles" className="grid grid-cols-2 gap-3 p-4">
+          <TabsPanel value="roles" className="grid gap-3 py-4 md:grid-cols-2">
             {roleKeys.map((rk) => {
               const perms = ROLE_PERMISSIONS[rk];
               const permsSet = new Set<Permission>(perms);
@@ -928,49 +927,48 @@ function UsersPageContent() {
         )}
 
         {tab === "groups" && (
-          <TabsPanel value="groups" className="p-4">
-            {groupsData.length === 0 && (
-              <div className="p-7.5 text-center text-sm text-muted-foreground">
-                暂无数据组。
-                <Can permission="group.manage">
-                  <a
-                    onClick={() => setManageGroupsOpen(true)}
-                    className="cursor-pointer text-brand"
-                  >
-                    新建一个
-                  </a>
-                </Can>
-              </div>
-            )}
-            {groupPagination.items.map((g) => {
-              return (
-                <div
-                  key={g.id}
-                  className="mb-2 flex items-center justify-between rounded-md border border-border bg-card px-3.5 py-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon name="folder" size={18} className="text-muted-foreground" />
-                    <div>
-                      <div className="text-sm font-medium">{g.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {g.member_count ?? "—"} 名成员
-                        {g.description ? ` · ${g.description}` : ""}
+          <TabsPanel value="groups" className={listStyles.pane}>
+            <div className={`${listStyles.viewport} px-4`}>
+              {groupsData.length === 0 && (
+                <div className="p-7.5 text-center text-sm text-muted-foreground">
+                  暂无数据组。
+                  <Can permission="group.manage">
+                    <a
+                      onClick={() => setManageGroupsOpen(true)}
+                      className="cursor-pointer text-brand"
+                    >
+                      新建一个
+                    </a>
+                  </Can>
+                </div>
+              )}
+              {groupPagination.items.map((g) => {
+                return (
+                  <div key={g.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="flex items-center gap-3">
+                      <Icon name="folder" size={18} className="text-muted-foreground" />
+                      <div>
+                        <div className="text-sm font-medium">{g.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {g.member_count ?? "—"} 名成员
+                          {g.description ? ` · ${g.description}` : ""}
+                        </div>
                       </div>
                     </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        clearSelection();
+                        patch({ groupId: g.id, page: 1, tab: "members" }, { replace: false });
+                      }}
+                    >
+                      查看成员
+                    </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      clearSelection();
-                      patch({ groupId: g.id, page: 1, tab: "members" }, { replace: false });
-                    }}
-                  >
-                    查看成员
-                  </Button>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
             <ListPagination
               label="数据组"
               page={groupPagination.page}
@@ -983,11 +981,11 @@ function UsersPageContent() {
         )}
 
         {tab === "invitations" && (
-          <TabsPanel value="invitations">
+          <TabsPanel value="invitations" className={listStyles.pane}>
             <InvitationListPanel />
           </TabsPanel>
         )}
-      </Card>
+      </div>
 
       <InviteUserModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
       <BulkInviteModal open={bulkInviteOpen} onClose={() => setBulkInviteOpen(false)} />

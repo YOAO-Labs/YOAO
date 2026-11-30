@@ -11,14 +11,6 @@ import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/shadcn/ui/alert";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/shadcn/ui/card";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { TooltipProvider } from "@/components/shadcn/ui/tooltip";
 import {
@@ -157,15 +149,17 @@ export function RuntimeObservePanel(): React.ReactElement {
   return (
     <TooltipProvider delayDuration={200}>
       <div className="mb-4">
-        <Card className="overflow-hidden">
-          <CardHeader className="py-3">
+        <section aria-labelledby="runtime-observe-title" className="space-y-3">
+          <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <CardTitle className="text-sm tracking-tight">运行时观测</CardTitle>
-              <CardDescription className="mt-0.5 max-w-2xl text-pretty text-xs">
+              <h2 id="runtime-observe-title" className="text-md font-semibold">
+                运行时观测
+              </h2>
+              <p className="mt-0.5 max-w-2xl text-pretty text-xs text-muted-foreground">
                 按服务池检查可用性、容量与数据可信度，展开后处理单个实例。
-              </CardDescription>
+              </p>
             </div>
-            <CardAction className="flex flex-wrap items-center justify-end gap-3 max-md:col-span-2 max-md:row-start-3 max-md:justify-start">
+            <div className="flex flex-wrap items-center gap-3">
               <Switch
                 checked={autoRefresh}
                 onChange={setAutoRefresh}
@@ -180,10 +174,10 @@ export function RuntimeObservePanel(): React.ReactElement {
                 />
                 刷新
               </Button>
-            </CardAction>
-          </CardHeader>
+            </div>
+          </header>
 
-          <CardContent className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4">
             {topology ? (
               <RuntimeSummaryBand
                 topology={topology}
@@ -220,8 +214,8 @@ export function RuntimeObservePanel(): React.ReactElement {
             {envOnlyTargets.length > 0 && (
               <EnvOnlySection targets={envOnlyTargets} onRegister={() => setRegisterOpen(true)} />
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
 
         {registerOpen && (
           <GlobalBackendFormModal open={registerOpen} onClose={() => setRegisterOpen(false)} />

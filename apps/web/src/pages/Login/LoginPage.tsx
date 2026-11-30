@@ -109,7 +109,10 @@ export function LoginPage() {
           <p className="mb-6 text-sm text-muted-foreground">使用工作账号登录标注平台</p>
 
           {login.isError && (
-            <div className="mb-4 flex items-center gap-2 rounded-md border border-rose-500/30 bg-status-danger-soft px-3 py-2.5 text-sm text-status-danger">
+            <div
+              role="alert"
+              className="mb-4 flex items-center gap-2 border-l-2 border-status-danger pl-3 text-sm text-status-danger"
+            >
               <Icon name="warning" size={14} />
               {isCaptchaChallenge
                 ? "请完成验证后重试"
@@ -118,7 +121,7 @@ export function LoginPage() {
           )}
 
           {unverified && (
-            <div className="mb-4 flex items-center gap-2 rounded-md border border-rose-500/30 bg-status-danger-soft px-3 py-2.5 text-sm text-status-danger">
+            <div className="mb-4 flex items-center gap-2 border-l-2 border-status-danger pl-3 text-sm text-status-danger">
               {resendDone ? (
                 "验证邮件已重新发送，请查收邮箱"
               ) : (
@@ -202,7 +205,7 @@ export function LoginPage() {
           </form>
 
           {import.meta.env.MODE !== "production" && (
-            <div className="mt-5 rounded-md bg-muted px-3.5 py-3 text-xs text-muted-foreground">
+            <div className="mt-5 text-xs text-muted-foreground">
               <div className="mb-1.5 font-medium text-muted-foreground">
                 测试账号 (密码统一: 123456)
               </div>

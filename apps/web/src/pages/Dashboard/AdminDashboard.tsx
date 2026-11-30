@@ -27,7 +27,7 @@ import { PageContainer } from "@/components/layout/PageContainer";
 
 const WORKBENCH_DATA_TYPES = new Set(["image", "video", "lidar"]);
 
-const CARD_HEADER_CLASS = "border-b border-border px-4 py-3.5";
+const CARD_HEADER_CLASS = "px-4 pb-2 pt-3.5";
 const CARD_HEADER_SPLIT_CLASS = `${CARD_HEADER_CLASS} flex flex-wrap items-center justify-between gap-2`;
 const CARD_TITLE_CLASS = "text-sm font-semibold";
 const CARD_BODY_CLASS = "p-4";
@@ -133,7 +133,7 @@ export function AdminDashboard() {
         </div>
       </div>
 
-      <div className="mb-3 grid grid-cols-2 overflow-hidden rounded-lg border border-border bg-card lg:grid-cols-4">
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           {
             icon: "users" as const,
@@ -160,10 +160,7 @@ export function AdminDashboard() {
             hint: "累计标注成果",
           },
         ].map((metric) => (
-          <div
-            key={metric.label}
-            className="min-w-0 border-border px-5 py-5 even:border-l max-lg:[&:nth-child(n+3)]:border-t lg:[&+div]:border-l"
-          >
+          <div key={metric.label} className="min-w-0 p-5">
             <div className="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>{metric.label}</span>
               <Icon name={metric.icon} size={15} />
@@ -176,7 +173,7 @@ export function AdminDashboard() {
         ))}
       </div>
 
-      <div className="grid gap-2 border-b border-border pb-5 sm:grid-cols-2">
+      <div className="grid gap-2 pb-5 sm:grid-cols-2">
         <button
           type="button"
           onClick={() => navigate("/admin/people")}
@@ -605,10 +602,12 @@ function MLBackendsAndCostCard({
   const totalCalls = cost?.total_predictions ?? 0;
 
   return (
-    <Card>
+    <section aria-labelledby="model-cost-title">
       <div className={`${CARD_HEADER_CLASS} flex flex-wrap items-center justify-between gap-3`}>
         <div className="flex items-center gap-2.5">
-          <h3 className={CARD_TITLE_CLASS}>模型服务· 预测成本</h3>
+          <h3 id="model-cost-title" className={CARD_TITLE_CLASS}>
+            模型服务· 预测成本
+          </h3>
           <Badge variant={backendsConnected > 0 ? "success" : "outline"}>
             {backendsConnected} / {backendsTotal} 在线
           </Badge>
@@ -663,6 +662,6 @@ function MLBackendsAndCostCard({
           />
         </div>
       )}
-    </Card>
+    </section>
   );
 }

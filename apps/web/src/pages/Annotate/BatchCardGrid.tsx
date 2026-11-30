@@ -102,8 +102,8 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
   );
   const visibleIds = new Set(pagination.items.map((batch) => batch.batch_id));
   return (
-    <section aria-label="标注批次列表" className={listStyles.surface}>
-      <div className={`${styles.root} p-4`}>
+    <section aria-label="标注批次列表" className={listStyles.pane}>
+      <div className={`${styles.root} ${listStyles.viewport} p-4`}>
         {groups
           .filter((group) => group.items.some((batch) => visibleIds.has(batch.batch_id)))
           .map((g) => (

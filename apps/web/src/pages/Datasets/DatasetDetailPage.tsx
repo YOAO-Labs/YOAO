@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -174,26 +174,30 @@ function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
   const result = useDataset(datasetId);
   const [params] = useSearchParams();
   const back = safeDatasetsReturn(params.get("return"));
+  const backLink = (
+    <Link
+      to={back}
+      className="mb-4 inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ArrowLeft className="size-3.5" />
+      {back.startsWith("/storage") ? "返回存储位置" : "返回数据集列表"}
+    </Link>
+  );
+  if (result.data && !result.error)
+    return <DatasetDetailContent ds={result.data} backLink={backLink} />;
   return (
     <PageContainer>
-      <Link
-        to={back}
-        className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ArrowLeft className="size-3.5" />
-        {back.startsWith("/storage") ? "返回存储位置" : "返回数据集列表"}
-      </Link>
+      {backLink}
       {result.isLoading && (
         <p role="status" className="p-6 text-sm text-muted-foreground">
           正在加载数据集详情…
         </p>
       )}
       {result.error && <ErrorState error={result.error} retry={() => void result.refetch()} />}
-      {result.data && !result.error && <DatasetDetailContent ds={result.data} />}
     </PageContainer>
   );
 }
-function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
+function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const state = parseDatasetDetailUrl(params);
@@ -363,11 +367,14 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
   return (
     <Tabs
       value={state.tab}
+      render={<PageContainer />}
+      className={state.tab === "data" || state.tab === "versions" ? listStyles.page : undefined}
       activation="manual"
       onValueChange={(tab) => {
         if (tab !== null) patch({ tab });
       }}
     >
+      {backLink}
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{ds.name}</h1>
@@ -424,10 +431,7 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
           <CopyableError message={actionError} />
         </div>
       )}
-      <TabsList
-        aria-label="数据集详情页签"
-        className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2"
-      >
+      <TabsList aria-label="数据集详情页签" className="mb-4 flex flex-wrap gap-1">
         {tabs.map((tab) => (
           <TabsTab
             key={tab.value}
@@ -445,278 +449,282 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
           <ErrorState error={workbench.error} retry={() => void workbench.refetch()} />
         </div>
       )}
-      <TabsPanel value="data">
-        <section aria-label="数据浏览" className="rounded-lg border border-border bg-card">
-          {!archived && freezeFilter && freezeFilter.signature === location.key && (
-            <Modal
-              open
-              returnFocusRef={freezeButtonRef}
-              title="冻结当前筛选"
-              onClose={() => setFreezeFilter(null)}
-            >
-              <div className="space-y-4 text-sm">
-                <p>选择管理的关联项目，使用该项目的标注准备训练版本。</p>
-                <p className="break-all text-xs leading-relaxed text-muted-foreground">
-                  {datasetTrainingFilterSummary(JSON.parse(freezeFilter.query))}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  当前条件仍为动态查询。进入项目后检查最终任务、标注资格与复制体量，再创建固定版本；页面分页不限制范围。
-                </p>
-                {!workbench.error &&
-                  projects
-                    .filter((project) => project.can_manage)
-                    .map((project) => (
-                      <Link
-                        key={project.id}
-                        to={datasetTrainingPath(project.id, ds.id, freezeFilter.query)}
-                        className="block rounded-md border border-border px-3 py-2 text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        在“{project.name}”中准备版本
-                      </Link>
-                    ))}
-              </div>
-            </Modal>
-          )}
-          <DatasetSavedViews
-            datasetId={ds.id}
-            filters={state.filters}
-            selectedId={state.savedViewId}
-            restore={state.restoreSavedView}
-            onApply={(filters, id) =>
-              patch({
-                ...datasetFilterPatch(filters),
-                saved_view: id,
-                view_query: id ? "1" : undefined,
-                page: undefined,
-              })
-            }
-            onSelect={(id) => patch({ saved_view: id, view_query: id ? "1" : undefined })}
-          />
-          <div className="border-b border-border p-3">
-            <DatasetItemFilters
-              key={JSON.stringify([
-                state.filters.media_type,
-                state.filters.extension,
-                state.filters.dimension_state,
-                state.filters.min_width,
-                state.filters.max_width,
-                state.filters.min_height,
-                state.filters.max_height,
-              ])}
-              filters={state.filters}
+      <TabsPanel value="data" className={state.tab === "data" ? listStyles.pane : undefined}>
+        <section aria-label="数据浏览" className={listStyles.pane}>
+          <div className={listStyles.viewport}>
+            {!archived && freezeFilter && freezeFilter.signature === location.key && (
+              <Modal
+                open
+                returnFocusRef={freezeButtonRef}
+                title="冻结当前筛选"
+                onClose={() => setFreezeFilter(null)}
+              >
+                <div className="space-y-4 text-sm">
+                  <p>选择管理的关联项目，使用该项目的标注准备训练版本。</p>
+                  <p className="break-all text-xs leading-relaxed text-muted-foreground">
+                    {datasetTrainingFilterSummary(JSON.parse(freezeFilter.query))}
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    当前条件仍为动态查询。进入项目后检查最终任务、标注资格与复制体量，再创建固定版本；页面分页不限制范围。
+                  </p>
+                  {!workbench.error &&
+                    projects
+                      .filter((project) => project.can_manage)
+                      .map((project) => (
+                        <Link
+                          key={project.id}
+                          to={datasetTrainingPath(project.id, ds.id, freezeFilter.query)}
+                          className="block rounded-md border border-border px-3 py-2 text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          在“{project.name}”中准备版本
+                        </Link>
+                      ))}
+                </div>
+              </Modal>
+            )}
+            <DatasetSavedViews
               datasetId={ds.id}
-              hasScenes={!!ds.has_scenes}
-              sources={sources}
-              onChange={(filters) => patch({ ...datasetFilterPatch(filters), page: undefined })}
+              filters={state.filters}
+              selectedId={state.savedViewId}
+              restore={state.restoreSavedView}
+              onApply={(filters, id) =>
+                patch({
+                  ...datasetFilterPatch(filters),
+                  saved_view: id,
+                  view_query: id ? "1" : undefined,
+                  page: undefined,
+                })
+              }
+              onSelect={(id) => patch({ saved_view: id, view_query: id ? "1" : undefined })}
             />
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              {projects.some((project) => project.can_manage) && (
+            <div className="p-3">
+              <DatasetItemFilters
+                key={JSON.stringify([
+                  state.filters.media_type,
+                  state.filters.extension,
+                  state.filters.dimension_state,
+                  state.filters.min_width,
+                  state.filters.max_width,
+                  state.filters.min_height,
+                  state.filters.max_height,
+                ])}
+                filters={state.filters}
+                datasetId={ds.id}
+                hasScenes={!!ds.has_scenes}
+                sources={sources}
+                onChange={(filters) => patch({ ...datasetFilterPatch(filters), page: undefined })}
+              />
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                {projects.some((project) => project.can_manage) && (
+                  <Button
+                    size="sm"
+                    ref={freezeButtonRef}
+                    disabled={
+                      archived ||
+                      state.restoreSavedView ||
+                      !files.data ||
+                      files.isFetching ||
+                      !!files.error ||
+                      filterJson === null ||
+                      !!workbench.error
+                    }
+                    onClick={() => {
+                      if (!archived && currentOwner() && filterJson !== null)
+                        setFreezeFilter({ query: filterJson, signature: location.key });
+                    }}
+                  >
+                    冻结当前筛选
+                  </Button>
+                )}
                 <Button
                   size="sm"
-                  ref={freezeButtonRef}
-                  disabled={
-                    archived ||
-                    state.restoreSavedView ||
-                    !files.data ||
-                    files.isFetching ||
-                    !!files.error ||
-                    filterJson === null ||
-                    !!workbench.error
-                  }
-                  onClick={() => {
-                    if (!archived && currentOwner() && filterJson !== null)
-                      setFreezeFilter({ query: filterJson, signature: location.key });
-                  }}
+                  aria-label="表格视图"
+                  aria-pressed={state.view === "table"}
+                  onClick={() => patch({ view: undefined })}
                 >
-                  冻结当前筛选
+                  <List className="size-3.5" />
                 </Button>
-              )}
-              <Button
-                size="sm"
-                aria-label="表格视图"
-                aria-pressed={state.view === "table"}
-                onClick={() => patch({ view: undefined })}
-              >
-                <List className="size-3.5" />
-              </Button>
-              <Button
-                size="sm"
-                aria-label="网格视图"
-                aria-pressed={state.view === "grid"}
-                onClick={() => patch({ view: "grid" })}
-              >
-                <Grid2X2 className="size-3.5" />
-              </Button>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-border px-3 py-2 text-xs text-muted-foreground">
-            {Object.entries(workbench.data?.availability_counts ?? {}).map(([key, count]) => (
-              <span key={key}>
-                {availabilityLabels[key as keyof typeof availabilityLabels] ?? key}：{count}
-              </span>
-            ))}
-            <span>状态基于最近观测，实际读取时重新核验。</span>
-          </div>
-          {canManage && (
-            <div className="flex flex-wrap gap-2 border-b border-border p-3">
-              <Button
-                size="sm"
-                disabled={scan.isPending}
-                onClick={() =>
-                  scan.mutate(undefined, {
-                    onSuccess: (value) =>
-                      success(
-                        value.new_items
-                          ? `扫描完成，新增 ${value.new_items} 个文件`
-                          : "扫描完成，无新文件",
-                      ),
-                    onError: failure,
-                  })
-                }
-              >
-                {scan.isPending ? "扫描中…" : "扫描导入"}
-              </Button>
-              {ds.data_type === "image" && (
                 <Button
                   size="sm"
-                  disabled={dimensions.isPending}
+                  aria-label="网格视图"
+                  aria-pressed={state.view === "grid"}
+                  onClick={() => patch({ view: "grid" })}
+                >
+                  <Grid2X2 className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 py-2 text-xs text-muted-foreground">
+              {Object.entries(workbench.data?.availability_counts ?? {}).map(([key, count]) => (
+                <span key={key}>
+                  {availabilityLabels[key as keyof typeof availabilityLabels] ?? key}：{count}
+                </span>
+              ))}
+              <span>状态基于最近观测，实际读取时重新核验。</span>
+            </div>
+            {canManage && (
+              <div className="flex flex-wrap gap-2 p-3">
+                <Button
+                  size="sm"
+                  disabled={scan.isPending}
                   onClick={() =>
-                    dimensions.mutate(undefined, {
-                      onSuccess: (receipt) =>
+                    scan.mutate(undefined, {
+                      onSuccess: (value) =>
                         success(
-                          receipt.job_id ? `回填作业已提交 · ${receipt.job_id}` : "回填作业已排队",
+                          value.new_items
+                            ? `扫描完成，新增 ${value.new_items} 个文件`
+                            : "扫描完成，无新文件",
                         ),
                       onError: failure,
                     })
                   }
                 >
-                  {dimensions.isPending ? "回填中…" : "回填维度"}
+                  {scan.isPending ? "扫描中…" : "扫描导入"}
                 </Button>
-              )}
-              {ds.data_type === "video" && (
-                <Button
-                  size="sm"
-                  disabled={media.isPending}
-                  onClick={() =>
-                    media.mutate(undefined, {
-                      onSuccess: () => success("已提交视频元数据补生成任务"),
-                      onError: failure,
-                    })
-                  }
-                >
-                  补生成元数据
-                </Button>
-              )}
-            </div>
-          )}
-          {ds.data_type === "point_cloud" && (
-            <div className="border-b border-border p-3">
-              <h2 className="mb-2 text-xs font-medium">点云坐标系</h2>
-              <AxisConventionPicker
-                value={ds.axis_convention}
-                datasetId={ds.id}
-                disabled={!canManage || update.isPending}
-                onChange={changeAxis}
-              />
-            </div>
-          )}
-          {(files.isLoading || state.restoreSavedView) && (
-            <p role="status" className="p-6 text-sm text-muted-foreground">
-              {state.restoreSavedView
-                ? "等待恢复个人视图；不可用时请重新选择视图。"
-                : "正在加载样本…"}
-            </p>
-          )}
-          {files.error && <ErrorState error={files.error} retry={() => void files.refetch()} />}
-          {state.view === "table" ? (
-            <div className="overflow-x-auto">
-              <table className={`${listStyles.table} min-w-full`}>
-                <thead>
-                  <tr>
-                    {["文件名", "类型", "大小", "媒体信息", "来源", "原图状态", "登记时间"].map(
-                      (label) => (
-                        <th
-                          key={label}
-                          className={`${tdClass} bg-muted font-medium text-muted-foreground`}
-                        >
-                          {label}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {!state.restoreSavedView &&
-                    files.data?.items.map((item) => (
-                      <tr key={item.id}>
-                        <td className={tdClass}>
-                          <button
-                            className="max-w-72 truncate text-left font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            onClick={(e) => {
-                              selectedTrigger.current = e.currentTarget;
-                              patch({ item: item.id });
-                            }}
-                          >
-                            {item.file_name}
-                          </button>
-                          {typeof item.metadata.source_revision_number === "number" && (
-                            <Badge variant="outline">
-                              修订 {item.metadata.source_revision_number}
-                            </Badge>
-                          )}
-                        </td>
-                        <td className={tdClass}>{item.file_type}</td>
-                        <td className={`${tdClass} tabular-nums`}>
-                          {item.file_size == null
-                            ? "—"
-                            : `${(item.file_size / 1024).toFixed(1)} KB`}
-                        </td>
-                        <td className={tdClass}>{mediaInfo(item)}</td>
-                        <td className={tdClass}>
-                          {item.availability?.source_name ?? "托管上传或未提供"}
-                        </td>
-                        <td className={tdClass}>
-                          <Availability item={item} />
-                        </td>
-                        <td className={tdClass}>
-                          {new Date(item.created_at).toLocaleDateString("zh-CN")}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-5">
-              {!state.restoreSavedView &&
-                files.data?.items.map((item) => (
-                  <button
-                    key={item.id}
-                    className="min-w-0 rounded-md border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={(e) => {
-                      selectedTrigger.current = e.currentTarget;
-                      patch({ item: item.id });
-                    }}
+                {ds.data_type === "image" && (
+                  <Button
+                    size="sm"
+                    disabled={dimensions.isPending}
+                    onClick={() =>
+                      dimensions.mutate(undefined, {
+                        onSuccess: (receipt) =>
+                          success(
+                            receipt.job_id
+                              ? `回填作业已提交 · ${receipt.job_id}`
+                              : "回填作业已排队",
+                          ),
+                        onError: failure,
+                      })
+                    }
                   >
-                    <ItemThumbnail datasetId={ds.id} item={item} />
-                    <span className="mt-2 block truncate font-medium">{item.file_name}</span>
-                    <span className="mt-1 block">
-                      <Availability item={item} />
-                    </span>
-                  </button>
-                ))}
-            </div>
-          )}
-          {!state.restoreSavedView &&
-            !files.isLoading &&
-            !files.error &&
-            !files.data?.items.length && (
-              <p className="p-6 text-center text-sm text-muted-foreground">
-                {Object.keys(state.filters).length
-                  ? "没有匹配的样本，调整筛选后重试"
-                  : "暂无已登记样本；扫描中时请等待来源任务完成"}
+                    {dimensions.isPending ? "回填中…" : "回填维度"}
+                  </Button>
+                )}
+                {ds.data_type === "video" && (
+                  <Button
+                    size="sm"
+                    disabled={media.isPending}
+                    onClick={() =>
+                      media.mutate(undefined, {
+                        onSuccess: () => success("已提交视频元数据补生成任务"),
+                        onError: failure,
+                      })
+                    }
+                  >
+                    补生成元数据
+                  </Button>
+                )}
+              </div>
+            )}
+            {ds.data_type === "point_cloud" && (
+              <div className="p-3">
+                <h2 className="mb-2 text-xs font-medium">点云坐标系</h2>
+                <AxisConventionPicker
+                  value={ds.axis_convention}
+                  datasetId={ds.id}
+                  disabled={!canManage || update.isPending}
+                  onChange={changeAxis}
+                />
+              </div>
+            )}
+            {(files.isLoading || state.restoreSavedView) && (
+              <p role="status" className="p-6 text-sm text-muted-foreground">
+                {state.restoreSavedView
+                  ? "等待恢复个人视图；不可用时请重新选择视图。"
+                  : "正在加载样本…"}
               </p>
             )}
+            {files.error && <ErrorState error={files.error} retry={() => void files.refetch()} />}
+            {state.view === "table" ? (
+              <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                <table className={`${listStyles.table} min-w-full`}>
+                  <thead>
+                    <tr>
+                      {["文件名", "类型", "大小", "媒体信息", "来源", "原图状态", "登记时间"].map(
+                        (label) => (
+                          <th
+                            key={label}
+                            className={`${tdClass} bg-muted font-medium text-muted-foreground`}
+                          >
+                            {label}
+                          </th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!state.restoreSavedView &&
+                      files.data?.items.map((item) => (
+                        <tr key={item.id}>
+                          <td className={tdClass}>
+                            <button
+                              className="max-w-72 truncate text-left font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              onClick={(e) => {
+                                selectedTrigger.current = e.currentTarget;
+                                patch({ item: item.id });
+                              }}
+                            >
+                              {item.file_name}
+                            </button>
+                            {typeof item.metadata.source_revision_number === "number" && (
+                              <Badge variant="outline">
+                                修订 {item.metadata.source_revision_number}
+                              </Badge>
+                            )}
+                          </td>
+                          <td className={tdClass}>{item.file_type}</td>
+                          <td className={`${tdClass} tabular-nums`}>
+                            {item.file_size == null
+                              ? "—"
+                              : `${(item.file_size / 1024).toFixed(1)} KB`}
+                          </td>
+                          <td className={tdClass}>{mediaInfo(item)}</td>
+                          <td className={tdClass}>
+                            {item.availability?.source_name ?? "托管上传或未提供"}
+                          </td>
+                          <td className={tdClass}>
+                            <Availability item={item} />
+                          </td>
+                          <td className={tdClass}>
+                            {new Date(item.created_at).toLocaleDateString("zh-CN")}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-5">
+                {!state.restoreSavedView &&
+                  files.data?.items.map((item) => (
+                    <button
+                      key={item.id}
+                      className="min-w-0 rounded-md border border-border bg-card p-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={(e) => {
+                        selectedTrigger.current = e.currentTarget;
+                        patch({ item: item.id });
+                      }}
+                    >
+                      <ItemThumbnail datasetId={ds.id} item={item} />
+                      <span className="mt-2 block truncate font-medium">{item.file_name}</span>
+                      <span className="mt-1 block">
+                        <Availability item={item} />
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            )}
+            {!state.restoreSavedView &&
+              !files.isLoading &&
+              !files.error &&
+              !files.data?.items.length && (
+                <p className="p-6 text-center text-sm text-muted-foreground">
+                  {Object.keys(state.filters).length
+                    ? "没有匹配的样本，调整筛选后重试"
+                    : "暂无已登记样本；扫描中时请等待来源任务完成"}
+                </p>
+              )}
+          </div>
           <ListPagination
             label="数据集文件"
             page={state.page}
@@ -885,60 +893,65 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
           )}
         </section>
       </TabsPanel>
-      <TabsPanel value="versions">
-        <section aria-label="关联训练版本" className="rounded-lg border border-border bg-card">
-          <div className="border-b border-border p-3">
-            <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              版本属于各自项目，图片和标注以冻结快照为准；活跃数据集继续变化不会改写版本。
-            </p>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {projects
-                .filter((p) => !archived && p.can_manage)
-                .map((project) => (
-                  <Link
-                    key={project.id}
-                    className="text-xs text-primary hover:underline"
-                    to={datasetTrainingPath(project.id, ds.id)}
-                  >
-                    为“{project.name}”冻结整份数据集
-                  </Link>
-                ))}
+      <TabsPanel
+        value="versions"
+        className={state.tab === "versions" ? listStyles.pane : undefined}
+      >
+        <section aria-label="关联训练版本" className={listStyles.pane}>
+          <div className={listStyles.viewport}>
+            <div className="p-3">
+              <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                版本属于各自项目，图片和标注以冻结快照为准；活跃数据集继续变化不会改写版本。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-3">
+                {projects
+                  .filter((p) => !archived && p.can_manage)
+                  .map((project) => (
+                    <Link
+                      key={project.id}
+                      className="text-xs text-primary hover:underline"
+                      to={datasetTrainingPath(project.id, ds.id)}
+                    >
+                      为“{project.name}”冻结整份数据集
+                    </Link>
+                  ))}
+              </div>
+              {!projects.some((p) => p.can_manage) && (
+                <p className="mt-2 text-xs text-muted-foreground">请先关联有管理权限的项目。</p>
+              )}
             </div>
-            {!projects.some((p) => p.can_manage) && (
-              <p className="mt-2 text-xs text-muted-foreground">请先关联有管理权限的项目。</p>
+            {versions.isLoading && (
+              <p role="status" className="p-4 text-xs">
+                正在加载关联版本…
+              </p>
+            )}
+            {versions.error && (
+              <ErrorState error={versions.error} retry={() => void versions.refetch()} />
+            )}
+            {versions.data?.items.map((version) => (
+              <div
+                key={version.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3 text-sm"
+              >
+                <div>
+                  <Link
+                    className="font-medium text-primary hover:underline"
+                    to={`/projects/${version.project_id}/learning/data/${version.id}`}
+                  >
+                    {version.name}
+                  </Link>
+                  <p className="mt-1 text-muted-foreground">
+                    {version.project_name} · {new Date(version.created_at).toLocaleString("zh-CN")}
+                  </p>
+                </div>
+                <Badge variant="outline">{statusLabels[version.status] ?? version.status}</Badge>
+              </div>
+            ))}
+            {!versions.isLoading && !versions.error && !versions.data?.items.length && (
+              <p className="p-6 text-xs text-muted-foreground">暂无可见的关联训练版本</p>
             )}
           </div>
-          {versions.isLoading && (
-            <p role="status" className="p-4 text-xs">
-              正在加载关联版本…
-            </p>
-          )}
-          {versions.error && (
-            <ErrorState error={versions.error} retry={() => void versions.refetch()} />
-          )}
-          {versions.data?.items.map((version) => (
-            <div
-              key={version.id}
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3 text-sm"
-            >
-              <div>
-                <Link
-                  className="font-medium text-primary hover:underline"
-                  to={`/projects/${version.project_id}/learning/data/${version.id}`}
-                >
-                  {version.name}
-                </Link>
-                <p className="mt-1 text-muted-foreground">
-                  {version.project_name} · {new Date(version.created_at).toLocaleString("zh-CN")}
-                </p>
-              </div>
-              <Badge variant="outline">{statusLabels[version.status] ?? version.status}</Badge>
-            </div>
-          ))}
-          {!versions.isLoading && !versions.error && !versions.data?.items.length && (
-            <p className="p-6 text-xs text-muted-foreground">暂无可见的关联训练版本</p>
-          )}
           <ListPagination
             label="关联版本"
             page={state.versionPage}

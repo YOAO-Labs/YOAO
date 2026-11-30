@@ -223,7 +223,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
 
   return (
     <Card>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div>
           <h3 className="text-sm font-semibold">
             模型服务
@@ -252,7 +252,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
         )}
       </div>
 
-      <div className="border-b border-border bg-background px-4 py-3.5">
+      <div className="bg-background px-4 py-3.5">
         <div className="mb-3 flex items-center justify-between gap-3">
           <span className="inline-flex items-center gap-2 text-sm font-semibold">
             <Icon name="sparkles" size={14} className="text-status-info" />
@@ -366,7 +366,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
           </div>
         )}
         {!isLoading && !isError && enabledItems.length === 0 && (
-          <div className="rounded-md border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+          <div className="p-8 text-center text-sm text-muted-foreground">
             <Icon name="bot" size={28} className="mb-1.5 opacity-25" />
             <div>本项目暂未启用任何模型服务</div>
             <div className="mt-1 text-xs">

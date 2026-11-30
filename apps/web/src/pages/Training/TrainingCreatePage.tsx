@@ -1792,10 +1792,7 @@ function TrainingCreateContent({
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
           {step === 0 && (
-            <section
-              aria-label="数据与模型"
-              className="rounded-xl border border-border bg-card p-5"
-            >
+            <section aria-label="数据与模型">
               <h2 className="mb-4 text-sm font-semibold">实验任务与模型</h2>
               <fieldset disabled={locked} className="grid min-w-0 gap-5 sm:grid-cols-2">
                 <label className="text-xs text-muted-foreground">
@@ -2121,7 +2118,7 @@ function TrainingCreateContent({
                 </p>
               )}
               <details
-                className="mt-5 rounded-lg border border-border p-4 text-xs"
+                className="mt-5 text-xs"
                 onToggle={(event) => setInventoryOpen(event.currentTarget.open)}
               >
                 <summary className="cursor-pointer font-medium">完整原生目录与支持边界</summary>
@@ -2281,7 +2278,7 @@ function TrainingCreateContent({
               </div>
             ))}
           </dl>
-          <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
             {catalog.data?.online
               ? catalog.data.busy
                 ? "执行器正忙，新实验将排队。"

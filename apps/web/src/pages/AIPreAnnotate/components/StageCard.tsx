@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { hasInput, INPUT_BBOX_PROMPT_ID, INPUT_CROP_ID } from "@/api/capabilityInputs";
 import { useCropRecognitionConfig, usePreannotateConfig } from "./usePreannotateConfig";
@@ -287,7 +286,7 @@ export function StageCard({
   const okPct = targeted > 0 ? ((stat?.ok ?? 0) / targeted) * 100 : 0;
 
   return (
-    <Card className={cx(styles.stageCard, hidden && styles.stageHidden)}>
+    <section className={cx(styles.stageCard, hidden && styles.stageHidden)}>
       <div className={styles.stageCardHeader}>
         <span className={styles.stageRole}>
           <Icon name="brain" size={13} />
@@ -518,6 +517,6 @@ export function StageCard({
         hideClassWhitelist={!isCropDetectGeometry}
         stageParameters={isOcrRecognize ? cropConfig : undefined}
       />
-    </Card>
+    </section>
   );
 }

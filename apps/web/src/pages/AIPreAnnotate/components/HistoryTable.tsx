@@ -5,7 +5,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
@@ -192,7 +191,7 @@ export function HistoryTable({ items, isLoading }: Props) {
   };
 
   return (
-    <Card>
+    <section>
       <div className={styles.cardHeader}>
         <span>AI 预标已就绪批次（{filtered.length}）</span>
         <input
@@ -403,7 +402,7 @@ export function HistoryTable({ items, isLoading }: Props) {
           />
         )}
       </Modal>
-    </Card>
+    </section>
   );
 }
 

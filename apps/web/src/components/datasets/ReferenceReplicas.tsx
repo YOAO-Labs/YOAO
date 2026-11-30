@@ -239,7 +239,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
   const validPriority = Number.isInteger(priority) && priority >= 0 && priority <= 1000;
   return (
     <details
-      className="mt-4 border-t border-border pt-3 text-sm"
+      className="mt-4 text-sm"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -353,7 +353,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
           )}
         </div>
         {!readOnly && adding && (
-          <section aria-label="候选备用来源" className="space-y-3 border-t border-border pt-3">
+          <section aria-label="候选备用来源" className="space-y-3 pt-3">
             <p className="text-xs leading-relaxed text-muted-foreground">
               候选图片与当前样本的内容记录一致，读取时仍会核对完整图片。
             </p>

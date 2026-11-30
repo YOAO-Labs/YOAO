@@ -171,7 +171,7 @@ export function InvitationListPanel() {
   };
 
   return (
-    <div className={styles.root}>
+    <div className={`${styles.root} ${listStyles.pane}`}>
       <div className={`${styles.toolbar} flex-wrap gap-2`}>
         <FilterGroup label="邀请状态" hideLabel compact>
           {(["all", "pending", "accepted", "expired", "revoked"] as const).map((value) => (
@@ -368,7 +368,7 @@ export function InvitationListPanel() {
           />
         </label>
       )}
-      <div className={styles.tableScroller}>
+      <div className={`${styles.tableScroller} ${listStyles.viewport}`}>
         <table className={`${styles.table} ${listStyles.table}`}>
           <thead>
             <tr>

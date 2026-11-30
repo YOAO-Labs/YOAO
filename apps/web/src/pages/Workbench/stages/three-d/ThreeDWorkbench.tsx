@@ -163,8 +163,7 @@ const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const MEASUREMENT_PANEL =
   "absolute top-3 right-3 z-local-4 flex w-[288px] max-h-[calc(100%-72px)] flex-col gap-2 overflow-auto rounded-md border border-border bg-card p-2.5 text-xs text-foreground shadow-sm";
-const MEASUREMENT_ROW =
-  "flex items-start justify-between gap-2 rounded-sm border border-border p-2";
+const MEASUREMENT_ROW = "flex items-start justify-between gap-2 py-2";
 const MEASUREMENT_VALUE_GRID = "grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground";
 const MEASUREMENT_ACTIONS = "flex shrink-0 items-center gap-1";
 const ERR = "text-status-danger";

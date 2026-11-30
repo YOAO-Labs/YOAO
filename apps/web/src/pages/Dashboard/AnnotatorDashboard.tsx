@@ -71,7 +71,7 @@ function QueryErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" className="rounded-lg border border-border bg-card p-6">
+    <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
       <h1 className="text-lg font-semibold">无法加载{resource}</h1>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
@@ -93,7 +93,7 @@ function RefreshNotice({
   return (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-status-caution-soft p-3"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-l-2 border-status-caution px-3 py-2"
     >
       <p className="m-0 text-sm">
         <strong className="mr-2 text-status-caution">{resource}更新失败</strong>

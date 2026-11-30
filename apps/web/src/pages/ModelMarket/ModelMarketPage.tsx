@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { Icon } from "@/components/ui/Icon";
+import { listStyles } from "@/components/ui/listStyles";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { PageContainer } from "@/components/layout/PageContainer";
 
@@ -48,6 +49,7 @@ export function ModelMarketPage() {
     defaults: MARKET_TAB_DEFAULTS,
   });
   const activeTab: MarketTab = !isSuperAdmin && state.tab === "runtime" ? "models" : state.tab;
+  const listTab = activeTab === "models" || activeTab === "protocol";
   const rawTab = params.get("tab");
   useEffect(() => {
     if (rawTab === "catalog") setParams(migrateLegacyCatalogUrl(params), { replace: true });
@@ -66,7 +68,7 @@ export function ModelMarketPage() {
   }, [rawTab, activeTab, patch]);
 
   return (
-    <PageContainer>
+    <PageContainer className={listTab ? listStyles.page : undefined}>
       <div className="mb-3">
         <h1 className="mb-1 text-xl font-semibold">模型市场</h1>
         <p className="text-sm text-muted-foreground">
@@ -80,6 +82,7 @@ export function ModelMarketPage() {
         </p>
       )}
       <Tabs
+        className={listTab ? listStyles.pane : undefined}
         value={activeTab}
         activationMode="manual"
         onValueChange={(value) => patch({ tab: value as MarketTab }, { replace: false })}
@@ -96,10 +99,10 @@ export function ModelMarketPage() {
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="models">
+        <TabsContent value="models" className={listStyles.pane}>
           <ModelDirectoryPanel />
         </TabsContent>
-        <TabsContent value="protocol">
+        <TabsContent value="protocol" className={listStyles.pane}>
           <ProtocolCatalogPanel />
         </TabsContent>
         <TabsContent value="runtime">

@@ -235,9 +235,6 @@
   font-size: 12px;
   padding: 24px 12px;
   text-align: center;
-  background: color-mix(in oklab, var(--sc-muted) 70%, transparent);
-  border: 1px dashed var(--sc-border);
-  border-radius: var(--radius-md);
 }
 
 .emptyIcon {

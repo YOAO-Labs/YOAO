@@ -3,7 +3,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -427,7 +426,7 @@ export function CapabilityCatalogPanel() {
   const distinctBackendCount = backendRefs.length + envOnlyCount;
 
   const primaryToolbar = (
-    <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-3">
+    <div className="flex flex-wrap items-center gap-2.5 py-3">
       <label className="inline-flex min-w-[220px] flex-[1_1_280px] items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5 text-muted-foreground">
         <Icon name="search" size={13} />
         <input
@@ -485,8 +484,8 @@ export function CapabilityCatalogPanel() {
 
   return (
     <div className="mb-4">
-      <Card>
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+      <section>
+        <div className="flex items-center justify-between py-3">
           <div className="flex items-center gap-2">
             <Icon name="layers" size={14} className="text-muted-foreground" />
             <h3 className="m-0 text-sm font-semibold">能力目录</h3>
@@ -667,7 +666,7 @@ export function CapabilityCatalogPanel() {
             )}
           </>
         )}
-      </Card>
+      </section>
     </div>
   );
 }

@@ -161,7 +161,7 @@ export function PointCloudQualityGovernance({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="quality-governance">
-      <div className="rounded-md border border-border bg-background p-3">
+      <div>
         <div className="flex items-center gap-2 font-medium text-foreground">
           <FlaskConical className="size-4 text-brand" />
           候选阈值
@@ -219,13 +219,13 @@ export function PointCloudQualityGovernance({
             )}
           </>
         ) : (
-          <p className="mt-3 rounded-md bg-muted p-2 text-xs text-muted-foreground">
+          <p className="mt-3 text-xs text-muted-foreground">
             你可以查看评估；只有项目负责人可创建和晋级候选。
           </p>
         )}
       </div>
 
-      <div className="mt-3 rounded-md border border-border bg-background p-3">
+      <div className="mt-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="font-medium text-foreground">最新冻结评估</div>
@@ -257,12 +257,9 @@ export function PointCloudQualityGovernance({
             {REASON_LABEL[String(latest.gate_reasons[0]?.reason)] ?? "候选没有可晋级的阈值变更"}
           </p>
         )}
-        <div className="mt-3 space-y-2">
+        <div className="mt-3">
           {targets.map((target) => (
-            <div
-              key={`${target.code}:${target.class_name ?? "all"}`}
-              className="rounded-md border border-border p-2 text-xs"
-            >
+            <div key={`${target.code}:${target.class_name ?? "all"}`} className="py-2 text-xs">
               <div className="flex items-center justify-between gap-2 font-medium text-foreground">
                 <span>
                   {RULE_LABEL[target.code] ?? target.code}

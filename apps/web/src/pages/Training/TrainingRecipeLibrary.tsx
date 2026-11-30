@@ -422,7 +422,7 @@ export function TrainingRecipeLibrary({
   };
   const items = selected ? history.data?.items : recipes.data?.items;
   return (
-    <details className="mb-4 rounded-lg border border-border bg-card p-4 text-xs">
+    <details className="mb-4 text-xs">
       <summary className="cursor-pointer font-medium">
         项目训练配方（{recipes.data?.total ?? 0}）
       </summary>

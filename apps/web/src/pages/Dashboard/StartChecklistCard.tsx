@@ -152,7 +152,7 @@ export function StartChecklistCard({
         {saveError && (
           <div
             role="alert"
-            className="flex items-center gap-2 border-t border-border px-4 py-2 text-xs text-status-danger"
+            className="flex items-center gap-2 px-4 py-2 text-xs text-status-danger"
           >
             <span>
               <CopyableError message={saveError} />
@@ -172,7 +172,7 @@ export function StartChecklistCard({
 
   return (
     <Card data-testid="start-checklist-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-sm font-semibold">开工清单</h2>
@@ -188,13 +188,13 @@ export function StartChecklistCard({
           跳过
         </Button>
       </div>
-      <div className="grid gap-2 p-3">
+      <div className="px-4">
         {steps.map((step) => {
           const done = step.id === "guide" ? visibleGuideRead : step.done;
           return (
             <div
               key={step.id}
-              className={`flex items-center gap-3 rounded-md border px-3 py-2.5 ${done ? "border-status-positive/30 bg-status-positive-soft/40" : "border-border bg-card"}`}
+              className="flex items-center gap-3 py-2.5"
               data-testid={`start-checklist-step-${step.id}`}
             >
               <span
@@ -225,10 +225,7 @@ export function StartChecklistCard({
         })}
       </div>
       {summaryQuery.isError && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-t border-border px-4 py-2 text-xs text-status-danger"
-        >
+        <div role="alert" className="flex items-center gap-2 px-4 py-2 text-xs text-status-danger">
           <span>无法读取项目真实进度，当前清单不会据此标记完成。</span>
           <button type="button" className="underline" onClick={() => void summaryQuery.refetch()}>
             重试
@@ -236,10 +233,7 @@ export function StartChecklistCard({
         </div>
       )}
       {saveError && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-t border-border px-4 py-2 text-xs text-status-danger"
-        >
+        <div role="alert" className="flex items-center gap-2 px-4 py-2 text-xs text-status-danger">
           <span>
             <CopyableError message={saveError} />
           </span>
@@ -249,7 +243,7 @@ export function StartChecklistCard({
         </div>
       )}
       {resultOpen && hasSubmissionResult && summary && (
-        <div className="border-t border-border px-4 py-3" data-testid="start-checklist-result">
+        <div className="px-4 py-3" data-testid="start-checklist-result">
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-semibold">
               最近审核结果 · {summary.reviewed_task_display_id ?? "任务"}
@@ -271,17 +265,14 @@ export function StartChecklistCard({
         </div>
       )}
       {guideOpen && guideExists && (
-        <div
-          className="border-t border-border bg-muted/30 px-4 py-3"
-          data-testid="start-checklist-guide"
-        >
+        <div className="px-4 py-3" data-testid="start-checklist-guide">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="text-sm font-semibold">项目标注指引</div>
             <Button size="sm" variant="ghost" onClick={() => setGuideOpen(false)}>
               收起
             </Button>
           </div>
-          <div className="max-h-[32rem] overflow-auto rounded-md border border-border bg-card p-3">
+          <div className="max-h-[32rem] overflow-auto py-2">
             <GuideMarkdownView
               content={project.annotation_guide!.trim()}
               resolveImage={resolveImage}

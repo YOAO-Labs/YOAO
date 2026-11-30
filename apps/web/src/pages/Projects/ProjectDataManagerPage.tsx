@@ -1,6 +1,6 @@
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -243,7 +243,6 @@ export function ProjectDataManagerPage() {
   const { id = "" } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { data: project, isLoading, error } = useProject(id);
-  const dataScrollRef = useRef<HTMLDivElement>(null);
   const schemaQ = useDataManagerSchema(id, "tasks");
   const projectAccess = useProjectAccess(id);
   const user = useAuthStore((state) => state.user);
@@ -379,7 +378,6 @@ export function ProjectDataManagerPage() {
         availableScopes={availableScopes}
         onScopeChange={changeScope}
         onDirtyChange={setDataDirty}
-        scrollContainerRef={dataScrollRef}
       />
     ) : (
       <TaskDataManagerPage
@@ -387,7 +385,6 @@ export function ProjectDataManagerPage() {
         availableScopes={availableScopes}
         onScopeChange={changeScope}
         onDirtyChange={setDataDirty}
-        scrollContainerRef={dataScrollRef}
       />
     );
 
@@ -399,7 +396,6 @@ export function ProjectDataManagerPage() {
       section={section}
       onSectionChange={changeSection}
       canViewMembers={canViewMembers}
-      dataScrollRef={dataScrollRef}
     >
       {content}
       <AlertDialog
@@ -443,14 +439,13 @@ function TaskDataManagerPage({
   availableScopes,
   onScopeChange,
   onDirtyChange,
-  scrollContainerRef,
 }: {
   project: ProjectResponse;
   availableScopes: DataManagerEntityScope[];
   onScopeChange: (scope: DataManagerEntityScope) => void;
   onDirtyChange?: (dirty: boolean) => void;
-  scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const { id = "" } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlState = useUrlFilterState({
@@ -1192,7 +1187,7 @@ function TaskDataManagerPage({
   const hasActiveFilters = !isEmptyFilter(filterExpression) || Boolean(debouncedKeyword || keyword);
 
   return (
-    <div className="text-foreground">
+    <div className={listStyles.pane}>
       <DataManagerLensTabs
         scope="tasks"
         availableScopes={availableScopes}
@@ -1202,7 +1197,11 @@ function TaskDataManagerPage({
           else onScopeChange(nextScope);
         }}
       >
-        <div className="flex flex-col gap-2">
+        <div
+          ref={scrollContainerRef}
+          data-dm-scroll-owner="data"
+          className={`${listStyles.viewport} space-y-2`}
+        >
           <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
             <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap">
               {!!urlState.issues.length && (
@@ -1348,7 +1347,7 @@ function TaskDataManagerPage({
             </aside>
 
             <div className="flex min-w-0 flex-col gap-2">
-              <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border bg-card p-2.5">
+              <section className="flex shrink-0 flex-col gap-2 p-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-0.5">
                   <div>
                     <div className="text-sm font-semibold">{selectedView?.name ?? "任务视图"}</div>
@@ -1526,9 +1525,9 @@ function TaskDataManagerPage({
                   </div>
                 )}
                 <div
-                  data-dm-task-actions
-                  data-dm-task-actions-disabled={!filterReady ? "true" : "false"}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 p-2.5 text-xs shadow-xs backdrop-blur-md transition-colors"
+                  role="group"
+                  aria-label="任务批量操作"
+                  className="flex flex-wrap items-center gap-2 pt-2 text-xs"
                 >
                   <span className="text-muted-foreground">
                     {effectiveSelectedTaskIds.length
@@ -1541,9 +1540,6 @@ function TaskDataManagerPage({
                     disabled={effectiveSelectedTaskIds.length === 0}
                     onClick={() => setSelectedTaskIds([])}
                     aria-label="清除任务选择"
-                    className={cn(
-                      effectiveSelectedTaskIds.length === 0 && "invisible pointer-events-none",
-                    )}
                   >
                     清除选择
                   </Button>
@@ -1551,28 +1547,29 @@ function TaskDataManagerPage({
                     <span className="text-status-danger">完成筛选条件后才能执行批量操作</span>
                   )}
                   {showProjectTaskActions && (
-                    <div className="basis-full">
-                      <DataManagerTaskActions
-                        key={`${id}:${user?.id ?? "anonymous"}`}
-                        projectId={id}
-                        taskIds={filterReady ? effectiveSelectedTaskIds : []}
-                        canManage={canManageProjectTasks}
-                        canExport={canExportProjectTasks}
-                        onCompleted={() => {
-                          setSelectedTaskIds([]);
-                          void tasksQ.refetch();
-                          void summaryQ.refetch();
-                          void viewsQ.refetch();
-                        }}
-                      />
-                    </div>
+                    <DataManagerTaskActions
+                      key={`${id}:${user?.id ?? "anonymous"}`}
+                      projectId={id}
+                      taskIds={filterReady ? effectiveSelectedTaskIds : []}
+                      canManage={canManageProjectTasks}
+                      canExport={canExportProjectTasks}
+                      onCompleted={() => {
+                        setSelectedTaskIds([]);
+                        void tasksQ.refetch();
+                        void summaryQ.refetch();
+                        void viewsQ.refetch();
+                      }}
+                    />
                   )}
                 </div>
               </section>
 
               <div
                 ref={resultsStartRef}
-                className="w-full min-w-0 max-w-full min-h-[280px] overflow-x-auto rounded-md border border-border bg-card shadow-sm"
+                className={cn(
+                  "min-h-[280px] w-full min-w-0 max-w-full overflow-x-auto",
+                  layout !== "gallery" && "rounded-md border border-border bg-card shadow-sm",
+                )}
               >
                 {layout === "gallery" ? (
                   <div
@@ -1689,7 +1686,7 @@ function TaskDataManagerPage({
                               {statusLabel(task.status)}
                             </Badge>
                           </div>
-                          <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-2xs text-muted-foreground">
+                          <div className="flex items-center gap-3 px-3 pb-2 text-2xs text-muted-foreground">
                             <span>{task.annotation_count.toLocaleString()} 标注</span>
                             <span>{task.unresolved_issue_count.toLocaleString()} 未解决问题</span>
                             <span>{task.comment_count.toLocaleString()} 评论</span>
@@ -1850,39 +1847,37 @@ function TaskDataManagerPage({
                   </table>
                 )}
               </div>
-
-              <footer className="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground">
-                <div>
-                  {[
-                    ...(debouncedKeyword ? [`关键词 “${debouncedKeyword}”`] : []),
-                    ...expressionRuleEntries
-                      .filter(
-                        ({ rule }) =>
-                          rule.value !== undefined || ["exists", "missing"].includes(rule.op),
-                      )
-                      .map(
-                        ({ rule }) =>
-                          `${fieldLabel.get(rule.field) ?? rule.field} ${filterOperatorLabel(rule.op)}`,
-                      ),
-                  ].join(" / ") || "全部任务"}
-                </div>
-                <ListPagination
-                  label="任务"
-                  page={pageForQuery}
-                  pageSize={pageSize}
-                  total={total}
-                  loading={tasksQ.isFetching}
-                  onPageChange={setPage}
-                  onPageSizeChange={(size) => {
-                    setPageSize(size);
-                    setPage(0);
-                  }}
-                  className="w-full"
-                />
-              </footer>
             </div>
           </div>
         </div>
+        <footer className="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground">
+          <div>
+            {[
+              ...(debouncedKeyword ? [`关键词 “${debouncedKeyword}”`] : []),
+              ...expressionRuleEntries
+                .filter(
+                  ({ rule }) => rule.value !== undefined || ["exists", "missing"].includes(rule.op),
+                )
+                .map(
+                  ({ rule }) =>
+                    `${fieldLabel.get(rule.field) ?? rule.field} ${filterOperatorLabel(rule.op)}`,
+                ),
+            ].join(" / ") || "全部任务"}
+          </div>
+          <ListPagination
+            label="任务"
+            page={pageForQuery}
+            pageSize={pageSize}
+            total={total}
+            loading={tasksQ.isFetching}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(0);
+            }}
+            className="w-full"
+          />
+        </footer>
         <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
           <DialogContent>
             <DialogHeader>

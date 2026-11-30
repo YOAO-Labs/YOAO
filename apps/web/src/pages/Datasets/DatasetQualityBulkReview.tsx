@@ -443,8 +443,8 @@ export function DatasetQualityBulkReview({
                   预览已过期，请重新生成。
                 </p>
               )}
-              <details className="rounded-md border border-border">
-                <summary className="cursor-pointer px-3 py-2 text-sm">查看固定名单</summary>
+              <details>
+                <summary className="cursor-pointer py-2 text-sm">查看固定名单</summary>
                 {!!previewMembers.error && <Failure error={previewMembers.error} />}
                 {previewMembers.isLoading && (
                   <p role="status" className="px-3 py-2 text-xs text-muted-foreground">

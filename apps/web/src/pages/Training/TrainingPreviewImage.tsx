@@ -76,7 +76,7 @@ export function TrainingPreviewImage(props: Props) {
         </div>
       )}
       {image && (
-        <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-md bg-muted">
+        <div className="relative mx-auto w-fit max-w-full overflow-hidden bg-muted">
           <img
             src={image}
             alt={title}
@@ -126,7 +126,7 @@ export function TrainingPreviewImage(props: Props) {
       </div>
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-muted-foreground">完整框坐标</summary>
-        <pre className="mt-2 max-h-40 overflow-auto rounded bg-muted p-2 text-xs">
+        <pre className="mt-2 max-h-40 overflow-auto border-t border-border py-2 text-xs">
           {boxes
             .map(
               (box) =>

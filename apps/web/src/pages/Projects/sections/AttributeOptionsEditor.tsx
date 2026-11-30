@@ -133,51 +133,49 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
         </Button>
       </div>
 
-      <div className="rounded-md border border-border bg-muted/40 p-2">
-        {value.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {value.map((o, i) =>
-              editingIndex === i ? (
-                <InlineOptionEdit
-                  key={i}
-                  option={o}
-                  onCancel={() => setEditingIndex(null)}
-                  onCommit={(next) => {
-                    setEditingIndex(null);
-                    onChange(value.map((x, idx) => (idx === i ? next : x)));
-                  }}
-                />
-              ) : (
-                <OptionChip
-                  key={i}
-                  option={o}
-                  duplicate={dup.has(o.value)}
-                  onEdit={() => setEditingIndex(i)}
-                  onRemove={() => removeAt(i)}
-                />
-              ),
-            )}
-          </div>
-        )}
+      {value.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {value.map((o, i) =>
+            editingIndex === i ? (
+              <InlineOptionEdit
+                key={i}
+                option={o}
+                onCancel={() => setEditingIndex(null)}
+                onCommit={(next) => {
+                  setEditingIndex(null);
+                  onChange(value.map((x, idx) => (idx === i ? next : x)));
+                }}
+              />
+            ) : (
+              <OptionChip
+                key={i}
+                option={o}
+                duplicate={dup.has(o.value)}
+                onEdit={() => setEditingIndex(i)}
+                onRemove={() => removeAt(i)}
+              />
+            ),
+          )}
+        </div>
+      )}
 
-        <input
-          value={addText}
-          onChange={(e) => setAddText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commitAdd();
-            } else if (e.key === "Backspace" && addText === "" && value.length > 0) {
-              e.preventDefault();
-              removeAt(value.length - 1);
-            }
-          }}
-          onBlur={commitAdd}
-          placeholder="添加选项，回车确认（car:小车），可粘贴逗号分隔的多个"
-          aria-label="添加选项"
-          className={`${CONTROL_CLASS} border-dashed bg-transparent`}
-        />
-      </div>
+      <input
+        value={addText}
+        onChange={(e) => setAddText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commitAdd();
+          } else if (e.key === "Backspace" && addText === "" && value.length > 0) {
+            e.preventDefault();
+            removeAt(value.length - 1);
+          }
+        }}
+        onBlur={commitAdd}
+        placeholder="添加选项，回车确认（car:小车），可粘贴逗号分隔的多个"
+        aria-label="添加选项"
+        className={`${CONTROL_CLASS} border-dashed bg-transparent`}
+      />
 
       {dup.size > 0 && (
         <div className="mt-1 text-2xs text-status-danger">value 重复：{[...dup].join("、")}</div>

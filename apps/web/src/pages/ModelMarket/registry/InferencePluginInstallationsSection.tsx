@@ -1124,11 +1124,11 @@ function PluginInstallationDetailModal({
             <div className="mb-1 text-xs font-medium text-muted-foreground">
               模型列表（{inst.manifest.models.length}）
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="divide-y divide-border">
               {inst.manifest.models.map((model) => (
                 <div
                   key={model.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
                 >
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-medium">{model.id}</span>
@@ -1222,7 +1222,7 @@ function PluginInstallationDetailModal({
           {probeError && (
             <div
               role="alert"
-              className="flex items-start gap-1.5 rounded-md border border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
+              className="flex items-start gap-1.5 border-l-2 border-status-danger px-3 py-2 text-xs text-status-danger"
             >
               <Icon name="warning" size={13} className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
@@ -1244,7 +1244,7 @@ function ProbeSnapshotView({ snapshot }: { snapshot: DirectPluginProbeResponse }
   const observedPools = Object.entries(snapshot.observed_pools ?? {});
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/30 p-3">
+    <div className="flex flex-col gap-2.5 pt-2">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={snapshot.healthy ? "success" : "danger"} dot>
           {snapshot.healthy ? "端点健康" : "端点异常"}
@@ -1263,7 +1263,7 @@ function ProbeSnapshotView({ snapshot }: { snapshot: DirectPluginProbeResponse }
       {snapshot.mismatch_reason && (
         <div
           role="alert"
-          className="rounded-md border border-status-danger bg-status-danger-soft px-2.5 py-2 text-xs text-status-danger"
+          className="border-l-2 border-status-danger px-2.5 py-2 text-xs text-status-danger"
         >
           清单偏差原因：
           <CopyableError message={snapshot.mismatch_reason} />
