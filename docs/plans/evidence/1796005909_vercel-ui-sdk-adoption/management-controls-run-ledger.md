@@ -43,3 +43,7 @@ Cold route deltas compare the manifest's static closure, excluding the app entry
 **No blanket size exception.** All four repository bundle budgets pass, but the pilot's separate review threshold is **26,932 gzip bytes**. T crosses it on direct entry. P, M and K cross it on first use, including on a jobs-warm visit. Keep the batch open for explicit maintainer review. The full entries remain route-local; there was no SDK import added to a workbench to reduce a reported delta.
 
 The final production build (TypeScript + Vite), the focused 17 Vitest suites (204 tests), the CSS token check and all four existing bundle budgets passed. Two pre-existing `z-10` recommendations remain in `TrainingComparisonResults.tsx`. User-guide changes are in `YOAO-Labs/YOAO-Docs` commit `ab96b2ac2c`; the production assets and human-review accounts were not added to Git.
+
+## Maintainer decision
+
+The maintainer accepted T, P, M and K for manifest `b013625860b7`, including the transfer costs in the table above. This closes the batch without changing the bundle budgets or the 26,932 gzip-byte review threshold for future changes. Both workbenches remain excluded.
