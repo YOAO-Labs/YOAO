@@ -92,7 +92,7 @@ export default function ProjectActionsPopup({
         sideOffset={4}
         collisionPadding={8}
         finalFocus={request.anchor}
-        className="z-30 max-h-[var(--available-height)] min-w-[180px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
+        className="z-popover max-h-[var(--available-height)] min-w-[180px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
       >
         <Action icon="download" onSelect={onExport}>
           导出标注数据
