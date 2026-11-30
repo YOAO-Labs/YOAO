@@ -561,7 +561,7 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
 
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(readKeyframes).toMatchObject(materialized);
-  expect(acceptedPatches).toBe(3);
+  await expect.poll(() => acceptedPatches).toBe(3);
   expect(await storedQueue(page)).toHaveLength(0);
 });
 
