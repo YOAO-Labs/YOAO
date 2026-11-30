@@ -322,7 +322,7 @@ export function AsyncJobDetailModal({
             <div className="space-y-2">
               {download.url ? (
                 <a
-                  className="inline-flex rounded-md border border-border px-3 py-2 font-medium text-brand"
+                  className="inline-flex rounded-md border border-border px-3 py-2 font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:border-strong"
                   href={download.url}
                   download
                 >

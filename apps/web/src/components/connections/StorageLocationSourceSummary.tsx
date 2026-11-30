@@ -198,7 +198,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">关联来源 · {sourceData.total}</h3>
                 <Link
-                  className="text-xs text-brand underline"
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                   to={`/datasets?${new URLSearchParams({ location_id: locationId, ...(returnTo ? { return: returnTo } : {}) })}`}
                 >
                   查看受影响数据集 · {sourceData.dataset_count}
@@ -213,7 +213,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                     <h3 className="min-w-0 break-words text-sm font-semibold">
                       {source.dataset_id ? (
                         <Link
-                          className="text-brand underline"
+                          className="text-foreground underline decoration-border-strong underline-offset-2"
                           to={sourceHref(source.dataset_id, source.source_id, returnTo)}
                         >
                           {source.dataset_name} / {source.source_name}

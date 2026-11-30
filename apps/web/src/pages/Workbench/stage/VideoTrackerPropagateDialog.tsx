@@ -21,7 +21,7 @@ const SPAN_PRESETS = ["10", "30", "60"] as const;
 const RANGE_PRESETS = [...SPAN_PRESETS, "next-keyframe", "end"] as const;
 
 const TRACKER_SELECT_CLASS =
-  "h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30";
+  "h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30";
 const TRACKER_FIELD_LABEL_CLASS = "text-xs font-medium leading-none text-foreground";
 const TRACKER_FIELD_HELP_CLASS = "text-2xs leading-relaxed text-muted-foreground";
 
@@ -492,10 +492,7 @@ export function VideoTrackerPropagateDialog({
       role="dialog"
       aria-label={scopeTitle}
       data-testid="video-tracker-propagate-dialog"
-      className={cn(
-        AI_PANEL_SURFACE_CLASS,
-        "@container/tracker-panel flex h-full min-h-0 flex-col rounded-none border-0 text-card-foreground",
-      )}
+      className={cn(AI_PANEL_SURFACE_CLASS, "@container/tracker-panel")}
     >
       {tracking ? (
         <div className="flex flex-col" role="status" aria-live="polite">
@@ -644,7 +641,7 @@ export function VideoTrackerPropagateDialog({
                             setCustomRange(null);
                           }}
                           className={cn(
-                            "min-h-6 cursor-pointer whitespace-nowrap rounded-sm px-2 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.98]",
+                            "min-h-6 cursor-pointer whitespace-nowrap rounded-sm px-2 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.98]",
                             direction === d
                               ? "bg-background text-foreground shadow-sm"
                               : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
@@ -838,7 +835,7 @@ export function VideoTrackerPropagateDialog({
                             disabled={submitting}
                             aria-pressed={seedMode === m}
                             className={cn(
-                              "cursor-pointer rounded-sm px-3 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50",
+                              "cursor-pointer rounded-sm px-3 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50",
                               seedMode === m
                                 ? "bg-primary text-primary-foreground shadow-sm"
                                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -850,7 +847,7 @@ export function VideoTrackerPropagateDialog({
                       </div>
                       <Button
                         type="button"
-                        variant={seedCollecting ? "ai" : "default"}
+                        variant={seedCollecting ? "primary" : "default"}
                         size="sm"
                         onClick={onToggleSeedCollecting}
                         disabled={submitting}
@@ -991,7 +988,7 @@ export function VideoTrackerPropagateDialog({
                       </>
                     )}
                     {customRange && (
-                      <span data-testid="tracker-range-custom" className="ml-1.5 text-brand">
+                      <span data-testid="tracker-range-custom" className="ml-1.5 text-foreground">
                         · 自定义
                       </span>
                     )}
@@ -1045,7 +1042,7 @@ export function VideoTrackerPropagateDialog({
                 取消
               </Button>
               <Button
-                variant="ai"
+                variant="primary"
                 size="sm"
                 className="h-auto min-h-8 min-w-0 whitespace-normal"
                 onClick={handleSubmit}

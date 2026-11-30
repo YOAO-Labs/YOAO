@@ -11,7 +11,7 @@ import {
 } from "./trainingConfiguration";
 
 export const trainingInputClass =
-  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
+  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60";
 const parameterInputClass = cn(trainingInputClass, "py-1.5 text-xs tabular-nums");
 export function trainingValueLabel(value: unknown) {
   return value === null

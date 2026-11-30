@@ -1629,7 +1629,7 @@ function TrainingCreateContent({
               aria-current={step === index ? "step" : undefined}
               disabled={(index > 0 && !contextValid) || studyBusy}
               onClick={() => setStep(index)}
-              className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 py-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${step === index ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}
+              className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 py-2.5 text-xs disabled:opacity-50 ${step === index ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}
             >
               <span className="hidden sm:inline">{index + 1}.</span>
               {label}
@@ -2007,7 +2007,7 @@ function TrainingCreateContent({
               </p>
               <Link
                 to={`/projects/${projectId}/learning?tab=data`}
-                className="mt-3 inline-flex text-xs text-primary hover:underline"
+                className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
                 管理训练数据版本
               </Link>

@@ -375,7 +375,7 @@ export function AdminProjectsDashboard() {
               value={(stats?.total_data ?? 0).toLocaleString()}
               trend={statTrendFromSeries(stats?.total_data_series)}
               sparkValues={statSparkValues(stats?.total_data_series)}
-              sparkColor="var(--sc-brand)"
+              sparkColor="var(--sc-chart-1)"
               hint={statSeriesHint(stats?.total_data_series)}
             />
             <StatCard
@@ -384,7 +384,7 @@ export function AdminProjectsDashboard() {
               value={(stats?.completed ?? 0).toLocaleString()}
               trend={statTrendFromSeries(stats?.completed_series)}
               sparkValues={statSparkValues(stats?.completed_series)}
-              sparkColor="var(--sc-positive)"
+              sparkColor="var(--sc-chart-2)"
               hint={statSeriesHint(stats?.completed_series)}
             />
             <StatCard

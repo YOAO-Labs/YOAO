@@ -86,7 +86,7 @@ export function ResizeHandle({
     >
       <span
         aria-hidden
-        className={`absolute transition-colors ${barClass} ${active ? "bg-brand/55" : "bg-transparent"}`}
+        className={`absolute transition-colors ${barClass} ${active ? "bg-foreground/55" : "bg-transparent"}`}
       />
     </div>
   );

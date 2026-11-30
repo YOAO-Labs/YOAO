@@ -56,11 +56,11 @@ export function TrainingRunTable({
                 <tr
                   key={run.id}
                   aria-selected={selectedId === run.id}
-                  className="hover:bg-muted/30 aria-selected:bg-primary/5"
+                  className="hover:bg-muted/30 aria-selected:bg-selected"
                 >
                   <td className="px-4 py-3">
                     <Link
-                      className="inline-block max-w-72 truncate rounded-sm align-middle text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-block max-w-72 truncate rounded-sm align-middle text-left font-medium text-foreground underline-offset-4 underline decoration-border-strong hover:decoration-foreground"
                       title={run.name}
                       to={href(run.id)}
                     >

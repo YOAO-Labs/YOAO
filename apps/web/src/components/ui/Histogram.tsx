@@ -9,7 +9,7 @@ interface HistogramProps {
 export function Histogram({
   values,
   height = 80,
-  color = "var(--sc-brand)",
+  color = "var(--sc-chart-1)",
   markers = [],
   xLabels,
 }: HistogramProps) {

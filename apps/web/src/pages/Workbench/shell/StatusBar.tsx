@@ -228,7 +228,7 @@ export function StatusBar({
                     m === "final" && "rounded-l",
                     m === "diff" && "rounded-r",
                     diffMode === m
-                      ? "border-brand/30 bg-brand/10 text-brand"
+                      ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
                       : "bg-card text-muted-foreground",
                   )}
                 >
@@ -294,7 +294,7 @@ export function StatusBar({
           <span
             className={cn(
               "size-1.5 flex-shrink-0 rounded-full",
-              preannotationConn === "open" && "bg-emerald-500",
+              preannotationConn === "open" && "bg-status-positive",
               preannotationConn === "reconnecting" && "bg-amber-500",
               preannotationConn === "failed" && "bg-muted-foreground",
             )}

@@ -9,27 +9,6 @@
   margin-bottom: 10px;
 }
 
-.filters {
-  display: flex;
-  gap: 6px;
-}
-
-.filterButton {
-  padding: 4px 10px;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  background: var(--sc-card);
-  color: var(--sc-foreground);
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.filterButtonActive {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  color: var(--sc-brand);
-}
-
 .select {
   padding: 5px 8px;
   border: 1px solid var(--sc-border);

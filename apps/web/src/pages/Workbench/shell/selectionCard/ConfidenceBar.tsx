@@ -5,13 +5,13 @@ import { confidenceTone } from "./IdentityHeader";
 const TONE_TRACK_CLASS: Record<string, string> = {
   high: "bg-emerald-500",
   mid: "bg-amber-500",
-  low: "bg-brand",
+  low: "bg-chart-1",
 };
 
 const TONE_VALUE_CLASS: Record<string, string> = {
-  high: "text-status-positive",
-  mid: "text-status-caution",
-  low: "text-brand",
+  high: "text-chart-emerald",
+  mid: "text-chart-amber",
+  low: "text-chart-1",
 };
 
 export interface ConfidenceBarProps {

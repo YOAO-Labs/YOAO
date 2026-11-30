@@ -131,7 +131,8 @@ export function ClassPalette({
                 dense && "gap-1.5 py-1",
                 readOnly && "cursor-default opacity-[0.92]",
                 !readOnly && isActive && "bg-muted",
-                isHighlighted && "border-brand/40 bg-brand/10",
+                isHighlighted &&
+                  "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
               )}
             >
               <svg className="size-2.5 flex-[0_0_auto]" viewBox="0 0 10 10" aria-hidden="true">

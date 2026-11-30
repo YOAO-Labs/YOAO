@@ -87,12 +87,12 @@
   border: none;
   font-family: inherit;
   font-size: 12px;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-secondary-foreground);
   cursor: pointer;
 }
 
 .backLink:hover {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .title {
@@ -109,7 +109,7 @@
 }
 
 .accentText {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .headerActions {

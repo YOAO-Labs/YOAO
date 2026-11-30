@@ -442,7 +442,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
             回收原因
             <textarea
               id={`${formId}-reason`}
-              className="w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              className="w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground disabled:opacity-50"
               rows={2}
               minLength={8}
               maxLength={1000}

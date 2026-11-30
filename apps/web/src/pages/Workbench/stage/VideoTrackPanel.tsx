@@ -67,9 +67,8 @@ function cn(...classes: Array<string | false | null | undefined>): string {
 
 function sourceChipClass(source: VideoFrameEntry["source"] | null): string | null {
   if (source === "prediction") return "text-status-info border-violet-500/40";
-  if (source === "interpolated") return "text-status-caution border-amber-500/45";
-  if (source === "manual" || source === "legacy")
-    return "text-status-positive border-emerald-500/40";
+  if (source === "interpolated") return "text-chart-amber border-amber-500/45";
+  if (source === "manual" || source === "legacy") return "text-chart-emerald border-emerald-500/40";
   return null;
 }
 
@@ -227,7 +226,7 @@ export function VideoTrackPanel({
           {batchCount > 1 && trackFilter !== "current" && (
             <div
               data-testid="video-track-batch-hint"
-              className="px-2 py-1.5 border border-dashed border-brand/30 rounded-lg bg-brand/5 text-muted-foreground text-xs"
+              className="px-2 py-1.5 border border-dashed border-strong rounded-lg bg-selected text-muted-foreground text-xs"
             >
               已选 {batchCount} 条轨迹 · 切换到「当前帧」可批量操作
             </div>
@@ -235,7 +234,7 @@ export function VideoTrackPanel({
           {batchCount > 1 && trackFilter === "current" && (
             <div
               data-testid="video-track-batch-toolbar"
-              className="grid gap-2 px-2 py-1.5 border border-brand/30 rounded-lg bg-brand/5"
+              className="grid gap-2 px-2 py-1.5 border border-strong rounded-lg bg-selected"
             >
               <div className="flex items-center justify-between gap-2">
                 <b className="text-xs">已选 {batchCount} 条轨迹</b>
@@ -376,8 +375,10 @@ export function VideoTrackPanel({
                   }}
                   className={cn(
                     "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none",
-                    selected && "!border-brand bg-brand/10",
-                    primarySelected && batchCount > 1 && "shadow-[inset_3px_0_0_var(--sc-brand)]",
+                    selected && "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
+                    primarySelected &&
+                      batchCount > 1 &&
+                      "shadow-[inset_4px_0_0_var(--sc-foreground)]!",
                   )}
                 >
                   <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1 gap-x-2 items-center min-w-0">
@@ -426,7 +427,7 @@ export function VideoTrackPanel({
                       <span
                         className={cn(
                           "mono",
-                          "shrink-0 inline-flex items-center text-xs font-semibold px-1.5 py-px rounded text-brand bg-brand/10",
+                          "shrink-0 inline-flex items-center text-xs font-semibold px-1.5 py-px rounded text-secondary-foreground bg-secondary",
                         )}
                       >
                         #{trackNumbers.get(ann.id) ?? "?"}
@@ -439,7 +440,7 @@ export function VideoTrackPanel({
                           "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
                           ann.source === "prediction_based"
                             ? "bg-muted text-muted-foreground"
-                            : "bg-brand/10 text-brand",
+                            : "bg-secondary text-secondary-foreground",
                         )}
                       >
                         {sourceLabel}

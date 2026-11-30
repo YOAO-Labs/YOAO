@@ -248,10 +248,10 @@ export function BoxListItem({
   return (
     <div
       data-testid={`box-list-item-${b.id}`}
+      data-selected={selected}
       onClick={(e) => onSelect({ shiftKey: e.shiftKey })}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center mb-2 p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none",
-        selected && "!border-brand bg-brand/10",
+        "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center mb-2 p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]",
         dimmed && "opacity-55",
       )}
     >
@@ -281,7 +281,7 @@ export function BoxListItem({
                 "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
                 b.source === "prediction_based"
                   ? "bg-muted text-muted-foreground"
-                  : "bg-brand/10 text-brand",
+                  : "bg-secondary text-secondary-foreground",
               )}
             >
               {b.source === "prediction_based" ? "AI 采纳" : "手动"}

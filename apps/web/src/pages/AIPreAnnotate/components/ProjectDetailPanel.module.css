@@ -81,7 +81,8 @@
 }
 
 .batchItemSelected {
-  background: color-mix(in oklch, var(--sc-brand) 8%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .batchName {
@@ -176,10 +177,10 @@
   align-items: flex-start;
   gap: 6px;
   padding: 8px 10px;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-body);
   font-size: 11px;
   line-height: 1.5;
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
+  background: var(--sc-secondary);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
 }
@@ -209,7 +210,7 @@
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
+  background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: 999px;
   transition:
@@ -218,9 +219,14 @@
 }
 
 .aliasChipActive {
-  background: color-mix(in oklab, var(--sc-chart-4) 18%, transparent);
-  border-color: var(--sc-chart-4);
-  box-shadow: inset 2px 0 0 var(--sc-chart-4);
+  background: var(--sc-selected);
+  border-color: var(--sc-border-strong);
+  box-shadow: inset 2px 0 var(--sc-foreground);
+}
+
+.aliasChip:not(.aliasChipActive):enabled:hover {
+  background: var(--sc-accent);
+  border-color: var(--sc-border-strong);
 }
 
 .aliasName {
@@ -345,7 +351,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border-left: 3px solid var(--sc-brand);
+  border-left: 3px solid var(--sc-border-strong);
 }
 .stageHidden {
   display: none;
@@ -407,7 +413,7 @@
 }
 
 .aliasCount {
-  color: var(--sc-chart-4);
+  color: var(--sc-muted-foreground);
   font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
@@ -479,7 +485,7 @@
 
 .savingText {
   margin-left: 6px;
-  color: var(--sc-chart-4);
+  color: var(--sc-muted-foreground);
 }
 
 .thresholdFields {
@@ -515,8 +521,8 @@
   color: var(--sc-foreground);
   font-size: 11px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
-  border: 1px solid var(--sc-chart-4);
+  background: var(--sc-card);
+  border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
 }
 
@@ -561,9 +567,15 @@
   color: var(--sc-foreground);
   font-size: 11px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
-  border: 1px solid var(--sc-chart-4);
+  background: var(--sc-card);
+  border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
+}
+
+.saveThresholdButton:enabled:hover,
+.presetButton:enabled:hover {
+  background: var(--sc-accent);
+  border-color: var(--sc-border-strong);
 }
 
 .presetButton:disabled {

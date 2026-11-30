@@ -22,8 +22,8 @@ import type {
 } from "../state/useDiscussionNavigation";
 
 const TAB_BUTTON_BASE =
-  "shrink-0 cursor-pointer appearance-none border-0 border-b-2 bg-transparent px-2 py-1 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [font:inherit]";
-const TAB_BUTTON_ACTIVE = "border-brand text-foreground";
+  "shrink-0 cursor-pointer appearance-none border-0 border-b-2 bg-transparent px-2 py-1 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [font:inherit]";
+const TAB_BUTTON_ACTIVE = "border-foreground bg-selected text-foreground";
 const TAB_BUTTON_INACTIVE = "border-transparent text-muted-foreground";
 
 function DiscussionCountBadge({
@@ -342,7 +342,7 @@ export function DiscussionPanel({
         {onDetach && (
           <button
             type="button"
-            className="inline-flex h-6 w-6 cursor-pointer appearance-none items-center justify-center rounded border border-border bg-background p-0 text-muted-foreground hover:border-brand hover:text-brand"
+            className="inline-flex h-6 w-6 cursor-pointer appearance-none items-center justify-center rounded border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
             onClick={onDetach}
             title="分离讨论面板"
             aria-label="分离讨论面板"

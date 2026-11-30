@@ -289,7 +289,7 @@ function InstanceToolbar({
           <button
             type="button"
             onClick={() => patchUrl({ instanceHealth: "all", instancePool: "" })}
-            className="text-2xs text-brand no-underline hover:underline"
+            className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           >
             清除条件
           </button>

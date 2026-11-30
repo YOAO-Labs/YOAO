@@ -252,7 +252,7 @@ export function AIInspectorPanel({
           {onDetach && (
             <button
               type="button"
-              className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-brand hover:text-brand"
+              className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
               onClick={onDetach}
               aria-label="分离为浮窗"
               title="分离为浮窗"
@@ -291,7 +291,7 @@ export function AIInspectorPanel({
       )}
 
       {multiCount > 0 && (
-        <div className="flex items-center justify-between border-b border-border bg-brand/10 px-3.5 py-1.5 text-xs text-brand">
+        <div className="flex items-center justify-between border-b border-border bg-selected px-3.5 py-1.5 text-xs text-foreground">
           <span>
             已选 <b>{multiCount}</b> 个 user 框
           </span>
@@ -619,7 +619,7 @@ export function AIPredictionPopover({
     <div
       data-testid="ai-prediction-popover"
       data-workbench-ai-toolbar
-      className={cn(AI_PANEL_SURFACE_CLASS, "flex h-full min-h-0 flex-col rounded-none border-0")}
+      className={AI_PANEL_SURFACE_CLASS}
     >
       <div className={AI_PANEL_HEADER_CLASS}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -954,7 +954,7 @@ export function AIPredictionPopover({
                 );
                 onSetConfThreshold(Number(next.toFixed(2)));
               }}
-              className="my-0.5 w-full cursor-pointer accent-brand"
+              className="my-0.5 w-full cursor-pointer accent-primary"
               aria-label="置信度阈值"
               data-testid="ai-threshold-display"
             />
@@ -1114,7 +1114,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
                 checked={checked}
                 disabled={count === 0}
                 onChange={(e) => filter.onToggle(source, e.currentTarget.checked)}
-                className="size-3 accent-brand"
+                className="size-3 accent-primary"
               />
               <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
               <span>{label}</span>
@@ -1378,7 +1378,7 @@ function BoxesList({
             className={cn(
               "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
               filteredUserBoxes.length > 0
-                ? "border-brand/30 bg-brand/10 text-brand hover:bg-brand/20"
+                ? "border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-foreground"
                 : "border-border bg-muted/40 text-muted-foreground",
             )}
           >

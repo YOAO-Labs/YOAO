@@ -200,7 +200,7 @@ export function AttributeForm({
             <span
               title={aiChipTitle(attributesMeta[f.key])}
               data-testid={`attr-ai-origin-${f.key}`}
-              className="rounded-[3px] border border-brand/30 bg-brand/10 px-1 py-px text-2xs font-semibold leading-[1.2] text-brand"
+              className="rounded-[3px] border border-strong bg-secondary px-1 py-px text-2xs font-semibold leading-[1.2] text-foreground"
             >
               ✦ AI
             </span>
@@ -217,7 +217,7 @@ export function AttributeForm({
           {f.description && <DescriptionPopover description={f.description} />}
           {f.hotkey && (f.type === "boolean" || f.type === "select") && (
             <span
-              className="mono rounded-[3px] border border-b-2 border-brand/30 bg-brand/10 px-1.5 py-px text-2xs font-semibold text-brand"
+              className="mono rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-px text-2xs font-semibold text-foreground"
               title={hotkeyBadgeTitle(f.hotkey)}
             >
               ⌨ {f.hotkey}
@@ -302,7 +302,7 @@ export function AttributeForm({
               disabled={readOnly}
               onChange={(e) => setValue(Number(e.target.value))}
               data-attribute-key={f.key}
-              className="flex-1 accent-brand"
+              className="flex-1 accent-primary"
             />
             <span className="mono min-w-[2.5ch] text-right text-xs text-muted-foreground">
               {typeof v === "number" ? v : (f.min ?? 0)}
@@ -341,7 +341,7 @@ export function AttributeForm({
             type="button"
             data-testid="attribute-shortcut-region-heading"
             onClick={() => regionRef.current?.focus()}
-            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-2xs font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-2xs font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             title="点击启用属性快捷键；焦点离开区域自动停用"
           >
             属性快捷键
@@ -364,7 +364,9 @@ export function AttributeForm({
             }}
             className={cn(
               "flex flex-col gap-0.5 rounded-md border px-1 py-0.5 outline-none transition-none",
-              regionActive ? "border-brand/50 ring-2 ring-brand/15" : "border-dashed border-border",
+              regionActive
+                ? "border-strong shadow-[inset_2px_0_0_var(--sc-foreground)]"
+                : "border-dashed border-border",
             )}
           >
             {fieldsList}
@@ -374,7 +376,7 @@ export function AttributeForm({
               data-testid="attribute-shortcut-region-hint"
             >
               {regionActive ? (
-                <span className="text-brand">属性快捷键已启用 · 数字键切换属性，Esc 退出</span>
+                <span className="text-foreground">属性快捷键已启用 · 数字键切换属性，Esc 退出</span>
               ) : (
                 <span className="text-muted-foreground">
                   点击此区域启用后，数字键切换属性；画布数字键仍切换类别

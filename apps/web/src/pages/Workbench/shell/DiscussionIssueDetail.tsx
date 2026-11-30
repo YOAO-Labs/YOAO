@@ -582,8 +582,9 @@ export function DiscussionIssueDetail({
                 <article
                   key={reply.id}
                   className={cn(
-                    "rounded border border-border bg-muted px-2.5 py-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    highlightedReply === reply.id && "border-brand ring-1 ring-brand",
+                    "rounded border border-border bg-muted px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    highlightedReply === reply.id &&
+                      "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
                   )}
                   data-testid={`discussion-issue-reply-${reply.id}`}
                   data-reply-id={reply.id}

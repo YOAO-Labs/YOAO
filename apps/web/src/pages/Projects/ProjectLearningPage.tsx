@@ -78,7 +78,7 @@ export type ProjectLearningOutletContext = {
 };
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const exclusionReasons: Record<string, string> = {
   unsupported_media: "不是图片任务",
   unusable_sample: "本轮标记为损坏、模糊或不可用",
@@ -1021,7 +1021,7 @@ function ProjectLearningContent({
     <PageContainer>
       {params.get("returnTo") && (
         <Link
-          className="mb-4 inline-block text-xs text-primary hover:underline"
+          className="mb-4 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={lineageReturn(projectId, params.get("returnTo"))}
         >
           返回来源与使用记录
@@ -1031,7 +1031,7 @@ function ProjectLearningContent({
         <div className="min-w-0">
           <Link
             to="/training"
-            className="inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
             训练队列
@@ -1050,7 +1050,7 @@ function ProjectLearningContent({
         </div>
         <Link
           to={`/projects/${projectId}/settings`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <Settings2 aria-hidden="true" className="size-3.5" />
           项目设置
@@ -1252,7 +1252,7 @@ function ProjectLearningContent({
             taskFilter={
               <select
                 aria-label="数据类型筛选"
-                className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
                 value={browseTask}
                 disabled={busy}
                 onChange={(event) => chooseTask(event.target.value as DatasetTaskFilter)}
@@ -1846,7 +1846,7 @@ function ProjectLearningContent({
                             to={samplePath}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="ml-2 inline-flex text-sm text-primary hover:underline"
+                            className="ml-2 inline-flex text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           >
                             处理原图来源（新标签页）
                           </Link>

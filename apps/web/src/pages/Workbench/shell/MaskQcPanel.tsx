@@ -522,7 +522,8 @@ export function MaskQcPanel({
               data-disabled={!repairEligible}
               className={cx(
                 "items-start gap-2 rounded-md border border-border bg-muted p-2",
-                activeIssue?.id === issue.id && "border-brand",
+                activeIssue?.id === issue.id &&
+                  "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
               )}
             >
               <Checkbox
@@ -741,7 +742,8 @@ export function MaskQcPanel({
                     onClick={() => onSetMode(item.mode)}
                     className={cx(
                       "cursor-pointer rounded border border-border bg-transparent px-2 py-0.5 text-2xs text-muted-foreground",
-                      mode === item.mode && "border-brand text-foreground",
+                      mode === item.mode &&
+                        "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]",
                     )}
                   >
                     {item.label}
@@ -857,7 +859,7 @@ export function MaskQcPanel({
                   )}
                   <button
                     type="button"
-                    className="ml-auto cursor-pointer border-0 bg-transparent text-brand"
+                    className="ml-auto cursor-pointer border-0 bg-transparent text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     onClick={() => {
                       const locator = feedback.anchor_position?.compare_locator;
                       if (locator) onReplayFeedback(activeIssue, locator);
@@ -889,7 +891,7 @@ export function MaskQcPanel({
               onChange={(event) => setComment(event.target.value)}
               placeholder={stale ? "旧版本问题仅可查看" : "记录区域评论"}
               disabled={stale}
-              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-brand"
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             />
             <Button
               variant="ghost"

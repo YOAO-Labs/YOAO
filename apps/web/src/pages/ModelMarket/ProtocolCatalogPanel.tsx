@@ -156,12 +156,15 @@ export function ProtocolCatalogPanel() {
                     )}
                   </div>
                   <div className="flex flex-wrap items-start gap-x-4 gap-y-2 text-xs md:col-span-2 md:flex-col">
-                    <Link className="text-primary hover:underline" to={modelUrl(item.id)}>
+                    <Link
+                      className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                      to={modelUrl(item.id)}
+                    >
                       查看模型{models.data ? `（${models.data.task_counts?.[item.id] ?? 0}）` : ""}
                     </Link>
                     <button
                       type="button"
-                      className="text-muted-foreground hover:text-foreground hover:underline"
+                      className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       onClick={(event) => {
                         opener.current = event.currentTarget;
                         setDetail(item);
@@ -254,7 +257,7 @@ export function ProtocolCatalogPanel() {
                           href={backend.repo_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-primary hover:underline"
+                          className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         >
                           {backend.name} ↗
                         </a>
@@ -266,7 +269,10 @@ export function ProtocolCatalogPanel() {
               )}
             </div>
             <div className="shrink-0 border-t border-border p-4 text-xs">
-              <Link className="text-primary hover:underline" to={modelUrl(detail.id)}>
+              <Link
+                className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                to={modelUrl(detail.id)}
+              >
                 到模型目录选择型号 →
               </Link>
             </div>

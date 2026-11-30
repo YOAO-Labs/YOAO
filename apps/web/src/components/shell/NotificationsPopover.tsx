@@ -57,7 +57,7 @@ const TONE_CLASS: Record<NotificationTone, string> = {
   danger: "bg-status-danger-soft text-status-danger",
   success: "bg-status-positive-soft text-status-positive",
   ai: "bg-status-info-soft text-status-info",
-  accent: "bg-brand/10 text-brand",
+  accent: "bg-status-info-alt-soft text-status-info-alt",
 };
 
 function relativeTime(iso: string): string {
@@ -253,7 +253,7 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
     <div
       className={clsx(
         "group flex items-start gap-2.5 border-b border-border px-3.5 py-2.5",
-        isUnread && "bg-brand/10",
+        isUnread && "bg-selected",
       )}
     >
       <button
@@ -266,12 +266,12 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
           className={clsx(
             "relative mt-px inline-flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md border",
             TONE_CLASS[visual.tone],
-            isUnread ? "border-brand" : "border-border",
+            isUnread ? "border-strong" : "border-border",
           )}
         >
           <Icon name={visual.icon} size={14} />
           {isUnread && (
-            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full border border-popover bg-brand" />
+            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full border border-popover bg-foreground" />
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -601,7 +601,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => clearRead.mutate()}
               disabled={clearRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand disabled:cursor-not-allowed"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               清空已读
             </button>
@@ -611,7 +611,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => markAllRead.mutate()}
               disabled={markAllRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand disabled:cursor-not-allowed"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               全部已读
             </button>
@@ -653,7 +653,7 @@ function NotificationsPanel({
             <button
               type="button"
               onClick={() => void notificationsQ.refetch()}
-              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-brand"
+              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent"
             >
               重试
             </button>
@@ -690,7 +690,7 @@ function NotificationsPanel({
         <div className="shrink-0 border-t border-border px-3.5 py-2.5">
           <button
             type="button"
-            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs text-brand disabled:cursor-not-allowed disabled:text-muted-foreground"
+            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
             disabled={notificationsQ.isFetchingNextPage}
             onClick={() => notificationsQ.fetchNextPage()}
           >

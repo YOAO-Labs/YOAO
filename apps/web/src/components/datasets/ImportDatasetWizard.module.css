@@ -31,12 +31,12 @@
 
 .stepDotActive,
 .stepDotDone {
-  color: var(--sc-card);
-  background: var(--sc-brand);
+  color: var(--sc-primary-foreground);
+  background: var(--sc-primary);
 }
 
 .stepDotActive {
-  border: 2px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-primary);
 }
 
 .stepLabel {
@@ -48,7 +48,7 @@
 
 .stepLabelActive,
 .stepLabelDone {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .stepLabelActive {
@@ -63,7 +63,7 @@
 }
 
 .stepLineDone {
-  background: var(--sc-brand);
+  background: var(--sc-foreground);
 }
 
 .stackLarge,
@@ -110,9 +110,8 @@
   font-family: inherit;
   font-size: 14px;
   background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
-  outline: none;
 }
 
 .inputInvalid {
@@ -150,9 +149,10 @@
 }
 
 .segmentButtonActive {
-  color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  border-color: var(--sc-brand);
+  color: var(--sc-foreground);
+  background: var(--sc-selected);
+  border-color: var(--sc-border-strong);
+  box-shadow: inset 0 -1px var(--sc-foreground);
 }
 
 .dropZone {
@@ -168,8 +168,8 @@
 }
 
 .dropZoneHover {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  border-color: var(--sc-brand);
+  background: var(--sc-accent);
+  border-color: var(--sc-border-strong);
 }
 
 .uploadIcon,
@@ -185,10 +185,6 @@
   margin-bottom: 4px;
   color: var(--sc-foreground);
   font-size: 14px;
-}
-
-.accentText {
-  color: var(--sc-brand);
 }
 
 .dropHint,
@@ -316,7 +312,7 @@
 }
 
 .runningText {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .progressPanel {
@@ -330,8 +326,7 @@
   font-size: 13px;
 }
 
-.successIcon,
-.successText {
+.successIcon {
   color: var(--sc-positive);
 }
 

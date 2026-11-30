@@ -9,11 +9,6 @@
   border-radius: var(--radius-md);
 }
 
-.input:focus-visible {
-  outline: 2px solid var(--sc-ring);
-  outline-offset: -2px;
-}
-
 .results {
   max-height: 380px;
   overflow-y: auto;
@@ -50,8 +45,8 @@
 }
 
 .result[data-highlighted] {
-  background: var(--sc-muted);
-  border-left-color: var(--sc-brand);
+  background: var(--sc-selected);
+  border-left-color: var(--sc-foreground);
 }
 
 .kindBadge {

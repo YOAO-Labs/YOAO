@@ -166,7 +166,7 @@ export function ContextToolbar({
               aria-label={summaryLabel}
               aria-expanded={quickOpen}
               title={summaryTitle}
-              className="flex h-full w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-full px-3 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-full w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-full px-3 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               onClick={() => setQuickOpen(true)}
             >
               <span ref={summaryContentRef} className="flex w-max shrink-0 items-center gap-2">
@@ -209,7 +209,7 @@ export function ContextToolbar({
                       disabled={action.disabled}
                       tabIndex={quickOpen ? 0 : -1}
                       className={cn(
-                        "relative flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none",
+                        "relative flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none",
                         action.active
                           ? "bg-primary/10 text-primary"
                           : "text-muted-foreground hover:text-foreground",
@@ -235,7 +235,7 @@ export function ContextToolbar({
                   aria-label={`更多 ${label} 工具`}
                   title="更多工具与设置"
                   tabIndex={quickOpen ? 0 : -1}
-                  className="flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <Ellipsis className="size-4" />
                   <span>更多设置</span>

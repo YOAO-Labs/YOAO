@@ -223,7 +223,7 @@ export function TrainingComparisonResults({
                     role="region"
                     aria-label={`${name(e)}分类别指标表`}
                     tabIndex={0}
-                    className="overflow-x-auto focus-visible:ring-2 focus-visible:ring-ring"
+                    className="overflow-x-auto"
                   >
                     <table className={`${tableClass} min-w-sm`}>
                       <caption className="sr-only">{name(e)}分类别指标</caption>
@@ -289,7 +289,7 @@ export function TrainingComparisonResults({
           role="region"
           aria-label="冻结输入差异表"
           tabIndex={0}
-          className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card focus-visible:ring-2 focus-visible:ring-ring"
+          className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card"
         >
           <table className={`${tableClass} min-w-xl`}>
             <caption className="sr-only">实验冻结输入差异</caption>
@@ -467,7 +467,7 @@ function ComparisonCurves({
         role="region"
         aria-label="原始轮次指标表"
         tabIndex={0}
-        className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card focus-visible:ring-2 focus-visible:ring-ring"
+        className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card"
       >
         <table className={`${tableClass} min-w-xl`}>
           <caption className="px-3 py-3 text-left text-sm font-medium">

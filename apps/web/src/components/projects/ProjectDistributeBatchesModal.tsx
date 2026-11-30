@@ -265,7 +265,7 @@ export function DistributionPreview({
       {preview.items.length > 80 && (
         <button
           type="button"
-          className="self-start text-xs text-brand underline-offset-2 hover:underline"
+          className="self-start text-xs text-foreground underline decoration-border-strong underline-offset-2"
           onClick={() => setShowAll((value) => !value)}
         >
           {showAll ? "收起批次明细" : `查看全部 ${preview.items.length} 个批次`}

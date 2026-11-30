@@ -255,8 +255,9 @@ test.describe("workbench point-cloud quality", () => {
     await expect(panel).toBeVisible();
     await expect(panel).toContainText("穿地或悬浮");
     await panel.getByRole("button", { name: "定位", exact: true }).click();
-    await expect(page.getByTestId(`box-list-item-${context.annotationId}`)).toHaveClass(
-      /border-brand/,
+    await expect(page.getByTestId(`box-list-item-${context.annotationId}`)).toHaveAttribute(
+      "data-selected",
+      "true",
     );
 
     await panel.getByText("扫描当前 Scene").click();

@@ -11,7 +11,7 @@
   width: min(400px, 100%);
 }
 
-.brand {
+.identity {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -19,7 +19,7 @@
   margin-bottom: 24px;
 }
 
-.brandIcon {
+.identityIcon {
   display: block;
   flex-shrink: 0;
   width: 32px;
@@ -28,22 +28,18 @@
   object-fit: contain;
 }
 
-.brandTitle {
+.identityTitle {
   font-size: 16px;
   font-weight: 600;
 }
 
-.brandSubtitle {
+.identitySubtitle {
   font-size: 11px;
   color: var(--sc-muted-foreground);
 }
 
 .card {
   padding: 26px 30px 30px;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
 }
 
 .title {
@@ -55,7 +51,7 @@
 .description {
   margin: 0 0 18px;
   font-size: 13px;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-body);
 }
 
 .form {
@@ -82,18 +78,13 @@
   font-size: 14px;
   color: var(--sc-foreground);
   background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
-  outline: none;
-}
-
-.input:focus {
-  border-color: var(--sc-brand);
 }
 
 .inputInvalid,
 .inputInvalid:focus {
-  border-color: #ef4444;
+  border-color: var(--sc-status-danger);
 }
 
 .passwordField {
@@ -127,14 +118,14 @@
 }
 
 .passwordRuleOk {
-  color: #22c55e;
+  color: var(--sc-status-positive);
 }
 
 .passwordRuleBad,
 .mismatchText,
 .errorPanelTitleRow,
 .errorBanner {
-  color: #ef4444;
+  color: var(--sc-status-danger);
 }
 
 .acceptanceStatus {
@@ -150,7 +141,7 @@
 .acceptanceStatusText {
   font-size: 12px;
   line-height: 1.5;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-body);
 }
 
 .mismatchText {
@@ -164,16 +155,20 @@
   margin-top: 6px;
   font-size: 14px;
   font-weight: 600;
-  color: #fff;
+  color: var(--sc-primary-foreground);
   cursor: pointer;
-  background: var(--sc-brand);
+  background: var(--sc-primary);
   border: none;
   border-radius: var(--radius-md);
 }
 
+.primaryButton:enabled:hover {
+  background: var(--sc-primary-hover);
+}
+
 .primaryButtonPending {
   cursor: not-allowed;
-  background: var(--sc-brand);
+  opacity: 0.6;
 }
 
 .loginPrompt {
@@ -187,8 +182,13 @@
 }
 
 .link {
-  color: var(--sc-brand);
-  text-decoration: none;
+  color: var(--sc-foreground);
+  text-decoration: underline var(--sc-border-strong);
+  text-underline-offset: 2px;
+}
+
+.link:hover {
+  text-decoration-color: var(--sc-foreground);
 }
 
 .inviteEmail {

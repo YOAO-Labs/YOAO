@@ -403,7 +403,7 @@ export function DashboardPage() {
                 value={(stats?.total_data ?? 0).toLocaleString()}
                 trend={statTrendFromSeries(stats?.total_data_series)}
                 sparkValues={statSparkValues(stats?.total_data_series)}
-                sparkColor="var(--sc-brand)"
+                sparkColor="var(--sc-chart-1)"
                 hint={statSeriesHint(stats?.total_data_series)}
               />
               <StatCard
@@ -412,7 +412,7 @@ export function DashboardPage() {
                 value={(stats?.completed ?? 0).toLocaleString()}
                 trend={statTrendFromSeries(stats?.completed_series)}
                 sparkValues={statSparkValues(stats?.completed_series)}
-                sparkColor="var(--sc-positive)"
+                sparkColor="var(--sc-chart-2)"
                 hint={statSeriesHint(stats?.completed_series)}
               />
               <StatCard
@@ -601,7 +601,7 @@ export function DashboardPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium">{it.actor_email ?? "匿名"}</span>
-                        <Badge variant="accent">{auditActionLabel(it.action)}</Badge>
+                        <Badge>{auditActionLabel(it.action)}</Badge>
                         {it.target_type && (
                           <span className="text-xs text-muted-foreground">
                             {it.target_type}

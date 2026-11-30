@@ -246,7 +246,7 @@ export function VideoChapterSidebar({
       {timelineDraftArmed && !editing && (
         <div
           data-testid="video-chapter-draft-hint"
-          className="flex items-center gap-1.5 py-1.5 text-xs text-brand"
+          className="flex items-center gap-1.5 py-1.5 text-xs text-foreground"
         >
           <Icon name="scan" size={12} />
           在时间轴上按住拖动圈选章节范围…
@@ -278,8 +278,8 @@ export function VideoChapterSidebar({
               onMouseLeave={() => onHoverChapter?.(null)}
               className={cn(
                 "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-l-2 border-l-transparent px-2.5 py-2",
-                isInside && "border-l-brand bg-brand/10",
-                isHovered && !isInside && "border-l-brand/60 bg-muted",
+                isInside && "border-l-foreground bg-selected",
+                isHovered && !isInside && "border-l-border-strong bg-accent",
               )}
             >
               <svg className="w-2.5 h-2.5 rounded-full" viewBox="0 0 10 10" aria-hidden="true">
@@ -294,7 +294,7 @@ export function VideoChapterSidebar({
                   {idx + 1}. {chapter.title}
                   {chapter.source === "sampled" && (
                     <span
-                      className="ml-1.5 px-1.5 py-px rounded-full bg-brand/10 text-brand text-2xs font-medium align-middle"
+                      className="ml-1.5 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-2xs font-medium align-middle"
                       title="由采样网格派生"
                     >
                       采样

@@ -183,7 +183,7 @@ export function AsyncPaginatedCombobox({
         <div className="flex items-center gap-2">
           <div
             ref={setAnchorEl}
-            className="relative flex min-w-0 flex-1 items-center rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring"
+            className="relative flex min-w-0 flex-1 items-center rounded-md border border-input bg-background has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring"
           >
             <ComboboxInput
               id={inputId}
@@ -230,7 +230,7 @@ export function AsyncPaginatedCombobox({
                 label={opt.label}
                 disabled={opt.disabled}
                 keywords={opt.keywords}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50 not-data-disabled:data-selected:bg-selected not-data-disabled:data-highlighted:bg-accent not-data-disabled:data-highlighted:text-accent-foreground"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{opt.label}</span>
@@ -240,7 +240,7 @@ export function AsyncPaginatedCombobox({
                     </span>
                   )}
                 </span>
-                <ComboboxItemIndicator className="shrink-0 text-brand">
+                <ComboboxItemIndicator className="shrink-0 text-foreground">
                   <Icon name="check" size={12} />
                 </ComboboxItemIndicator>
               </ComboboxItem>

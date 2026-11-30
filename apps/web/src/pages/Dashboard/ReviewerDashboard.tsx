@@ -31,7 +31,7 @@ const CARD_HEADER_PLAIN = "border-b border-border px-4 py-3.5";
 const TITLE_BADGE = "ml-2 [&_span]:text-xs";
 const ROW_META = "mt-0.5 text-xs text-muted-foreground";
 const ROW_TITLE_LINE = "flex items-center gap-2";
-const TASK_ID = "text-xs font-semibold text-brand";
+const TASK_ID = "text-xs font-semibold text-foreground";
 const FILE_NAME = "text-sm";
 const ROW_DATE = "text-xs text-muted-foreground max-md:hidden";
 
@@ -211,7 +211,11 @@ export function ReviewerDashboard() {
                   )
                 }
               >
-                <Icon name={task.is_rework ? "refresh" : "flag"} size={15} className="text-brand" />
+                <Icon
+                  name={task.is_rework ? "refresh" : "flag"}
+                  size={15}
+                  className="text-foreground"
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{task.file_name}</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">

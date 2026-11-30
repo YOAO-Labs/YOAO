@@ -101,7 +101,7 @@ function Heatmap({
           <SegmentedControlItem
             key={value}
             value={value}
-            className="cursor-pointer rounded-md border border-transparent px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-checked:bg-muted data-checked:text-foreground"
+            className="cursor-pointer rounded-md border border-transparent px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
           >
             {label}
           </SegmentedControlItem>
@@ -118,7 +118,7 @@ function Heatmap({
           aria-rowcount={height}
           aria-colcount={width}
           aria-activedescendant={active ? `${id}-${active.x}-${active.y}` : undefined}
-          className="aspect-square w-full rounded-md bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="aspect-square w-full rounded-md bg-muted/40"
           onKeyDown={keyboard}
           onFocus={() => {
             if (!active && width && height) setActive({ x: 0, y: 0 });
@@ -204,7 +204,7 @@ function Heatmap({
             </p>
             {locked && (
               <button
-                className="mt-1 text-2xs text-chart-1 underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring"
+                className="mt-1 text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                 onClick={() => {
                   setLocked(false);
                   setActive(null);
@@ -318,7 +318,7 @@ export function TrainingDatasetDetectionCharts({
               <button
                 aria-label={`${item.label} 个目标：${item.count} 张图片`}
                 aria-pressed={selected === item.key}
-                className="group w-full rounded-lg p-2 text-center text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group w-full rounded-lg p-2 text-center text-xs transition-colors hover:bg-muted"
                 onPointerEnter={() => setSelected(item.key)}
                 onFocus={() => setSelected(item.key)}
                 onClick={() => setSelected(item.key)}

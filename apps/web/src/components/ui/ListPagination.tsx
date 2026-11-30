@@ -86,7 +86,7 @@ export function ListPagination({
             value={pageSize}
             disabled={loading}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="h-7 min-w-14 rounded-md border border-border bg-background px-2 text-xs tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="h-7 min-w-14 rounded-md border border-border bg-background px-2 text-xs tabular-nums text-foreground disabled:opacity-50"
           >
             {sizes.map((size) => (
               <option key={size} value={size}>

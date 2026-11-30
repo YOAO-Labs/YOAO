@@ -178,7 +178,7 @@ export function AdminDashboard() {
         <button
           type="button"
           onClick={() => navigate("/admin/people")}
-          className="group flex items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
+          className="group flex items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent active:scale-[0.99]"
         >
           <Icon name="chartPerformance" size={18} className="text-muted-foreground" />
           <span className="flex-1">
@@ -190,7 +190,7 @@ export function AdminDashboard() {
         <button
           type="button"
           onClick={() => navigate("/ai-pre/jobs?status=failed")}
-          className="group flex items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
+          className="group flex items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent active:scale-[0.99]"
         >
           <Icon name="warning" size={18} className="text-status-caution" />
           <span className="flex-1">
@@ -201,11 +201,11 @@ export function AdminDashboard() {
         </button>
       </div>
       {(stats.pre_annotated_batches ?? 0) > 0 && (
-        <div className="mb-3 cursor-pointer [&>*]:border [&>*]:border-border [&>*]:bg-status-info-soft">
+        <div className="mb-3 cursor-pointer [&>*]:border [&>*]:border-border [&>*]:hover:bg-accent">
           <Card onClick={() => navigate("/ai-pre")}>
             <div className="flex items-center justify-between p-4">
               <div className="flex items-center gap-3">
-                <Icon name="wandSparkles" size={18} className="text-status-info" />
+                <Icon name="wandSparkles" size={18} className="text-secondary-foreground" />
                 <div>
                   <div className="text-sm font-semibold">
                     AI 预标注队列 · {stats.pre_annotated_batches} 批待接管
@@ -215,7 +215,7 @@ export function AdminDashboard() {
                   </div>
                 </div>
               </div>
-              <span className="inline-flex items-center text-xs text-status-info">
+              <span className="inline-flex items-center text-xs text-secondary-foreground">
                 进入 <Icon name="chevRight" size={11} />
               </span>
             </div>
@@ -235,13 +235,13 @@ export function AdminDashboard() {
                   label="进行中"
                   count={stats.projects_in_progress}
                   total={projectsTotal}
-                  color="var(--sc-brand)"
+                  color="var(--sc-chart-1)"
                 />
                 <StatusBar
                   label="已完成"
                   count={stats.projects_completed}
                   total={projectsTotal}
-                  color="var(--sc-positive)"
+                  color="var(--sc-chart-2)"
                 />
                 <StatusBar
                   label="待审核"
@@ -440,7 +440,7 @@ export function AdminDashboard() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="break-all font-medium">{it.actor_email ?? "匿名"}</span>
                           <span className="[&>*]:text-2xs">
-                            <Badge variant="accent">{auditActionLabel(it.action)}</Badge>
+                            <Badge>{auditActionLabel(it.action)}</Badge>
                           </span>
                           {it.target_type && (
                             <span className="text-xs text-muted-foreground">
@@ -547,11 +547,11 @@ function RegistrationSourceCard({ series }: { series: RegistrationDayPoint[] }) 
               </div>
               <div className="mt-2.5 flex gap-4 text-xs">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-brand" />
+                  <span className="size-2.5 rounded-sm bg-chart-1" />
                   邀请注册
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-status-positive" />
+                  <span className="size-2.5 rounded-sm bg-chart-emerald" />
                   开放注册
                 </span>
               </div>
@@ -577,9 +577,9 @@ function RegistrationSourceBar({ point, peak }: { point: RegistrationDayPoint; p
       className="flex flex-1 flex-col justify-end gap-px"
       title={`${point.date}\n邀请 ${point.invite_count} · 开放 ${point.open_count}`}
     >
-      <div className="h-[var(--registration-open-height)] min-h-[var(--registration-open-min-height)] rounded-t-sm bg-status-positive" />
+      <div className="h-[var(--registration-open-height)] min-h-[var(--registration-open-min-height)] rounded-t-sm bg-chart-emerald" />
       <div
-        className={`h-[var(--registration-invite-height)] min-h-[var(--registration-invite-min-height)] bg-brand ${point.open_count ? "rounded-none" : "rounded-t-sm"}`}
+        className={`h-[var(--registration-invite-height)] min-h-[var(--registration-invite-min-height)] bg-chart-1 ${point.open_count ? "rounded-none" : "rounded-t-sm"}`}
       />
     </div>
   );

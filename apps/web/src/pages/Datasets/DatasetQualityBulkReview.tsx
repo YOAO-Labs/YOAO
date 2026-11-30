@@ -23,7 +23,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 
 const input =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const decisions: Record<string, string> = {
   open: "待复核",
   confirmed: "已确认",

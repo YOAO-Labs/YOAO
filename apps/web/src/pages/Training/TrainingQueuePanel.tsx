@@ -157,7 +157,7 @@ export function TrainingQueuePanel({
             aria-label="筛选训练器"
             value={framework}
             onChange={(event) => onFilter({ framework: event.target.value })}
-            className="min-h-8 max-w-full rounded-md border border-border bg-background px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-8 max-w-full rounded-md border border-border bg-background px-2.5 text-xs"
           >
             <option value="">全部训练器</option>
             <option value="ultralytics">Ultralytics</option>
@@ -262,10 +262,10 @@ export function TrainingQueuePanel({
                               value={progress.percent}
                               color={
                                 run.status === "succeeded"
-                                  ? "var(--sc-status-positive)"
+                                  ? "var(--sc-chart-emerald)"
                                   : run.status === "failed"
-                                    ? "var(--sc-status-danger)"
-                                    : "var(--sc-brand)"
+                                    ? "var(--sc-chart-rose)"
+                                    : "var(--sc-chart-1)"
                               }
                             />
                           </div>

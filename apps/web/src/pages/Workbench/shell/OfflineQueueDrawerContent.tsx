@@ -312,7 +312,7 @@ export default function OfflineQueueDrawerContent({
                   >
                     <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                     <span className="mono">任务 {tid.slice(0, 8)}…</span>
-                    {isCurrent && <span className="text-2xs text-brand">当前</span>}
+                    {isCurrent && <span className="text-2xs text-foreground">当前</span>}
                     <span className="ml-auto font-normal text-muted-foreground">
                       {opsInTask.length} 条
                     </span>
@@ -407,7 +407,7 @@ export default function OfflineQueueDrawerContent({
             type="button"
             disabled={items.length === 0 || flushAllBusy}
             onClick={handleFlushAll}
-            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-brand bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"
+            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-primary bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {flushAllBusy ? "同步中…" : "立即同步全部"}
           </button>

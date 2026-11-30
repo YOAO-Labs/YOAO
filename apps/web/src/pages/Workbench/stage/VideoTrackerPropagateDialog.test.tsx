@@ -229,28 +229,10 @@ describe("VideoTrackerPropagateDialog", () => {
     expect(screen.queryByTestId("video-tracker-propagate-dialog")).toBeNull();
   });
 
-  it("作为 Dockview 内容填满面板，并与 AI 单题共用内部视觉骨架", () => {
+  it("停靠在 Dockview 时不提供第二个调整大小手柄", () => {
     render(<VideoTrackerPropagateDialog {...baseProps} frameIndex={5} onSubmit={vi.fn()} />);
 
-    const panel = screen.getByTestId("video-tracker-propagate-dialog");
-    expect(panel.className).toContain("h-full");
-    expect(panel.className).toContain("border-violet-500/35");
-    expect(panel.className).toContain("rounded-none");
     expect(screen.queryByTestId("tracker-panel-resize-handle")).toBeNull();
-
-    const header = screen.getByTestId("tracker-panel-header");
-    expect(header.className).toContain("from-violet-500/10");
-    expect(header.className).toContain("px-3.5");
-    expect(header.className).toContain("py-3");
-
-    const settings = screen.getByTestId("tracker-settings-section");
-    expect(settings.className).toContain("bg-muted");
-    expect(settings.className).toContain("px-3.5");
-    expect(settings.className).toContain("py-2.5");
-
-    expect(screen.getByRole("button", { name: "开始延展" }).className).toContain(
-      "border-violet-500/30",
-    );
   });
 
   it("隐藏时保留表单且不响应 Escape", () => {
@@ -858,7 +840,6 @@ describe("VideoTrackerPropagateDialog", () => {
     expect(screen.queryByText("开始延展")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByTestId("video-tracker-propagate-dialog")).toBeInTheDocument();
-    expect(screen.getByTestId("tracker-panel-header").className).toContain("from-violet-500/10");
   });
 
   it("U8: 有分窗进度时显示「第 c/t 窗」; 单窗 (total<=1) 不显", () => {

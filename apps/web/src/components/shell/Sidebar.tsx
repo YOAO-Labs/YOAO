@@ -18,8 +18,9 @@ import type { PageKey } from "@/types";
 import type { IconName } from "@/components/ui/Icon";
 
 const NAV_ITEM_CLASS =
-  "flex items-center gap-2.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm font-medium text-muted-foreground no-underline cursor-pointer select-none transition-[background-color,border-color,color,box-shadow,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.99] focus-visible:ring-[3px] focus-visible:ring-ring/20";
-const NAV_ITEM_ACTIVE_CLASS = "border-border bg-card text-foreground surface-shadow-sm";
+  "relative flex flex-wrap items-center gap-2.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm font-medium text-secondary-foreground no-underline cursor-pointer select-none transition-colors duration-200 hover:bg-accent hover:text-foreground";
+const NAV_ITEM_ACTIVE_CLASS =
+  "bg-selected text-foreground hover:bg-selected before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-['']";
 const BADGE_BASE =
   "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-2xs font-medium";
 const BADGE_AI = "bg-status-info-soft text-status-info";
@@ -155,7 +156,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
     <aside
       ref={sidebarRef}
       aria-label="主导航"
-      className="relative flex min-h-0 flex-col border-r border-border bg-card"
+      className="relative flex min-h-0 flex-col border-r border-border bg-background"
     >
       {!drawer && (
         <div
@@ -173,7 +174,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
             aria-expanded={!collapsed}
             aria-controls="sidebar-navigation"
             title={collapsed ? "展开侧边栏" : "收起侧边栏"}
-            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:scale-95"
             onClick={() =>
               setLayout((previous) => ({ ...previous, collapsed: !previous.collapsed }))
             }
@@ -184,7 +185,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
       )}
       <div
         id={drawer ? undefined : "sidebar-navigation"}
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3"
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1"
       >
         {visibleSections.map((sec) => (
           <div
@@ -208,7 +209,6 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
                 className={({ isActive }) =>
                   cn(
                     NAV_ITEM_CLASS,
-                    "relative flex-wrap",
                     collapsed && "justify-center px-0 py-2",
                     isActive && NAV_ITEM_ACTIVE_CLASS,
                   )
@@ -268,7 +268,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
           aria-valuemax={SIDEBAR_MAX}
           aria-valuenow={width}
           title="拖动调整宽度，双击恢复默认；方向键微调"
-          className="absolute inset-y-0 -right-1 z-base w-2 touch-none cursor-col-resize select-none hover:bg-brand/20 focus-visible:bg-brand/20 focus-visible:outline-none"
+          className="absolute inset-y-0 -right-1 z-base w-2 touch-none cursor-col-resize select-none hover:bg-accent focus-visible:bg-accent"
           onDoubleClick={() => setLayout((previous) => ({ ...previous, width: 220 }))}
           onPointerDown={(event) => {
             if (event.button !== 0) return;

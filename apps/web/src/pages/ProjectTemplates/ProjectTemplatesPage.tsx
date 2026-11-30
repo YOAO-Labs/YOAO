@@ -174,7 +174,7 @@ export function ProjectTemplatesPage() {
             <SegmentedControlItem
               key={scope}
               value={scope}
-              className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-primary data-checked:text-primary-foreground"
+              className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
             >
               {SCOPE_LABELS[scope]}
             </SegmentedControlItem>

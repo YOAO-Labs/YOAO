@@ -162,12 +162,12 @@ function TimelineCell({
       ref={ref}
       className={cn(
         "relative flex shrink-0 flex-col w-[var(--timeline-cell-width)]",
-        current && "bg-brand/10",
+        current && "bg-canvas-selection/10",
       )}
     >
       {current && (
         <span
-          className="pointer-events-none absolute inset-y-0 left-1/2 z-base w-px bg-brand"
+          className="pointer-events-none absolute inset-y-0 left-1/2 z-base w-px bg-canvas-selection"
           aria-hidden="true"
         />
       )}
@@ -179,7 +179,7 @@ function TimelineCell({
         aria-current={current ? "step" : undefined}
         disabled={!available}
         title={label}
-        className="relative flex w-full flex-col items-center text-xs tabular-nums text-muted-foreground hover:bg-muted/60 focus-visible:z-base focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand disabled:cursor-default"
+        className="relative flex w-full flex-col items-center text-xs tabular-nums text-muted-foreground enabled:hover:bg-muted/60 focus-visible:z-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default"
         onClick={() => summary && onNavigate(summary)}
         onPointerEnter={() => summary && onPrefetch(summary)}
         onFocus={() => summary && onPrefetch(summary)}
@@ -187,7 +187,7 @@ function TimelineCell({
         <span
           className={cn(
             "relative z-base flex h-6 w-full items-center justify-center border-b border-border",
-            current && "font-semibold text-brand",
+            current && "font-semibold text-canvas-selection",
           )}
         >
           {current ? (
@@ -210,14 +210,14 @@ function TimelineCell({
               className={cn(
                 "h-1.5 w-full rounded-sm mx-px",
                 summary.task_status === "completed"
-                  ? "bg-status-success/65"
+                  ? "bg-chart-emerald/65"
                   : summary.task_status === "rejected"
-                    ? "bg-status-danger/65"
+                    ? "bg-chart-rose/65"
                     : summary.task_status === "review"
-                      ? "bg-status-caution/65"
+                      ? "bg-chart-amber/65"
                       : summary.task_status === "in_progress"
-                        ? "bg-brand/55"
-                        : "bg-muted-foreground/30",
+                        ? "bg-canvas-selection/55"
+                        : "bg-canvas-muted-foreground/30",
               )}
             />
           )}
@@ -228,7 +228,7 @@ function TimelineCell({
               <span
                 className={cn(
                   "w-2 rounded-t-sm h-[var(--timeline-density-height)]",
-                  current ? "bg-brand" : "bg-muted-foreground/50",
+                  current ? "bg-canvas-selection" : "bg-canvas-muted-foreground/50",
                 )}
               />
             ) : (
@@ -243,7 +243,7 @@ function TimelineCell({
             {summary?.selected_track_present && (
               <span
                 data-testid={`scene-timeline-track-frame-${frameIndex}`}
-                className="absolute inset-x-0 h-1.5 bg-brand/25"
+                className="absolute inset-x-0 h-1.5 bg-canvas-selection/25"
               />
             )}
             {summary?.selected_track && (
@@ -251,10 +251,10 @@ function TimelineCell({
                 className={cn(
                   "relative z-base",
                   role === "keyframe"
-                    ? "size-2 rounded-full bg-brand"
+                    ? "size-2 rounded-full bg-canvas-selection"
                     : role === "derived"
-                      ? "size-2 rotate-45 bg-brand"
-                      : "size-2 rounded-full border border-brand bg-card",
+                      ? "size-2 rotate-45 bg-canvas-selection"
+                      : "size-2 rounded-full border border-canvas-selection bg-canvas-surface",
                 )}
               />
             )}
@@ -270,12 +270,12 @@ function TimelineCell({
               aria-label={`帧 ${frameIndex} 质检问题`}
               title={`帧 ${frameIndex} 质检问题`}
               className={cn(
-                "relative z-base flex size-6 items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-brand",
+                "relative z-base flex size-6 items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 qualitySeverity === "blocker"
-                  ? "text-status-danger"
+                  ? "text-chart-rose"
                   : qualitySeverity === "warning"
-                    ? "text-status-caution"
-                    : "text-brand",
+                    ? "text-chart-amber"
+                    : "text-canvas-selection",
               )}
               onClick={() => {
                 if (summary && available) onNavigate(summary);
@@ -932,7 +932,9 @@ export function SceneTimeline({
             {data.scene_name ?? "Scene"}
           </span>
           {showTrack && expanded && (
-            <span className="hidden shrink-0 text-brand @[480px]:inline">当前对象轨迹</span>
+            <span className="hidden shrink-0 text-canvas-selection @[480px]:inline">
+              当前对象轨迹
+            </span>
           )}
           <span
             role="status"
@@ -1100,7 +1102,7 @@ export function SceneTimeline({
               void manualNavigate(Number(frameInput));
             }}
           >
-            <label htmlFor="scene-frame-input" className="text-brand">
+            <label htmlFor="scene-frame-input" className="text-secondary-foreground">
               F
             </label>
             <input
@@ -1108,7 +1110,7 @@ export function SceneTimeline({
               type="text"
               inputMode="numeric"
               aria-label="Scene 帧号"
-              className="h-6 w-14 rounded-sm border border-border bg-background px-1 text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-brand"
+              className="h-6 w-14 rounded-sm border border-border bg-background px-1 text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               value={frameInput}
               onChange={(event) => setFrameInput(event.target.value)}
             />
@@ -1119,7 +1121,7 @@ export function SceneTimeline({
           <select
             aria-label="Scene 浏览速率"
             title="最高浏览速率；加载较慢时实际速率降低"
-            className="h-6 shrink-0 rounded-sm border border-border bg-card px-1 text-xs focus-visible:outline-2 focus-visible:outline-brand"
+            className="h-6 shrink-0 rounded-sm border border-border bg-card px-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             value={rate}
             onChange={(event) => setRate(Number(event.target.value) as ScenePlaybackRate)}
           >
@@ -1217,12 +1219,12 @@ export function SceneTimeline({
             title={`摘要窗口 F${range.startFrame}–F${range.endFrame}；其他区间尚未加载`}
           >
             <span
-              className="pointer-events-none absolute -bottom-0.5 h-0.5 bg-brand/40 left-[var(--scene-window-start)] w-[var(--scene-window-width)]"
+              className="pointer-events-none absolute -bottom-0.5 h-0.5 bg-canvas-selection/40 left-[var(--scene-window-start)] w-[var(--scene-window-width)]"
               aria-hidden="true"
             />
             <input
               type="range"
-              className="h-3 min-w-0 flex-1 cursor-pointer accent-brand"
+              className="h-3 min-w-0 flex-1 cursor-pointer accent-primary"
               aria-label="Scene 全段位置"
               aria-valuetext={`帧 ${seekFrame ?? currentFrame}，共 ${frameCount} 帧`}
               min={sceneStart}

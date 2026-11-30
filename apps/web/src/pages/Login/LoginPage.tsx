@@ -104,9 +104,9 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card px-8 pb-8 pt-7 shadow-xl">
+        <div className="px-8 pb-8 pt-7">
           <h1 className="mb-1 text-lg font-semibold">登录</h1>
-          <p className="mb-6 text-sm text-muted-foreground">使用工作账号登录标注平台</p>
+          <p className="mb-6 text-sm text-body">使用工作账号登录标注平台</p>
 
           {login.isError && (
             <div
@@ -129,7 +129,7 @@ export function LoginPage() {
                   type="button"
                   onClick={handleResend}
                   disabled={resend.isPending}
-                  className="appearance-none border-0 bg-transparent text-xs text-brand hover:underline"
+                  className="appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
                 >
                   {resend.isPending ? "发送中…" : "重新发送验证邮件"}
                 </button>
@@ -192,13 +192,19 @@ export function LoginPage() {
 
             <div className="mt-2.5 flex items-center justify-between">
               {regStatus.data?.open_registration_enabled ? (
-                <Link to="/register" className="text-xs text-brand hover:underline">
+                <Link
+                  to="/register"
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                >
                   没有账号？立即注册
                 </Link>
               ) : (
                 <span />
               )}
-              <Link to="/forgot-password" className="text-xs text-brand hover:underline">
+              <Link
+                to="/forgot-password"
+                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              >
                 忘记密码？
               </Link>
             </div>

@@ -40,7 +40,12 @@ export default function AttributeDescriptionPopover({
             remarkPlugins={[remarkGfm]}
             components={{
               a: ({ href, children }) => (
-                <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand">
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                >
                   {children}
                 </a>
               ),

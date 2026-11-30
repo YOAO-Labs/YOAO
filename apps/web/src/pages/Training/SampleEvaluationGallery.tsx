@@ -177,7 +177,7 @@ export function SampleEvaluationGallery({
                     key={sample.ordinal}
                     type="button"
                     aria-pressed={selected?.ordinal === sample.ordinal}
-                    className={`min-w-0 rounded-md border p-3 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected?.ordinal === sample.ordinal ? "border-primary bg-accent text-accent-foreground" : "border-transparent hover:bg-muted"}`}
+                    className={`min-w-0 rounded-md border p-3 text-left text-xs ${selected?.ordinal === sample.ordinal ? "border-primary bg-accent text-accent-foreground" : "border-transparent hover:bg-muted"}`}
                     onClick={() => update({ sample: String(sample.ordinal) })}
                   >
                     <span className="font-medium">样本 {sample.ordinal + 1}</span>

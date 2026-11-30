@@ -218,7 +218,7 @@ function StorageUsageOwner() {
                   </div>
                 )}
               <div
-                className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="overflow-x-auto"
                 role="region"
                 aria-label="各桶占用明细，可横向滚动"
                 tabIndex={0}

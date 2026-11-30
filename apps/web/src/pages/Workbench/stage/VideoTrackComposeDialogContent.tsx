@@ -83,14 +83,14 @@ export default function VideoTrackComposeDialogContent({
                 key={option.value}
                 value={option.value}
                 className={cn(
-                  "flex cursor-pointer items-start gap-2 rounded-lg border bg-background px-2.5 py-2 text-left",
+                  "flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-left",
                   gapMode === option.value
-                    ? "border-status-positive bg-status-positive-soft"
-                    : "border-border",
+                    ? "border-strong bg-selected"
+                    : "border-border bg-background",
                 )}
               >
-                <span className="mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border data-checked:border-brand">
-                  <RadioIndicator className="size-2 rounded-full bg-brand" />
+                <span className="mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border data-checked:border-foreground">
+                  <RadioIndicator className="size-2 rounded-full bg-foreground" />
                 </span>
                 <span className="grid gap-0.5">
                   <b className="text-sm text-foreground">{option.label}</b>

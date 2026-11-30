@@ -203,16 +203,18 @@ function LinkDatasetModal({
                 onClick={() => setSelected(d.id)}
                 className={cn(
                   "mb-0.5 flex w-full cursor-pointer appearance-none items-center gap-2.5 rounded-sm border border-transparent bg-transparent px-2.5 py-2 text-left text-foreground [font-family:inherit]",
-                  checked && "border-brand bg-brand/10",
+                  checked && "border-strong bg-selected",
                 )}
               >
                 <span
                   className={cn(
                     "relative size-3.5 shrink-0 rounded-full border border-border bg-background",
-                    checked && "bg-brand",
+                    checked && "bg-primary",
                   )}
                 >
-                  {checked && <span className="absolute inset-[3px] rounded-full bg-white" />}
+                  {checked && (
+                    <span className="absolute inset-[3px] rounded-full bg-primary-foreground" />
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="text-sm font-medium">{d.name}</span>

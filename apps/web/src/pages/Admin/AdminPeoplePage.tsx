@@ -350,7 +350,7 @@ function SortOptions({
           <SegmentedControlItem
             key={o.v}
             value={o.v}
-            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-2.5 py-1 text-xs font-normal text-foreground data-checked:bg-brand/10 data-checked:font-semibold data-checked:text-brand"
+            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-2.5 py-1 text-xs font-normal text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)]"
           >
             {o.label}
           </SegmentedControlItem>
@@ -419,7 +419,7 @@ function PersonCard({ item, onClick }: { item: AdminPersonItem; onClick: () => v
           ]}
         />
 
-        <Sparkline values={item.sparkline_7d} color="var(--sc-brand)" width={252} height={24} />
+        <Sparkline values={item.sparkline_7d} color="var(--sc-chart-1)" width={252} height={24} />
 
         {item.alerts.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -457,7 +457,7 @@ function PercentBars({ rows }: { rows: Array<{ label: string; value: number }> }
 function PercentBarFill({ value }: { value: number }) {
   const width = Math.min(100, Math.max(0, value));
   const ref = useElementStyle<HTMLDivElement>({ "--bar-width": `${width}%` } as CSSProperties);
-  return <div ref={ref} className="h-full w-[var(--bar-width)] bg-brand" />;
+  return <div ref={ref} className="h-full w-[var(--bar-width)] bg-chart-1" />;
 }
 
 function PersonDrawer({
@@ -533,14 +533,14 @@ function PersonDrawer({
                     values={data.trend_throughput}
                     width={480}
                     height={48}
-                    color="var(--sc-brand)"
+                    color="var(--sc-chart-1)"
                   />
                   <div className="mb-1.5 mt-3 text-xs text-muted-foreground">质量分</div>
                   <Sparkline
                     values={data.trend_quality}
                     width={480}
                     height={48}
-                    color="var(--sc-positive)"
+                    color="var(--sc-chart-2)"
                   />
                 </div>
               </Card>
@@ -720,7 +720,7 @@ function PersonDrawer({
                       >
                         <Badge variant="outline">{t.action}</Badge>
                         {t.task_display_id && (
-                          <span className="mono text-xs text-brand">{t.task_display_id}</span>
+                          <span className="mono text-xs text-foreground">{t.task_display_id}</span>
                         )}
                         <span className="ml-auto text-xs text-muted-foreground">
                           {t.at ? new Date(t.at).toLocaleString("zh-CN") : "—"}

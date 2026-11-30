@@ -892,7 +892,7 @@ function ComparisonResults({
               {data.candidates.map((item) => (
                 <th key={item.evaluation_id} className="min-w-32 px-3 py-2 text-right font-normal">
                   <Link
-                    className="text-primary hover:underline"
+                    className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     to={`/projects/${projectId}/learning/evaluations/${item.evaluation_id}?attempt=${item.attempt_id}`}
                   >
                     {item.name}
@@ -928,7 +928,7 @@ function ComparisonResults({
       </div>
       {data.compatible && pair && second && (
         <Link
-          className="mt-3 inline-flex text-xs text-primary hover:underline"
+          className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={`/projects/${projectId}/learning/evaluations/${second.evaluation_id}?attempt=${second.attempt_id}&sample=${pair.right_ordinal}&second=${data.candidates[0].evaluation_id}`}
         >
           查看第二候选中的同一冻结成员（样本 {pair.right_ordinal + 1}）

@@ -28,7 +28,6 @@
   padding: 8px 10px;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
-  outline: none;
   background: var(--sc-muted);
   color: var(--sc-foreground);
   font-size: 13px;

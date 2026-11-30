@@ -19,7 +19,7 @@ export function TrainingModelPage() {
     <PageContainer>
       <Link
         to={back}
-        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         {back.split("?")[0] === `/projects/${id}/learning` ? "返回模型列表" : "返回来源页面"}

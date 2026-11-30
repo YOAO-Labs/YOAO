@@ -26,7 +26,7 @@ export interface ManualCreationPopoverProps {
 }
 
 const POPOVER_CLASS =
-  "fixed left-[var(--manual-creation-left)] top-[var(--manual-creation-top)] z-overlay-high flex max-h-[calc(100vh-16px)] w-72 max-w-[calc(100vw-16px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-md border border-border bg-card p-2.5 text-foreground shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "fixed left-[var(--manual-creation-left)] top-[var(--manual-creation-top)] z-overlay-high flex max-h-[calc(100vh-16px)] w-72 max-w-[calc(100vw-16px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-md border border-border bg-card p-2.5 text-foreground shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 function ownsTextInput(target: EventTarget | null): target is HTMLElement {
   return (

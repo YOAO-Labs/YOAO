@@ -163,7 +163,7 @@ export function PointCloudQualityGovernance({
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="quality-governance">
       <div>
         <div className="flex items-center gap-2 font-medium text-foreground">
-          <FlaskConical className="size-4 text-brand" />
+          <FlaskConical className="size-4 text-foreground" />
           候选阈值
         </div>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">

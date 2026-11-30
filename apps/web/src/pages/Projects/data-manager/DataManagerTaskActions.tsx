@@ -547,7 +547,6 @@ export function DataManagerTaskActions({
         <Button
           data-testid="data-manager-preannotate"
           size="sm"
-          variant="ai"
           disabled={!hasSelection || busy !== null || !canManage}
           title={canManage ? undefined : "需要项目成员管理权限"}
           onClick={openPreannotate}
@@ -642,7 +641,7 @@ export function DataManagerTaskActions({
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap gap-2 text-sm">
-                <Badge variant="accent">可更新 {assignmentPreview.eligible_count}</Badge>
+                <Badge>可更新 {assignmentPreview.eligible_count}</Badge>
                 <Badge variant="outline">未变化 {assignmentPreview.skipped_count}</Badge>
                 <Badge variant={assignmentPreview.failed_count ? "warning" : "outline"}>
                   不可用 {assignmentPreview.failed_count}

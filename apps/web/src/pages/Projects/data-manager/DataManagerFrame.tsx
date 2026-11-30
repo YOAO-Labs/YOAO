@@ -36,7 +36,7 @@ export function DataManagerFrame({
           <div className="min-w-0">
             <button
               type="button"
-              className="mb-1 inline-flex min-h-7 items-center gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mb-1 inline-flex min-h-7 items-center gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
               onClick={() =>
                 navigate(canViewMembers ? `/projects/${projectId}/settings` : "/dashboard")
               }
@@ -61,7 +61,7 @@ export function DataManagerFrame({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "min-h-10 rounded-md border border-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:flex-1",
+                    "min-h-10 rounded-md border border-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted max-md:flex-1",
                     active ? "border-border bg-muted text-foreground" : "text-muted-foreground",
                   )}
                   onClick={() => onSectionChange(item.key)}

@@ -21,7 +21,7 @@ import styles from "./MyPerformancePage.module.css";
 const PERIOD = "4w";
 
 const WEEK_LABELS = ["前 3 周", "前 2 周", "上周", "本周"];
-type KpiTone = "accent" | "success" | "warning" | "danger" | "neutral";
+type KpiTone = "success" | "warning" | "danger" | "neutral";
 
 function cssVar(name: string): string {
   if (typeof window === "undefined") return "";
@@ -35,7 +35,7 @@ export function MyPerformancePage() {
   });
 
   useTheme();
-  const accent = cssVar("--sc-brand");
+  const accent = cssVar("--sc-chart-1");
   const muted = cssVar("--sc-muted-foreground");
   const danger = cssVar("--sc-destructive");
   const gridColor = cssVar("--sc-border");
@@ -155,7 +155,6 @@ export function MyPerformancePage() {
               caption={`本周 ${formatMaybeNumber(latestMine)} / 团队 ${formatMaybeNumber(
                 latestTeam,
               )}`}
-              tone="accent"
             />
             <KpiCard
               icon="checkCircle"

@@ -90,7 +90,7 @@ function SwatchButton({
       title={label}
       aria-label={label}
       aria-pressed={active}
-      className={`h-[18px] w-[18px] cursor-pointer rounded border p-0 hover:border-foreground/20 ${active ? "border-brand shadow-[0_0_0_1px_var(--sc-brand)]" : "border-border"}`}
+      className={`h-[18px] w-[18px] cursor-pointer rounded border p-0 hover:border-foreground/20 ${active ? "border-foreground shadow-[0_0_0_1px_var(--sc-foreground)]" : "border-border"}`}
       onClick={(e) => {
         e.stopPropagation();
         onPick(color);

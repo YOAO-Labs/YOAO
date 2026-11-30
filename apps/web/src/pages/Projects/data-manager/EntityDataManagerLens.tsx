@@ -910,7 +910,7 @@ export function EntityDataManagerLens({
                   type="button"
                   aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
                   aria-expanded={viewsRailOpen}
-                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() => setViewsRailOpen((open) => !open)}
                 >
                   <Icon name="panelLeft" size={14} />
@@ -979,7 +979,7 @@ export function EntityDataManagerLens({
                       已加载 {rows.length.toLocaleString()} / {total.toLocaleString()}
                     </p>
                   </div>
-                  <Badge variant={isDirty ? "warning" : canEditSelected ? "accent" : "outline"}>
+                  <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
                     {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
                   </Badge>
                 </div>
@@ -1217,7 +1217,7 @@ export function EntityDataManagerLens({
                           aria-selected={entitySelected}
                           className={cn(
                             styles.virtualRow,
-                            "absolute left-0 grid h-[46px] min-w-max cursor-pointer border-b border-border text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "absolute left-0 grid h-[46px] min-w-max cursor-pointer border-b border-border text-left text-xs hover:bg-muted",
                             entitySelected && "bg-muted/50",
                           )}
                           // eslint-disable-next-line no-restricted-syntax -- virtualizer provides each row offset at runtime.

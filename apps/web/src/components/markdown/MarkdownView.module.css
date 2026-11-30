@@ -1,6 +1,6 @@
 .root {
   min-width: 0;
-  color: var(--sc-foreground);
+  color: var(--sc-body);
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -69,8 +69,9 @@
 }
 
 .link {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
   text-decoration: underline;
+  text-decoration-color: var(--sc-border-strong);
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
@@ -138,7 +139,7 @@
 .listItem input[type="checkbox"] {
   margin: 0 5px 0 0;
   vertical-align: -1px;
-  accent-color: var(--sc-brand);
+  accent-color: var(--sc-primary);
 }
 
 .blockquote {

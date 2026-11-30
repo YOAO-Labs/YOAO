@@ -99,7 +99,7 @@ export function ProtocolCapabilityCard({
                         href={s.repo_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-xs text-brand no-underline hover:underline"
+                        className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         title="在新标签页打开仓库"
                       >
                         GitHub ↗

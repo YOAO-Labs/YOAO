@@ -236,8 +236,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       "aria-current",
       "step",
     );
-    await expect(page.locator('[data-testid^="box-list-item-"]').first()).toHaveClass(
-      /border-brand/,
+    await expect(page.locator('[data-testid^="box-list-item-"]').first()).toHaveAttribute(
+      "data-selected",
+      "true",
     );
     await expect(timeline).toContainText("当前对象轨迹");
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
@@ -1251,7 +1252,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const secondCard = page.getByTestId(cardTestIds[1]);
 
     await firstCard.click({ position: { x: 12, y: 16 } });
-    await expect(firstCard).toHaveClass(/border-brand/);
+    await expect(firstCard).toHaveAttribute("data-selected", "true");
     const top = page.getByLabel(/^俯视精修视图/);
     await expect(top).toHaveAttribute("aria-label", /缩放 100%/);
     for (let i = 0; i < 3; i += 1) {
@@ -1274,7 +1275,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       .toBeGreaterThan(mainPassBeforeTriZoom);
 
     await secondCard.click({ position: { x: 12, y: 16 } });
-    await expect(secondCard).toHaveClass(/border-brand/);
+    await expect(secondCard).toHaveAttribute("data-selected", "true");
     await expect(page.getByLabel(/^俯视精修视图/)).toHaveAttribute("aria-label", /缩放 100%/);
     const side = page.getByLabel(/^侧视精修视图/);
     await side.focus();

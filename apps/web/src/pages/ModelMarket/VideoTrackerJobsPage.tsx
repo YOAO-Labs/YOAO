@@ -421,7 +421,7 @@ function JobRow({
         <td>
           <Button
             size="xs"
-            variant={job.status === "pending_review" ? "ai" : "ghost"}
+            variant={job.status === "pending_review" ? "default" : "ghost"}
             disabled={!job.task_id}
             onClick={onOpenWorkbench}
           >

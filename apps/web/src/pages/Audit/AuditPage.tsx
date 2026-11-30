@@ -780,7 +780,7 @@ function AuditMonthlySummaryPanel({
     [data?.top_actions],
   );
 
-  const brand = cssVar("--sc-brand");
+  const seriesBlue = cssVar("--sc-chart-1");
   const danger = cssVar("--sc-destructive");
   const muted = cssVar("--sc-muted-foreground");
   const grid = cssVar("--sc-border");
@@ -880,7 +880,7 @@ function AuditMonthlySummaryPanel({
                         <Line
                           type="linear"
                           dataKey="事件"
-                          stroke={brand}
+                          stroke={seriesBlue}
                           strokeWidth={2}
                           dot={false}
                           activeDot={{ r: 3 }}
@@ -931,7 +931,7 @@ function AuditMonthlySummaryPanel({
                         <Bar
                           dataKey="event_count"
                           name="事件数"
-                          fill={brand}
+                          fill={seriesBlue}
                           radius={[0, 3, 3, 0]}
                         />
                       </BarChart>

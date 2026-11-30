@@ -30,10 +30,7 @@ export function TrainingError({ message, onRetry }: { message: string; onRetry: 
       <p className="min-w-0 flex-1 break-words leading-relaxed">
         <CopyableError message={message} />
       </p>
-      <button
-        className="shrink-0 rounded-sm underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={onRetry}
-      >
+      <button className="shrink-0 rounded-sm underline underline-offset-4" onClick={onRetry}>
         重试
       </button>
     </div>

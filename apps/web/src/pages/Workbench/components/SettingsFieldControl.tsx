@@ -155,7 +155,7 @@ export function SettingsFieldControl({
                 type="button"
                 disabled={blocked}
                 onClick={() => onCommit(control.resetTo!)}
-                className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 重置
               </button>
@@ -174,7 +174,7 @@ export function SettingsFieldControl({
               if (selected) onCommit(selected.value);
             }}
             className={cn(
-              "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+              "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
               detailed ? "text-sm" : "max-w-[130px] text-xs",
             )}
           >
@@ -258,7 +258,7 @@ function LabelContentByTypeControl({
           <TabsPrimitive.Trigger
             key={s.key}
             value={s.key}
-            className="flex-1 rounded-sm px-2 py-1 text-xs text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="flex-1 rounded-sm px-2 py-1 text-xs text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
             disabled={disabled}
           >
             {s.label}
@@ -321,7 +321,7 @@ function MultiselectControl({
           <button
             key={opt.value}
             type="button"
-            className={`px-2.5 py-1 appearance-none border rounded-full text-xs cursor-pointer transition-[border-color,background,color] duration-150 hover:border-brand hover:text-foreground disabled:cursor-not-allowed ${on ? "border-brand bg-brand/10 text-brand font-medium disabled:opacity-70" : "border-border bg-card text-muted-foreground"}`}
+            className={`px-2.5 py-1 appearance-none border rounded-full text-xs cursor-pointer transition-[border-color,background,color] duration-150 hover:border-strong hover:text-foreground disabled:cursor-not-allowed ${on ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)] font-semibold disabled:opacity-70" : "border-border bg-card text-muted-foreground"}`}
             aria-label={opt.label}
             aria-pressed={on}
             disabled={disabled || atFloor}
@@ -426,7 +426,7 @@ function SliderControl({
         }
       }}
       className={cn(
-        "h-5 min-w-0 cursor-pointer accent-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+        "h-5 min-w-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40",
         detailed ? "w-full flex-1" : "w-[110px]",
       )}
     />
@@ -483,7 +483,7 @@ function TextControl({
       }}
       placeholder={placeholder}
       className={cn(
-        "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+        "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
         detailed ? "text-sm" : "max-w-[180px] text-xs",
       )}
     />

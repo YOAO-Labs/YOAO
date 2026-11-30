@@ -274,7 +274,7 @@ export function TrackOperationsPanel({
                 {detailQuery.data.intervals.map((interval) => (
                   <span
                     key={interval.id}
-                    className="rounded-sm bg-brand/10 px-1.5 py-0.5 text-brand"
+                    className="rounded-sm bg-secondary px-1.5 py-0.5 text-secondary-foreground"
                   >
                     {intervalLabel(interval.start_frame, interval.end_frame)}
                   </span>
@@ -428,7 +428,10 @@ export function TrackOperationsPanel({
       )}
 
       {preview && commandRequest && (
-        <div className="space-y-3 rounded-md border border-brand/30 bg-brand/5 p-3" role="status">
+        <div
+          className="space-y-3 rounded-md border border-status-caution/30 bg-status-caution-soft p-3"
+          role="status"
+        >
           <div className="flex items-center gap-2">
             <Badge variant="accent">待确认</Badge>
             <span className="text-xs font-medium text-foreground">

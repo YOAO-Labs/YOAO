@@ -138,7 +138,7 @@ export function FilterBar({
           <CommandInput
             placeholder="搜索筛选字段"
             aria-label="搜索筛选字段"
-            className="my-2 h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+            className="my-2 h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground placeholder:text-muted-foreground"
           />
           <CommandList className="max-h-80 overflow-y-auto">
             {groupedFields.map(([group, items]) => (

@@ -1277,7 +1277,7 @@ function TaskDataManagerPage({
                   type="button"
                   aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
                   aria-expanded={viewsRailOpen}
-                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() => setViewsRailOpen((open) => !open)}
                 >
                   <Icon name="panelLeft" size={14} />
@@ -1362,7 +1362,7 @@ function TaskDataManagerPage({
                       {total.toLocaleString()} 条匹配
                     </div>
                   </div>
-                  <Badge variant={isDirty ? "warning" : canEditSelected ? "accent" : "outline"}>
+                  <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
                     {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
                   </Badge>
                 </div>
@@ -1449,7 +1449,7 @@ function TaskDataManagerPage({
                       value="list"
                       aria-label="列表视图"
                       className={cn(
-                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base",
                         layout === "list" && "bg-muted text-foreground",
                       )}
                     >
@@ -1459,7 +1459,7 @@ function TaskDataManagerPage({
                       value="gallery"
                       aria-label="画廊视图"
                       className={cn(
-                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base",
                         layout === "gallery" && "bg-muted text-foreground",
                       )}
                     >
@@ -1627,7 +1627,7 @@ function TaskDataManagerPage({
                           key={task.id}
                           tabIndex={0}
                           className={cn(
-                            "group cursor-pointer overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "group cursor-pointer overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring",
                             taskSelected && "border-primary",
                           )}
                           onClick={() => setSelectedTask(task)}
@@ -1740,10 +1740,7 @@ function TaskDataManagerPage({
                             key={task.id}
                             tabIndex={0}
                             aria-selected={taskSelected}
-                            className={cn(
-                              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                              taskSelected && "bg-muted",
-                            )}
+                            className={cn("cursor-pointer", taskSelected && "bg-muted")}
                             onClick={() => setSelectedTask(task)}
                             onKeyDown={(event) => {
                               if (event.target !== event.currentTarget) return;

@@ -393,7 +393,7 @@ function ProjectBindingRow({
         <Link
           to={`/projects/${binding.project_id}/settings?section=ml-backends`}
           aria-label={ordinal ? `打开「${projectIdentity}」设置` : undefined}
-          className="whitespace-nowrap text-xs text-brand no-underline hover:underline"
+          className="whitespace-nowrap text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           打开项目设置 →
         </Link>

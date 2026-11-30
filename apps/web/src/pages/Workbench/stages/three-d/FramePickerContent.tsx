@@ -13,8 +13,8 @@ const HINT = "text-xs text-muted-foreground";
 const FILMSTRIP = "flex gap-1.5 overflow-x-auto pb-1";
 const THUMB =
   "flex shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-md border border-border bg-background p-0.5 hover:border-foreground/20 hover:bg-muted";
-const THUMB_ACTIVE = "!border-brand";
-const THUMB_CURRENT = "outline outline-2 outline-brand/10";
+const THUMB_ACTIVE = "border-strong! bg-selected! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
+const THUMB_CURRENT = "font-semibold text-foreground";
 const THUMB_IMG = "block h-10 w-14 rounded object-cover";
 const THUMB_PLACEHOLDER =
   "flex h-10 w-14 items-center justify-center rounded bg-muted text-muted-foreground";
@@ -24,7 +24,7 @@ const CHIP =
   "flex-1 cursor-pointer appearance-none rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:border-foreground/20 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
 const LABEL = "flex items-center gap-2 text-xs text-muted-foreground";
 const INPUT =
-  "flex-1 appearance-none rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus:border-brand focus:outline-none";
+  "flex-1 appearance-none rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const FEEDBACK = "min-h-4 text-xs";
 const OK = "text-status-positive";
 const WARN = "text-status-caution";

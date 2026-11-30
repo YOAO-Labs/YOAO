@@ -120,7 +120,10 @@ function DatasetsList() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>共 {result.data?.total ?? "—"} 个数据集</span>
         {canManage && (
-          <Link className="text-primary hover:underline" to="/storage?tab=locations">
+          <Link
+            className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            to="/storage?tab=locations"
+          >
             管理存储位置
           </Link>
         )}
@@ -222,7 +225,7 @@ function DatasetsList() {
                   <tr key={ds.id}>
                     <td className={cell}>
                       <Link
-                        className="inline-flex items-center gap-2 font-medium text-primary hover:underline"
+                        className="inline-flex items-center gap-2 font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         to={datasetDetailPath(ds.id, location.search)}
                       >
                         <Database className="size-3.5 shrink-0" />
@@ -250,7 +253,7 @@ function DatasetsList() {
                     </td>
                     <td className={cell}>
                       <Link
-                        className="text-primary hover:underline"
+                        className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         to={datasetDetailPath(ds.id, location.search)}
                       >
                         查看详情

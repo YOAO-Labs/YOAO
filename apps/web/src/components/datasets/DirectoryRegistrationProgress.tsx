@@ -225,7 +225,7 @@ export function DirectoryRegistrationProgress({
       {run && (
         <>
           <details className="my-4">
-            <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <summary className="cursor-pointer text-sm font-medium">
               预检统计与体量{" "}
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 已索引 {run.counts.indexed_count ?? 0} · 已核验 {run.counts.ready_count ?? 0} · 异常{" "}
@@ -380,7 +380,7 @@ export function DirectoryRegistrationProgress({
             </p>
           )}
           <details className="mt-4">
-            <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <summary className="cursor-pointer text-sm font-medium">
               预检与登记明细{" "}
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 逐项结果与异常重试

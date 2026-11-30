@@ -306,7 +306,7 @@ export function AnnotatorDashboard() {
           <div className="px-4 py-5">
             <Sparkline
               values={stats.daily_counts}
-              color="var(--sc-brand)"
+              color="var(--sc-chart-1)"
               width={480}
               height={80}
             />
@@ -337,7 +337,7 @@ export function AnnotatorDashboard() {
                   cy="60"
                   r="52"
                   fill="none"
-                  stroke="var(--sc-brand)"
+                  stroke="var(--sc-chart-1)"
                   strokeWidth="8"
                   strokeLinecap="round"
                   strokeDasharray={`${weeklyPct * 3.27} ${327 - weeklyPct * 3.27}`}
@@ -433,7 +433,7 @@ export function AnnotatorDashboard() {
                         </td>
                         <td>
                           <span className="[&_span]:text-xs">
-                            <Badge variant={remaining > 0 ? "accent" : "outline"}>
+                            <Badge variant={remaining > 0 ? "default" : "outline"}>
                               {remaining}
                             </Badge>
                           </span>

@@ -146,8 +146,8 @@ export function AvatarPickerDialog({
                   onClick={() => onSelect(ref)}
                   className={cn(
                     "cursor-pointer rounded-full border border-border bg-muted p-0.5 transition-[box-shadow,border-color] duration-150",
-                    "hover:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 focus-visible:outline-none",
-                    selected && "border-ring ring-2 ring-ring/40",
+                    "enabled:hover:border-strong",
+                    selected && !pending && "border-foreground ring-2 ring-foreground",
                     pending && "cursor-not-allowed opacity-60",
                   )}
                 >

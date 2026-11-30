@@ -34,7 +34,7 @@ export function SidebarDrawer({ open, onClose, children, width = 240 }: SidebarD
       <DrawerContent
         ref={panelRef}
         aria-label="导航菜单"
-        className="fixed left-0 top-0 z-app-drawer h-screen w-[var(--sidebar-drawer-width)] overflow-auto border-r border-border bg-card shadow-xl outline-none"
+        className="fixed left-0 top-0 z-app-drawer h-screen w-[var(--sidebar-drawer-width)] overflow-auto border-r border-border bg-background shadow-xl outline-none"
       >
         {children}
       </DrawerContent>

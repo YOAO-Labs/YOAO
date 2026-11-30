@@ -159,7 +159,10 @@ function ConsoleOwner() {
     | Location
     | undefined;
   const returnLink = returnTo && (
-    <Link className="mb-4 inline-block text-sm text-brand underline" to={returnTo}>
+    <Link
+      className="mb-4 inline-block text-sm text-foreground underline decoration-border-strong underline-offset-2"
+      to={returnTo}
+    >
       返回数据集
       {new URL(returnTo, "https://dataset.invalid").searchParams.has("import") ? "导入" : "工作台"}
     </Link>
@@ -262,7 +265,7 @@ function ConsoleOwner() {
                             <td className="px-2 py-2">
                               {binding?.location_id ? (
                                 <Link
-                                  className="text-brand underline"
+                                  className="text-foreground underline decoration-border-strong underline-offset-2"
                                   to={`/storage?${new URLSearchParams({ tab: "locations", location: binding.location_id, ...(returnTo ? { returnTo } : {}) })}`}
                                 >
                                   查看位置
@@ -436,7 +439,7 @@ function ConsoleOwner() {
                       >
                         <td className="min-w-0 sm:min-w-40">
                           <button
-                            className="break-all text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="break-all text-left text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2"
                             onClick={(event) => {
                               dialogTrigger.current = event.currentTarget;
                               setCreateKind(null);

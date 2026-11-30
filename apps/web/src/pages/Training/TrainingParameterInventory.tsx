@@ -11,7 +11,7 @@ const statusLabels = {
   unqualified: "尚未验证",
 };
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const showValue = (value: unknown) => (value === null ? "未设置" : JSON.stringify(value));
 
 export function TrainingParameterInventory({

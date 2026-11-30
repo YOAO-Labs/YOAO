@@ -89,7 +89,7 @@ export function TrainingDatasetSplitChart({
               <button
                 key={split}
                 aria-label={`查看${split === "train" ? "训练" : "验证"}集 ${splits[split].images} 张图片`}
-                className="group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                className="group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted disabled:cursor-default"
                 disabled={!splits[split].images}
                 onPointerEnter={() => setActive(split)}
                 onPointerLeave={() => setActive(null)}
@@ -180,7 +180,7 @@ export function TrainingDatasetClassChart({
                     variant="ghost"
                     className={
                       unit === value
-                        ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
+                        ? "bg-selected font-semibold text-foreground"
                         : "text-muted-foreground"
                     }
                   >
@@ -196,7 +196,7 @@ export function TrainingDatasetClassChart({
           <select
             id={`${id}-split`}
             value={split}
-            className="rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="rounded-md border border-border bg-background px-2 text-xs text-foreground"
             onChange={(event) => setSplit(event.target.value as typeof split)}
           >
             <option value="all">全部划分</option>
@@ -219,7 +219,7 @@ export function TrainingDatasetClassChart({
         {shown.map((row) => (
           <li key={row.index}>
             <button
-              className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted"
               aria-label={`按类别图查看 ${row.name} ${count(row)} ${label}`}
               onPointerEnter={() => setActive(row.index)}
               onPointerLeave={() => setActive(null)}

@@ -961,7 +961,7 @@ function Step2({
               <Icon name="upload" size={22} className={styles.uploadIcon} />
               <div className={styles.dropTitle}>
                 拖拽文件到此处，或
-                <FileInputTrigger className="ml-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-brand underline-offset-2 hover:underline">
+                <FileInputTrigger className="ml-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-foreground underline decoration-border-strong underline-offset-2">
                   点击选择
                 </FileInputTrigger>
               </div>
@@ -1011,7 +1011,7 @@ function Step2({
               <Icon name="upload" size={22} className={styles.uploadIcon} />
               <div className={styles.dropTitle}>
                 拖入或
-                <FileInputTrigger className="mx-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-brand underline-offset-2 hover:underline">
+                <FileInputTrigger className="mx-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-foreground underline decoration-border-strong underline-offset-2">
                   点击选择
                 </FileInputTrigger>
                 ZIP 包
@@ -1219,13 +1219,7 @@ function Step3({
             <div className={styles.progressTrack}>
               <ProgressFill
                 progress={item?.progress ?? 0}
-                color={
-                  item?.status === "error"
-                    ? "var(--sc-destructive)"
-                    : item?.status === "done"
-                      ? "var(--sc-positive)"
-                      : "var(--sc-brand)"
-                }
+                color={item?.status === "error" ? "var(--sc-destructive)" : "var(--sc-positive)"}
               />
             </div>
             {item?.error && (
@@ -1330,9 +1324,7 @@ function Step3Zip({
         <div className={styles.zipProgressTrack}>
           <ProgressFill
             progress={progress}
-            color={
-              error ? "var(--sc-destructive)" : result ? "var(--sc-positive)" : "var(--sc-brand)"
-            }
+            color={error ? "var(--sc-destructive)" : "var(--sc-positive)"}
           />
         </div>
       </div>
@@ -1340,7 +1332,7 @@ function Step3Zip({
       {result && (
         <div className={styles.zipSummary}>
           <div>
-            <strong className={styles.successText}>新增 {result.added}</strong> 个文件 ·{" "}
+            <strong>新增 {result.added}</strong> 个文件 ·{" "}
             <span className={styles.mutedMedium}>
               ZIP 内共 {result.total_in_zip} · 跳过 {result.skipped} · 失败 {result.errors.length}
             </span>
@@ -1453,11 +1445,7 @@ function Step3Connection({
         <ProgressFill
           progress={progress}
           color={
-            submitError || job?.status === "failed"
-              ? "var(--sc-destructive)"
-              : job?.status === "completed"
-                ? "var(--sc-positive)"
-                : "var(--sc-brand)"
+            submitError || job?.status === "failed" ? "var(--sc-destructive)" : "var(--sc-positive)"
           }
         />
       </div>
@@ -1471,12 +1459,7 @@ function Step3Connection({
       {job && (
         <div className={styles.zipSummary}>
           <div>
-            <strong
-              className={job.status === "completed" ? styles.successText : styles.runningText}
-            >
-              新增 {added}
-            </strong>{" "}
-            个文件 ·{" "}
+            <strong>新增 {added}</strong> 个文件 ·{" "}
             <span className={styles.mutedMedium}>
               共 {total} · 跳过 {skipped} · 失败 {errors}
             </span>

@@ -88,7 +88,7 @@ export function TrainingConfigurationEditor({
               type="button"
               key={key}
               aria-current={activeGroup === key ? "true" : undefined}
-              className={`mb-1 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs focus-visible:ring-2 focus-visible:ring-ring ${activeGroup === key ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              className={`mb-1 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs ${activeGroup === key ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => {
                 setActiveGroup(key);
                 const node = groups.current.get(key);

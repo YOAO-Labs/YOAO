@@ -200,18 +200,18 @@
   left: var(--timeline-left);
   width: var(--timeline-width);
   border-radius: 3px;
-  background: color-mix(in oklch, var(--sc-brand) 28%, transparent);
+  background: color-mix(in oklch, var(--sc-canvas-selection) 28%, transparent);
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklch, var(--sc-brand) 68%, white),
-    inset 3px 0 0 color-mix(in oklch, var(--sc-brand) 86%, white),
-    inset -3px 0 0 color-mix(in oklch, var(--sc-brand) 86%, white);
+    inset 0 0 0 1px color-mix(in oklch, var(--sc-canvas-selection) 68%, white),
+    inset 3px 0 0 color-mix(in oklch, var(--sc-canvas-selection) 86%, white),
+    inset -3px 0 0 color-mix(in oklch, var(--sc-canvas-selection) 86%, white);
 }
 
 .collapsedWindowSelection[data-full-window="true"] {
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklch, var(--sc-brand) 72%, white),
-    inset 3px 0 0 color-mix(in oklch, var(--sc-brand) 82%, white),
-    inset -3px 0 0 color-mix(in oklch, var(--sc-brand) 82%, white);
+    inset 0 0 0 1px color-mix(in oklch, var(--sc-canvas-selection) 72%, white),
+    inset 3px 0 0 color-mix(in oklch, var(--sc-canvas-selection) 82%, white),
+    inset -3px 0 0 color-mix(in oklch, var(--sc-canvas-selection) 82%, white);
 }
 
 .ruler {
@@ -276,8 +276,8 @@
 .reviewRegion {
   inset-block: 1px;
   border-radius: 3px;
-  background: color-mix(in oklch, var(--sc-brand) 24%, transparent);
-  box-shadow: inset 0 0 0 1px var(--sc-brand);
+  background: color-mix(in oklch, var(--sc-canvas-selection) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--sc-canvas-selection);
   pointer-events: none;
 }
 
@@ -295,10 +295,10 @@
   top: 3px;
   bottom: 3px;
   border-radius: 2px;
-  background: color-mix(in oklch, var(--sc-brand) 30%, transparent);
+  background: color-mix(in oklch, var(--sc-canvas-selection) 30%, transparent);
   box-shadow:
-    inset 1px 0 0 var(--sc-brand),
-    inset -1px 0 0 var(--sc-brand);
+    inset 1px 0 0 var(--sc-canvas-selection),
+    inset -1px 0 0 var(--sc-canvas-selection);
 }
 
 .propagateRegion {
@@ -465,7 +465,7 @@
   width: 1px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--sc-muted-foreground);
+  background: var(--sc-canvas-muted-foreground);
   opacity: 0.55;
   transform: translateX(-50%);
 }
@@ -477,7 +477,7 @@
   width: 2px;
   height: 10px;
   border-radius: var(--radius-pill);
-  background: var(--sc-brand);
+  background: var(--sc-canvas-selection);
   transform: translateX(-50%);
 }
 
@@ -493,7 +493,10 @@
   width: var(--timeline-width);
   height: var(--density-height);
   border-radius: 2px;
-  background: var(--density-gradient, color-mix(in oklch, var(--sc-brand) 68%, transparent));
+  background: var(
+    --density-gradient,
+    color-mix(in oklch, var(--sc-canvas-selection) 68%, transparent)
+  );
 }
 
 .predictionTrack {
@@ -520,7 +523,7 @@
 .interpolatedSegment {
   top: 3px;
   border-top: 3px dashed
-    color-mix(in oklch, var(--track-keyframe-color, var(--sc-brand)) 80%, transparent);
+    color-mix(in oklch, var(--track-keyframe-color, var(--sc-canvas-selection)) 80%, transparent);
 }
 
 .heldSegment {
@@ -528,8 +531,8 @@
   height: 3px;
   background: repeating-linear-gradient(
     90deg,
-    color-mix(in srgb, var(--sc-brand) 32%, transparent) 0 4px,
-    color-mix(in srgb, var(--sc-brand) 12%, transparent) 4px 8px
+    color-mix(in srgb, var(--sc-canvas-selection) 32%, transparent) 0 4px,
+    color-mix(in srgb, var(--sc-canvas-selection) 12%, transparent) 4px 8px
   );
 }
 
@@ -556,9 +559,10 @@
   height: 7px;
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 999px;
-  background: var(--track-keyframe-color, var(--sc-brand));
+  background: var(--track-keyframe-color, var(--sc-canvas-selection));
   box-shadow:
-    0 0 6px color-mix(in oklch, var(--track-keyframe-color, var(--sc-brand)) 70%, transparent),
+    0 0 6px
+      color-mix(in oklch, var(--track-keyframe-color, var(--sc-canvas-selection)) 70%, transparent),
     0 0 0 1px rgba(0, 0, 0, 0.35);
   transform: translateX(-50%);
 }
@@ -683,7 +687,7 @@
   left: var(--timeline-left);
   width: var(--timeline-width);
   border-radius: 1px;
-  background: color-mix(in oklch, var(--sc-brand) 42%, transparent);
+  background: color-mix(in oklch, var(--sc-canvas-selection) 42%, transparent);
 }
 
 .navWindow {
@@ -715,8 +719,8 @@
   left: var(--timeline-left);
   width: 2px;
   border-radius: var(--radius-pill);
-  background: var(--sc-brand);
-  box-shadow: 0 0 4px color-mix(in oklch, var(--sc-brand) 70%, transparent);
+  background: var(--sc-canvas-selection);
+  box-shadow: 0 0 4px color-mix(in oklch, var(--sc-canvas-selection) 70%, transparent);
   transform: translateX(-50%);
 }
 
@@ -961,7 +965,10 @@
   width: var(--timeline-width);
   height: var(--density-height);
   border-radius: 2px 2px 0 0;
-  background: var(--density-gradient, color-mix(in oklch, var(--sc-brand) 68%, transparent));
+  background: var(
+    --density-gradient,
+    color-mix(in oklch, var(--sc-canvas-selection) 68%, transparent)
+  );
 }
 
 .predictionBinLane {
@@ -999,7 +1006,7 @@
   width: 1px;
   height: 7px;
   border-radius: var(--radius-pill);
-  background: var(--sc-muted-foreground);
+  background: var(--sc-canvas-muted-foreground);
   opacity: 0.5;
   transform: translateX(-50%);
 }

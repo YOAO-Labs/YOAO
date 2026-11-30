@@ -68,7 +68,7 @@
 
 .sortIndicator {
   margin-left: 4px;
-  color: var(--sc-chart-4);
+  color: var(--sc-foreground);
 }
 
 .tableCell {
@@ -134,7 +134,8 @@
 }
 
 .selectedRow {
-  background: color-mix(in oklch, var(--sc-brand) 8%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .childMarkerCell {
@@ -201,7 +202,7 @@
 }
 
 .aiText {
-  color: var(--sc-chart-4);
+  color: var(--sc-status-info);
 }
 
 .warningText {

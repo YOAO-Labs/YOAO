@@ -101,7 +101,7 @@ function TaskRow({
           checked={checked}
           onChange={onToggle}
           onClick={(e) => e.stopPropagation()}
-          className="cursor-pointer accent-brand"
+          className="cursor-pointer accent-primary"
         />
       </label>
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
@@ -527,7 +527,7 @@ export function ReviewPage() {
             {hasQueueSelection && (
               <button
                 type="button"
-                className="mb-1.5 inline-flex cursor-pointer appearance-none items-center gap-1 border-none bg-transparent p-0 text-xs text-muted-foreground hover:text-brand"
+                className="mb-1.5 inline-flex cursor-pointer appearance-none items-center gap-1 border-none bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
                 onClick={backToOverview}
               >
                 <Icon name="chevLeft" size={12} />
@@ -540,7 +540,7 @@ export function ReviewPage() {
             <p className="mt-1 text-sm text-muted-foreground">
               {selectedBatch ? (
                 <>
-                  <span className="mono text-brand">{selectedBatch.batch_display_id}</span>
+                  <span className="mono text-foreground">{selectedBatch.batch_display_id}</span>
                   <span> · {selectedBatch.project_name}</span>
                   <span>
                     {" "}
@@ -681,7 +681,7 @@ export function ReviewPage() {
           <>
             <div
               className={`mb-3 flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-muted-foreground ${
-                checkedIds.size > 0 ? "bg-brand/10" : "bg-card"
+                checkedIds.size > 0 ? "bg-selected" : "bg-card"
               }`}
             >
               <label className="inline-flex cursor-pointer items-center gap-2">
@@ -689,7 +689,7 @@ export function ReviewPage() {
                   type="checkbox"
                   checked={tasks.length > 0 && tasks.every((task) => checkedIds.has(task.id))}
                   onChange={toggleAll}
-                  className="cursor-pointer accent-brand"
+                  className="cursor-pointer accent-primary"
                 />
                 <span>
                   {checkedIds.size > 0

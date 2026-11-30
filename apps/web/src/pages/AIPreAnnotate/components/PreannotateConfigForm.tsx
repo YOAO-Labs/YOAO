@@ -259,7 +259,7 @@ export function PreannotateConfigForm({
                         <SegmentedControlItem
                           key={mode}
                           value={mode}
-                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
                         >
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>
@@ -280,7 +280,7 @@ export function PreannotateConfigForm({
                         <SegmentedControlItem
                           key={mode}
                           value={mode}
-                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
                         >
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>

@@ -74,7 +74,7 @@ import {
 } from "./datasetsUrlState";
 
 const inputClass =
-  "rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const tdClass = "border-b border-border px-3 py-2.5 text-left text-sm";
 const tabs: { value: DatasetTab; label: string }[] = [
   { value: "data", label: "数据" },
@@ -178,7 +178,7 @@ function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
   const backLink = (
     <Link
       to={back}
-      className="mb-4 inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="mb-4 inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground"
     >
       <ArrowLeft className="size-3.5" />
       {back.startsWith("/storage") ? "返回存储位置" : "返回数据集列表"}
@@ -475,7 +475,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                         <Link
                           key={project.id}
                           to={datasetTrainingPath(project.id, ds.id, freezeFilter.query)}
-                          className="block rounded-md border border-border px-3 py-2 text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="block rounded-md border border-border px-3 py-2 text-primary hover:bg-muted"
                         >
                           在“{project.name}”中准备版本
                         </Link>
@@ -676,7 +676,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                         <tr key={item.id}>
                           <td className={tdClass}>
                             <button
-                              className="max-w-72 truncate text-left font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="max-w-72 truncate text-left font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                               onClick={(e) => {
                                 selectedTrigger.current = e.currentTarget;
                                 patch({ item: item.id });
@@ -717,7 +717,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                   files.data?.items.map((item) => (
                     <button
                       key={item.id}
-                      className="min-w-0 rounded-md border border-border bg-card p-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="min-w-0 rounded-md border border-border bg-card p-2 text-left text-sm hover:bg-muted"
                       onClick={(e) => {
                         selectedTrigger.current = e.currentTarget;
                         patch({ item: item.id });
@@ -804,7 +804,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                   <div>
                     <Link
                       to={datasetDataManagerPath(project.id, ds.id)}
-                      className="text-sm font-medium text-primary hover:underline"
+                      className="text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     >
                       {project.name}
                     </Link>
@@ -815,7 +815,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                   <div className="flex gap-2">
                     {!archived && project.can_manage && (
                       <Link
-                        className="text-xs text-primary hover:underline"
+                        className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         to={datasetTrainingPath(project.id, ds.id)}
                       >
                         为整份数据集创建版本
@@ -928,7 +928,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                   .map((project) => (
                     <Link
                       key={project.id}
-                      className="text-xs text-primary hover:underline"
+                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       to={datasetTrainingPath(project.id, ds.id)}
                     >
                       为“{project.name}”冻结整份数据集
@@ -954,7 +954,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
               >
                 <div>
                   <Link
-                    className="font-medium text-primary hover:underline"
+                    className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     to={`/projects/${version.project_id}/learning/data/${version.id}`}
                   >
                     {version.name}
@@ -1303,7 +1303,7 @@ function ItemInspector({
             )}
             {actions.includes("view_location") && item.availability?.location_id && (
               <Link
-                className="text-xs text-primary hover:underline"
+                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                 to={`/storage?${new URLSearchParams({ location: item.availability.location_id, returnTo: detailReturn })}`}
               >
                 查看存储位置

@@ -189,9 +189,7 @@ export function PrefillFromBackendDialog({
                     type="button"
                     onClick={() => selectEntry(entry)}
                     className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors ${
-                      active
-                        ? "border-primary bg-primary/10"
-                        : "border-border bg-card hover:bg-muted"
+                      active ? "border-strong bg-selected" : "border-border bg-card hover:bg-muted"
                     }`}
                   >
                     <span className="min-w-0">
@@ -202,7 +200,7 @@ export function PrefillFromBackendDialog({
                         {entry.backendName} · {parts.join(" · ")}
                       </span>
                     </span>
-                    {active && <Icon name="check" size={14} className="text-brand" />}
+                    {active && <Icon name="check" size={14} className="text-foreground" />}
                   </button>
                 );
               })}
@@ -219,14 +217,14 @@ export function PrefillFromBackendDialog({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="text-2xs text-brand hover:underline"
+                  className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   onClick={() => setCheckedClasses(new Set(selected.classes))}
                 >
                   全选
                 </button>
                 <button
                   type="button"
-                  className="text-2xs text-muted-foreground hover:underline"
+                  className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   onClick={() => setCheckedClasses(new Set())}
                 >
                   清空
@@ -241,13 +239,16 @@ export function PrefillFromBackendDialog({
                   <label
                     key={name}
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-1 text-xs ${
-                      checked ? "border-primary bg-primary/10" : "border-border bg-muted"
+                      checked
+                        ? "border-strong bg-selected"
+                        : "border-border bg-card hover:bg-accent"
                     }`}
                     title={exists ? "该工具单位已有同名类别，预填时会跳过" : undefined}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
+                      className="accent-primary"
                       onChange={() => setCheckedClasses((p) => toggle(p, name))}
                     />
                     <span className="text-foreground">{name}</span>

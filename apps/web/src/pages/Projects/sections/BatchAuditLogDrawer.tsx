@@ -131,7 +131,7 @@ function Entry({ log }: { log: BatchAuditLogEntry }) {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="ml-auto cursor-pointer appearance-none border-0 bg-transparent text-xs text-brand [font:inherit]"
+          className="ml-auto cursor-pointer appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground [font:inherit]"
         >
           {open ? "收起" : "详情"}
         </button>

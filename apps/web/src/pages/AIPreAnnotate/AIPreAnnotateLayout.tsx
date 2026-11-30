@@ -44,7 +44,7 @@ export default function AIPreAnnotateLayout() {
     <PageContainer className={listView ? listStyles.page : undefined}>
       <header className="mb-4">
         <h1 className="mb-1 text-xl font-semibold">{active.title}</h1>
-        <p className="text-sm text-muted-foreground">{active.description}</p>
+        <p className="text-sm text-body">{active.description}</p>
       </header>
       <nav aria-label="AI 预标视图" className="mb-5 flex shrink-0 gap-5 overflow-x-auto">
         {VIEWS.map((view) => (
@@ -55,8 +55,8 @@ export default function AIPreAnnotateLayout() {
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 pb-2.5 pt-1 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               active.path === view.path
-                ? "border-foreground text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
+                ? "border-foreground bg-selected text-foreground"
+                : "border-transparent text-secondary-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             <Icon name={view.icon} size={14} />

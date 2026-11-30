@@ -81,7 +81,7 @@ function ProgressTriple({
   total: number;
 }) {
   const ROWS: { label: string; pct: number; count: number; bar: string }[] = [
-    { label: "标注中", pct: startedPct, count: startedCount, bar: "bg-brand" },
+    { label: "标注中", pct: startedPct, count: startedCount, bar: "bg-chart-1" },
     { label: "送审", pct: reviewPct, count: reviewCount, bar: "bg-amber-500" },
     { label: "通过", pct: approvedPct, count: approvedCount, bar: "bg-emerald-500" },
   ];
@@ -281,7 +281,7 @@ export function MyBatchesCard() {
           <h3 className="m-0 text-sm font-semibold">
             我的批次
             <span className="ml-2 text-xs">
-              <Badge variant="accent">{batches.length}</Badge>
+              <Badge>{batches.length}</Badge>
             </span>
           </h3>
           {submittable.length > 0 && (

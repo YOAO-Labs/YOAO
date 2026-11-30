@@ -303,7 +303,7 @@ function ComparisonSide({
                 选择冻结成员
                 <select
                   aria-label={`${label}冻结成员`}
-                  className="h-8 w-full min-w-0 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-8 w-full min-w-0 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none"
                   value={selected?.task_id ?? ""}
                   disabled={query.isFetching || !data.items.length}
                   onChange={(event) => select(event.target.value)}

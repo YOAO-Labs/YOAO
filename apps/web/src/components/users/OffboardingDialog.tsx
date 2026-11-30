@@ -258,7 +258,7 @@ function ProjectCard({
                     value={selections[role] ?? ""}
                     onChange={(event) => onSelect(role, event.target.value)}
                     disabled={disabled}
-                    className="mt-1 w-full appearance-none rounded-md border border-border bg-card px-2.5 py-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                    className="mt-1 w-full appearance-none rounded-md border border-border bg-card px-2.5 py-2 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <option value="" disabled hidden>
                       选择同项目合格接收人
@@ -586,7 +586,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
         </div>
       ) : previewQuery.isLoading ? (
         <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
-          <Icon name="loader2" size={22} className="animate-spin text-brand" />
+          <Icon name="loader2" size={22} className="animate-spin text-muted-foreground" />
           <span>正在读取项目责任、任务锁和 API Key…</span>
         </div>
       ) : previewQuery.isError ? (
@@ -651,16 +651,17 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
             className="grid gap-2 sm:grid-cols-2"
           >
             <label
-              className={`cursor-pointer rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "handoff" ? "border-brand bg-status-info-alt-soft" : "border-border bg-card hover:bg-muted"}`}
+              className={`cursor-pointer rounded-lg border px-3.5 py-3 text-left transition-colors ${mode === "handoff" ? "border-strong bg-selected" : "border-border bg-card hover:bg-accent"}`}
             >
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Radio
                   value="handoff"
-                  className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border bg-card data-checked:border-[4px] data-checked:border-brand"
+                  className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-input bg-card data-checked:border-[4px] data-checked:border-foreground"
                 >
                   <RadioIndicator />
                 </Radio>
-                <Icon name="arrowRight" size={14} className="text-brand" /> 正常离职交接
+                <Icon name="arrowRight" size={14} className="text-secondary-foreground" />{" "}
+                正常离职交接
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 按项目分别选择接收人，完成责任转移后停用账号。
@@ -733,7 +734,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
                   : "例如：成员离职，已完成项目责任交接"
               }
               disabled={historical || offboard.isPending}
-              className="w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-sm text-foreground disabled:opacity-60"
             />
             <span className="mt-1 block text-right text-2xs text-muted-foreground">
               {reason.length}/500
@@ -869,7 +870,7 @@ export function ReactivateDialog({ open, user, onClose }: ReactivateDialogProps)
                   rows={3}
                   placeholder="例如：确认成员重新加入团队"
                   disabled={reactivate.isPending}
-                  className="w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                  className="w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-sm text-foreground disabled:opacity-60"
                 />
               </label>
             </>

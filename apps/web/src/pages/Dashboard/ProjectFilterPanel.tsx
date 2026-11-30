@@ -118,15 +118,17 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                 key={type.id}
                 title={type.hint}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs",
-                  draft.data_type.includes(type.id) && "border-brand/20 bg-brand/10 text-brand",
+                  "inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+                  draft.data_type.includes(type.id)
+                    ? "border-strong bg-selected"
+                    : "border-border hover:bg-accent",
                 )}
               >
                 <input
                   type="checkbox"
                   checked={draft.data_type.includes(type.id)}
                   onChange={() => toggleType(type.id)}
-                  className="size-3 accent-brand"
+                  className="size-3 accent-primary"
                 />
                 {type.label}
               </label>
@@ -183,8 +185,8 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                 <label
                   key={user.id}
                   className={cn(
-                    "flex cursor-pointer items-center gap-2 border-b border-border px-2.5 py-2 text-sm last:border-b-0 hover:bg-accent",
-                    draft.member_id === user.id && "bg-brand/5",
+                    "flex cursor-pointer items-center gap-2 border-b border-border px-2.5 py-2 text-sm last:border-b-0",
+                    draft.member_id === user.id ? "bg-selected" : "hover:bg-accent",
                   )}
                 >
                   <input
@@ -192,7 +194,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                     name="project-filter-member"
                     checked={draft.member_id === user.id}
                     onChange={() => setDraft({ ...draft, member_id: user.id })}
-                    className="size-3 accent-brand"
+                    className="size-3 accent-primary"
                   />
                   <UserAvatar user={user} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{user.name}</span>

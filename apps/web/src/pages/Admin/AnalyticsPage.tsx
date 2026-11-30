@@ -61,7 +61,7 @@ export function AnalyticsPage() {
 
   const accent = useMemo(() => {
     void resolved;
-    return cssVar("--sc-brand");
+    return cssVar("--sc-chart-1");
   }, [resolved]);
   const gridColor = useMemo(() => {
     void resolved;
@@ -258,7 +258,7 @@ function HeatCell({ intensity, title }: { intensity: number; title: string }) {
   return (
     <div
       ref={ref}
-      className="h-4 min-w-3 rounded-[2px] border border-border bg-brand opacity-[var(--heat-opacity)]"
+      className="h-4 min-w-3 rounded-[2px] border border-border bg-chart-1 opacity-[var(--heat-opacity)]"
       title={title}
     />
   );

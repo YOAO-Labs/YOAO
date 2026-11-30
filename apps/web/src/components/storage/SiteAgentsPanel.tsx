@@ -28,7 +28,7 @@ import { originalCacheValues, type CachePolicy } from "@/utils/cachePolicy";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 const hint = "text-xs leading-relaxed text-muted-foreground";
 const STATES = {
   pending: ["待配对", "outline"],
@@ -654,7 +654,7 @@ function SiteAgentsOwner() {
                           >
                             <div className="min-w-0">
                               <Link
-                                className="break-all text-brand underline"
+                                className="break-all text-foreground underline decoration-border-strong underline-offset-2"
                                 to={locationLink(location.id)}
                               >
                                 {location.name}

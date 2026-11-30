@@ -217,8 +217,8 @@ export function BatchesKanbanView({ batches, isOwner, onTransition }: Props) {
             }}
             className={cn(
               "flex min-w-0 flex-col gap-1.5 p-2",
-              canDrop && "rounded-md outline-1 -outline-offset-1 outline-dashed outline-brand",
-              hoverColumn === col.id && canDrop && "bg-brand/10",
+              canDrop && "rounded-md outline-1 -outline-offset-1 outline-dashed outline-foreground",
+              hoverColumn === col.id && canDrop && "bg-selected",
             )}
           >
             <div className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden px-1 pt-0.5 pb-1.5">
@@ -274,7 +274,7 @@ function KanbanCard({
       onDragEnd={() => onDragEnd()}
       aria-label={`${batch.display_id} ${batch.name}`}
       className={cn(
-        "flex cursor-default flex-col gap-1.5 rounded-sm border border-border bg-card px-2.5 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring data-moving:border-brand data-moving:ring-2 data-moving:ring-brand/40",
+        "flex cursor-default flex-col gap-1.5 rounded-sm border border-border bg-card px-2.5 py-2 outline-none data-moving:border-foreground data-moving:bg-selected",
         isOwner && "cursor-grab",
         isDragging && "opacity-50",
       )}

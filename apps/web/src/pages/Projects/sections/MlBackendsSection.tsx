@@ -328,10 +328,10 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
               >
                 <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none data-disabled:cursor-not-allowed data-disabled:opacity-50">
                   <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
-                    <SliderIndicator className="h-full rounded-full bg-brand" />
+                    <SliderIndicator className="h-full rounded-full bg-primary" />
                     <SliderThumb
                       aria-label="AI 框去重阈值"
-                      className="size-4 rounded-full border-2 border-brand bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                      className="size-4 rounded-full border-2 border-primary bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
                     />
                   </SliderTrack>
                 </SliderControl>
@@ -459,7 +459,6 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
                           {project.ml_backend_id !== b.id && (
                             <Button
                               size="xs"
-                              variant="ai"
                               onClick={() => onBind(b)}
                               disabled={!canManage || updateProject.isPending}
                               title={

@@ -18,7 +18,7 @@ import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { useAuthStore } from "@/stores/authStore";
 
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground disabled:opacity-50";
 const hint = "text-xs leading-relaxed text-muted-foreground";
 const kinds = { backup: "备份保留", migration: "迁移观察" };
 const date = (value: string) => new Date(value).toLocaleString("zh-CN");

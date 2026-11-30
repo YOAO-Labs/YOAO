@@ -21,8 +21,7 @@ import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { parseReference } from "@/utils/referenceContent";
 import { AgentSourceStatus } from "./AgentSourceStatus";
 
-const disclosure =
-  "cursor-pointer text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const disclosure = "cursor-pointer text-sm font-semibold";
 const scanStatus: Record<string, string> = {
   pending: "等待中",
   running: "进行中",
@@ -32,7 +31,7 @@ const scanStatus: Record<string, string> = {
 };
 
 const field =
-  "min-w-0 max-w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "min-w-0 max-w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 
 export function ReferenceImagePreview({ itemId, sha256 }: { itemId: string; sha256: string }) {
   const image = useVerifiedImage(`/dataset-items/${itemId}/content?sha256=${sha256}`);
@@ -299,7 +298,7 @@ function DirectoryReferencePanelOwner({
           </div>
           {source && (
             <Link
-              className="text-xs text-brand hover:underline"
+              className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
               to={storageLocationLink(source.location_id, sourceReturnPath)}
             >
               查看来源存储位置
@@ -615,7 +614,10 @@ function DirectoryReferencePanelOwner({
               >
                 配置目录来源
               </Button>
-              <a className="text-brand underline" href="/storage">
+              <a
+                className="text-foreground underline decoration-border-strong underline-offset-2"
+                href="/storage"
+              >
                 配置存储位置
               </a>
             </div>

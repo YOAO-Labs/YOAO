@@ -22,9 +22,10 @@
 }
 
 .scopeChipActive {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  color: var(--sc-brand);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
+  color: var(--sc-foreground);
+  box-shadow: inset 0 -1px var(--sc-foreground);
 }
 
 .loading {
@@ -99,8 +100,8 @@
 }
 
 .memberButtonChecked {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
 }
 
 .checkMark {
@@ -113,11 +114,12 @@
   border: 1px solid var(--sc-border);
   border-radius: 3px;
   background: var(--sc-background);
-  color: #fff;
 }
 
 .checkMarkChecked {
-  background: var(--sc-brand);
+  border-color: var(--sc-primary);
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .memberText {

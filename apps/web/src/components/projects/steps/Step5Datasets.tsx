@@ -184,23 +184,23 @@ export function Step5Datasets({
             className={styles.splitOptions}
           >
             <Radio value="none" className={styles.radioLabel}>
-              <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
-                <RadioIndicator className="size-2 rounded-full bg-brand" />
+              <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-input data-checked:border-foreground">
+                <RadioIndicator className="size-2 rounded-full bg-foreground" />
               </span>
               暂不分包
             </Radio>
             {projectHasScenes && (
               <Radio value="by_scene" className={styles.radioLabel}>
-                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
-                  <RadioIndicator className="size-2 rounded-full bg-brand" />
+                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-input data-checked:border-foreground">
+                  <RadioIndicator className="size-2 rounded-full bg-foreground" />
                 </span>
                 按 scene 分包
               </Radio>
             )}
             <div className={styles.radioLabel}>
               <Radio value="random" className="inline-flex cursor-pointer items-center gap-1.5">
-                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
-                  <RadioIndicator className="size-2 rounded-full bg-brand" />
+                <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-input data-checked:border-foreground">
+                  <RadioIndicator className="size-2 rounded-full bg-foreground" />
                 </span>
                 随机切分为
               </Radio>

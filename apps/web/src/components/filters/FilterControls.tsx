@@ -69,9 +69,10 @@ export const FilterToggle = forwardRef<
       aria-pressed={active}
       data-filter-option=""
       className={cn(
-        "inline-flex min-w-0 cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+        "relative inline-flex min-w-0 cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
         compact && "gap-1 px-2 py-1 text-2xs",
-        active && "border-brand/20 bg-brand/10 text-brand hover:bg-brand/10 hover:text-brand",
+        active &&
+          "enabled:bg-selected enabled:text-foreground enabled:hover:bg-selected enabled:after:absolute enabled:after:inset-x-2 enabled:after:bottom-0 enabled:after:h-px enabled:after:bg-foreground enabled:after:content-['']",
         className,
       )}
       {...props}
@@ -90,8 +91,8 @@ export const FilterSelect = forwardRef<
       ref={ref}
       data-filter-select=""
       className={cn(
-        "h-8 min-w-0 max-w-full cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground shadow-xs outline-none transition-colors hover:border-ring/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
-        compact && "h-7 text-xs shadow-none",
+        "h-8 min-w-0 max-w-full cursor-pointer rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground transition-colors enabled:hover:border-strong enabled:hover:bg-accent disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
+        compact && "h-7 text-xs",
         className,
       )}
       {...props}

@@ -28,7 +28,7 @@ import { instanceMaskBridge } from "../Training/trainingDatasetBridges";
 import { useTrainingSessionRevision } from "../Training/trainingViewOwner";
 
 const inputClass =
-  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground";
 const changes: Record<DatasetSampleChange, string> = {
   all: "全部包内样本",
   added: "新增内容",
@@ -477,7 +477,7 @@ function InsightsContent({
           </p>
           {!datasetParentReason(version, version.task ?? "detect") ? (
             <Link
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
               to={`/projects/${projectId}/learning/new?${new URLSearchParams({ dataset: version.id, tab: "data", return_tab: "data", return_dataset: version.id, data_task: version.task ?? "detect" })}`}
             >
               使用此版本新建实验
@@ -509,7 +509,7 @@ function InsightsContent({
             <TabsTab
               key={value}
               value={value}
-              className="cursor-pointer rounded-md border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-selected:bg-chart-1/10 data-selected:text-chart-1"
+              className="cursor-pointer rounded-md border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-selected:bg-selected data-selected:font-semibold data-selected:shadow-[inset_0_-2px_var(--sc-foreground)] data-selected:text-foreground"
             >
               {label}
             </TabsTab>
@@ -634,7 +634,7 @@ function InsightsContent({
                         <tr key={row.index} className="border-t border-border">
                           <td className="py-3 pr-3">
                             <button
-                              className="cursor-pointer text-left hover:underline"
+                              className="cursor-pointer text-left underline decoration-border-strong underline-offset-2 hover:decoration-foreground text-foreground"
                               onClick={() =>
                                 showSamples({ data_class: String(row.index), data_change: "all" })
                               }
@@ -644,7 +644,7 @@ function InsightsContent({
                           </td>
                           <td className="py-3 text-right tabular-nums">
                             <button
-                              className="cursor-pointer hover:underline disabled:cursor-default"
+                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
                               aria-label={`查看 ${row.name} 训练图片`}
                               disabled={!row.train_images}
                               onClick={() =>
@@ -660,7 +660,7 @@ function InsightsContent({
                           </td>
                           <td className="py-3 text-right tabular-nums">
                             <button
-                              className="cursor-pointer hover:underline disabled:cursor-default"
+                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
                               aria-label={`查看 ${row.name} 验证图片`}
                               disabled={!row.val_images}
                               onClick={() =>
@@ -895,7 +895,7 @@ function InsightsContent({
                   .map(([key, label]) => (
                     <button
                       key={key}
-                      className="cursor-pointer rounded-lg border border-border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                      className="cursor-pointer rounded-lg border border-border p-3 text-left hover:bg-muted"
                       onClick={() => showSamples({ data_change: key })}
                     >
                       <span className="text-xs text-muted-foreground">

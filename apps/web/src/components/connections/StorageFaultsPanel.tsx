@@ -294,7 +294,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
                 <div className="flex flex-wrap items-center gap-3">
                   {fault.dataset_id && fault.source_id && (
                     <Link
-                      className="text-xs text-brand underline"
+                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                       to={sourceHref(fault.dataset_id, fault.source_id, returnTo)}
                     >
                       查看来源
@@ -311,7 +311,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
                   )}
                   {role === "super_admin" && (
                     <Link
-                      className="text-xs text-brand underline"
+                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                       to={`/audit?${new URLSearchParams({ target_type: "storage_location", detail_key: "fault_id", detail_value: fault.id })}`}
                     >
                       查看故障转换记录

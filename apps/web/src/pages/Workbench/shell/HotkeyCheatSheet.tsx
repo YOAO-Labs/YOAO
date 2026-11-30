@@ -434,7 +434,7 @@ export function HotkeyCheatSheet({
           <span className={PRIMARY_LINE_CLASS}>
             <HighlightText text={h.desc} query={query} />
             {state?.customized && (
-              <span className="rounded-full bg-brand/10 px-1.5 py-px text-2xs font-medium text-brand">
+              <span className="rounded-full bg-secondary px-1.5 py-px text-2xs font-medium text-foreground">
                 已自定义
               </span>
             )}
@@ -544,7 +544,7 @@ export function HotkeyCheatSheet({
                 <span className={KEYS_LINE_CLASS}>
                   <button
                     type="button"
-                    className="inline-flex flex-wrap items-center justify-end gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex flex-wrap items-center justify-end gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     title={`点击修改主组合（${modKey} 为平台主修饰键）`}
                     onClick={() => startRecording(h.id, 0)}
                     disabled={!editing}
@@ -556,7 +556,7 @@ export function HotkeyCheatSheet({
                   {state.bindings.length > 1 ? (
                     <button
                       type="button"
-                      className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       title="点击修改备用组合"
                       onClick={() => startRecording(h.id, 1)}
                       disabled={!editing}
@@ -797,7 +797,7 @@ export function HotkeyCheatSheet({
                 placeholder="搜索动作 / 按键 / 生效条件…"
                 value={query}
                 onFocus={cancelRecording}
-                className="h-9 w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="h-9 w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 onChange={(event) => {
                   setQuery(event.target.value);
                   if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -808,7 +808,7 @@ export function HotkeyCheatSheet({
                   type="button"
                   aria-label="清空搜索"
                   onClick={() => setQuery("")}
-                  className="absolute right-0 top-0 flex h-9 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  className="absolute right-0 top-0 flex h-9 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <X className="size-3.5" />
                 </button>

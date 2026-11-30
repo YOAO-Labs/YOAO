@@ -21,7 +21,7 @@ import { DatasetQualityBulkReview } from "./DatasetQualityBulkReview";
 import { clampDatasetPage, pageNumber } from "./datasetsUrlState";
 
 const input =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const defaults: QualityConfig = {
   min_width: 64,
   min_height: 64,
@@ -438,7 +438,7 @@ export function DatasetQualityPanel({
                       </td>
                       <td>
                         <button
-                          className="max-w-64 break-all text-left text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="max-w-64 break-all text-left text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           onClick={() => patch({ item: row.item_id })}
                         >
                           {row.file_name}

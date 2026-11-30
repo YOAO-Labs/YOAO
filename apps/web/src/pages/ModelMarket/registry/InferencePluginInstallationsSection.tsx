@@ -432,7 +432,7 @@ export function InferencePluginInstallationsSection({
             setModeFilter("all");
             setStatusFilter("all");
           }}
-          className="text-xs text-brand no-underline hover:underline"
+          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           清除条件
         </button>
@@ -1027,7 +1027,7 @@ function PluginInstallationDetailModal({
                     href={safeHomepage}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="break-all font-mono text-xs text-brand hover:underline"
+                    className="break-all font-mono text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   >
                     {safeHomepage}
                   </a>

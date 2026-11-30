@@ -474,7 +474,7 @@ export function RoundContent({
                               <div className="flex min-w-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  className="text-left text-primary hover:underline"
+                                  className="text-left text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                                   onClick={() => setFocused(item.ordinal)}
                                 >
                                   #{item.rank} · {activeLearningReason(item.reason, task)}
@@ -659,7 +659,7 @@ export function RoundContent({
                         ·{" "}
                         {decision.accepted_batch_id ? (
                           <Link
-                            className="text-primary hover:underline"
+                            className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                             to={`/projects/${projectId}/settings?section=batches`}
                           >
                             {decision.snapshot.batch.display_id} {decision.snapshot.batch.name}
@@ -691,7 +691,7 @@ export function RoundContent({
               }}
             />
             <Link
-              className="text-xs text-primary hover:underline"
+              className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               to={`/projects/${projectId}/settings?section=batches`}
             >
               前往批次分派与正常标注
@@ -709,7 +709,7 @@ export function RoundContent({
               <details className="mb-3 text-xs">
                 <summary className="cursor-pointer">关联两份后续逐样本评估（可选）</summary>
                 <Link
-                  className="mt-2 block text-primary hover:underline"
+                  className="mt-2 block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   to={`/projects/${projectId}/learning/evaluations`}
                 >
                   查看逐样本评估及执行尝试

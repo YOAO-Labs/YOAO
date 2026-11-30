@@ -21,7 +21,7 @@ export function TrainingExperimentPage() {
     <PageContainer>
       <Link
         to={trainingListPath(id, "experiments", params)}
-        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         返回实验列表

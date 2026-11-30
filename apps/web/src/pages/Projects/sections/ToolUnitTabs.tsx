@@ -38,8 +38,8 @@ export function ToolUnitTabs({
             <div
               key={g.id}
               className={clsx(
-                "inline-flex items-center gap-1 rounded-md border border-transparent bg-transparent px-1 py-0.5",
-                active && "border-brand bg-brand/10",
+                "inline-flex items-center gap-1 rounded-md border px-1 py-0.5",
+                active ? "border-strong bg-selected" : "border-transparent",
                 !enabled && "[&_button]:opacity-50",
               )}
             >
@@ -48,7 +48,7 @@ export function ToolUnitTabs({
                   type="checkbox"
                   checked={enabled}
                   onChange={(e) => onToggle(g.id, e.target.checked)}
-                  className="mx-0.5 ml-1 cursor-pointer accent-brand"
+                  className="mx-0.5 ml-1 cursor-pointer accent-primary"
                   aria-label={enabled ? `禁用 ${label}` : `启用 ${label}`}
                   title={enabled ? "点击禁用此工具单位" : "点击启用此工具单位"}
                 />
@@ -56,8 +56,8 @@ export function ToolUnitTabs({
               <TabsTab
                 value={g.id}
                 className={clsx(
-                  "inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 py-1 text-xs text-foreground hover:bg-muted",
-                  active && "font-medium text-brand",
+                  "inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 py-1 text-xs text-foreground enabled:hover:bg-accent",
+                  active && "font-semibold",
                 )}
               >
                 <Icon name={g.icon} size={12} />

@@ -205,7 +205,7 @@ export function TrainingPage() {
                         <div className="min-w-0">
                           <Link
                             to={`/projects/${project.id}/learning?tab=training`}
-                            className="rounded-sm break-words text-sm font-semibold transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="rounded-sm break-words text-sm font-semibold transition-colors hover:text-primary"
                           >
                             {project.name}
                           </Link>
@@ -242,7 +242,7 @@ export function TrainingPage() {
                         {project.ready_dataset_count === 0 &&
                           (project.can_prepare_dataset ? (
                             <Link
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium transition-colors hover:bg-muted"
                               to={`/projects/${project.id}/learning?tab=data`}
                             >
                               <Database className="size-3.5" />
@@ -250,14 +250,14 @@ export function TrainingPage() {
                             </Link>
                           ) : (
                             <Link
-                              className="rounded-sm text-xs text-muted-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="rounded-sm text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                               to={`/projects/${project.id}/settings`}
                             >
                               完善项目配置
                             </Link>
                           ))}
                         <Link
-                          className="inline-flex items-center gap-1 rounded-md bg-muted px-3 py-2 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex items-center gap-1 rounded-md bg-muted px-3 py-2 text-xs font-medium transition-colors hover:bg-accent"
                           to={`/projects/${project.id}/learning?tab=training`}
                         >
                           进入项目
@@ -292,7 +292,7 @@ export function TrainingPage() {
                     ) : (
                       <Link
                         to="/dashboard"
-                        className="mt-4 inline-block rounded-sm text-xs underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="mt-4 inline-block rounded-sm text-xs underline underline-offset-4"
                       >
                         查看项目列表
                       </Link>
@@ -322,7 +322,7 @@ export function TrainingPage() {
                   可用训练仓库
                 </h2>
                 <button
-                  className="mt-2 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="mt-2 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground"
                   onClick={() => patch({ tab: "warehouses" })}
                 >
                   查看容器环境

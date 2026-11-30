@@ -9,12 +9,12 @@ import {
 
 describe("issue pin visuals", () => {
   it.each([
-    ["open", "info", "--sc-status-info-alt", "i"],
-    ["open", "warn", "--sc-status-caution", "!"],
-    ["open", "blocker", "--sc-status-danger", "×"],
-    ["open", null, "--sc-status-caution", "!"],
-    ["resolved", "blocker", "--sc-status-positive", "✓"],
-    ["wont_fix", "info", "--sc-muted-foreground", "–"],
+    ["open", "info", "--sc-chart-sky", "i"],
+    ["open", "warn", "--sc-chart-amber", "!"],
+    ["open", "blocker", "--sc-chart-rose", "×"],
+    ["open", null, "--sc-chart-amber", "!"],
+    ["resolved", "blocker", "--sc-chart-emerald", "✓"],
+    ["wont_fix", "info", "--sc-canvas-muted-foreground", "–"],
   ] as const)("maps %s/%s to shared token and symbol", (status, severity, token, symbol) => {
     expect(issuePinColorVar(status, severity)).toBe(token);
     expect(issuePinSymbol(status, severity)).toBe(symbol);

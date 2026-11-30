@@ -53,7 +53,7 @@ interface SystemSettingsSectionProps {
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none";
 const BUTTON_CLASS =
   "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60";
 const PRIMARY_BUTTON_CLASS =
@@ -1389,7 +1389,7 @@ function SmtpMeta({
       <span>作用：{metadata.effect}</span>
       <button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[0.7rem] text-primary underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+        className="cursor-pointer border-0 bg-transparent p-0 text-[0.7rem] text-foreground underline-offset-2 underline decoration-border-strong hover:decoration-foreground disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => onReset(settingKey)}
         disabled={resetting}
       >

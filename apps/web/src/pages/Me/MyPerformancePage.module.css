@@ -44,42 +44,25 @@
   min-width: 0;
   padding: 14px 16px 12px;
   overflow: hidden;
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--kpi-color) 8%, var(--sc-card)),
-    var(--sc-card)
-  );
+  background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
 }
 
-.kpiCard::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: var(--kpi-color);
-}
-
-.kpiCard[data-tone="accent"] {
-  --kpi-color: var(--sc-brand);
-  --kpi-soft: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-}
-
 .kpiCard[data-tone="success"] {
-  --kpi-color: var(--sc-positive);
-  --kpi-soft: color-mix(in srgb, var(--sc-positive) 14%, transparent);
+  --kpi-color: var(--sc-status-positive);
+  --kpi-soft: var(--sc-status-positive-soft);
 }
 
 .kpiCard[data-tone="warning"] {
-  --kpi-color: var(--sc-caution);
-  --kpi-soft: color-mix(in srgb, var(--sc-caution) 14%, transparent);
+  --kpi-color: var(--sc-status-caution);
+  --kpi-soft: var(--sc-status-caution-soft);
 }
 
 .kpiCard[data-tone="danger"] {
-  --kpi-color: var(--sc-destructive);
-  --kpi-soft: color-mix(in srgb, var(--sc-destructive) 14%, transparent);
+  --kpi-color: var(--sc-status-danger);
+  --kpi-soft: var(--sc-status-danger-soft);
 }
 
 .kpiTop {

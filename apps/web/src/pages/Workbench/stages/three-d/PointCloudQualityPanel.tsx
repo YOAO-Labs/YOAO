@@ -314,7 +314,7 @@ export function PointCloudQualityPanel({
                       {metricSummary(issue)}
                     </div>
                     {issue.review_verdict && (
-                      <div className="mt-1 text-brand">
+                      <div className="mt-1 text-status-info-alt">
                         人工判定：{VERDICT_LABEL[issue.review_verdict]}
                       </div>
                     )}

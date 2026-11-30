@@ -43,7 +43,7 @@ import {
 } from "@/pages/Training/trainingViewOwner";
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const labels: Record<string, string> = {
   disabled: "已关闭",
   waiting: "等待变化",
@@ -1012,7 +1012,7 @@ function ProjectLearningPolicyContent({
           />
         )}
         <details>
-          <summary className="cursor-pointer rounded-sm text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="cursor-pointer rounded-sm text-xs font-medium">
             自动触发记录（{history.data?.total ?? 0}）
           </summary>
           <div className="mt-3 space-y-3">

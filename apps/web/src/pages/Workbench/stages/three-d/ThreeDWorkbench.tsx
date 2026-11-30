@@ -145,15 +145,16 @@ const VIEWPORT = "absolute inset-0";
 const PLACING = "cursor-crosshair";
 const CREATION_BLOCKED = "cursor-wait";
 const BOX_SELECT_RECT =
-  "absolute left-[var(--rect-l)] top-[var(--rect-t)] w-[var(--rect-w)] h-[var(--rect-h)] z-local-3 pointer-events-none border border-brand bg-brand/10 opacity-50";
+  "absolute left-[var(--rect-l)] top-[var(--rect-t)] w-[var(--rect-w)] h-[var(--rect-h)] z-local-3 pointer-events-none border border-canvas-selection bg-canvas-selection/10 opacity-50";
 const POINT_MASK_PATH_PREVIEW = "absolute inset-0 z-local-3 size-full pointer-events-none";
 const CONTROLS =
   "absolute top-3 left-3 z-local-4 flex max-w-[calc(100%-24px)] flex-col items-start gap-1.5 pointer-events-none";
 const CONTROL_BAR =
   "flex h-8 items-center gap-0.5 max-w-full px-0.5 rounded-md bg-card border border-border pointer-events-auto";
 const BTN =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-brand hover:text-brand disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
-const BTN_ACTIVE = "!border-brand !bg-brand/10 !text-brand";
+  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
+const BTN_ACTIVE =
+  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const SIZE_CTL = "flex items-center gap-1.5 text-xs text-muted-foreground";
 const SELECT_CTL =
   "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-xs";
@@ -174,24 +175,25 @@ const EDIT_PANEL_SURFACE =
 const EDIT_PANEL_FLOATING =
   "absolute top-3 right-3 translate-x-[var(--psr-dx)] translate-y-[var(--psr-dy)] border-border";
 const EDIT_PANEL_PET_LINKED =
-  "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-brand shadow-md";
+  "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-strong shadow-md";
 const EDIT_PANEL_DRAGGING = "select-none";
 const EDIT_HEADER = "flex flex-col gap-1 cursor-grab";
 const DRAG_HINT = "shrink-0 text-muted-foreground";
 const ICON_BTN =
-  "shrink-0 inline-flex items-center justify-center px-1 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer hover:border-brand hover:text-brand";
+  "shrink-0 inline-flex items-center justify-center px-1 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground";
 const EDIT_SUMMARY = "text-xs text-muted-foreground";
 const EDIT_BODY = "flex flex-col gap-1.5";
 const EDIT_TITLE = "flex items-center justify-between gap-1.5 text-sm font-semibold";
 const CLASS_SELECT =
   "appearance-none flex-1 min-w-0 px-1.5 py-0.5 rounded-sm border border-border bg-background text-foreground text-xs";
 const LOCK_BTN =
-  "appearance-none shrink-0 px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-brand hover:text-brand";
-const LOCK_BTN_ON = "!border-brand !text-brand";
+  "appearance-none shrink-0 px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+const LOCK_BTN_ON =
+  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const EDIT_GROUP_LABEL = "mt-1 text-muted-foreground";
 const EDIT_GROUP_LABEL_ROW = "flex items-center justify-between gap-1.5";
 const RESET_BTN =
-  "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-brand hover:text-brand";
+  "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
 const EDIT_ROW =
   "flex gap-1.5 [&_input]:flex-1 [&_input]:min-w-0 [&_input]:px-1.5 [&_input]:py-1 [&_input]:rounded-sm [&_input]:border [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground [&_input]:text-xs";
 const DELETE_BTN =
@@ -205,17 +207,18 @@ const CAM_MODAL =
 const CAM_MODAL_BODY =
   "relative w-fit max-w-[calc(100%-24px)] p-3 rounded-md border border-border bg-card shadow-sm";
 const CAM_MODAL_CLOSE =
-  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-brand hover:text-brand";
+  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
 const CAM_MODAL_TOOL_GROUP = "absolute top-4 left-4 z-local-1 flex items-center gap-2";
 const CAM_MODAL_SEED =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-brand hover:text-brand";
-const CAM_MODAL_SEED_ACTIVE = "!border-brand !bg-brand/10 !text-brand";
+  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+const CAM_MODAL_SEED_ACTIVE =
+  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const CAM_MODAL_MEMBER_BAR =
   "absolute bottom-9 left-4 right-4 z-local-1 flex flex-wrap items-center justify-center gap-2 pointer-events-none";
 const CAM_MODAL_MEMBER_CARD =
   "flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-xs text-foreground shadow-sm pointer-events-auto";
 const CAM_MODAL_SWITCH =
-  "absolute top-1/2 z-local-1 w-9 h-12 -translate-y-1/2 rounded-md border border-border bg-background text-foreground cursor-pointer text-control-xl leading-none hover:border-brand hover:text-brand";
+  "absolute top-1/2 z-local-1 w-9 h-12 -translate-y-1/2 rounded-md border border-border bg-background text-foreground cursor-pointer text-control-xl leading-none hover:border-strong hover:text-foreground";
 const CAM_MODAL_PREV = "left-4";
 const CAM_MODAL_NEXT = "right-4";
 import {
@@ -2774,12 +2777,12 @@ export function ThreeDWorkbench({
             return (
               <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
                 <polyline
-                  className="[fill:none] [stroke:var(--sc-brand)] [stroke-width:2] [stroke-linejoin:round] [stroke-linecap:round]"
+                  className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:2] [stroke-linejoin:round] [stroke-linecap:round]"
                   points={svgPoints}
                 />
                 {draft.map((p, i) => (
                   <circle
-                    className="[fill:var(--sc-card)] [stroke:var(--sc-brand)] [stroke-width:2]"
+                    className="[fill:var(--sc-canvas-surface)] [stroke:var(--sc-canvas-selection)] [stroke-width:2]"
                     key={`${p.x}:${p.y}:${i}`}
                     cx={p.x}
                     cy={p.y}

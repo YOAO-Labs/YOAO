@@ -375,7 +375,7 @@ function UsersPageContent() {
               <TabsTab
                 key={value}
                 value={value}
-                className="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-muted aria-selected:text-foreground"
+                className="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-selected:bg-selected aria-selected:font-semibold aria-selected:shadow-[inset_0_-2px_var(--sc-foreground)] aria-selected:text-foreground"
               >
                 {label}
               </TabsTab>
@@ -933,12 +933,13 @@ function UsersPageContent() {
                 <div className="p-7.5 text-center text-sm text-muted-foreground">
                   暂无数据组。
                   <Can permission="group.manage">
-                    <a
+                    <button
+                      type="button"
                       onClick={() => setManageGroupsOpen(true)}
-                      className="cursor-pointer text-brand"
+                      className="cursor-pointer border-0 bg-transparent p-0 text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     >
                       新建一个
-                    </a>
+                    </button>
                   </Can>
                 </div>
               )}

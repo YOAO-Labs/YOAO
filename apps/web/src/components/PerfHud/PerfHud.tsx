@@ -17,7 +17,7 @@ function colorFor(pct: number | null | undefined): string {
   if (pct == null) return "var(--sc-muted-foreground)";
   if (pct >= 90) return "var(--sc-destructive)";
   if (pct >= 70) return "var(--sc-caution)";
-  return "var(--sc-positive)";
+  return "var(--sc-chart-2)";
 }
 
 function MetricBar({
@@ -124,8 +124,8 @@ function BackendPanel({ snap, hist }: { snap: BackendSnapshot; hist: BackendHist
       <MetricBar label="RAM" value={mem != null ? `${mem.toFixed(1)}%` : "—"} pct={mem} />
       {hist ? (
         <CollapsiblePanel className={styles.sparkGrid}>
-          <SparkRow label="GPU" values={hist.gpuUtil} color="var(--sc-positive)" />
-          <SparkRow label="VRAM" values={hist.vramPercent} color="var(--sc-brand)" />
+          <SparkRow label="GPU" values={hist.gpuUtil} color="var(--sc-chart-2)" />
+          <SparkRow label="VRAM" values={hist.vramPercent} color="var(--sc-chart-1)" />
           <SparkRow label="CPU" values={hist.cpu} color="var(--sc-caution)" />
           <SparkRow label="RAM" values={hist.mem} color="var(--sc-destructive)" />
         </CollapsiblePanel>

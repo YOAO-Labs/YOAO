@@ -14,7 +14,7 @@ const OVERRIDE_TOGGLE_CLASS =
   "inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground";
 const INLINE_CHOICE_CLASS = "inline-flex gap-2 text-sm";
 const FOLLOWS_HINT_CLASS = "text-xs italic text-muted-foreground";
-const CHECKBOX_CLASS = "cursor-pointer accent-brand";
+const CHECKBOX_CLASS = "cursor-pointer accent-primary";
 const TEXT_INPUT_CLASS =
   "w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none [font:inherit]";
 const NUMBER_INPUT_CLASS =
@@ -155,10 +155,10 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
           >
             <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none">
               <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
-                <SliderIndicator className="h-full rounded-full bg-brand" />
+                <SliderIndicator className="h-full rounded-full bg-primary" />
                 <SliderThumb
                   aria-label="控制点大小"
-                  className="size-4 rounded-full border-2 border-brand bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                  className="size-4 rounded-full border-2 border-primary bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
                 />
               </SliderTrack>
             </SliderControl>

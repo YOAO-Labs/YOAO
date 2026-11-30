@@ -200,7 +200,7 @@ export function ModelDirectoryPanel() {
                             <button
                               type="button"
                               onClick={(event) => showDetail(group, event.currentTarget)}
-                              className="text-left font-medium text-foreground hover:underline"
+                              className="text-left font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                             >
                               {group.name}
                               {group.series && (
@@ -247,7 +247,7 @@ export function ModelDirectoryPanel() {
                               <button
                                 type="button"
                                 onClick={(event) => showDetail(group, event.currentTarget)}
-                                className="font-medium text-primary hover:underline"
+                                className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                               >
                                 查看详情
                               </button>
@@ -433,7 +433,7 @@ function VariantOptions({
               .map(([key, value]) => `${key}=${value}`)
               .join(" · ") || "默认规格"
           }
-          className={`min-w-7 cursor-pointer rounded border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${variant.id === entry.id ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+          className={`min-w-7 cursor-pointer rounded border px-2 py-1 font-mono text-xs transition-colors ${variant.id === entry.id ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
         >
           {variantLabel(variant)}
         </SegmentedControlItem>
@@ -489,7 +489,7 @@ function ModelActions({ entry, projectId }: { entry: CatalogEntry; projectId: st
     <>
       {entry.project && entry.version_id && (
         <Link
-          className="text-primary hover:underline"
+          className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={`/projects/${entry.project.id}/learning/models/${entry.version_id}`}
         >
           加载与试用
@@ -497,7 +497,7 @@ function ModelActions({ entry, projectId }: { entry: CatalogEntry; projectId: st
       )}
       {entry.operations.preannotate.allowed && project && isImageDetectionEntry(entry) && (
         <Link
-          className="text-primary hover:underline"
+          className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={`/ai-pre?project=${encodeURIComponent(project)}&catalog_model=${encodeURIComponent(entry.id)}`}
         >
           用于预标注 / 管线

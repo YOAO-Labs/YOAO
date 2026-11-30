@@ -60,15 +60,15 @@
 }
 
 .tierFast {
-  border-color: var(--sc-positive);
-  background: color-mix(in srgb, var(--sc-positive) 14%, transparent);
-  color: var(--sc-positive);
+  border-color: var(--sc-chart-2);
+  background: color-mix(in srgb, var(--sc-chart-2) 14%, transparent);
+  color: var(--sc-chart-2);
 }
 
 .tierBalanced {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  color: var(--sc-brand);
+  border-color: var(--sc-chart-1);
+  background: color-mix(in srgb, var(--sc-chart-1) 12%, transparent);
+  color: var(--sc-chart-1);
 }
 
 .tierAccurate {

@@ -15,7 +15,7 @@
   margin-top: 8px;
   padding: 3px 9px;
   cursor: pointer;
-  color: var(--sc-brand);
+  color: var(--sc-secondary-foreground);
   font: inherit;
   font-size: 12px;
   background: transparent;

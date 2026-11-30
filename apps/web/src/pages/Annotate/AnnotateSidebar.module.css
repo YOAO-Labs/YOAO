@@ -37,7 +37,8 @@
 }
 
 .allButtonActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .projectGroup {
@@ -92,7 +93,8 @@
 }
 
 .batchButtonActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .batchTitleRow {
@@ -103,7 +105,7 @@
 
 .batchId {
   font-size: 11px;
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
   font-weight: 600;
 }
 

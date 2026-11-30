@@ -353,7 +353,7 @@ function LineageContent({
   };
   const nodeLink = (node: LineageNode) => (
     <Link
-      className="break-words font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="break-words font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
       to={nodeHref(node)}
     >
       {node.name} <span className="font-normal text-muted-foreground">{kindNames[node.kind]}</span>

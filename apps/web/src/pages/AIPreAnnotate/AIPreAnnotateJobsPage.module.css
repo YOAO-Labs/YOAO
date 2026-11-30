@@ -250,8 +250,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
-  background: color-mix(in srgb, var(--sc-chart-4) 14%, transparent);
-  border: 1px solid var(--sc-chart-4);
+  background: var(--sc-card);
+  border: 1px solid var(--sc-border-strong);
   border-radius: var(--radius-md);
 }
 

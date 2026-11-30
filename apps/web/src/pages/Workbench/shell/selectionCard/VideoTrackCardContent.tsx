@@ -35,7 +35,7 @@ const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-a
 
 const FRAME_CHIP_BASE =
   "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-2xs font-medium tabular-nums whitespace-nowrap";
-const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-brand/10 text-brand`;
+const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-secondary text-secondary-foreground`;
 const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-status-danger`;
 
 const SECTION_CLASS = "grid gap-2";
@@ -45,7 +45,8 @@ const SECTION_COUNT_CLASS = "text-xs text-muted-foreground";
 
 const ACTION_GRID_CLASS = "grid grid-cols-2 gap-1";
 const ACTION_BUTTON_CLASS = "min-h-[30px]! justify-start! rounded-lg! px-2! py-1! text-xs!";
-const ACTION_BUTTON_PRESSED_CLASS = "border-brand/55! bg-brand/10! text-brand!";
+const ACTION_BUTTON_PRESSED_CLASS =
+  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 
 const SEMANTIC_ROW_CLASS = "flex items-center gap-1.5";
 const SEMANTIC_LABEL_CLASS =

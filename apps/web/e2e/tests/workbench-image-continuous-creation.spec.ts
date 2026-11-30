@@ -328,7 +328,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   await queue.getByText(target.display_id, { exact: true }).click();
   const selected = page.getByTestId(`box-list-item-${existing.id}`);
   await selected.click();
-  await expect(selected).toHaveClass(/!border-brand/);
+  await expect(selected).toHaveAttribute("data-selected", "true");
   const response = page.waitForResponse(
     (item) =>
       item.request().method() === "POST" &&
@@ -336,7 +336,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   );
   release();
   expect((await response).ok()).toBe(true);
-  await expect(selected).toHaveClass(/!border-brand/);
+  await expect(selected).toHaveAttribute("data-selected", "true");
   expect(await saved(request, data, data.task_ids[1])).toHaveLength(1);
   expect(await saved(request, data)).toHaveLength(2);
   await page.unroute(path);

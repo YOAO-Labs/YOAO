@@ -471,7 +471,7 @@ export function DiscussionIssuesTab({
                 </div>
                 <button
                   type="button"
-                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-xs font-semibold text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   onClick={() => activateDetail(it)}
                   data-testid={`discussion-issue-open-${it.id}`}
                   aria-label={openLabel}

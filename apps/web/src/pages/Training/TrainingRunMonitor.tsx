@@ -233,7 +233,7 @@ export function TrainingRunMonitor({
         >
           <ProgressBar
             value={progress.percent}
-            color={run.status === "succeeded" ? "var(--sc-status-positive)" : "var(--sc-brand)"}
+            color={run.status === "succeeded" ? "var(--sc-chart-emerald)" : "var(--sc-chart-1)"}
           />
         </div>
         <ol className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="训练阶段">
@@ -320,7 +320,7 @@ export function TrainingRunMonitor({
               aria-label="查看执行记录"
               value={selectedAttemptId}
               onChange={(event) => onAttemptChange(event.target.value)}
-              className="min-w-0 max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-0 max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground"
             >
               {attempts.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -588,7 +588,7 @@ export function TrainingRunMonitor({
                           onClick={() =>
                             onAction({ kind: "download", run, attemptId: item.id, filename })
                           }
-                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border p-3 text-left hover:bg-muted disabled:opacity-50"
                         >
                           <Download className="size-4 shrink-0 text-muted-foreground" />
                           <span className="min-w-0">

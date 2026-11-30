@@ -8,8 +8,8 @@ interface Props {
 
 export function EmptyCatalogBanner({ taskCount, onGoToRegistry }: Props) {
   return (
-    <div className="mb-3 flex items-center gap-3 rounded-md border border-dashed border-border bg-brand/10 px-4 py-3.5">
-      <div className="flex flex-[0_0_32px] items-center justify-center text-brand">
+    <div className="mb-3 flex items-center gap-3 rounded-md border border-dashed border-border bg-selected px-4 py-3.5">
+      <div className="flex flex-[0_0_32px] items-center justify-center text-foreground">
         <Icon name="layers" size={24} />
       </div>
       <div className="flex flex-auto flex-col gap-0.5">

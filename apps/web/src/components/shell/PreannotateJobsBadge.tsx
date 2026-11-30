@@ -27,7 +27,7 @@ export function PreannotateJobsBadge() {
     <Popover open={open} onOpenChange={setOpen} modal={false}>
       <PopoverTrigger
         title={`${runningJobs.length} 个预标作业进行中`}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-brand bg-brand/15 px-2 py-1 text-xs font-semibold leading-[1.2] text-status-info"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-secondary px-2 py-1 text-xs font-semibold leading-[1.2] text-secondary-foreground hover:bg-accent"
       >
         <Icon name="sparkles" size={12} />
         <span>{runningJobs.length}</span>
@@ -59,7 +59,7 @@ export function PreannotateJobsBadge() {
               </div>
               <Progress value={pct} max={100} aria-label={`${label} 预标进度`}>
                 <ProgressTrack className="h-[3px] overflow-hidden rounded-[2px] bg-border">
-                  <ProgressIndicator className="h-full bg-brand transition-[width] duration-200 ease-out" />
+                  <ProgressIndicator className="h-full bg-status-positive transition-[width] duration-200 ease-out" />
                 </ProgressTrack>
               </Progress>
             </button>

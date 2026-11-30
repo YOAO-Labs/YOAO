@@ -74,7 +74,9 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
         aria-pressed={selectedBatchId === ""}
         onClick={() => onSelect(null)}
         className={`mb-1.5 flex w-full cursor-pointer appearance-none items-center gap-1.5 rounded-md border border-border px-3 py-2 text-left text-sm text-foreground [font:inherit] ${
-          selectedBatchId === "" ? "bg-brand/10" : "bg-transparent"
+          selectedBatchId === ""
+            ? "bg-selected shadow-[inset_2px_0_var(--sc-foreground)]"
+            : "bg-transparent hover:bg-accent"
         }`}
       >
         <Icon name="layers" size={12} />
@@ -137,11 +139,13 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
                     >
                       <TreeItemLabel
                         className={`my-0.5 block w-full cursor-pointer appearance-none rounded-sm border-0 px-2.5 py-2 text-left text-sm text-foreground [font:inherit] ${
-                          active ? "bg-brand/10" : "bg-transparent"
+                          active
+                            ? "bg-selected shadow-[inset_2px_0_var(--sc-foreground)]"
+                            : "bg-transparent hover:bg-accent"
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className="mono text-xs font-semibold text-brand">
+                          <span className="mono text-xs font-semibold text-foreground">
                             {b.batch_display_id}
                           </span>
                           <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">

@@ -176,7 +176,7 @@ export function StartChecklistCard({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-sm font-semibold">开工清单</h2>
-            <Badge variant={doneCount === steps.length ? "success" : "accent"}>
+            <Badge variant={doneCount === steps.length ? "success" : "default"}>
               {doneCount} / {steps.length}
             </Badge>
           </div>

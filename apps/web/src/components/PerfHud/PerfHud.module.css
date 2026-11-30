@@ -104,12 +104,6 @@
   background: var(--sc-accent);
 }
 
-.backendSelect:focus-visible {
-  border-color: var(--sc-brand);
-  outline: 2px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  outline-offset: 1px;
-}
-
 .backendSelect option {
   color: var(--sc-foreground);
   background: var(--sc-card);
@@ -132,16 +126,9 @@
 
 .iconButton:hover,
 .closeButton:hover {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
   background: var(--sc-accent);
-  border-color: var(--sc-brand);
-}
-
-.iconButton:focus-visible,
-.closeButton:focus-visible {
-  border-color: var(--sc-brand);
-  outline: 2px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  outline-offset: 1px;
+  border-color: var(--sc-border-strong);
 }
 
 .body {

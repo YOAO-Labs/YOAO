@@ -35,7 +35,7 @@ const CommandPalette = lazy(() =>
 );
 
 const ICON_BTN_CLASS =
-  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96] focus-visible:ring-[3px] focus-visible:ring-ring/20";
+  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96]";
 
 interface TopBarProps {
   workspace: string;
@@ -123,7 +123,7 @@ export function TopBar({
               title="查看本次更新内容"
               aria-label={`查看 v${appVersion} 更新内容`}
               onClick={() => useWhatsNewStore.getState().openManually()}
-              className="ml-1 cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="ml-1 cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors duration-200 hover:text-foreground"
             >
               v{appVersion}
             </button>
@@ -154,7 +154,7 @@ export function TopBar({
             className={
               showHamburger
                 ? ICON_BTN_CLASS
-                : "surface-shadow-sm flex w-full max-w-[360px] cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm text-muted-foreground hover:border-input hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                : "surface-shadow-sm flex w-full max-w-[360px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-card px-2.5 py-1.5 text-sm text-muted-foreground hover:border-strong hover:bg-accent"
             }
           >
             <Icon name="search" size={showHamburger ? 16 : 13} />
@@ -222,7 +222,7 @@ export function TopBar({
             to="/settings?section=profile"
             aria-label="个人资料设置"
             title="个人资料设置"
-            className="flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 text-foreground no-underline transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-accent active:translate-y-0 active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 text-foreground no-underline transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-accent active:translate-y-0 active:scale-[0.98]"
           >
             <UserAvatar user={user ?? { name: "?" }} size="sm" />
             <div

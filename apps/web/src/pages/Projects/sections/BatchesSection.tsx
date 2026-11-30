@@ -80,9 +80,6 @@ function BatchActionButton({
   );
 }
 
-const SUCCESS_BTN =
-  "border-emerald-500/30 bg-status-positive-soft text-status-positive hover:bg-emerald-500/15";
-
 const STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
   active: "激活",
@@ -659,7 +656,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           )}
 
           {isOwner && selectedCount > 0 && (
-            <div className="flex items-center gap-3 border-b border-border bg-brand/10 px-4 py-2 text-sm">
+            <div className="flex items-center gap-3 border-b border-border bg-selected px-4 py-2 text-sm">
               <span>
                 已选 <strong>{selectedCount}</strong> 个批次
               </span>
@@ -669,7 +666,6 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                 </Button>
                 <Button
                   onClick={() => setConfirmBulk("approve")}
-                  className={SUCCESS_BTN}
                   title="批量通过审核（仅审核中的批次生效）"
                 >
                   <Icon name="check" size={12} /> 通过
@@ -721,7 +717,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                   <button
                     type="button"
                     onClick={() => setResultExpanded((v) => !v)}
-                    className="cursor-pointer appearance-none border-0 bg-transparent text-xs text-brand"
+                    className="cursor-pointer appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   >
                     {resultExpanded ? "收起" : "查看详情"}
                   </button>
@@ -899,7 +895,6 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                                 label="通过"
                                 onClick={() => handleTransition(b, "approved")}
                                 title="批次通过审核（审核员 / 项目负责人）"
-                                className={SUCCESS_BTN}
                               />
                               <BatchActionButton
                                 icon="x"
@@ -1093,10 +1088,10 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             >
               <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none">
                 <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
-                  <SliderIndicator className="h-full rounded-full bg-brand" />
+                  <SliderIndicator className="h-full rounded-full bg-primary" />
                   <SliderThumb
                     aria-label="优先级"
-                    className="size-4 rounded-full border-2 border-brand bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                    className="size-4 rounded-full border-2 border-primary bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
                   />
                 </SliderTrack>
               </SliderControl>
@@ -1220,7 +1215,6 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                 bulkActivate.isPending ||
                 bulkApprove.isPending
               }
-              className={cn(confirmBulk === "approve" && SUCCESS_BTN)}
             >
               确认{confirmBulk ? BULK_LABEL[confirmBulk] : ""}
             </Button>

@@ -12,7 +12,7 @@ import { useDatasetOwner } from "@/hooks/useDatasets";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
 
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 const agentStates: Record<string, string> = {
   online: "在线",
   offline: "离线",
@@ -243,7 +243,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="cursor-pointer text-sm font-semibold">
         备用来源{replicas.data ? `（${replicas.data.total}）` : ""}
       </summary>
       <div className="mt-3 space-y-3">

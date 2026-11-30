@@ -199,7 +199,7 @@ function PanelTab({ api }: IDockviewPanelHeaderProps) {
             type="button"
             aria-label={`隐藏${title}`}
             disabled={disabled}
-            className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
@@ -936,7 +936,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
+          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
         >
           <span className="@max-[1100px]:hidden">布局</span>
           <Icon name="grid" size={14} className="hidden @max-[1100px]:block" />

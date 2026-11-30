@@ -294,8 +294,8 @@ export function CameraProjectionView({
       ) {
         editHandleRef.current = { x, y };
         const styles = getComputedStyle(canvas);
-        const accent = styles.getPropertyValue("--sc-brand").trim() || "#3b82f6";
-        const surface = styles.getPropertyValue("--sc-card").trim() || "#ffffff";
+        const accent = styles.getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
+        const surface = styles.getPropertyValue("--sc-canvas-surface").trim() || "#ffffff";
         ctx.save();
         ctx.beginPath();
         ctx.arc(x, y, EDIT_HANDLE_RADIUS_PX + 2, 0, Math.PI * 2);
@@ -373,7 +373,8 @@ export function CameraProjectionView({
 
     const seed = seedRectRef.current;
     if (seedMode && seed) {
-      const accent = getComputedStyle(canvas).getPropertyValue("--sc-brand").trim() || "#3b82f6";
+      const accent =
+        getComputedStyle(canvas).getPropertyValue("--sc-canvas-selection").trim() || "#3b82f6";
       const w = seed.x1 - seed.x0;
       const h = seed.y1 - seed.y0;
       ctx.save();

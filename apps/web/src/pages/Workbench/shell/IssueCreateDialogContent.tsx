@@ -17,7 +17,7 @@ import { validIssueFrameRange } from "../state/videoIssueContext";
 import { issueObjectLabel } from "../stage/issuePinVisuals";
 
 const FIELD_BASE =
-  "appearance-none rounded border border-border bg-muted px-2 py-1.5 text-xs text-foreground outline-none [font:inherit] focus:border-brand";
+  "appearance-none rounded border border-border bg-muted px-2 py-1.5 text-xs text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const SEVERITY_TEXT: Record<FeedbackSeverity, string> = {
   info: "text-status-info-alt",
@@ -252,7 +252,7 @@ export default function IssueCreateDialogContent({
                 className={cn(
                   "cursor-pointer appearance-none rounded-xl border px-2.5 py-1 text-xs [font:inherit]",
                   severity === s
-                    ? "border-brand bg-brand text-brand-foreground"
+                    ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
                     : cn("border-border bg-muted", SEVERITY_TEXT[s]),
                 )}
                 data-severity={s}

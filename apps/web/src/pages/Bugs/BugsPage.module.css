@@ -265,9 +265,14 @@
   font-size: 12px;
 }
 
+.statusButton:not(.statusButtonActive):enabled:hover {
+  background: var(--sc-accent);
+  border-color: var(--sc-border-strong);
+}
+
 .statusButtonActive {
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-selected);
+  box-shadow: inset 0 -2px var(--sc-foreground);
   cursor: default;
 }
 
@@ -324,13 +329,18 @@
   padding: 6px 12px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
   cursor: pointer;
   font-size: 12px;
   font-weight: 500;
 }
 
+.sendButton:enabled:hover {
+  background: var(--sc-primary-hover);
+}
+
 .sendButtonDisabled {
   cursor: not-allowed;
+  opacity: 0.6;
 }

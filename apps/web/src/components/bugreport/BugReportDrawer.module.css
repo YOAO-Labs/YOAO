@@ -78,15 +78,11 @@
   margin-bottom: 10px;
   font-size: 13px;
   font-weight: 500;
-  color: #fff;
+  color: var(--sc-primary-foreground);
   cursor: pointer;
-  background: var(--sc-brand);
+  background: var(--sc-primary);
   border: none;
   border-radius: var(--radius-md);
-}
-
-.primaryButton:disabled {
-  background: var(--sc-brand);
 }
 
 .submitButton {
@@ -305,8 +301,8 @@
 }
 
 .smallPrimaryButton {
-  color: #fff;
-  background: var(--sc-brand);
+  color: var(--sc-primary-foreground);
+  background: var(--sc-primary);
   border: none;
 }
 
@@ -469,14 +465,22 @@
   padding: 6px 14px;
   font-size: 12px;
   font-weight: 500;
-  color: #fff;
+  color: var(--sc-primary-foreground);
   cursor: pointer;
-  background: var(--sc-brand);
+  background: var(--sc-primary);
   border: none;
   border-radius: var(--radius-md);
 }
 
+.primaryButton:enabled:hover,
+.smallPrimaryButton:enabled:hover,
+.sendButton:enabled:hover {
+  background: var(--sc-primary-hover);
+}
+
+.primaryButton:disabled,
+.smallPrimaryButton:disabled,
 .sendButton:disabled {
   cursor: not-allowed;
-  background: var(--sc-brand);
+  opacity: 0.5;
 }

@@ -272,7 +272,7 @@ export function WorkbenchSettingsDialog({
                     type="button"
                     aria-label="清空搜索"
                     onClick={() => setQuery("")}
-                    className="absolute right-0 top-0 flex h-10 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="absolute right-0 top-0 flex h-10 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     <X className="size-3.5" />
                   </button>
@@ -290,7 +290,7 @@ export function WorkbenchSettingsDialog({
                   onClick={() => {
                     if (searching && item === category) changeCategory(item);
                   }}
-                  className="h-10 flex-none px-3 transition-none data-[state=active]:bg-card data-[state=active]:shadow-none"
+                  className="h-10 flex-none px-3 transition-none"
                 >
                   {WORKBENCH_SETTING_GROUPS[item].label}
                 </TabsTrigger>
@@ -300,7 +300,7 @@ export function WorkbenchSettingsDialog({
               <Link
                 to="/settings"
                 onClick={close}
-                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
                 个人设置页 ↗
               </Link>

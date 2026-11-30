@@ -112,7 +112,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                 <span className={styles.projectName}>{g.project_name}</span>
                 {g.remaining > 0 && (
                   <span className={styles.remainingBadge}>
-                    <Badge variant="accent">待标 {g.remaining}</Badge>
+                    <Badge>待标 {g.remaining}</Badge>
                   </span>
                 )}
               </div>
@@ -157,7 +157,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                               count={startedDone}
                               total={total}
                               pct={pctOf(startedDone)}
-                              color="var(--sc-brand)"
+                              color="var(--sc-chart-1)"
                             />
                             <ProgressRow
                               label="送审"
@@ -171,7 +171,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                               count={approvedDone}
                               total={total}
                               pct={pctOf(approvedDone)}
-                              color="var(--sc-positive)"
+                              color="var(--sc-chart-2)"
                             />
                           </div>
                         </div>

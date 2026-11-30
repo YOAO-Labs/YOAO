@@ -173,7 +173,7 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
           <button
             type="button"
             onClick={clearConditions}
-            className="text-2xs text-brand no-underline hover:underline"
+            className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           >
             清除条件（保留搜索）
           </button>
@@ -347,7 +347,7 @@ function DiagnosticRow({
             <button
               type="button"
               onClick={() => navigateTo(subjectKind, diagnostic.subject_id)}
-              className="cursor-pointer text-brand no-underline hover:underline"
+              className="cursor-pointer text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
             >
               定位
             </button>
@@ -411,7 +411,7 @@ function AffectedGroup({
           type="button"
           title={`定位到 ${label} ${id}`}
           onClick={() => onNavigate(kind, id)}
-          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent"
         >
           {displayNameFor(kind, id, scope)}
         </button>
@@ -446,7 +446,7 @@ function AffectedGroupOverflow({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="cursor-pointer text-brand no-underline hover:underline"
+        className="cursor-pointer text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
       >
         展开 {ids.length} 个
       </button>
@@ -460,7 +460,7 @@ function AffectedGroupOverflow({
           type="button"
           title={`定位到 ${id}`}
           onClick={() => onNavigate(kind, id)}
-          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent"
         >
           {displayNameFor(kind, id, scope)}
         </button>

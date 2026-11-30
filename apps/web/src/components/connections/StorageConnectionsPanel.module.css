@@ -85,7 +85,6 @@
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
-  outline: none;
 }
 
 .textarea {

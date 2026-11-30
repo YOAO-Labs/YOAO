@@ -245,12 +245,12 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  pending: "bg-status-caution",
+  pending: "bg-chart-amber",
   in_progress: "bg-status-info",
-  review: "bg-status-caution",
-  completed: "bg-status-positive",
-  rejected: "bg-status-danger",
-  uploading: "bg-status-info-alt",
+  review: "bg-chart-amber",
+  completed: "bg-chart-emerald",
+  rejected: "bg-chart-rose",
+  uploading: "bg-chart-sky",
 };
 
 function OverviewMetric({
@@ -276,7 +276,7 @@ function OverviewMetric({
   return onClick ? (
     <button
       type="button"
-      className="rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-muted"
       onClick={onClick}
     >
       {content}
@@ -457,7 +457,7 @@ export function DataManagerProjectOverview({
             <div className="mt-4">
               <button
                 type="button"
-                className="block w-full px-2 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block w-full px-2 py-3 text-left hover:bg-muted"
                 onClick={() =>
                   onDrill?.({
                     field: "ai.low_confidence_prediction_shape_count",
@@ -474,7 +474,7 @@ export function DataManagerProjectOverview({
               </button>
               <button
                 type="button"
-                className="block w-full px-2 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block w-full px-2 py-3 text-left hover:bg-muted"
                 onClick={() =>
                   onDrill?.({ field: "feedback.unresolved_count", op: "gt", value: "0" })
                 }

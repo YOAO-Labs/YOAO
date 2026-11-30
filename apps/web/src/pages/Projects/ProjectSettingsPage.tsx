@@ -203,7 +203,7 @@ export function ProjectSettingsPage() {
               key={key}
               value={key}
               data-testid={`settings-tab-${key}`}
-              className="flex cursor-pointer items-center gap-2 self-stretch rounded-sm px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-selected:bg-muted aria-selected:font-semibold aria-selected:text-foreground max-md:shrink-0"
+              className="flex cursor-pointer items-center gap-2 self-stretch rounded-sm px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap text-muted-foreground aria-selected:bg-selected aria-selected:font-semibold aria-selected:text-foreground max-md:shrink-0"
             >
               <Icon name={icon} size={13} />
               {label}

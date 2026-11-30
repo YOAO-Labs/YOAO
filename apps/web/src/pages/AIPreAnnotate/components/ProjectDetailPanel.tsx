@@ -956,7 +956,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
                 <SegmentedControlItem
                   key={mode}
                   value={mode}
-                  className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
+                  className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
                 >
                   {PREDICT_MODE_LABELS[mode]}
                 </SegmentedControlItem>
@@ -985,8 +985,8 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
                     value={value}
                     className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground"
                   >
-                    <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-brand">
-                      <RadioIndicator className="size-2 rounded-full bg-brand" />
+                    <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-primary">
+                      <RadioIndicator className="size-2 rounded-full bg-primary" />
                     </span>
                     {label}
                   </Radio>

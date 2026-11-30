@@ -6,7 +6,7 @@ import { DatasetSceneFilter } from "./DatasetSceneFilter";
 import { availabilityLabels } from "./datasetsUrlState";
 
 const control =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const rangeKeys = ["min_width", "max_width", "min_height", "max_height"] as const;
 const moreKeys = ["media_type", "extension", "dimension_state", ...rangeKeys] as const;
 

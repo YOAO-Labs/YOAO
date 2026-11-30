@@ -26,8 +26,8 @@
 }
 
 .stepDotActive {
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .formRow {
@@ -67,8 +67,8 @@
 }
 
 .fileDropActive {
-  border-color: var(--sc-brand);
-  background: rgba(68, 136, 255, 0.05);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-accent);
 }
 
 .fileName {

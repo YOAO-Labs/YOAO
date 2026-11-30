@@ -21,7 +21,7 @@ import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
 import { TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS } from "./workbenchToolbarChrome";
 
 const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export interface InteractiveToolBarProps {
   tool: Tool;
@@ -286,10 +286,8 @@ export function InteractiveToolBar({
       aria-label={polarityLabel}
       title={polarityLabel}
       className={cn(
-        "flex size-3 shrink-0 items-center justify-center rounded-full",
-        effectivePolarity === "positive"
-          ? "bg-status-positive text-primary-foreground"
-          : "bg-status-danger text-primary-foreground",
+        "flex size-3 shrink-0 items-center justify-center rounded-full text-canvas-selection-foreground",
+        effectivePolarity === "positive" ? "bg-chart-emerald" : "bg-chart-rose",
       )}
     >
       <Icon name={effectivePolarity === "positive" ? "plus" : "minus"} size={9} />
@@ -327,7 +325,7 @@ export function InteractiveToolBar({
           step={0.05}
           value={exemplarThreshold ?? exemplarThresholdDefault ?? 0.5}
           onChange={(event) => onSetExemplarThreshold(Number(event.target.value))}
-          className="w-full min-w-0 cursor-pointer accent-brand"
+          className="w-full min-w-0 cursor-pointer accent-primary"
           title={
             exemplarSessionActive
               ? "拖动实时增减结果 (调高更准 / 调低更全)"
@@ -376,7 +374,7 @@ export function InteractiveToolBar({
                     <span
                       className={cn(
                         "size-2 rounded-full",
-                        samPolarity === "positive" ? "bg-status-positive" : "bg-status-danger",
+                        samPolarity === "positive" ? "bg-chart-emerald" : "bg-chart-rose",
                       )}
                     />
                     {polarityLabel}
@@ -766,7 +764,7 @@ export function InteractiveToolBar({
             aria-expanded={advancedOpen}
             aria-controls={advancedId}
             onClick={() => setAdvancedOpen((value) => !value)}
-            className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <Icon name="settings" size={13} />
             <span className="font-medium">

@@ -22,7 +22,7 @@ const REQUIRED_INPUT_MESSAGE = "请填写此项";
 
 const DANGER_MEDIA_CLASS = "bg-status-danger-soft text-status-danger";
 const DANGER_ACTION_CLASS =
-  "border-status-danger/30 text-status-danger hover:bg-status-danger-soft focus-visible:ring-status-danger/30";
+  "border-status-danger/30 text-status-danger enabled:hover:bg-status-danger-soft";
 
 export function DecisionDialogHost() {
   const head = useDecisionDialogStore((s) => s.queue[0]);
@@ -156,7 +156,7 @@ function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionDialog }) {
                     <button
                       key={preset}
                       type="button"
-                      className="cursor-pointer appearance-none rounded-md border border-border bg-muted/50 px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/10 hover:text-brand focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:scale-95"
+                      className="cursor-pointer appearance-none rounded-md border border-border bg-muted/50 px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-strong hover:bg-accent hover:text-foreground active:scale-95"
                       onClick={() => {
                         setValue((prev) => {
                           const trimmed = prev.trim();

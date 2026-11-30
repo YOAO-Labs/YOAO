@@ -132,7 +132,7 @@ export function TrainingStudyPanel({
         </button>
         <Link
           to={`/projects/${projectId}/learning/new?mode=study`}
-          className="text-xs text-primary hover:underline"
+          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           新建参数搜索
         </Link>
@@ -295,7 +295,7 @@ export function TrainingStudyPanel({
                     {trial.run_id && (
                       <Link
                         to={`/projects/${projectId}/learning?tab=training&run=${trial.run_id}${trial.result ? `&attempt=${trial.result.attempt_id}` : ""}`}
-                        className="mt-2 inline-block text-primary hover:underline"
+                        className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       >
                         查看实验、日志与续训
                       </Link>
@@ -345,7 +345,7 @@ export function TrainingStudyPanel({
                       </p>
                       {ranked.length >= 2 && (
                         <Link
-                          className="mt-2 inline-block text-primary hover:underline"
+                          className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           to={`/projects/${projectId}/learning/compare?runs=${encodeURIComponent(selections)}`}
                         >
                           比较组内前 {Math.min(4, ranked.length)} 个实验

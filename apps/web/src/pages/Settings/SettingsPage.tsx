@@ -127,8 +127,10 @@ export function SettingsPage() {
                       key={s.key}
                       value={s.key}
                       className={clsx(
-                        "flex w-full cursor-pointer appearance-none items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2.5 text-left text-sm font-medium max-[760px]:whitespace-nowrap",
-                        active ? "bg-muted font-semibold text-foreground" : "text-muted-foreground",
+                        "flex w-full cursor-pointer appearance-none items-center gap-2 rounded-md border-0 px-3 py-2.5 text-left text-sm font-medium max-[760px]:whitespace-nowrap",
+                        active
+                          ? "bg-selected font-semibold text-foreground shadow-[inset_2px_0_var(--sc-foreground)]"
+                          : "bg-transparent text-secondary-foreground hover:bg-accent",
                       )}
                     >
                       <Icon name={s.icon} size={13} />
@@ -232,7 +234,7 @@ function ProfileSection() {
             <button
               type="submit"
               disabled={!name.trim() || name === user.name || updateProfile.isPending}
-              className={primaryButtonClassName(updateProfile.isPending)}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {updateProfile.isPending ? "保存中..." : "保存"}
             </button>
@@ -295,7 +297,7 @@ function ProfileSection() {
               disabled={
                 !oldPwd || !passwordValid || !newPwd2 || !passwordsMatch || changePwd.isPending
               }
-              className={primaryButtonClassName(changePwd.isPending)}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {changePwd.isPending ? "提交中..." : "修改密码"}
             </button>
@@ -400,7 +402,7 @@ function DangerZoneCard() {
                   type="button"
                   onClick={cancel}
                   disabled={cancelMut.isPending}
-                  className={primaryButtonClassName(cancelMut.isPending)}
+                  className={PRIMARY_BUTTON_CLASS}
                 >
                   {cancelMut.isPending ? "撤销中..." : "撤销注销申请"}
                 </button>
@@ -447,13 +449,7 @@ function DangerZoneCard() {
                   type="button"
                   disabled={!acknowledged || requestMut.isPending}
                   onClick={submit}
-                  className={clsx(
-                    "cursor-pointer rounded-md border-0 px-4 py-2 text-sm font-medium",
-                    acknowledged
-                      ? "bg-rose-500 text-white"
-                      : "cursor-not-allowed bg-muted text-muted-foreground",
-                    "disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
-                  )}
+                  className="cursor-pointer rounded-md border-0 bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground enabled:hover:bg-destructive/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                 >
                   {requestMut.isPending ? "提交中..." : "确认申请注销"}
                 </button>
@@ -855,12 +851,8 @@ function ErrorBanner({ msg }: { msg: string }) {
   );
 }
 
-const primaryButtonClassName = (pending: boolean) =>
-  clsx(
-    "cursor-pointer rounded-md border-0 bg-brand px-4 py-2 text-sm font-medium text-white",
-    "disabled:cursor-not-allowed disabled:bg-brand/60",
-    pending && "cursor-not-allowed bg-brand/60",
-  );
+const PRIMARY_BUTTON_CLASS =
+  "cursor-pointer rounded-md border-0 bg-primary px-4 py-2 text-sm font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
 
 function severityClassName(severity: string) {
   switch (severity) {

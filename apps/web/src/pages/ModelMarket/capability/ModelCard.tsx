@@ -250,7 +250,7 @@ export function ModelCard({
                           key={v.value}
                           className={
                             v.recommended
-                              ? `${VARIANT_PILL_BASE} border-brand/30 bg-brand/10 text-brand`
+                              ? `${VARIANT_PILL_BASE} border-strong bg-secondary font-medium text-secondary-foreground`
                               : `${VARIANT_PILL_BASE} border-border bg-muted text-muted-foreground`
                           }
                           title={v.note ?? undefined}

@@ -23,7 +23,7 @@ import styles from "./AIPreAnnotateJobsPage.module.css";
 type StatusFilter = "" | AsyncJobStatus;
 
 const JOB_TAB_CLASS =
-  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-muted aria-selected:text-foreground";
+  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-selected:bg-selected aria-selected:font-semibold aria-selected:shadow-[inset_0_-2px_var(--sc-foreground)] aria-selected:text-foreground";
 const IMAGE_JOB_KINDS = ["batch_predict", "prediction_retry"];
 const STATUS_ORDER: AsyncJobStatus[] = ["pending", "running", "completed", "failed", "cancelled"];
 
@@ -488,8 +488,13 @@ function JobProgress({ job }: { job: AsyncJob }) {
 }
 
 function StatusBadge({ status }: { status: AsyncJobStatus }) {
-  if (status === "pending") return <Badge variant="ai">排队中</Badge>;
-  if (status === "running") return <Badge variant="ai">运行中</Badge>;
+  if (status === "pending") return <Badge>排队中</Badge>;
+  if (status === "running")
+    return (
+      <Badge variant="success" dot>
+        运行中
+      </Badge>
+    );
   if (status === "completed") return <Badge variant="success">已完成</Badge>;
   if (status === "failed") return <Badge variant="danger">失败</Badge>;
   return <Badge variant="default">已取消</Badge>;

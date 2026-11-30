@@ -93,7 +93,7 @@ export function WorkPriorityCard({
       <div className="grid gap-4 px-4 pb-4 md:grid-cols-3">
         {continuation && (
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-brand">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
               <Icon name="play" size={13} /> 继续上次工作
             </div>
             <div className="mt-1.5 truncate text-sm font-medium">{continuation.batch_name}</div>

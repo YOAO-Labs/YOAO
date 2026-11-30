@@ -424,9 +424,9 @@ export function AnnotatePage() {
               </Badge>
             </div>
             {[
-              { label: "标注中", pct: startedPct, count: startedDone, bar: "var(--sc-brand)" },
+              { label: "标注中", pct: startedPct, count: startedDone, bar: "var(--sc-chart-1)" },
               { label: "送审", pct: reviewPct, count: reviewDone, bar: "var(--sc-caution)" },
-              { label: "通过", pct: approvedPct, count: approvedDone, bar: "var(--sc-positive)" },
+              { label: "通过", pct: approvedPct, count: approvedDone, bar: "var(--sc-chart-2)" },
             ].map((r) => (
               <div key={r.label} className={styles.progressRow}>
                 <span className={styles.progressLabel}>{r.label}</span>

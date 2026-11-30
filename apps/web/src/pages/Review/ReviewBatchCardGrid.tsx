@@ -145,7 +145,7 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
                               count={b.completed_tasks}
                               total={total}
                               pct={pctOf(b.completed_tasks)}
-                              color="var(--sc-positive)"
+                              color="var(--sc-chart-2)"
                             />
                           </div>
                         </div>

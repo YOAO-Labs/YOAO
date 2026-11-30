@@ -138,7 +138,7 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                 <span className={styles.ellipsis}>{g.project_name}</span>
                 {g.remaining > 0 && (
                   <span className={styles.countBadge}>
-                    <Badge variant="accent">{g.remaining}</Badge>
+                    <Badge>{g.remaining}</Badge>
                   </span>
                 )}
               </TreeItemLabel>

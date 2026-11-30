@@ -97,7 +97,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
                       key={u.id}
                       value={u.id}
                       disabled={isCurrent}
-                      className={`${CANDIDATE_ITEM_BASE} data-disabled:cursor-not-allowed data-disabled:opacity-50 ${active ? "bg-brand/10" : "bg-transparent"}`}
+                      className={`${CANDIDATE_ITEM_BASE} data-disabled:cursor-not-allowed data-disabled:opacity-50 ${active ? "bg-selected" : "bg-transparent"}`}
                     >
                       <UserAvatar user={u} size="sm" />
                       <div className="min-w-0 flex-1">

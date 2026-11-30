@@ -159,9 +159,9 @@ export function VideoTrackQualitySidebar({
             type="button"
             onClick={() => setRunId(item.id)}
             className={cn(
-              "min-h-10 shrink-0 rounded border px-2 text-xs active:scale-95 focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-10 shrink-0 rounded border px-2 text-xs active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               item.id === selectedRunId
-                ? "border-brand bg-brand/10 text-brand"
+                ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
                 : "border-border bg-card text-muted-foreground",
             )}
           >
@@ -200,7 +200,7 @@ export function VideoTrackQualitySidebar({
                           [key]: event.target.value as "same_track" | "different_track",
                         }))
                       }
-                      className="h-8 rounded border border-border bg-card px-1 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-8 rounded border border-border bg-card px-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
                       <option value="same_track">同一轨迹</option>
                       <option value="different_track">不同轨迹</option>
@@ -290,7 +290,7 @@ export function VideoTrackQualitySidebar({
                   onSeekFrame(issue.frame_start);
                   onPreviewIssue?.(run, issue);
                 }}
-                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-xs text-muted-foreground active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-xs text-muted-foreground active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <Icon name="crosshair" size={11} />
                 <span className="min-w-0 flex-1 truncate">{issue.code}</span>

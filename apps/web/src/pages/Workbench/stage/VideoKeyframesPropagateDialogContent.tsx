@@ -123,8 +123,10 @@ export default function VideoKeyframesPropagateDialogContent({
                     : "向前: 复制框到更早 (时间轴更左) 的帧"
                 }
                 className={cn(
-                  "cursor-pointer whitespace-nowrap rounded-md border bg-background py-1.5 text-xs text-foreground",
-                  direction === d ? "border-brand bg-brand/10" : "border-border",
+                  "cursor-pointer whitespace-nowrap rounded-md border py-1.5 text-xs text-foreground",
+                  direction === d
+                    ? "border-strong bg-selected shadow-[inset_0_-2px_0_var(--sc-foreground)]"
+                    : "border-border bg-background",
                 )}
               >
                 {d === "forward" ? "更晚帧 →" : "← 更早帧"}
@@ -140,10 +142,13 @@ export default function VideoKeyframesPropagateDialogContent({
               <button
                 key={preset}
                 type="button"
+                aria-pressed={count === preset}
                 onClick={() => setCount(preset)}
                 className={cn(
-                  "cursor-pointer rounded-md border bg-background py-1.5 text-xs text-foreground",
-                  count === preset ? "border-brand bg-brand/10" : "border-border",
+                  "cursor-pointer rounded-md border py-1.5 text-xs text-foreground",
+                  count === preset
+                    ? "border-strong bg-selected shadow-[inset_0_-2px_0_var(--sc-foreground)]"
+                    : "border-border bg-background",
                 )}
               >
                 {preset}

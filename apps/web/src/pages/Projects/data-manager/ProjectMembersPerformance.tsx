@@ -1014,7 +1014,7 @@ function MemberRow({
         <button
           type="button"
           onClick={() => onSelect(member.user_id)}
-          className="flex min-w-48 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-48 items-center gap-2 rounded-md text-left"
         >
           <UserAvatar
             size="sm"
@@ -1023,7 +1023,7 @@ function MemberRow({
           <span className="min-w-0">
             <span className="flex items-center gap-1.5 truncate font-medium text-foreground">
               {member.name}
-              {member.is_owner && <Badge variant="accent">负责人</Badge>}
+              {member.is_owner && <Badge>负责人</Badge>}
               {!member.is_current_member && <Badge variant="outline">历史贡献者</Badge>}
             </span>
             <span className="mt-0.5 block truncate text-xs text-muted-foreground">
@@ -1205,7 +1205,7 @@ function MemberDetail({
               <Badge variant={activeMember.is_current_member ? "outline" : "warning"}>
                 {activeMember.is_current_member ? "当前项目成员" : "历史贡献者"}
               </Badge>
-              {activeMember.is_owner && <Badge variant="accent">负责人</Badge>}
+              {activeMember.is_owner && <Badge>负责人</Badge>}
               {detail?.scope && (
                 <span>
                   {boundaryLabel(detail.scope.from, detail.scope.timezone)} —{" "}
@@ -1280,14 +1280,14 @@ function MemberDetail({
                       <Line
                         type="monotone"
                         dataKey="审核通过"
-                        stroke="var(--sc-status-positive)"
+                        stroke="var(--sc-chart-emerald)"
                         strokeWidth={2}
                         dot={false}
                       />
                       <Line
                         type="monotone"
                         dataKey="审核决策"
-                        stroke="var(--sc-status-caution)"
+                        stroke="var(--sc-chart-amber)"
                         strokeWidth={2}
                         dot={false}
                       />
@@ -1302,13 +1302,13 @@ function MemberDetail({
               <BreakdownCard
                 title="退回原因"
                 data={reasonData}
-                color="var(--sc-status-danger)"
+                color="var(--sc-chart-rose)"
                 empty="当前范围无退回记录"
               />
               <BreakdownCard
                 title="类别分布"
                 data={classData}
-                color="var(--sc-brand)"
+                color="var(--sc-chart-1)"
                 empty="当前范围暂无标注"
               />
             </div>
