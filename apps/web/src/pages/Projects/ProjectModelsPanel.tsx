@@ -857,12 +857,12 @@ function ModelsContent({
           }}
         >
           {selectedTask === "all" && (
-            <p className="border-t border-border p-4 text-xs text-muted-foreground">
+            <p className="p-4 text-xs text-muted-foreground">
               选择目标检测或实例分割，可使用对应默认模型预标注并查看切换记录。
             </p>
           )}
           {mode === "list" && (current?.model_version_id || jobId) && (
-            <section aria-label="使用默认预标模型" className="border-t border-border p-4">
+            <section aria-label="使用默认预标模型" className="p-4">
               <h3 className="text-sm font-semibold">使用默认预标模型</h3>
               {current && (
                 <p className="mt-2 break-all text-xs text-muted-foreground">
@@ -1010,7 +1010,7 @@ function ModelsContent({
             </section>
           )}
           {mode === "list" && modelTask && (
-            <details className="border-t border-border p-4 text-xs">
+            <details className="p-4 text-xs">
               <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 默认预标切换记录
               </summary>
@@ -1340,7 +1340,7 @@ function ModelsContent({
                 </div>
               </details>
               {detail.data?.deployments.map((deployment) => (
-                <div key={deployment.id} className="border-t border-border pt-3">
+                <div key={deployment.id} className="pt-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant={

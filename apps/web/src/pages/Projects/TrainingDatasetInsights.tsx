@@ -445,10 +445,7 @@ function InsightsContent({
         </Button>
       </div>
       {data && (
-        <dl
-          aria-label="冻结版本摘要"
-          className="mt-4 grid grid-cols-2 gap-3 border-y border-border py-3 lg:grid-cols-5"
-        >
+        <dl aria-label="冻结版本摘要" className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
           {[
             ["训练包图片", data.counts.images],
             [data.status === "complete" ? "标注实例" : "已知标注实例", data.counts.instances],
@@ -699,7 +696,7 @@ function InsightsContent({
           {data.task_statistics?.task === "detect" && (
             <TrainingDatasetDetectionCharts data={data.task_statistics} />
           )}
-          <details className="border-t border-border pt-4 text-xs">
+          <details className="text-xs">
             <summary className="cursor-pointer font-medium">统计口径与冻结证据</summary>
             <div className="mt-3 space-y-3 leading-relaxed text-muted-foreground">
               <p>
@@ -740,7 +737,7 @@ function InsightsContent({
               </p>
             </div>
           </details>
-          <details className="border-t border-border pt-4 text-xs">
+          <details className="text-xs">
             <summary className="cursor-pointer font-medium">尺寸与面积分布明细</summary>
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
               <Distribution title="图片逻辑尺寸分布（张）" rows={data.dimension_bins} />
@@ -1200,7 +1197,7 @@ function InsightsContent({
         </div>
       )}
       <details
-        className="mt-5 border-t border-border pt-4 text-xs text-muted-foreground"
+        className="mt-5 text-xs text-muted-foreground"
         onToggle={(event) => setRawOpen(event.currentTarget.open)}
       >
         <summary className="cursor-pointer">查看原始训练与验证清单</summary>

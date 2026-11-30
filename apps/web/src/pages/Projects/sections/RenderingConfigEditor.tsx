@@ -2,11 +2,7 @@ import { useState } from "react";
 import type { ProjectRenderingConfig } from "@/api/projects";
 import { LABEL_CLASS } from "./formClasses";
 
-function cn(...xs: Array<string | false | null | undefined>): string {
-  return xs.filter(Boolean).join(" ");
-}
-
-const ROW_CLASS = "flex flex-col gap-1.5 border-b border-border py-2.5";
+const ROW_CLASS = "flex flex-col gap-1.5 py-2.5";
 const OVERRIDE_TOGGLE_CLASS =
   "inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground";
 const INLINE_CHOICE_CLASS = "inline-flex gap-2 text-sm";
@@ -242,7 +238,7 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
         )}
       </div>
 
-      <div className={cn(ROW_CLASS, "border-b-0")}>
+      <div className={ROW_CLASS}>
         <span className={LABEL_CLASS}>AI 追踪默认模型</span>
         <label className={OVERRIDE_TOGGLE_CLASS}>
           <input

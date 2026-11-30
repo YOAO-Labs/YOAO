@@ -142,7 +142,7 @@ export function TrainingRunMonitor({
   const stage = stages.indexOf(run.status);
   return (
     <article className="min-w-0" aria-label="训练实验详情">
-      <header className="border-b border-border pb-4 sm:pb-5">
+      <header className="mb-4 sm:mb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -409,13 +409,8 @@ export function TrainingRunMonitor({
               </p>
             )}
             <p className="mb-3 text-xs text-muted-foreground">{trainingTaskLabel(task)}</p>
-            <div
-              className={cn(
-                "mb-4 grid grid-cols-2 overflow-hidden rounded-lg border border-border",
-                segmentation && "sm:grid-cols-3",
-              )}
-            >
-              <div className="p-3 sm:p-4">
+            <div className={cn("mb-4 grid grid-cols-2 gap-4", segmentation && "sm:grid-cols-3")}>
+              <div>
                 <p className="text-xs text-muted-foreground">
                   {segmentation ? "最近掩码验证 mAP50–95" : "最近验证 mAP50–95"}
                 </p>
@@ -424,21 +419,14 @@ export function TrainingRunMonitor({
                 </p>
               </div>
               {segmentation && (
-                <div className="border-l border-border p-3 sm:p-4">
+                <div>
                   <p className="text-xs text-muted-foreground">最近框验证 mAP50–95</p>
                   <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
                     {boxMapKey && latest?.[boxMapKey] != null ? latest[boxMapKey].toFixed(4) : "—"}
                   </p>
                 </div>
               )}
-              <div
-                className={cn(
-                  "border-border p-3 sm:p-4",
-                  segmentation
-                    ? "col-span-2 border-t sm:col-span-1 sm:border-l sm:border-t-0"
-                    : "border-l",
-                )}
-              >
+              <div className={segmentation ? "col-span-2 sm:col-span-1" : undefined}>
                 <p className="text-xs text-muted-foreground">本次已上报轮次</p>
                 <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
                   {latest?.epoch ?? "—"}
@@ -560,7 +548,7 @@ export function TrainingRunMonitor({
               每次执行独立保存日志与产物。续训沿用原实验的数据、验证集和参数。
             </p>
             {attempts.map((item) => (
-              <section key={item.id} className="border-t border-border pt-4">
+              <section key={item.id}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="flex items-center gap-2 text-sm font-medium">
                     <Layers className="size-3.5" />第 {item.ordinal} 次执行

@@ -118,7 +118,7 @@ export function TrainingStudyPanel({
     setError("");
   };
   return (
-    <section aria-label="参数搜索" className="mb-5 min-w-0 border-b border-border pb-4">
+    <section aria-label="参数搜索" className="mb-5 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -210,7 +210,7 @@ export function TrainingStudyPanel({
                 {study.message} · 最大化 {study.plan.objective.replace("metrics/", "")} ·{" "}
                 {study.plan.trials.length} 个组合 / {study.plan.planned_epochs} 轮计划
               </p>
-              <dl className="mt-4 grid gap-3 border-y border-border py-3 text-xs sm:grid-cols-4">
+              <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-4">
                 {[
                   ["已结算原生时间", secondsLabel(study.accounting.consumed_seconds)],
                   ["活动试验预留", secondsLabel(study.accounting.reserved_seconds)],
@@ -326,10 +326,7 @@ export function TrainingStudyPanel({
                     .map((trial) => `${trial.run_id}:${trial.result?.attempt_id}`)
                     .join(",");
                   return (
-                    <div
-                      key={group.compatibility_digest}
-                      className="min-w-0 border-t border-border pt-3 text-xs"
-                    >
+                    <div key={group.compatibility_digest} className="min-w-0 text-xs">
                       <h4 className="font-medium">兼容评估组 {index + 1} · 组内排名</h4>
                       <ol className="mt-2 space-y-1">
                         {ranked.map((trial, place) => (

@@ -22,7 +22,7 @@ export function RenderingConfigSection({ project }: { project: ProjectResponse }
 
   return (
     <Card>
-      <div className="border-b border-border px-4 py-3.5">
+      <div className="px-4 py-3.5">
         <h3 className="text-sm font-semibold">工作台规范（项目级覆盖）</h3>
         <p className="m-0 mt-1 text-xs text-muted-foreground">
           项目级覆盖优先于成员的个人「标注偏好」，也可锁定 3D 新框尺寸、关键帧复制策略和 AI

@@ -766,7 +766,7 @@ function ProjectLearningPolicyContent({
                 。解除配方来源会保留权重选择；更换权重请在配置工作区另存配方后采用。
               </p>
             )}
-            <fieldset disabled={busy} className="min-w-0 space-y-4 border-t border-border pt-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <h3 className="text-xs font-semibold sm:col-span-2 lg:col-span-3">
                   数据与训练模板
@@ -862,9 +862,7 @@ function ProjectLearningPolicyContent({
                       ))}
                   </select>
                 </label>
-                <h3 className="mt-1 border-t border-border pt-4 text-xs font-semibold sm:col-span-2 lg:col-span-3">
-                  触发规则
-                </h3>
+                <h3 className="mt-2 text-xs font-semibold sm:col-span-2 lg:col-span-3">触发规则</h3>
                 {[
                   ["threshold", "变化样本门槛", 1, 20000],
                   ["interval", "检查间隔（分钟）", 1, 1440],
@@ -885,9 +883,7 @@ function ProjectLearningPolicyContent({
                     />
                   </label>
                 ))}
-                <h3 className="mt-1 border-t border-border pt-4 text-xs font-semibold sm:col-span-2 lg:col-span-3">
-                  训练参数
-                </h3>
+                <h3 className="mt-2 text-xs font-semibold sm:col-span-2 lg:col-span-3">训练参数</h3>
                 {(
                   [
                     ["epochs", "自动训练轮数"],
@@ -1015,7 +1011,7 @@ function ProjectLearningPolicyContent({
             onAccept={() => void acceptRecipe()}
           />
         )}
-        <details className="border-t border-border pt-4">
+        <details>
           <summary className="cursor-pointer rounded-sm text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             自动触发记录（{history.data?.total ?? 0}）
           </summary>

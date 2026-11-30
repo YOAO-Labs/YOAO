@@ -161,7 +161,7 @@ export function ClassEditor({
       )}
 
       {value.length > 0 && (
-        <div className="flex min-h-0 max-h-[1150px] flex-col divide-y divide-border overflow-y-auto pr-0.5">
+        <div className="flex min-h-0 max-h-[1150px] flex-col overflow-y-auto pr-0.5">
           {value.map((r, i) => {
             const linked = !!r.aliasTo;
             const linkedVisual = linked && resolveLinked ? resolveLinked(r.aliasTo!) : undefined;

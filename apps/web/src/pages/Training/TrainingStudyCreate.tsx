@@ -149,7 +149,7 @@ export function TrainingStudyCreate({
     }
   };
   return (
-    <section aria-label="有预算的参数搜索" className="mt-5 min-w-0 border-t border-border pt-5">
+    <section aria-label="有预算的参数搜索" className="mt-5 min-w-0">
       <h3 className="text-sm font-semibold">有预算的参数搜索</h3>
       <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
         最多 20
@@ -259,7 +259,7 @@ export function TrainingStudyCreate({
           <p className="mt-2 leading-relaxed text-muted-foreground">
             每次试验预留当前剩余额度，结束后按已确认时间结算。时间未知时暂停后续试验；同一验证身份的最终报告才会排名。
           </p>
-          <ol className="mt-3 divide-y divide-border">
+          <ol className="mt-3">
             {reviewed.plan.trials.map((trial) => (
               <li key={trial.id} className="min-w-0 py-3">
                 <p className="break-words">

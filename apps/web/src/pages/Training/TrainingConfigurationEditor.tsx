@@ -131,15 +131,15 @@ export function TrainingConfigurationEditor({
                   if (node) groups.current.set(key, node);
                   else groups.current.delete(key);
                 }}
-                className="scroll-mt-20 rounded-lg border border-border bg-card"
+                className="scroll-mt-20"
               >
-                <summary className="cursor-pointer py-3 pl-4 pr-24 text-xs font-medium">
+                <summary className="cursor-pointer py-3 pr-24 text-xs font-medium">
                   {label}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">
                     {matching.filter((field) => field.group === key).length} 项
                   </span>
                 </summary>
-                <div className="border-t border-border px-4 pb-2">
+                <div className="pb-2">
                   {modifiedOnly && !matching.some((field) => field.group === key) && (
                     <p className="py-3 text-xs text-muted-foreground">本组没有已修改的参数。</p>
                   )}

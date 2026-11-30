@@ -1244,7 +1244,7 @@ function ProbeSnapshotView({ snapshot }: { snapshot: DirectPluginProbeResponse }
   const observedPools = Object.entries(snapshot.observed_pools ?? {});
 
   return (
-    <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+    <div className="flex flex-col gap-2.5 pt-2">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={snapshot.healthy ? "success" : "danger"} dot>
           {snapshot.healthy ? "端点健康" : "端点异常"}

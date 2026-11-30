@@ -81,200 +81,205 @@ export function ModelDirectoryPanel() {
   }
 
   return (
-    <section aria-label="模型目录" className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-48 flex-1 text-xs text-muted-foreground">
-          搜索模型
-          <input
-            className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            value={q}
-            onChange={(event) => update("model_q", event.target.value)}
-            placeholder="模型名称、系列或规格"
-          />
-        </label>
-        <label className="text-xs text-muted-foreground">
-          项目
-          <select
-            className={`${selectClass} mt-1 block max-w-64`}
-            value={projectId}
-            onChange={(event) => update("model_project", event.target.value)}
-          >
-            <option value="">全部可管理项目</option>
-            {projectOptions.data?.projects?.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs text-muted-foreground">
-          任务
-          <select
-            className={`${selectClass} mt-1 block`}
-            value={task}
-            onChange={(event) => update("model_task", event.target.value)}
-          >
-            <option value="">全部任务</option>
-            {protocol.data?.tasks.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs text-muted-foreground">
-          来源
-          <select
-            className={`${selectClass} mt-1 block`}
-            value={source}
-            onChange={(event) => update("model_source", event.target.value)}
-          >
-            <option value="">全部来源</option>
-            <option value="builtin">内置模型</option>
-            <option value="project_trained">项目训练</option>
-          </select>
-        </label>
-        <label className="text-xs text-muted-foreground">
-          发布状态
-          <select
-            className={`${selectClass} mt-1 block`}
-            value={status}
-            onChange={(event) => update("model_status", event.target.value)}
-          >
-            <option value="">全部状态</option>
-            {Object.entries(publicationLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {catalog.isPending && (
-        <p role="status" className="py-8 text-center text-sm text-muted-foreground">
-          正在读取模型目录…
+    <section aria-label="模型目录" className={listStyles.pane}>
+      <div className={`${listStyles.viewport} space-y-3`}>
+        <p className="text-sm text-muted-foreground">
+          同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
         </p>
-      )}
-      {catalog.isError && (
-        <div role="alert" className="rounded-md border border-border p-4">
-          <p className="mb-2 text-sm">模型目录读取失败，请重试。</p>
-          <Button size="sm" onClick={() => void catalog.refetch()}>
-            重试
-          </Button>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-48 flex-1 text-xs text-muted-foreground">
+            搜索模型
+            <input
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+              value={q}
+              onChange={(event) => update("model_q", event.target.value)}
+              placeholder="模型名称、系列或规格"
+            />
+          </label>
+          <label className="text-xs text-muted-foreground">
+            项目
+            <select
+              className={`${selectClass} mt-1 block max-w-64`}
+              value={projectId}
+              onChange={(event) => update("model_project", event.target.value)}
+            >
+              <option value="">全部可管理项目</option>
+              {projectOptions.data?.projects?.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-muted-foreground">
+            任务
+            <select
+              className={`${selectClass} mt-1 block`}
+              value={task}
+              onChange={(event) => update("model_task", event.target.value)}
+            >
+              <option value="">全部任务</option>
+              {protocol.data?.tasks.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-muted-foreground">
+            来源
+            <select
+              className={`${selectClass} mt-1 block`}
+              value={source}
+              onChange={(event) => update("model_source", event.target.value)}
+            >
+              <option value="">全部来源</option>
+              <option value="builtin">内置模型</option>
+              <option value="project_trained">项目训练</option>
+            </select>
+          </label>
+          <label className="text-xs text-muted-foreground">
+            发布状态
+            <select
+              className={`${selectClass} mt-1 block`}
+              value={status}
+              onChange={(event) => update("model_status", event.target.value)}
+            >
+              <option value="">全部状态</option>
+              {Object.entries(publicationLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      )}
-      {catalog.data && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              <strong className="font-medium text-foreground">{groups.length} 组模型</strong> ·{" "}
-              {catalog.data.items.length} 个规格 / 版本
-            </span>
-            <span>各规格信息不同时，请在详情中查看</span>
+        {catalog.isPending && (
+          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+            正在读取模型目录…
+          </p>
+        )}
+        {catalog.isError && (
+          <div role="alert" className="rounded-md border border-border p-4">
+            <p className="mb-2 text-sm">模型目录读取失败，请重试。</p>
+            <Button size="sm" onClick={() => void catalog.refetch()}>
+              重试
+            </Button>
           </div>
-          <div className={listStyles.surface}>
-            <div className={listStyles.scroll}>
-              <table className={listStyles.table}>
-                <thead>
-                  <tr>
-                    {["模型 / 来源", "型号规格", "任务", "类别", "使用状态", "操作"].map(
-                      (label) => (
-                        <th key={label} scope="col">
-                          {label}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {groups.slice((page - 1) * pageSize, page * pageSize).map((group) => {
-                    const entry = group.entries[0];
-                    return (
-                      <tr key={group.id} className="align-top">
-                        <td className="min-w-44 px-3 py-3">
-                          <button
-                            type="button"
-                            onClick={(event) => showDetail(group, event.currentTarget)}
-                            className="text-left font-medium text-foreground hover:underline"
-                          >
-                            {group.name}
-                            {group.series && (
-                              <span className="mt-1 block font-mono text-primary">
-                                {group.series}
-                              </span>
-                            )}
-                          </button>
-                          <p className="mt-1 text-muted-foreground">
-                            {entry.project?.name ?? "内置模型"} · {entry.framework ?? "未声明框架"}
-                          </p>
-                        </td>
-                        <td className="min-w-40 px-3 py-3">
-                          <VariantLabels group={group} />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">{taskLabel(entry.task)}</td>
-                        <td className="min-w-32 px-3 py-3">
-                          {group.entries.every(
-                            (item) =>
-                              classCountLabel(item) === classCountLabel(entry) &&
-                              classSourceLabel(item) === classSourceLabel(entry),
-                          ) ? (
-                            <ClassSummary entry={entry} />
-                          ) : (
-                            <p className="text-muted-foreground">类别因规格而异</p>
-                          )}
-                        </td>
-                        <td className="min-w-40 px-3 py-3">
-                          {group.entries.every(
-                            (item) =>
-                              item.operations.preannotate.allowed ===
-                                entry.operations.preannotate.allowed &&
-                              usageLabel(item) === usageLabel(entry) &&
-                              deploymentLabel(item) === deploymentLabel(entry),
-                          ) ? (
-                            <UsageSummary entry={entry} />
-                          ) : (
-                            <p className="text-muted-foreground">使用状态因规格而异</p>
-                          )}
-                        </td>
-                        <td className="min-w-28 px-3 py-3">
-                          <div className="flex flex-col items-start gap-2 whitespace-nowrap">
+        )}
+        {catalog.data && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                <strong className="font-medium text-foreground">{groups.length} 组模型</strong> ·{" "}
+                {catalog.data.items.length} 个规格 / 版本
+              </span>
+              <span>各规格信息不同时，请在详情中查看</span>
+            </div>
+            <div className={listStyles.surface}>
+              <div className={listStyles.scroll}>
+                <table className={listStyles.table}>
+                  <thead>
+                    <tr>
+                      {["模型 / 来源", "型号规格", "任务", "类别", "使用状态", "操作"].map(
+                        (label) => (
+                          <th key={label} scope="col">
+                            {label}
+                          </th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.slice((page - 1) * pageSize, page * pageSize).map((group) => {
+                      const entry = group.entries[0];
+                      return (
+                        <tr key={group.id} className="align-top">
+                          <td className="min-w-44 px-3 py-3">
                             <button
                               type="button"
                               onClick={(event) => showDetail(group, event.currentTarget)}
-                              className="font-medium text-primary hover:underline"
+                              className="text-left font-medium text-foreground hover:underline"
                             >
-                              查看详情
+                              {group.name}
+                              {group.series && (
+                                <span className="mt-1 block font-mono text-primary">
+                                  {group.series}
+                                </span>
+                              )}
                             </button>
-                            {group.entries.length === 1 && (
-                              <ModelActions entry={entry} projectId={projectId} />
+                            <p className="mt-1 text-muted-foreground">
+                              {entry.project?.name ?? "内置模型"} ·{" "}
+                              {entry.framework ?? "未声明框架"}
+                            </p>
+                          </td>
+                          <td className="min-w-40 px-3 py-3">
+                            <VariantLabels group={group} />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">{taskLabel(entry.task)}</td>
+                          <td className="min-w-32 px-3 py-3">
+                            {group.entries.every(
+                              (item) =>
+                                classCountLabel(item) === classCountLabel(entry) &&
+                                classSourceLabel(item) === classSourceLabel(entry),
+                            ) ? (
+                              <ClassSummary entry={entry} />
+                            ) : (
+                              <p className="text-muted-foreground">类别因规格而异</p>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                          <td className="min-w-40 px-3 py-3">
+                            {group.entries.every(
+                              (item) =>
+                                item.operations.preannotate.allowed ===
+                                  entry.operations.preannotate.allowed &&
+                                usageLabel(item) === usageLabel(entry) &&
+                                deploymentLabel(item) === deploymentLabel(entry),
+                            ) ? (
+                              <UsageSummary entry={entry} />
+                            ) : (
+                              <p className="text-muted-foreground">使用状态因规格而异</p>
+                            )}
+                          </td>
+                          <td className="min-w-28 px-3 py-3">
+                            <div className="flex flex-col items-start gap-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(event) => showDetail(group, event.currentTarget)}
+                                className="font-medium text-primary hover:underline"
+                              >
+                                查看详情
+                              </button>
+                              {group.entries.length === 1 && (
+                                <ModelActions entry={entry} projectId={projectId} />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {!groups.length && (
+                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  没有匹配的模型。可调整筛选，或在项目的模型管理中注册训练结果。
+                </p>
+              )}
             </div>
-            {!groups.length && (
-              <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                没有匹配的模型。可调整筛选，或在项目的模型管理中注册训练结果。
-              </p>
-            )}
-          </div>
-          <ListPagination
-            label="模型目录"
-            page={page - 1}
-            pageSize={pageSize}
-            total={groups.length}
-            onPageChange={(next) => update("model_page", String(next + 1))}
-            onPageSizeChange={(size) => update("model_page_size", String(size))}
-          />
-        </>
-      )}
+          </>
+        )}
+      </div>
+      <ListPagination
+        label="模型目录"
+        page={page - 1}
+        pageSize={pageSize}
+        loading={catalog.isPending}
+        total={catalog.data ? groups.length : undefined}
+        onPageChange={(next) => update("model_page", String(next + 1))}
+        onPageSizeChange={(size) => update("model_page_size", String(size))}
+      />
+
       <Sheet
         open={!!detail}
         onOpenChange={(open) => {

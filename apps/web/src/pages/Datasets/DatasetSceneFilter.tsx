@@ -63,7 +63,7 @@ function SceneFilterOwner({
   if (data?.selected && !choices.some((row) => row.id === data.selected!.id))
     choices.unshift(data.selected);
   return (
-    <div className="border-t border-border pt-3">
+    <div className="pt-3">
       <div className="grid items-end gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs text-muted-foreground">
           Scene 筛选

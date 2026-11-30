@@ -443,7 +443,7 @@ export function DatasetQualityBulkReview({
                   预览已过期，请重新生成。
                 </p>
               )}
-              <details className="border-t border-border">
+              <details>
                 <summary className="cursor-pointer py-2 text-sm">查看固定名单</summary>
                 {!!previewMembers.error && <Failure error={previewMembers.error} />}
                 {previewMembers.isLoading && (

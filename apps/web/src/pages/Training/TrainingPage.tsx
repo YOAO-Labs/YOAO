@@ -21,6 +21,7 @@ import { TrainingWarehouseCards } from "./TrainingWarehouseCards";
 import { TrainingQueuePanel } from "./TrainingQueuePanel";
 import { TrainingError, TrainingLoading } from "./TrainingFeedback";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { listStyles } from "@/components/ui/listStyles";
 
 export function TrainingPage() {
   const [params, setParams] = useSearchParams();
@@ -83,7 +84,7 @@ export function TrainingPage() {
     }
   }, [projects.data, projectPage, projectPageSize]);
   return (
-    <PageContainer>
+    <PageContainer className={tab === "queue" ? listStyles.page : undefined}>
       <header className="mb-5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight">训练队列</h1>
@@ -123,7 +124,12 @@ export function TrainingPage() {
           </div>
         </div>
       </header>
-      <Tabs value={tab} activationMode="manual" onValueChange={(value) => patch({ tab: value })}>
+      <Tabs
+        className={tab === "queue" ? listStyles.pane : undefined}
+        value={tab}
+        activationMode="manual"
+        onValueChange={(value) => patch({ tab: value })}
+      >
         <TabsList
           variant="line"
           aria-label="训练队列视图"
@@ -337,7 +343,7 @@ export function TrainingPage() {
             </aside>
           </div>
         </TabsContent>
-        <TabsContent value="queue">
+        <TabsContent value="queue" className={listStyles.pane}>
           <TrainingQueuePanel
             query={queue}
             state={state}

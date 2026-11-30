@@ -102,7 +102,7 @@ export function TrainingParameterInventory({
       </p>
       <div className="grid max-h-96 gap-x-4 overflow-y-auto sm:grid-cols-2">
         {fields.map((field) => (
-          <article key={field.key} className="min-w-0 border-t border-border px-1 py-3 text-xs">
+          <article key={field.key} className="min-w-0 px-1 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium">{field.label}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">

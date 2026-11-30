@@ -360,7 +360,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
 
   return (
     <section>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <h3 className="text-sm font-semibold">类别与属性</h3>
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <Button size="sm" variant="ghost" onClick={() => setPrefillOpen(true)}>
