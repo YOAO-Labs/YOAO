@@ -52,7 +52,12 @@ export default function AIPreAnnotateJobsPage() {
   };
 
   return (
-    <Tabs className={styles.page} value={tab} activation="manual" onValueChange={setTab}>
+    <Tabs
+      className={`${listStyles.pane} gap-4`}
+      value={tab}
+      activation="manual"
+      onValueChange={setTab}
+    >
       <TabsList aria-label="任务类型" className="inline-flex items-center gap-1">
         <TabsTab value="image" className={JOB_TAB_CLASS}>
           图像
@@ -61,10 +66,10 @@ export default function AIPreAnnotateJobsPage() {
           视频
         </TabsTab>
       </TabsList>
-      <TabsPanel value="image">
+      <TabsPanel value="image" className={listStyles.pane}>
         <ImageJobsPanel projectId={projectId} />
       </TabsPanel>
-      <TabsPanel value="video">
+      <TabsPanel value="video" className={listStyles.pane}>
         <VideoTrackerJobsPanel projectId={projectId} />
       </TabsPanel>
     </Tabs>
@@ -230,7 +235,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
   }, [jobsQ.data, lastPage, page, searchDraftPending, setSearchParams]);
 
   return (
-    <section aria-label="图像任务历史">
+    <section aria-label="图像任务历史" className={listStyles.pane}>
       <div className={styles.cardHeader}>
         <span className="shrink-0">图片预标任务 ({total})</span>
         <FilterGroup compact label="筛选" hideLabel className="flex-wrap">
@@ -264,7 +269,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           />
         </FilterGroup>
       </div>
-      <div className={styles.cardBody}>
+      <div className={`${listStyles.viewport} px-4`}>
         {jobsQ.isLoading ? (
           <div className={styles.message}>加载中…</div>
         ) : items.length === 0 ? (
@@ -309,20 +314,18 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
             </div>
           </div>
         )}
-
-        <ListPagination
-          label="图片预标任务"
-          page={page - 1}
-          pageSize={pageSize}
-          total={total}
-          hasNext={hasNext}
-          loading={jobsQ.isFetching}
-          onPageChange={(next) => updateImageUrl({ page: next + 1 }, { replace: false })}
-          onPageSizeChange={(size) =>
-            updateImageUrl({ page: 1, pageSize: size }, { replace: false })
-          }
-        />
       </div>
+
+      <ListPagination
+        label="图片预标任务"
+        page={page - 1}
+        pageSize={pageSize}
+        total={total}
+        hasNext={hasNext}
+        loading={jobsQ.isFetching}
+        onPageChange={(next) => updateImageUrl({ page: next + 1 }, { replace: false })}
+        onPageSizeChange={(size) => updateImageUrl({ page: 1, pageSize: size }, { replace: false })}
+      />
       {selectedJobId && (
         <AsyncJobDetailModal
           key={selectedJobId}

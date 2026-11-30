@@ -1,4 +1,6 @@
 .page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   padding: 24px;
   overflow: auto;
@@ -47,6 +49,8 @@
 .layout,
 .layoutWithDetail {
   display: grid;
+  flex: 1;
+  min-height: 0;
   gap: 14px;
 }
 
@@ -237,7 +241,6 @@
 
 .resolution {
   padding-top: 8px;
-  border-top: 1px solid var(--sc-border);
 }
 
 .mediumText,

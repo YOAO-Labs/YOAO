@@ -336,7 +336,7 @@ export function AdminProjectsDashboard() {
   };
 
   return (
-    <PageContainer>
+    <PageContainer className={listStyles.page}>
       <div className="mb-5 flex items-end justify-between gap-6 max-[900px]:flex-col max-[900px]:items-start">
         <div>
           <h1 className="mb-1 text-xl font-semibold">Dashboard</h1>
@@ -405,8 +405,8 @@ export function AdminProjectsDashboard() {
         />
       </div>
 
-      <section aria-labelledby="all-projects-title">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
+      <section aria-labelledby="all-projects-title" className={listStyles.pane}>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
           <div className="flex items-center gap-3 max-[900px]:flex-wrap">
             <h3 id="all-projects-title" className="text-sm font-semibold">
               全部项目
@@ -423,7 +423,7 @@ export function AdminProjectsDashboard() {
               ))}
             </FilterGroup>
           </div>
-          <div className="flex gap-2 max-[900px]:flex-wrap">
+          <div className="flex max-w-full flex-wrap gap-2">
             <SearchInput
               placeholder="搜索项目..."
               value={query}
@@ -462,29 +462,29 @@ export function AdminProjectsDashboard() {
             </Button>
           </div>
         )}
-        {isError && !projectPage ? (
-          <div
-            role="alert"
-            className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
-          >
-            项目列表暂时无法加载
-            <Button size="xs" onClick={() => void refetch()}>
-              重新加载
-            </Button>
-          </div>
-        ) : viewMode === "grid" ? (
-          isLoading ? (
-            <div className="p-10 text-center text-muted-foreground">加载中...</div>
+        <div className={listStyles.viewport}>
+          {isError && !projectPage ? (
+            <div
+              role="alert"
+              className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
+            >
+              项目列表暂时无法加载
+              <Button size="xs" onClick={() => void refetch()}>
+                重新加载
+              </Button>
+            </div>
+          ) : viewMode === "grid" ? (
+            isLoading ? (
+              <div className="p-10 text-center text-muted-foreground">加载中...</div>
+            ) : (
+              <ProjectGrid
+                projects={projects}
+                onOpen={onOpenProject}
+                canManage={() => true}
+                onSettings={onSettings}
+              />
+            )
           ) : (
-            <ProjectGrid
-              projects={projects}
-              onOpen={onOpenProject}
-              canManage={() => true}
-              onSettings={onSettings}
-            />
-          )
-        ) : (
-          <div className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
             <table className={`${listStyles.table} min-w-[1040px]`}>
               <thead>
                 <tr>
@@ -521,8 +521,8 @@ export function AdminProjectsDashboard() {
                 )}
               </tbody>
             </table>
-          </div>
-        )}
+          )}
+        </div>
         {(!isError || projectPage) && (
           <ProjectPagination
             page={currentUrl.page}

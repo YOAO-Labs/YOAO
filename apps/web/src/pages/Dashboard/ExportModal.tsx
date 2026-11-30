@@ -528,7 +528,7 @@ function ExportForm({
                     onToggle={() => toggleTarget(o.value)}
                   />
                 ) : (
-                  <div key={o.label} className="border-t border-border">
+                  <div key={o.label}>
                     <button
                       type="button"
                       onClick={() => setYoloExpanded((v) => !v)}
@@ -579,7 +579,7 @@ function ExportForm({
         (targets.includes("coco-multicamera") ||
           targets.includes("kitti") ||
           targets.includes("nuscenes")) && (
-          <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <div className="flex flex-col gap-2 pt-3">
             {targets.includes("kitti") && (
               <>
                 <label

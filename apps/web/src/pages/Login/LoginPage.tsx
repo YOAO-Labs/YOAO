@@ -205,7 +205,7 @@ export function LoginPage() {
           </form>
 
           {import.meta.env.MODE !== "production" && (
-            <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
+            <div className="mt-5 text-xs text-muted-foreground">
               <div className="mb-1.5 font-medium text-muted-foreground">
                 测试账号 (密码统一: 123456)
               </div>

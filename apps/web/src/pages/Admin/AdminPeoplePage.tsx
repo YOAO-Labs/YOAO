@@ -1,3 +1,4 @@
+import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -182,7 +183,7 @@ export function AdminPeoplePage() {
   const pagination = useListPagination(items, JSON.stringify(peopleParams));
 
   return (
-    <PageContainer>
+    <PageContainer className={listStyles.page}>
       <div className="mb-4 flex items-end justify-between">
         <div>
           <h1 className="mb-1 text-xl font-semibold">成员绩效</h1>
@@ -210,87 +211,82 @@ export function AdminPeoplePage() {
         </div>
       </div>
 
-      <div className="sticky top-16 z-local-5 mb-4">
-        <Card>
-          <div className="flex flex-wrap items-center gap-2 p-3">
-            <FilterGroup label="角色" compact>
-              {ROLE_OPTS.map((option) => (
-                <FilterToggle
-                  key={option.v}
-                  active={role === option.v}
-                  onClick={() => patch({ role: option.v }, { replace: false })}
-                >
-                  {option.label}
-                </FilterToggle>
-              ))}
-            </FilterGroup>
-            <FilterGroup label="时间" compact>
-              {PERIOD_OPTS.map((option) => (
-                <FilterToggle
-                  key={option.v}
-                  active={period === option.v}
-                  onClick={() => patch({ period: option.v as PeoplePeriod }, { replace: false })}
-                >
-                  {option.label}
-                </FilterToggle>
-              ))}
-            </FilterGroup>
-            <SortOptions
-              label="排序"
-              opts={SORT_OPTS}
-              value={sort}
-              onChange={(v: string) => patch({ sort: v as PeopleSort }, { replace: false })}
-            />
-            <FilterGroup label="项目" compact>
-              <FilterSelect
-                className="max-w-[200px]"
-                value={project}
-                onChange={(e) => patch({ project: e.target.value }, { replace: false })}
-                aria-label="项目范围"
-              >
-                {!isProjectAdmin && <option value="">全部项目（全局）</option>}
-                {projectOpts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </FilterSelect>
-            </FilterGroup>
-            <input
-              type="search"
-              placeholder="姓名 / 邮箱"
-              value={queryDraft}
-              onChange={(e) => {
-                syncingQueryDraft.current = false;
-                setQueryDraft(e.target.value);
-              }}
-              onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-                if (e.key === "Enter")
-                  patch({ q: e.currentTarget.value.trim() }, { replace: true });
-              }}
-              className={`${FIELD_CLASS} ml-auto min-w-[200px]`}
-            />
-          </div>
-        </Card>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <FilterGroup label="角色" compact>
+          {ROLE_OPTS.map((option) => (
+            <FilterToggle
+              key={option.v}
+              active={role === option.v}
+              onClick={() => patch({ role: option.v }, { replace: false })}
+            >
+              {option.label}
+            </FilterToggle>
+          ))}
+        </FilterGroup>
+        <FilterGroup label="时间" compact>
+          {PERIOD_OPTS.map((option) => (
+            <FilterToggle
+              key={option.v}
+              active={period === option.v}
+              onClick={() => patch({ period: option.v as PeoplePeriod }, { replace: false })}
+            >
+              {option.label}
+            </FilterToggle>
+          ))}
+        </FilterGroup>
+        <SortOptions
+          label="排序"
+          opts={SORT_OPTS}
+          value={sort}
+          onChange={(v: string) => patch({ sort: v as PeopleSort }, { replace: false })}
+        />
+        <FilterGroup label="项目" compact>
+          <FilterSelect
+            className="max-w-[200px]"
+            value={project}
+            onChange={(e) => patch({ project: e.target.value }, { replace: false })}
+            aria-label="项目范围"
+          >
+            {!isProjectAdmin && <option value="">全部项目（全局）</option>}
+            {projectOpts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </FilterSelect>
+        </FilterGroup>
+        <input
+          type="search"
+          placeholder="姓名 / 邮箱"
+          value={queryDraft}
+          onChange={(e) => {
+            syncingQueryDraft.current = false;
+            setQueryDraft(e.target.value);
+          }}
+          onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+            if (e.key === "Enter") patch({ q: e.currentTarget.value.trim() }, { replace: true });
+          }}
+          className={`${FIELD_CLASS} ml-auto min-w-[200px]`}
+        />
       </div>
 
-      {isLoading ? (
-        <div className="p-15 text-center text-muted-foreground">加载中...</div>
-      ) : items.length === 0 ? (
-        <Card>
+      <div className={listStyles.viewport}>
+        {isLoading ? (
+          <div className="p-15 text-center text-muted-foreground">加载中...</div>
+        ) : items.length === 0 ? (
           <div className="px-4 py-12 text-center text-muted-foreground">
             <Icon name="users" size={36} className="mb-2.5 opacity-25" />
             <div className="mb-1 text-sm">暂无成员数据</div>
             <div className="text-xs text-muted-foreground">调整筛选条件重试</div>
           </div>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-          {pagination.items.map((it) => (
-            <PersonCard key={it.user_id} item={it} onClick={() => setActiveUserId(it.user_id)} />
-          ))}
-        </div>
-      )}
+        ) : (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
+            {pagination.items.map((it) => (
+              <PersonCard key={it.user_id} item={it} onClick={() => setActiveUserId(it.user_id)} />
+            ))}
+          </div>
+        )}
+      </div>
 
       <ListPagination
         label="成员绩效"
@@ -761,10 +757,7 @@ function DrillTaskList({
         <div className="py-1 text-xs text-muted-foreground">该项目内无匹配任务</div>
       ) : (
         tasks.map((t) => (
-          <div
-            key={t.id}
-            className="flex items-center justify-between border-b border-border px-2 py-1 text-xs last:border-b-0"
-          >
+          <div key={t.id} className="flex items-center justify-between px-2 py-1 text-xs">
             <span className="mono">{t.display_id}</span>
             <span className="text-muted-foreground">{t.status}</span>
           </div>

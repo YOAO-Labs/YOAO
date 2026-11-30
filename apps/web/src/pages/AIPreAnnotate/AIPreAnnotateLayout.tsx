@@ -1,5 +1,6 @@
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { listStyles } from "@/components/ui/listStyles";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 
@@ -34,18 +35,18 @@ const VIEWS: Array<{
 ];
 
 export default function AIPreAnnotateLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const active = VIEWS.find((view) => view.path === pathname.replace(/\/+$/, "")) ?? VIEWS[0];
+  const listView =
+    active.path === "/ai-pre/jobs" ||
+    (active.path === "/ai-pre" && !new URLSearchParams(search).get("project"));
   return (
-    <PageContainer>
+    <PageContainer className={listView ? listStyles.page : undefined}>
       <header className="mb-4">
         <h1 className="mb-1 text-xl font-semibold">{active.title}</h1>
         <p className="text-sm text-muted-foreground">{active.description}</p>
       </header>
-      <nav
-        aria-label="AI 预标视图"
-        className="mb-5 flex gap-5 overflow-x-auto border-b border-border"
-      >
+      <nav aria-label="AI 预标视图" className="mb-5 flex shrink-0 gap-5 overflow-x-auto">
         {VIEWS.map((view) => (
           <Link
             key={view.path}
@@ -63,7 +64,7 @@ export default function AIPreAnnotateLayout() {
           </Link>
         ))}
       </nav>
-      <div className="min-w-0">
+      <div className={listView ? listStyles.pane : "min-w-0"}>
         <Outlet />
       </div>
     </PageContainer>

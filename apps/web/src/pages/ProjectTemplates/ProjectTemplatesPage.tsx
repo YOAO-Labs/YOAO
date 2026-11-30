@@ -1,3 +1,4 @@
+import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
@@ -158,7 +159,7 @@ export function ProjectTemplatesPage() {
   const isSuperAdmin = me?.role === "super_admin";
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${listStyles.page}`}>
       <div className={styles.header}>
         <div>
           <h2 className={styles.title}>项目模板库</h2>
@@ -197,28 +198,30 @@ export function ProjectTemplatesPage() {
         />
       </div>
 
-      {list.isLoading ? (
-        <div className={styles.empty}>加载中…</div>
-      ) : templates.length === 0 ? (
-        <div className={styles.empty}>
-          暂无模板
-          {activeTab === "我的模板" ? "，点击「新建模板」开始" : ""}
-        </div>
-      ) : (
-        <div className={styles.grid}>
-          {pagination.items.map((t) => (
-            <TemplateCard
-              key={t.id}
-              template={t}
-              canEdit={isSuperAdmin || t.created_by === me?.id}
-              onApply={() => handleApply(t)}
-              onDuplicate={() => handleDuplicate(t)}
-              onEdit={() => handleEdit(t)}
-              onDelete={() => handleDelete(t)}
-            />
-          ))}
-        </div>
-      )}
+      <div className={listStyles.viewport}>
+        {list.isLoading ? (
+          <div className={styles.empty}>加载中…</div>
+        ) : templates.length === 0 ? (
+          <div className={styles.empty}>
+            暂无模板
+            {activeTab === "我的模板" ? "，点击「新建模板」开始" : ""}
+          </div>
+        ) : (
+          <div className={styles.grid}>
+            {pagination.items.map((t) => (
+              <TemplateCard
+                key={t.id}
+                template={t}
+                canEdit={isSuperAdmin || t.created_by === me?.id}
+                onApply={() => handleApply(t)}
+                onDuplicate={() => handleDuplicate(t)}
+                onEdit={() => handleEdit(t)}
+                onDelete={() => handleDelete(t)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
 
       <ListPagination
         label="项目模板"
