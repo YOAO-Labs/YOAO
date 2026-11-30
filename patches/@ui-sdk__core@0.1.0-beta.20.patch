@@ -1,3 +1,37 @@
+diff --git a/dist/components/menu/menu-parts.js b/dist/components/menu/menu-parts.js
+index 213f61ce56e0d66def037c2d973c3cc81f07c71a..7195fcffe1ca30660eb0cf5bd568000bb723e2d4 100644
+--- a/dist/components/menu/menu-parts.js
++++ b/dist/components/menu/menu-parts.js
+@@ -24,7 +24,7 @@ import {
+ } from "../../foundation/lists/item-icon.js";
+ import { checkedAttrs, idPart, openAttrs } from "../../foundation/kernel/attrs.js";
+ import { on, selectEvent } from "../../foundation/kernel/events.js";
+-import { trackInput } from "../../foundation/kernel/modality.js";
++import { retainInput } from "../../foundation/kernel/modality.js";
+ import {
+   awake,
+   firstAsleep,
+@@ -267,10 +267,10 @@ var menuSlots = (slot) => ({
+     asleep(el, part) {
+       const { store, key, id } = part;
+       checkName(el, "The trigger", { component: "menu", id });
+-      trackInput();
++      const stopInput = retainInput();
+       const state = store.get();
+       if (state.nested) {
+-        return;
++        return stopInput;
+       }
+       const change = {};
+       if (state.trigger === null) {
+@@ -287,6 +287,7 @@ var menuSlots = (slot) => ({
+         el.id = `${id}-trigger`;
+       }
+       const cleanups = [
++        stopInput,
+         keyWhileBound(store, "triggers", key),
+         // A root trigger's shortcut opens the menu with its first item focused, or closes it.
+         bindPartShortcut(
 diff --git a/dist/components/tabs/tabs.js b/dist/components/tabs/tabs.js
 index 6d9fbeae85be746382334e9d138fa905426691c9..aca3feb1eeea8f7962847241f5f1f5ce45d2902b 100644
 --- a/dist/components/tabs/tabs.js
@@ -32,30 +66,72 @@ index 6d9fbeae85be746382334e9d138fa905426691c9..aca3feb1eeea8f7962847241f5f1f5ce
        role: "tablist",
        keys: (state) => [
          ...state.orientation === "vertical" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"],
+diff --git a/dist/foundation/kernel/input-source.js b/dist/foundation/kernel/input-source.js
+index fe729e6be570f2615b80b48f69665d1a8f188cd5..1937c926a8ca498f8e8f6b7fe7c440ff420a1365 100644
+--- a/dist/foundation/kernel/input-source.js
++++ b/dist/foundation/kernel/input-source.js
+@@ -1,5 +1,6 @@
+ // src/foundation/kernel/input-source.ts
+-import { sourceOf, trackInput } from "./modality.js";
++import { retainInput, sourceOf, trackInput } from "./modality.js";
++import { whenKept } from "./keep.js";
+ import { changeFrom, commitFrom } from "./change.js";
+ import {
+   createDetails,
+@@ -11,10 +12,14 @@ function inputSource() {
+   trackInput();
+   return changeSource;
+ }
+-function createChange(context, source = inputSource()) {
++function keptInputSource() {
++  whenKept(retainInput);
++  return changeSource;
++}
++function createChange(context, source = keptInputSource()) {
+   return changeFrom(context, source);
+ }
+-function createCommit(context, source = inputSource()) {
++function createCommit(context, source = keptInputSource()) {
+   return commitFrom(context, source);
+ }
+ function dispatch(context, name, value, details) {
 diff --git a/dist/foundation/kernel/modality.d.ts b/dist/foundation/kernel/modality.d.ts
-index 395b36cdefc43ec36cef9b640335a0cd2f2e01f2..a10b0a080984ae0ac1ac2c797f207db80de15fd5 100644
+index 395b36cdefc43ec36cef9b640335a0cd2f2e01f2..4d8013cd8576f70d9819a21171ba50bbd7d9d2a2 100644
 --- a/dist/foundation/kernel/modality.d.ts
 +++ b/dist/foundation/kernel/modality.d.ts
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
   * to call often.
   */
  declare function trackInput(): void;
 +declare function bindInputEvents(target: Document | HTMLElement): () => void;
++declare function retainInput(): () => void;
 +declare const observedSourceOf: typeof sourceOf;
  /**
   * How an event came about: a mouse, a finger, a pen or the keyboard. A click
   * with no pointer or key behind it is `"virtual"`, which may be assistive
-@@ -24,4 +26,4 @@ declare function restoreFocus(el: HTMLElement): void;
+@@ -24,4 +27,4 @@ declare function restoreFocus(el: HTMLElement): void;
  declare function moveFocus(el: HTMLElement): void;
  declare const modalityOf: (opener: string) => "keyboard" | "pointer";
  declare function trackModality(el: HTMLElement, initial: "keyboard" | "pointer", keys?: () => (HTMLElement | undefined)[]): () => void;
 -export { isFocusFromKeyboard, modalityOf, moveFocus, restoreFocus, sourceOf, trackInput, trackModality, };
-+export { bindInputEvents, isFocusFromKeyboard, modalityOf, moveFocus, observedSourceOf, restoreFocus, sourceOf, trackInput, trackModality, };
++export { bindInputEvents, isFocusFromKeyboard, modalityOf, moveFocus, observedSourceOf, restoreFocus, retainInput, sourceOf, trackInput, trackModality, };
 diff --git a/dist/foundation/kernel/modality.js b/dist/foundation/kernel/modality.js
-index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda273b02d36 100644
+index 9e810165427f06f064a1e1d674f515ff037e519b..a223458e287aa1b91a1dca4f0274d19be6440891 100644
 --- a/dist/foundation/kernel/modality.js
 +++ b/dist/foundation/kernel/modality.js
-@@ -40,18 +40,24 @@ function notePress(event) {
+@@ -1,8 +1,9 @@
+ // src/foundation/kernel/modality.ts
+ import { trusted } from "./trusted.js";
+ var modality = "pointer";
+-var installed = false;
+-var scheduled = false;
++var unbind;
++var owners = 0;
++var standalone = false;
+ var restoring = false;
+ var moving = false;
+ var windowLeft = false;
+@@ -40,29 +41,49 @@ function notePress(event) {
    const type = event.pointerType;
    lastPointer = isSyntheticPointer(event) ? "virtual" : type === "touch" || type === "pen" ? type : "mouse";
  }
@@ -71,11 +147,15 @@ index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda2
 +    target.removeEventListener("touchstart", notePress, true);
 +  };
 +}
++function noteWindowBlur(event) {
++  if (event.target === window) windowLeft = true;
++}
  function install() {
-   if (installed || typeof document === "undefined") {
+-  if (installed || typeof document === "undefined") {
++  if (unbind || typeof document === "undefined") {
      return;
    }
-   installed = true;
+-  installed = true;
 -  document.addEventListener("keydown", noteKeydown, true);
 -  document.addEventListener("keyup", noteKey, true);
 -  document.addEventListener("pointerdown", notePress, true);
@@ -83,11 +163,41 @@ index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda2
 -    capture: true,
 -    passive: true
 -  });
-+  bindInputEvents(document);
-   window.addEventListener("blur", (event) => {
-     if (event.target === window) {
-       windowLeft = true;
-@@ -84,6 +90,9 @@ function clickSource(event) {
+-  window.addEventListener("blur", (event) => {
+-    if (event.target === window) {
+-      windowLeft = true;
+-    }
+-  });
++  if (!owners) standalone = true;
++  unbind = bindInputEvents(document);
++  window.addEventListener("blur", noteWindowBlur);
++}
++function retainInput() {
++  owners++;
++  install();
++  return releaseInput;
++}
++function releaseInput() {
++  if (--owners || standalone || !unbind) return;
++  unbind();
++  unbind = undefined;
++  window.removeEventListener("blur", noteWindowBlur);
++  modality = "pointer";
++  lastPointer = "mouse";
++  keyTarget = null;
++  pointerPressed = windowLeft = false;
+ }
+ function trackInput() {
+-  if (installed || scheduled) {
++  if (standalone) {
+     return;
+   }
+-  scheduled = true;
++  standalone = true;
+   queueMicrotask(install);
+ }
+ function isSyntheticPointer(event) {
+@@ -84,6 +105,9 @@ function clickSource(event) {
  var currentSource = () => modality === "keyboard" ? "keyboard" : lastPointer;
  function sourceOf(event) {
    install();
@@ -97,7 +207,7 @@ index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda2
    if (!event) {
      return currentSource();
    }
-@@ -175,6 +184,8 @@ function trackModality(el, initial, keys = () => []) {
+@@ -175,10 +199,13 @@ function trackModality(el, initial, keys = () => []) {
    };
  }
  export {
@@ -106,3 +216,30 @@ index 9e810165427f06f064a1e1d674f515ff037e519b..8b8480566b5fc6803e9da73ab237fda2
    isFocusFromKeyboard,
    modalityOf,
    moveFocus,
+   restoreFocus,
++  retainInput,
+   sourceOf,
+   trackInput,
+   trackModality
+diff --git a/dist/foundation/popups/popup.js b/dist/foundation/popups/popup.js
+index f431650ed3cb19db2ad0347895327a51d1499f52..2c35c70f06035af66fbc99735551ae2f014ffe99 100644
+--- a/dist/foundation/popups/popup.js
++++ b/dist/foundation/popups/popup.js
+@@ -20,7 +20,7 @@ import {
+   moveFocus,
+   restoreFocus,
+   sourceOf,
+-  trackInput
++  retainInput
+ } from "../kernel/modality.js";
+ import { isAfter } from "../kernel/order.js";
+ import { isBrowser } from "../platform/env.js";
+@@ -607,7 +607,7 @@ function createPopupLayer(options) {
+         } : void 0
+       )
+     );
+-    trackInput();
++    cleanups.push(retainInput());
+     let modal = quiet ? modalTriple(false) : options.modal();
+     const blur = behavior.blur;
+     const persistent = options.persistent?.() ?? [];
