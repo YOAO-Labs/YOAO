@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowLeft, Grid2X2, List, Upload } from "lucide-react";
 import {
   datasetsApi,
@@ -360,7 +361,13 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
     );
   };
   return (
-    <>
+    <Tabs
+      value={state.tab}
+      activation="manual"
+      onValueChange={(tab) => {
+        if (tab !== null) patch({ tab });
+      }}
+    >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{ds.name}</h1>
@@ -417,28 +424,28 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
           <CopyableError message={actionError} />
         </div>
       )}
-      <nav
+      <TabsList
         aria-label="数据集详情页签"
         className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2"
       >
         {tabs.map((tab) => (
-          <Button
+          <TabsTab
             key={tab.value}
-            variant={state.tab === tab.value ? "primary" : "ghost"}
-            size="sm"
-            aria-current={state.tab === tab.value ? "page" : undefined}
-            onClick={() => patch({ tab: tab.value })}
-          >
-            {tab.label}
-          </Button>
+            value={tab.value}
+            render={
+              <Button size="sm" variant={state.tab === tab.value ? "primary" : "ghost"}>
+                {tab.label}
+              </Button>
+            }
+          />
         ))}
-      </nav>
+      </TabsList>
       {workbench.error && (
         <div className="mb-3">
           <ErrorState error={workbench.error} retry={() => void workbench.refetch()} />
         </div>
       )}
-      {state.tab === "data" && (
+      <TabsPanel value="data">
         <section aria-label="数据浏览" className="rounded-lg border border-border bg-card">
           {!archived && freezeFilter && freezeFilter.signature === location.key && (
             <Modal
@@ -722,9 +729,11 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
             }
           />
         </section>
-      )}
-      {state.tab === "quality" && <DatasetQualityPanel datasetId={ds.id} canManage={canManage} />}
-      {state.tab === "sources" && (
+      </TabsPanel>
+      <TabsPanel value="quality">
+        <DatasetQualityPanel datasetId={ds.id} canManage={canManage} />
+      </TabsPanel>
+      <TabsPanel value="sources">
         <section aria-label="来源与同步">
           {canManageLifecycle && ds.data_type === "image" && !ds.is_temporal ? (
             <DirectoryReferencePanel
@@ -741,8 +750,8 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
             </p>
           )}
         </section>
-      )}
-      {state.tab === "projects" && (
+      </TabsPanel>
+      <TabsPanel value="projects">
         <section aria-label="项目关联" className="space-y-3">
           {workbench.isLoading && <p role="status">正在加载关联项目…</p>}
           {workbench.data && !workbench.error && (
@@ -875,8 +884,8 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
             />
           )}
         </section>
-      )}
-      {state.tab === "versions" && (
+      </TabsPanel>
+      <TabsPanel value="versions">
         <section aria-label="关联训练版本" className="rounded-lg border border-border bg-card">
           <div className="border-b border-border p-3">
             <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
@@ -945,7 +954,7 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
             }
           />
         </section>
-      )}
+      </TabsPanel>
       {state.itemId && (
         <ItemInspector
           key={`${ds.id}/${state.itemId}`}
@@ -1040,7 +1049,7 @@ function DatasetDetailContent({ ds }: { ds: DatasetResponse }) {
           </Button>
         </form>
       </Modal>
-    </>
+    </Tabs>
   );
 }
 function ItemInspector({

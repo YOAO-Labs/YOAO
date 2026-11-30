@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
@@ -102,14 +102,6 @@ function LocationProbe() {
 }
 
 describe("AIPreAnnotateJobsPage", () => {
-  beforeAll(() => {
-    if (typeof Element.prototype.getAnimations === "function") return;
-    Element.prototype.getAnimations = () => [];
-    return () => {
-      Reflect.deleteProperty(Element.prototype, "getAnimations");
-    };
-  });
-
   beforeEach(() => {
     localStorage.removeItem("token");
     localStorage.removeItem("auth-storage");

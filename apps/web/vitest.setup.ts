@@ -4,6 +4,10 @@ import { afterEach, vi } from "vitest";
 
 configure({ asyncUtilTimeout: 5000 });
 
+if (!Element.prototype.getAnimations) {
+  Element.prototype.getAnimations = () => [];
+}
+
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
     observe() {}

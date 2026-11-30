@@ -4,7 +4,7 @@
 
 The [React upgrade](evidence/1796005909_vercel-ui-sdk-adoption/react-upgrade-run-ledger.md) landed separately as `21500221a3`. The [jobs tabs pilot](evidence/1796005909_vercel-ui-sdk-adoption/jobs-tabs-run-ledger.md) passed local acceptance on `/ai-pre/jobs` and was committed as `d6f730ed0b`. Its lazy route added 26.3 KiB of gzip-compressed JavaScript. Cold login loaded no SDK code.
 
-The maintainer accepted the jobs pilot and authorized starting D, the five panels on the dataset detail page. The expansion covers the management application, not the annotation or review workbench. Later slices wait for D's acceptance.
+The maintainer accepted the [dataset detail panels (D)](evidence/1796005909_vercel-ui-sdk-adoption/dataset-tabs-run-ledger.md) and their cold-entry cost: 27,342 additional gzip bytes, 410 above the review threshold. After jobs, the same change adds 77 bytes. The decision applies to D only. Next is U, the four user-management panels. Annotation and review workbenches remain excluded.
 
 [Vercel UI SDK](https://github.com/vercel-labs/ui) provides headless interaction behaviors. It does not replace YOAO's design tokens or provide AI chat components. The [published React adapter](https://registry.npmjs.org/@ui-sdk%2Freact/0.1.0-beta.20) requires React and React DOM `>=19`, accepts `@types/react >=19.2.10`, and peers with `@ui-sdk/core`. The adapter and core are both in beta.
 
@@ -49,8 +49,8 @@ flowchart LR
 
 ### D. Dataset detail panels
 
-- [ ] Replace the five navigation buttons in [`DatasetDetailPage.tsx`](../../apps/web/src/pages/Datasets/DatasetDetailPage.tsx) with `/tabs`. They switch content in the same document but currently expose `aria-current="page"` and no tab-to-panel relationship. Keep `parseDatasetDetailUrl` and `patch` as the state owner. Leave the item inspector outside the panels.
-- [ ] Extend [the dataset detail test](../../apps/web/src/pages/Datasets/DatasetDetailPage.test.tsx). In a browser, open a filtered dataset on page two. Arrow to **关联版本** without changing the URL or fetching versions. Enter selects it and fetches the versions. Back and reload restore the original filters, page and view. Closing an inspected item returns focus to its opener. Do not disable existing dataset-level queries to make the request check pass.
+- [x] Replace the five navigation buttons in [`DatasetDetailPage.tsx`](../../apps/web/src/pages/Datasets/DatasetDetailPage.tsx) with manual `/tabs`. `parseDatasetDetailUrl` and `patch` still own selection; the item inspector remains outside the panels.
+- [x] Extend [the dataset detail test](../../apps/web/src/pages/Datasets/DatasetDetailPage.test.tsx). On a filtered second page, arrowing to **关联版本** does not change the URL or request versions; Enter fetches them. Back and reload restore the original filter, page and view. Escape returns focus to the inspected sample. Dataset-level queries remain unchanged.
 
 ### U. User-management panels
 
