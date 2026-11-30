@@ -88,7 +88,7 @@ export function MigrationWindowBinding({
   windowId?: string | null;
   windowRevision?: number | null;
   onOpen: (button: HTMLButtonElement) => void;
-  buttonRef?: RefObject<HTMLButtonElement>;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   if (!windowId)
     return <p className="text-xs text-muted-foreground">普通清单路径 · 未绑定迁移窗口</p>;

@@ -157,7 +157,7 @@ function ChangeOwner({
   trigger,
 }: Props & {
   session: number;
-  trigger: RefObject<HTMLButtonElement>;
+  trigger: RefObject<HTMLButtonElement | null>;
 }) {
   const noun = {
     avatars: "头像",

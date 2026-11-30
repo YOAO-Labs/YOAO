@@ -184,7 +184,7 @@ export function ContextToolbar({
           <div
             data-testid={`${id}-quick-disclosure`}
             aria-hidden={!quickOpen}
-            {...(!quickOpen ? { inert: "" } : {})}
+            inert={!quickOpen}
             className={cn(styles.quickDisclosure, quickOpen && styles.quickDisclosureOpen)}
           >
             <div className="min-h-0 overflow-hidden">
@@ -285,7 +285,7 @@ export function ContextToolbar({
         <div
           ref={panelRef}
           aria-hidden={!open || undefined}
-          {...(!open ? { inert: "" } : {})}
+          inert={!open}
           data-workbench-context-toolbar
           aria-label={`${label} 设置`}
           data-testid={`${id}-toolbar`}

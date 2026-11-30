@@ -29,8 +29,10 @@ export function TrainingLogViewer({
   const [earlierError, setEarlierError] = useState("");
   const box = useRef<HTMLPreElement>(null);
   const alive = useRef(true);
-  const request = useRef<AbortController>();
-  const anchor = useRef<{ sequence?: string; offset: number; top: number; height: number }>();
+  const request = useRef<AbortController>(undefined);
+  const anchor = useRef<{ sequence?: string; offset: number; top: number; height: number }>(
+    undefined,
+  );
   const stream = useRef(data?.stream_id);
   stream.current = data?.stream_id;
   useEffect(() => {

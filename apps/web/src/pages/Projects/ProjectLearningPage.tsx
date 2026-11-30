@@ -74,7 +74,7 @@ const isDatasetTaskFilter = (value: unknown): value is DatasetTaskFilter =>
   value === "all" || isDatasetTask(value);
 
 export type ProjectLearningOutletContext = {
-  createButtonRef: RefObject<HTMLButtonElement>;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
 };
 
 const inputClass =
@@ -153,7 +153,7 @@ function ProjectLearningContent({
 }: {
   projectId: string;
   scope: string;
-  createButtonRef: RefObject<HTMLButtonElement>;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [params, setParams] = useSearchParams();
   const { owner, owns, assert } = useTrainingViewOwner(projectId, scope);
