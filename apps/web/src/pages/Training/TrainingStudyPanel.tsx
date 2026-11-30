@@ -118,10 +118,7 @@ export function TrainingStudyPanel({
     setError("");
   };
   return (
-    <section
-      aria-label="参数搜索"
-      className="mb-5 min-w-0 rounded-xl border border-border bg-card p-4"
-    >
+    <section aria-label="参数搜索" className="mb-5 min-w-0 border-b border-border pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -213,14 +210,14 @@ export function TrainingStudyPanel({
                 {study.message} · 最大化 {study.plan.objective.replace("metrics/", "")} ·{" "}
                 {study.plan.trials.length} 个组合 / {study.plan.planned_epochs} 轮计划
               </p>
-              <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-4">
+              <dl className="mt-4 grid gap-3 border-y border-border py-3 text-xs sm:grid-cols-4">
                 {[
                   ["已结算原生时间", secondsLabel(study.accounting.consumed_seconds)],
                   ["活动试验预留", secondsLabel(study.accounting.reserved_seconds)],
                   ["可用余额", secondsLabel(study.accounting.remaining_seconds)],
                   ["原生时间总上限", secondsLabel(study.plan.budgets.max_native_seconds)],
                 ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg bg-muted p-3">
+                  <div key={label}>
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="mt-1 font-medium">{value}</dd>
                   </div>
@@ -241,12 +238,9 @@ export function TrainingStudyPanel({
               <p className="mt-3 flex items-center gap-1 text-2xs text-muted-foreground">
                 计划摘要 <CopyValueButton value={study.plan_digest} label="复制搜索计划摘要" />
               </p>
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 divide-y divide-border">
                 {trials.items.map((trial) => (
-                  <article
-                    key={trial.id}
-                    className="min-w-0 rounded-lg border border-border p-3 text-xs"
-                  >
+                  <article key={trial.id} className="min-w-0 py-3 text-xs">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <p className="min-w-0 break-words font-medium">
                         试验 {trial.ordinal} · {JSON.stringify(trial.values)}
@@ -334,7 +328,7 @@ export function TrainingStudyPanel({
                   return (
                     <div
                       key={group.compatibility_digest}
-                      className="min-w-0 rounded-lg bg-muted p-3 text-xs"
+                      className="min-w-0 border-t border-border pt-3 text-xs"
                     >
                       <h4 className="font-medium">兼容评估组 {index + 1} · 组内排名</h4>
                       <ol className="mt-2 space-y-1">

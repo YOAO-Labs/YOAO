@@ -81,11 +81,8 @@ export function SampleEvaluationGallery({
   const filter = (key: string, value: string) =>
     update({ [key]: value || undefined, page: undefined, sample: undefined });
   return (
-    <section
-      className="mt-5 rounded-lg border border-border bg-card"
-      aria-labelledby="evaluation-gallery-title"
-    >
-      <div className="border-b border-border p-4">
+    <section className="mt-5 min-w-0" aria-labelledby="evaluation-gallery-title">
+      <div className="border-b border-border pb-4">
         <h2 id="evaluation-gallery-title" className="text-sm font-semibold">
           逐样本误差
         </h2>

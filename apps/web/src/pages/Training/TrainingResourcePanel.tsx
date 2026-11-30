@@ -59,7 +59,7 @@ export function TrainingResourcePanel({
           正在加载资源采样…
         </p>
       )}
-      <div className="rounded-lg bg-muted p-3 text-xs">
+      <div className="text-xs">
         <p className="font-medium">
           观测阶段：{latest ? (trainingStatusLabels[latest.phase] ?? latest.phase) : "暂无采样"}
           {stale ? " · 采样已过期" : ""}
@@ -75,11 +75,11 @@ export function TrainingResourcePanel({
           {estimateLabel(latest, status, stale || (latest?.callback_age_seconds ?? 0) > 10)}
         </p>
       </div>
-      <dl className="grid grid-cols-2 gap-2 xl:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-4 xl:grid-cols-3">
         {keys.map((key) => {
           const metric = latest?.metrics[key];
           return (
-            <div key={key} className="rounded-md border border-border p-3">
+            <div key={key} className="min-w-0 border-t border-border py-3">
               <dt className="text-2xs text-muted-foreground">{resourceLabels[key]}</dt>
               <dd className="mt-1 font-mono text-sm tabular-nums">
                 {resourceValue(key, metric?.value)}

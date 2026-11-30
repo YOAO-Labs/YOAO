@@ -1,5 +1,4 @@
 import { ListPagination } from "@/components/ui/ListPagination";
-import { listStyles } from "@/components/ui/listStyles";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -209,7 +208,7 @@ function ComparisonContent({
         内容 SHA256 ·
         <CopyValueButton value={owner.contentSha256} label="复制样本内容 SHA256" />
       </p>
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-y-4 lg:grid-cols-2 lg:divide-x lg:divide-border">
         <ComparisonSide
           label="基线版本"
           versionId={owner.baselineVersionId}
@@ -253,7 +252,7 @@ function ComparisonSide({
   const { query, page, pageSize, resize, selected, select, navigate } = members;
   const data = query.data;
   return (
-    <section aria-label={label} className={`${listStyles.surface} min-w-0 p-3`}>
+    <section aria-label={label} className="min-w-0 p-3">
       <header className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-foreground">{label}</h3>

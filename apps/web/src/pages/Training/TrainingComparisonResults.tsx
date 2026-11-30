@@ -138,7 +138,7 @@ export function TrainingComparisonResults({
                       <pre
                         tabIndex={0}
                         aria-label={`${name(e)}报告身份原文`}
-                        className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2"
+                        className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all border-t border-border py-2"
                       >
                         {JSON.stringify(
                           { descriptor: e.report.descriptor, provenance: e.report.provenance },

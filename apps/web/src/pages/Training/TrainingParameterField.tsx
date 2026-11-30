@@ -122,7 +122,7 @@ export function TrainingParameterField({
         </select>
       )}
       {value.kind === "null" ? (
-        <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+        <p className="py-2 text-xs text-muted-foreground">
           使用未设置值；实际行为由当前训练器处理。
         </p>
       ) : value.kind === "array" ? (

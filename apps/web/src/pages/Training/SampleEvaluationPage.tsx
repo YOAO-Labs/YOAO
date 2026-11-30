@@ -550,7 +550,7 @@ function EvaluationContent({
                 </>
               )}
               <section
-                className="mt-5 rounded-lg border border-border bg-card p-4"
+                className="mt-5 border-t border-border pt-4"
                 aria-labelledby="evaluation-compare"
               >
                 <h2 id="evaluation-compare" className="text-sm font-semibold">

@@ -115,10 +115,7 @@ export function TrainingInitializationSource({
         );
       }) ?? [];
   return (
-    <section
-      aria-label="模型初始化"
-      className="mt-5 space-y-3 rounded-lg border border-border p-4 text-xs"
-    >
+    <section aria-label="模型初始化" className="mt-5 space-y-3 border-t border-border pt-4 text-xs">
       <h3 className="font-medium">模型初始化</h3>
       <p className="leading-relaxed text-muted-foreground">
         新实验从第 0

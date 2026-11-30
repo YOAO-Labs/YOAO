@@ -100,12 +100,9 @@ export function TrainingParameterInventory({
       <p role="status" className="text-xs text-muted-foreground">
         显示 {fields.length} / {definition.fields.length} 项
       </p>
-      <div className="grid max-h-96 gap-2 overflow-y-auto sm:grid-cols-2">
+      <div className="grid max-h-96 gap-x-4 overflow-y-auto sm:grid-cols-2">
         {fields.map((field) => (
-          <article
-            key={field.key}
-            className="min-w-0 rounded-md border border-border bg-card p-3 text-xs"
-          >
+          <article key={field.key} className="min-w-0 border-t border-border px-1 py-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium">{field.label}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
