@@ -4,7 +4,6 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
@@ -543,7 +542,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
 
   return (
     <>
-      <Card>
+      <section className={view === "list" ? listStyles.surface : undefined}>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-3.5">
           <h3 className="text-sm font-semibold">批次管理</h3>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1006,7 +1005,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           onPageChange={pagination.setPage}
           onPageSizeChange={pagination.setPageSize}
         />
-      </Card>
+      </section>
 
       <Modal open={showCreate} title="创建批次" onClose={() => setShowCreate(false)}>
         <div className="flex flex-col gap-4 px-1">

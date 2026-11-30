@@ -14,8 +14,7 @@ const STATUS_OPTIONS = [
   { value: "archived", label: "已归档" },
 ];
 
-const READONLY_VALUE_CLASS =
-  "rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground";
+const READONLY_VALUE_CLASS = "py-1 text-sm text-muted-foreground";
 const CONTROL_CLASS =
   "w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none";
 const PROGRESS_CHIP_CLASS =
@@ -172,28 +171,26 @@ export function GeneralSection({ project }: { project: ProjectResponse }) {
           </div>
         </div>
         {(project.data_type === "image" || project.type_key.startsWith("image")) && (
-          <div className="rounded-md border border-border bg-muted p-3">
-            <label className="flex cursor-pointer items-start gap-3">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 accent-primary"
-                checked={project.raster_mask_native_editing_enabled ?? true}
-                disabled={update.isPending}
-                onChange={(event) =>
-                  savePatch({
-                    raster_mask_native_editing_enabled: event.target.checked,
-                  })
-                }
-              />
-              <span className="flex min-w-0 flex-col gap-1">
-                <span className="text-sm font-medium text-foreground">原生 Mask 编辑</span>
-                <span className="text-xs text-muted-foreground">
-                  默认允许该项目在 region 工具中写入逐像素
-                  Mask；可按项目关闭。部署级创建总闸关闭时，项目仍保持只读。
-                </span>
+          <label className="flex cursor-pointer items-start gap-3 border-t border-border pt-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 accent-primary"
+              checked={project.raster_mask_native_editing_enabled ?? true}
+              disabled={update.isPending}
+              onChange={(event) =>
+                savePatch({
+                  raster_mask_native_editing_enabled: event.target.checked,
+                })
+              }
+            />
+            <span className="flex min-w-0 flex-col gap-1">
+              <span className="text-sm font-medium text-foreground">原生 Mask 编辑</span>
+              <span className="text-xs text-muted-foreground">
+                默认允许该项目在 region 工具中写入逐像素
+                Mask；可按项目关闭。部署级创建总闸关闭时，项目仍保持只读。
               </span>
-            </label>
-          </div>
+            </span>
+          </label>
         )}
         <ProgressOverview project={project} />
         {update.isPending && (

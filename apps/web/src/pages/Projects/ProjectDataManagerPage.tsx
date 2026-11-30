@@ -1526,9 +1526,9 @@ function TaskDataManagerPage({
                   </div>
                 )}
                 <div
-                  data-dm-task-actions
-                  data-dm-task-actions-disabled={!filterReady ? "true" : "false"}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 p-2.5 text-xs shadow-xs backdrop-blur-md transition-colors"
+                  role="group"
+                  aria-label="任务批量操作"
+                  className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs"
                 >
                   <span className="text-muted-foreground">
                     {effectiveSelectedTaskIds.length
@@ -1541,9 +1541,6 @@ function TaskDataManagerPage({
                     disabled={effectiveSelectedTaskIds.length === 0}
                     onClick={() => setSelectedTaskIds([])}
                     aria-label="清除任务选择"
-                    className={cn(
-                      effectiveSelectedTaskIds.length === 0 && "invisible pointer-events-none",
-                    )}
                   >
                     清除选择
                   </Button>
@@ -1551,28 +1548,29 @@ function TaskDataManagerPage({
                     <span className="text-status-danger">完成筛选条件后才能执行批量操作</span>
                   )}
                   {showProjectTaskActions && (
-                    <div className="basis-full">
-                      <DataManagerTaskActions
-                        key={`${id}:${user?.id ?? "anonymous"}`}
-                        projectId={id}
-                        taskIds={filterReady ? effectiveSelectedTaskIds : []}
-                        canManage={canManageProjectTasks}
-                        canExport={canExportProjectTasks}
-                        onCompleted={() => {
-                          setSelectedTaskIds([]);
-                          void tasksQ.refetch();
-                          void summaryQ.refetch();
-                          void viewsQ.refetch();
-                        }}
-                      />
-                    </div>
+                    <DataManagerTaskActions
+                      key={`${id}:${user?.id ?? "anonymous"}`}
+                      projectId={id}
+                      taskIds={filterReady ? effectiveSelectedTaskIds : []}
+                      canManage={canManageProjectTasks}
+                      canExport={canExportProjectTasks}
+                      onCompleted={() => {
+                        setSelectedTaskIds([]);
+                        void tasksQ.refetch();
+                        void summaryQ.refetch();
+                        void viewsQ.refetch();
+                      }}
+                    />
                   )}
                 </div>
               </section>
 
               <div
                 ref={resultsStartRef}
-                className="w-full min-w-0 max-w-full min-h-[280px] overflow-x-auto rounded-md border border-border bg-card shadow-sm"
+                className={cn(
+                  "min-h-[280px] w-full min-w-0 max-w-full overflow-x-auto",
+                  layout !== "gallery" && "rounded-md border border-border bg-card shadow-sm",
+                )}
               >
                 {layout === "gallery" ? (
                   <div

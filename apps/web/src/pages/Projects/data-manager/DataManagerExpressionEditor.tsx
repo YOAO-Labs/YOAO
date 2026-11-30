@@ -72,8 +72,8 @@ function GroupEditor({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-md border border-border bg-background/60 p-2",
-        path.length && "ml-2",
+        "flex flex-col gap-2 py-2",
+        path.length > 0 && "ml-2 border-l-2 border-border pl-2",
       )}
       data-filter-path={path.join(".") || "root"}
     >
@@ -160,7 +160,7 @@ function GroupEditor({
         return (
           <div
             key={childPath.join(".")}
-            className="grid gap-2 rounded-sm border border-border p-2 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
+            className="grid gap-2 border-t border-border pt-2 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-2xs text-muted-foreground">字段</span>
@@ -324,7 +324,7 @@ export function DataManagerExpressionEditor({
       {structureIssue ? (
         <div
           role="alert"
-          className="rounded-md border border-status-danger/40 bg-status-danger-soft p-3 text-xs text-status-danger"
+          className="border-l-2 border-status-danger bg-status-danger-soft p-3 text-xs text-status-danger"
         >
           {structureIssue}。请移除或重新创建该筛选条件。
         </div>
@@ -351,9 +351,7 @@ export function DataManagerExpressionEditor({
           onDraftValidityChange={onDraftValidityChange}
         />
       ) : (
-        <div className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">
-          暂无筛选条件。点击“条件”开始添加。
-        </div>
+        <div className="py-3 text-xs text-muted-foreground">暂无筛选条件。点击“条件”开始添加。</div>
       )}
     </div>
   );

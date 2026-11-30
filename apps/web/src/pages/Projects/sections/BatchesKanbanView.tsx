@@ -98,8 +98,8 @@ export function BatchesKanbanView({ batches, isOwner, onTransition }: Props) {
               handleDrop(col.id);
             }}
             className={cn(
-              "flex max-h-[calc(100vh-280px)] min-w-0 flex-col gap-1.5 overflow-y-auto rounded-md border border-border bg-muted p-2",
-              canDrop && "border-dashed border-brand",
+              "flex max-h-[calc(100vh-280px)] min-w-0 flex-col gap-1.5 overflow-y-auto p-2",
+              canDrop && "rounded-md outline-1 -outline-offset-1 outline-dashed outline-brand",
               hoverColumn === col.id && canDrop && "bg-brand/10",
             )}
           >

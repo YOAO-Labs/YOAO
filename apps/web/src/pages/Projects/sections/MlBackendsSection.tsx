@@ -366,7 +366,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
           </div>
         )}
         {!isLoading && !isError && enabledItems.length === 0 && (
-          <div className="rounded-md border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+          <div className="p-8 text-center text-sm text-muted-foreground">
             <Icon name="bot" size={28} className="mb-1.5 opacity-25" />
             <div>本项目暂未启用任何模型服务</div>
             <div className="mt-1 text-xs">

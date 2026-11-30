@@ -55,7 +55,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
               </div>
             </div>
           </div>
-          <div className="rounded-md border border-border bg-muted px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          <div className="border-t border-border pt-2.5 text-xs leading-relaxed text-muted-foreground">
             <strong className="text-foreground">转移规则：</strong>{" "}
             负责人转移操作仅由超级管理员执行。新负责人必须是项目管理员（project_admin）角色。转移后原负责人将失去对此项目的可见性，除非被指派为成员。
           </div>
