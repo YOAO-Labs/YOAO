@@ -315,6 +315,7 @@ jobs:
         with:
           submodules: recursive
       - name: Install native media tools
+        timeout-minutes: 10
         run: |
           packages=()
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -332,8 +333,8 @@ jobs:
               printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
             fi
             sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${packages[@]}"
           fi
       - uses: ./.github/actions/setup-backend-test-python
       - uses: ./.github/actions/start-test-minio
@@ -385,6 +386,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+            fi
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${packages[@]}"
+          fi
       - uses: ./.github/actions/setup-backend-test-python
       - uses: ./.github/actions/start-test-minio
         with:
@@ -411,8 +434,8 @@ jobs:
         if: always()
         run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
 
-  backend-fixture-seed:
-    name: Backend fixture seed acceptance
+  backend-fixture-seed-owned:
+    name: Backend fixture seed owned acceptance
     needs: plugin-sdk
     runs-on: ubuntu-24.04
     permissions:
@@ -422,12 +445,13 @@ jobs:
       MINIO_ENDPOINT: localhost:9000
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
-      BACKEND_MINIO_PROJECT: fixture-seed-${{ github.run_id }}-${{ github.run_attempt }}
+      BACKEND_MINIO_PROJECT: fixture-owned-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install native media tools
+        timeout-minutes: 10
         run: |
           packages=()
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -445,8 +469,8 @@ jobs:
               printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
             fi
             sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${packages[@]}"
           fi
       - uses: ./.github/actions/setup-backend-test-python
       - uses: ./.github/actions/start-test-minio
@@ -455,23 +479,86 @@ jobs:
       - uses: ./.github/actions/prepare-module-data-tests
         with:
           project-name: ${{ env.BACKEND_MINIO_PROJECT }}
-      - name: Verify owned fixture seed suites with native roles
+      - name: Verify owned fixture seed lifecycle with native roles
         run: >-
           apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
           --test-file tests/test_seed_owned.py
-          --test-file tests/test_seed_router_native.py
-          --output fixture-seed-results/acceptance.json
-      - name: Upload fixture seed results
+          --output fixture-seed-owned-results/acceptance.json
+      - name: Upload fixture seed owned results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-fixture-seed-results
+          name: backend-fixture-seed-owned-results
           path: |
-            fixture-seed-results/acceptance.junit.xml
-            fixture-seed-results/acceptance.json
+            fixture-seed-owned-results/acceptance.junit.xml
+            fixture-seed-owned-results/acceptance.json
           if-no-files-found: error
           retention-days: 7
-      - name: Retire fixture seed object store
+      - name: Retire fixture seed owned object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-fixture-seed-router:
+    name: Backend fixture seed router acceptance
+    needs: plugin-sdk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: fixture-router-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+            fi
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${packages[@]}"
+          fi
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify owned fixture seed router suites with native roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_seed_router_native.py
+          --output fixture-seed-router-results/acceptance.json
+      - name: Upload fixture seed router results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-fixture-seed-router-results
+          path: |
+            fixture-seed-router-results/acceptance.junit.xml
+            fixture-seed-router-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire fixture seed router object store
         if: always()
         run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
 
@@ -618,7 +705,8 @@ jobs:
       - backend-gpu-arbiter
       - backend-fixture-governance
       - backend-fixture-attachments
-      - backend-fixture-seed
+      - backend-fixture-seed-owned
+      - backend-fixture-seed-router
     if: always()
     steps:
       - name: Verify backend results for the planned scope
@@ -637,10 +725,11 @@ jobs:
           GPU_ARBITER_RESULT: ${{ needs.backend-gpu-arbiter.result }}
           FIXTURE_GOVERNANCE_RESULT: ${{ needs.backend-fixture-governance.result }}
           FIXTURE_ATTACHMENTS_RESULT: ${{ needs.backend-fixture-attachments.result }}
-          FIXTURE_SEED_RESULT: ${{ needs.backend-fixture-seed.result }}
+          FIXTURE_SEED_OWNED_RESULT: ${{ needs.backend-fixture-seed-owned.result }}
+          FIXTURE_SEED_ROUTER_RESULT: ${{ needs.backend-fixture-seed-router.result }}
         run: |
           test "$PLAN_RESULT" = success
-          for result in "$WORKTREE_RESULT" "$SHARD_ZERO_RESULT" "$SHARD_ONE_RESULT" "$SHARD_TWO_RESULT" "$SHARD_THREE_RESULT" "$MIGRATION_RESULT" "$SCRIPT_TESTS_RESULT" "$RECLAMATION_RESULT" "$M2B_RESULT" "$GPU_ARBITER_RESULT" "$FIXTURE_GOVERNANCE_RESULT" "$FIXTURE_ATTACHMENTS_RESULT" "$FIXTURE_SEED_RESULT"; do
+          for result in "$WORKTREE_RESULT" "$SHARD_ZERO_RESULT" "$SHARD_ONE_RESULT" "$SHARD_TWO_RESULT" "$SHARD_THREE_RESULT" "$MIGRATION_RESULT" "$SCRIPT_TESTS_RESULT" "$RECLAMATION_RESULT" "$M2B_RESULT" "$GPU_ARBITER_RESULT" "$FIXTURE_GOVERNANCE_RESULT" "$FIXTURE_ATTACHMENTS_RESULT" "$FIXTURE_SEED_OWNED_RESULT" "$FIXTURE_SEED_ROUTER_RESULT"; do
             if [ "$result" != "$EXPECTED" ]; then
               echo "::error::Expected backend test result $EXPECTED; got $result"
               exit 1

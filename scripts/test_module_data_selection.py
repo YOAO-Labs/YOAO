@@ -15,7 +15,8 @@ import xml.etree.ElementTree as ET
 from scripts.verify_module_data_boundary import (
     CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
     CI_FIXTURE_GOVERNANCE_NATIVE_TESTS,
-    CI_FIXTURE_SEED_NATIVE_TESTS,
+    CI_FIXTURE_SEED_OWNED_NATIVE_TESTS,
+    CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS,
     CI_GPU_NATIVE_TESTS,
     CI_NATIVE_ROUTED_TESTS,
     ROOT,
@@ -630,17 +631,22 @@ class ModuleDataSelectionTests(unittest.TestCase):
             full_workflow,
         )
         attachments_section = re.search(
-            r"(?ms)^  backend-fixture-attachments:\n(.*?)^  backend-fixture-seed:",
+            r"(?ms)^  backend-fixture-attachments:\n(.*?)^  backend-fixture-seed-owned:",
             full_workflow,
         )
-        seed_section = re.search(
-            r"(?ms)^  backend-fixture-seed:\n(.*?)^  worktree-tests:",
+        seed_owned_section = re.search(
+            r"(?ms)^  backend-fixture-seed-owned:\n(.*?)^  backend-fixture-seed-router:",
+            full_workflow,
+        )
+        seed_router_section = re.search(
+            r"(?ms)^  backend-fixture-seed-router:\n(.*?)^  worktree-tests:",
             full_workflow,
         )
         self.assertIsNotNone(gpu_section)
         self.assertIsNotNone(fixture_section)
         self.assertIsNotNone(attachments_section)
-        self.assertIsNotNone(seed_section)
+        self.assertIsNotNone(seed_owned_section)
+        self.assertIsNotNone(seed_router_section)
         gpu_targets = re.findall(
             r"--test-file\s+(tests/[\w./:-]+)", gpu_section.group(1)
         )
@@ -650,18 +656,23 @@ class ModuleDataSelectionTests(unittest.TestCase):
         attachments_targets = re.findall(
             r"--test-file\s+(tests/[\w./:-]+)", attachments_section.group(1)
         )
-        seed_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", seed_section.group(1)
+        seed_owned_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", seed_owned_section.group(1)
+        )
+        seed_router_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", seed_router_section.group(1)
         )
         self.assertEqual(gpu_targets, list(CI_GPU_NATIVE_TESTS))
         self.assertEqual(fixture_targets, list(CI_FIXTURE_GOVERNANCE_NATIVE_TESTS))
         self.assertEqual(attachments_targets, list(CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS))
-        self.assertEqual(seed_targets, list(CI_FIXTURE_SEED_NATIVE_TESTS))
+        self.assertEqual(seed_owned_targets, list(CI_FIXTURE_SEED_OWNED_NATIVE_TESTS))
+        self.assertEqual(seed_router_targets, list(CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS))
         groups = [
             set(gpu_targets),
             set(fixture_targets),
             set(attachments_targets),
-            set(seed_targets),
+            set(seed_owned_targets),
+            set(seed_router_targets),
         ]
         for idx, left in enumerate(groups):
             for right in groups[idx + 1 :]:

@@ -2674,15 +2674,14 @@ CI_FIXTURE_GOVERNANCE_NATIVE_TESTS = (
     "tests/test_fixture_auxiliary_retirement.py",
 )
 CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS = ("tests/test_seed_comment_attachments.py",)
-CI_FIXTURE_SEED_NATIVE_TESTS = (
-    "tests/test_seed_owned.py",
-    "tests/test_seed_router_native.py",
-)
+CI_FIXTURE_SEED_OWNED_NATIVE_TESTS = ("tests/test_seed_owned.py",)
+CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS = ("tests/test_seed_router_native.py",)
 CI_NATIVE_ROUTED_TESTS = (
     *CI_GPU_NATIVE_TESTS,
     *CI_FIXTURE_GOVERNANCE_NATIVE_TESTS,
     *CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
-    *CI_FIXTURE_SEED_NATIVE_TESTS,
+    *CI_FIXTURE_SEED_OWNED_NATIVE_TESTS,
+    *CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS,
 )
 _SAVED_SOURCE_NODES = frozenset(
     {
