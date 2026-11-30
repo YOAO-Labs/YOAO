@@ -206,14 +206,31 @@ describe("UsersPage", () => {
   it("点击「角色」tab → 显示角色卡片", () => {
     installUsersApi();
     renderUsers();
-    const roleTab = screen.getAllByRole("button").find((b) => b.textContent?.includes("角色"));
-    fireEvent.click(roleTab!);
-    expect(screen.getAllByText("超级管理员").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("tab", { name: /^角色/ }));
+    const roles = screen.getByRole("tabpanel", { name: /^角色/ });
+    expect(within(roles).getByText("超级管理员")).toBeVisible();
+  });
+
+  it("成员数更新时保留键盘焦点，不切换当前面板", async () => {
+    const actor = userEvent.setup();
+    const stats = { total: 21, online: 2, weekly_active: 5 };
+    installUsersApi({ total: 21, stats });
+    const { queryClient } = renderUsers("/users?tab=roles");
+    const members = await screen.findByRole("tab", { name: "成员 (21)" });
+    screen.getByRole("tab", { name: /^角色/, selected: true }).focus();
+    await actor.keyboard("{ArrowLeft}");
+    expect(members).toHaveFocus();
+    stats.total = 22;
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByRole("tab", { name: "成员 (22)" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: /^角色/ })).toBeVisible();
+    expect(locationSearch()).toBe("?tab=roles");
   });
 
   it("项目管理员打开带全局范围的邀请记录，只查询、统计和导出自己的邀请", async () => {
     seedAuthUser(createTestUser({ id: ACTOR_ID, role: "project_admin" }));
-    installUsersApi();
+    const actor = userEvent.setup();
+    installUsersApi({ total: 21, pages: 2 });
     const reads: URL[] = [];
     const own = {
       id: "own-invite",
@@ -257,10 +274,23 @@ describe("UsersPage", () => {
         return new HttpResponse(null, { status: 404 });
       }),
     );
-    renderUsers("/users?q=Alice&invite_q=sample&invite_scope=all");
-    await screen.findByText("Alice");
-    fireEvent.click(screen.getByRole("button", { name: "邀请记录" }));
-    expect(await screen.findByText(own.email)).toBeVisible();
+    const search = "?q=Alice&role=employee&page=2&invite_q=sample&invite_scope=all";
+    renderUsers(`/users${search}`);
+    const members = await screen.findByRole("tab", { name: /^成员/, selected: true });
+    const memberPanel = screen.getByRole("tabpanel", { name: /^成员/ });
+    expect(await within(memberPanel).findByText("Alice")).toBeVisible();
+    expect(members).toHaveAttribute("aria-controls", memberPanel.id);
+    members.focus();
+    await actor.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+    const invitations = screen.getByRole("tab", { name: "邀请记录", selected: false });
+    expect(invitations).toHaveFocus();
+    expect(memberPanel).toBeVisible();
+    expect(locationSearch()).toBe(search);
+    expect(reads).toHaveLength(0);
+    await actor.keyboard("{Enter}");
+    const invitePanel = screen.getByRole("tabpanel", { name: "邀请记录" });
+    expect(invitations).toHaveAttribute("aria-controls", invitePanel.id);
+    expect(await within(invitePanel).findByText(own.email)).toBeVisible();
     expect(reads.filter((url) => url.searchParams.get("scope") !== "me").map(String)).toEqual([]);
     expect(screen.queryByText(other.email)).not.toBeInTheDocument();
     expect(await screen.findByText("筛选结果 1")).toBeVisible();
@@ -278,7 +308,11 @@ describe("UsersPage", () => {
       expect(url.searchParams.get("scope"), url.href).toBe("me");
       expect(url.searchParams.get("search"), url.href).toBe("sample");
     }
-    expect(new URLSearchParams(locationSearch()).get("q")).toBe("Alice");
+    await actor.click(screen.getByRole("button", { name: "浏览器后退" }));
+    expect(locationSearch()).toBe(search);
+    expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
+    const restored = screen.getByRole("tabpanel", { name: /^成员/ });
+    expect(within(restored).getByText("Alice")).toBeVisible();
   });
 
   it("点击「导出名单」→ 以当前筛选请求 CSV + toast 成功", async () => {
@@ -451,8 +485,7 @@ describe("UsersPage", () => {
   it("数据组 tab 空态 → 显示暂无数据组提示", () => {
     installUsersApi({ groups: [] });
     renderUsers();
-    const groupTab = screen.getAllByRole("button").find((b) => b.textContent?.includes("数据组"));
-    fireEvent.click(groupTab!);
+    fireEvent.click(screen.getByRole("tab", { name: /^数据组/ }));
     expect(screen.getByText(/暂无数据组/)).toBeInTheDocument();
   });
 

@@ -51,6 +51,7 @@
 
 ### Changed
 
+- 「用户与权限」的四个页签支持键盘操作。左右方向键只移动焦点，按 Enter 或空格才切换；成员数更新不会移走焦点，从邀请记录后退可回到原来的成员筛选和页码。
 - 数据集详情的五个页签支持键盘操作。左右方向键只移动焦点，按 Enter 或空格才切换内容；浏览器后退可恢复切换前的筛选、视图和页码。
 - 在「AI 任务历史」中，可用左右方向键在「图像」「视频」标签间移动焦点；按 Enter 或空格才切换列表。仅移动焦点不会加载另一份任务，切换后按浏览器后退可回到原来的筛选结果。
 - 完成官方训练器插件化拆仓与单卡 GPU 端到端资格验收（T3–T4）：将原内建 `ultralytics`（8.4.183）与 `libreyolo`（1.6.0）官方参考训练器提取至独立插件仓库 `YOAO-Plugins`（`plugins/trainer/ultralytics/` 与 `plugins/trainer/libreyolo/`，统一以非 root `USER 10001:10001` 运行并输出完整 `yoao-trainer/v1` 能力与推理回流兼容矩阵）；平台 API、训练监督器、`yoao-sdk`、遗留在线学习测试套件与 Compose 配置全面切到 `yoao_learning_v1.trainer_plugins` 数据驱动校验与 `yoao-trainer/v1` 协议，并在真实单卡 GPU 隔离环境中通过检测、RLE 实例分割、CPU-only 增强预览、运行中取消、预算超时、崩溃孤儿回收、LibreYOLO 断点续训以及向真实 `yolo-backend` / `libreyolo-plugin` 的模型回流、CAS 发布与两阶段退役全链路验收（ADR-0189 转正归档）。

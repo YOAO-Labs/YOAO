@@ -4,7 +4,9 @@
 
 The [React upgrade](evidence/1796005909_vercel-ui-sdk-adoption/react-upgrade-run-ledger.md) landed separately as `21500221a3`. The [jobs tabs pilot](evidence/1796005909_vercel-ui-sdk-adoption/jobs-tabs-run-ledger.md) passed local acceptance on `/ai-pre/jobs` and was committed as `d6f730ed0b`. Its lazy route added 26.3 KiB of gzip-compressed JavaScript. Cold login loaded no SDK code.
 
-The maintainer accepted the [dataset detail panels (D)](evidence/1796005909_vercel-ui-sdk-adoption/dataset-tabs-run-ledger.md) and their cold-entry cost: 27,342 additional gzip bytes, 410 above the review threshold. After jobs, the same change adds 77 bytes. The decision applies to D only. Next is U, the four user-management panels. Annotation and review workbenches remain excluded.
+The maintainer accepted [D, the dataset detail panels](evidence/1796005909_vercel-ui-sdk-adoption/dataset-tabs-run-ledger.md), committed as `229915aa0a`. D adds 27,342 gzip bytes on cold entry, 410 above the threshold. That decision applies only to D.
+
+The maintainer accepted [U, the user-management panels](evidence/1796005909_vercel-ui-sdk-adoption/users-tabs-run-ledger.md), including the 26,962 gzip bytes added on direct entry (30 above the review threshold). The threshold still applies to each later slice. Next is S, the project settings section selector. Annotation and review workbenches remain excluded.
 
 [Vercel UI SDK](https://github.com/vercel-labs/ui) provides headless interaction behaviors. It does not replace YOAO's design tokens or provide AI chat components. The [published React adapter](https://registry.npmjs.org/@ui-sdk%2Freact/0.1.0-beta.20) requires React and React DOM `>=19`, accepts `@types/react >=19.2.10`, and peers with `@ui-sdk/core`. The adapter and core are both in beta.
 
@@ -54,8 +56,8 @@ flowchart LR
 
 ### U. User-management panels
 
-- [ ] Replace only the `TabRow` call in [`UsersPage.tsx`](../../apps/web/src/pages/Users/UsersPage.tsx) with `/tabs`. Use `members`, `roles`, `groups` and `invitations` as values, not translated labels containing live counts. Keep the member toolbar, dialogs and role-scoped invitation queries under their existing owners.
-- [ ] Extend [the users page test](../../apps/web/src/pages/Users/UsersPage.test.tsx). Starting with filtered members, focus **邀请记录** without loading it. Select it, then go Back. The same member filters and page return. A project admin still sees only their invitation scope; a count update does not move focus.
+- [x] Replace only the `TabRow` call in [`UsersPage.tsx`](../../apps/web/src/pages/Users/UsersPage.tsx) with manual `/tabs`. The tab values and React keys are `members`, `roles`, `groups` and `invitations`, independent of live counts. The member toolbar, dialogs and role-scoped invitation queries retain their owners.
+- [x] Extend [the users page test](../../apps/web/src/pages/Users/UsersPage.test.tsx). Starting on filtered members page 2, focusing **邀请记录** fired no invitation request. Enter loaded only the current role's scope. Back and reload restored the exact URL and rows; changing the member count kept focus on the same tab.
 
 ### S. Project settings sections
 

@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -16,7 +17,6 @@ import { Modal } from "@/components/ui/Modal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
-import { TabRow } from "@/components/ui/TabRow";
 import { useToastStore } from "@/components/ui/Toast";
 import { useUsers, useUserPage, useDeleteUser, useUsersStats } from "@/hooks/useUsers";
 import { useProjects } from "@/hooks/useProjects";
@@ -44,7 +44,7 @@ import type { UserRole } from "@/types";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
-import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec } from "./usersUrlState";
+import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec, type UsersTab } from "./usersUrlState";
 
 const EDITABLE_TARGET_ROLES_BY_ACTOR: Record<UserRole, UserRole[]> = {
   super_admin: ["super_admin", "project_admin", "employee", "viewer"],
@@ -304,16 +304,22 @@ function UsersPageContent() {
 
   const roleKeys = Object.keys(ROLE_PERMISSIONS) as Array<keyof typeof ROLE_PERMISSIONS>;
 
-  const tabLabels: Array<["members" | "roles" | "groups" | "invitations", string]> = [
+  const tabs: [UsersTab, string][] = [
     ["members", `成员 (${usersStats?.total ?? pageMeta?.total ?? allUsers.length})`],
     ["roles", `角色 (${roleKeys.length})`],
     ["groups", `数据组 (${groupsData.length})`],
     ["invitations", "邀请记录"],
   ];
-  const activeLabel = tabLabels.find(([k]) => k === tab)?.[1] ?? tabLabels[0][1];
 
   return (
-    <PageContainer>
+    <Tabs
+      render={<PageContainer />}
+      value={tab}
+      activation="manual"
+      onValueChange={(next) => {
+        if (next !== null) patch({ tab: next }, { replace: false });
+      }}
+    >
       <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <h1 className="mb-1 text-xl font-semibold">用户与权限</h1>
@@ -365,16 +371,17 @@ function UsersPageContent() {
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-          <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
-            <TabRow
-              tabs={tabLabels.map(([, l]) => l)}
-              active={activeLabel}
-              onChange={(t) => {
-                const found = tabLabels.find(([, l]) => l === t);
-                if (found) patch({ tab: found[0] }, { replace: false });
-              }}
-            />
-          </div>
+          <TabsList aria-label="用户管理页签" className="flex flex-wrap items-center gap-1">
+            {tabs.map(([value, label]) => (
+              <TabsTab
+                key={value}
+                value={value}
+                className="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-muted aria-selected:text-foreground"
+              >
+                {label}
+              </TabsTab>
+            ))}
+          </TabsList>
           {tab === "members" && (
             <div className="flex flex-wrap items-center justify-end gap-2">
               <FilterGroup label="账号" hideLabel compact>
@@ -554,7 +561,7 @@ function UsersPageContent() {
         )}
 
         {tab === "members" && (
-          <div>
+          <TabsPanel value="members">
             {selectedUserIds.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
                 <span>已选择 {selectedUserIds.length} 名成员（可跨页累计）</span>
@@ -873,11 +880,11 @@ function UsersPageContent() {
                 patch({ page: 1 }, { replace: false });
               }}
             />
-          </div>
+          </TabsPanel>
         )}
 
         {tab === "roles" && (
-          <div className="grid grid-cols-2 gap-3 p-4">
+          <TabsPanel value="roles" className="grid grid-cols-2 gap-3 p-4">
             {roleKeys.map((rk) => {
               const perms = ROLE_PERMISSIONS[rk];
               const permsSet = new Set<Permission>(perms);
@@ -917,11 +924,11 @@ function UsersPageContent() {
                 </div>
               );
             })}
-          </div>
+          </TabsPanel>
         )}
 
         {tab === "groups" && (
-          <div className="p-4">
+          <TabsPanel value="groups" className="p-4">
             {groupsData.length === 0 && (
               <div className="p-7.5 text-center text-sm text-muted-foreground">
                 暂无数据组。
@@ -972,10 +979,14 @@ function UsersPageContent() {
               onPageChange={groupPagination.setPage}
               onPageSizeChange={groupPagination.setPageSize}
             />
-          </div>
+          </TabsPanel>
         )}
 
-        {tab === "invitations" && <InvitationListPanel />}
+        {tab === "invitations" && (
+          <TabsPanel value="invitations">
+            <InvitationListPanel />
+          </TabsPanel>
+        )}
       </Card>
 
       <InviteUserModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
@@ -1252,6 +1263,6 @@ function UsersPageContent() {
           </div>
         )}
       </Modal>
-    </PageContainer>
+    </Tabs>
   );
 }
