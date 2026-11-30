@@ -1,8 +1,9 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 import { expect, test, type SeedAPI } from "../fixtures/seed";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const pageErrors = new WeakMap<Page, string[]>();
+test.setTimeout(90_000);
 test.beforeEach(({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
@@ -114,12 +115,23 @@ async function accepted(page: Page, count: number) {
   await expect(stage).toHaveAttribute("data-user-box-count", String(count));
 }
 
+async function reconnect(
+  page: Page,
+  context: BrowserContext,
+  options?: { expireCache?: boolean; beforeOnline?: () => void },
+) {
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  options?.beforeOnline?.();
+  if (options?.expireCache) {
+    await page.clock.setFixedTime(await page.evaluate(() => Date.now() + 60_000));
+  }
+  await context.setOffline(false);
+}
+
 test("一次选类连续创建20个矩形框，零额外选类并刷新读回", async ({ page, request, seed }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   let classPickers = 0;
   await page.exposeFunction("recordCreationPicker", () => {
     classPickers++;
@@ -159,7 +171,6 @@ test("一次选类连续创建20个矩形框，零额外选类并刷新读回", 
       class_name: "car",
       attributes: { unit: "bbox", verified: false, count: 0 },
     });
-  expect(errors).toEqual([]);
 });
 
 test("四种其它手工工具连续创建且同名单元保持独立，Mask恢复为Polygon", async ({
@@ -167,7 +178,6 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
   let count = 0;
@@ -267,7 +277,6 @@ test("每个对象独立补必填属性，立即Enter使用最新值且Esc先取
 });
 
 test("业务失败可重试，保存中切题保持意图且迟到结果只归原题", async ({ page, request, seed }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const existing = await seed.createTaskAnnotation(data.task_ids[1], data.annotator_email, {
     annotation_type: "bbox",
@@ -404,7 +413,6 @@ for (const outcome of ["retry", "reconnect"] as const) {
     request,
     seed,
   }) => {
-    test.setTimeout(90_000);
     const data = await prepare(request, seed);
     await installQueueAbort(page);
     await open(page, seed, data);
@@ -444,8 +452,7 @@ for (const outcome of ["retry", "reconnect"] as const) {
       await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
       await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
       allowReplay = true;
-      await context.setOffline(true);
-      await context.setOffline(false);
+      await reconnect(page, context);
       await expect.poll(async () => (await saved(request, data)).length).toBe(1);
       await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
       expect(acceptedPosts).toBe(1);
@@ -465,7 +472,6 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const { task_id: taskId } = await seed.videoTask(data.project_id);
   await seed.advanceTask({ taskId, toStatus: "pending", annotatorEmail: data.annotator_email });
@@ -540,9 +546,11 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   await page.reload();
   await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 25_000 });
   expect(await storedQueue(page)).toHaveLength(1);
-  await context.setOffline(true);
-  status = null;
-  await context.setOffline(false);
+  await reconnect(page, context, {
+    beforeOnline: () => {
+      status = null;
+    },
+  });
   await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
   expect(acceptedPatches).toBe(1);
   expect(await readKeyframes()).toMatchObject(materialized);
@@ -562,7 +570,6 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const annotationsPath = `/api/v1/tasks/${data.task_ids[0]}/annotations`;
   const creationKeys = new Map<number, string>();
@@ -699,7 +706,6 @@ for (const failure of ["offline", "server"] as const) {
     request,
     seed,
   }) => {
-    test.setTimeout(90_000);
     const data = await prepare(request, seed);
     await open(page, seed, data);
     await choose(page);
@@ -732,8 +738,7 @@ for (const failure of ["offline", "server"] as const) {
     });
     expect(await saved(request, data)).toHaveLength(0);
     await page.unroute(path);
-    await context.setOffline(true);
-    await context.setOffline(false);
+    await reconnect(page, context);
     await expect.poll(async () => (await saved(request, data)).length).toBe(1);
     await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
     await page.reload();
@@ -747,9 +752,22 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
   request,
   seed,
 }) => {
-  test.setTimeout(150_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
+  const waitForTaskListStatus = () =>
+    page
+      .waitForResponse((res) => {
+        if (res.request().method() !== "GET") return false;
+        const url = new URL(res.url());
+        return (
+          url.pathname === "/api/v1/tasks" && url.searchParams.get("project_id") === data.project_id
+        );
+      })
+      .then(async (res) => {
+        expect(res.ok()).toBe(true);
+        const body = (await res.json()) as { items: Array<{ id: string; status: string }> };
+        return body.items.find((item) => item.id === data.task_ids[0])?.status;
+      });
   for (const unit of ["region", "keypoint"]) {
     await choose(page, unit);
     await drawPoints(page, [[0.35, 0.4]]);
@@ -785,9 +803,9 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
     },
   });
   expect(updated.ok()).toBe(true);
-  await page.waitForTimeout(31_000);
-  await context.setOffline(true);
-  await context.setOffline(false);
+  const pendingStatus = waitForTaskListStatus();
+  await reconnect(page, context, { expireCache: true });
+  expect(await pendingStatus).toBe("pending");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(page.getByTestId("tool-btn-select")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("当前工具已停用", { exact: true })).toBeVisible();
@@ -798,9 +816,9 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
     toStatus: "review",
     reviewerEmail: data.reviewer_email,
   });
-  await page.waitForTimeout(31_000);
-  await context.setOffline(true);
-  await context.setOffline(false);
+  const reviewStatus = waitForTaskListStatus();
+  await reconnect(page, context, { expireCache: true });
+  expect(await reviewStatus).toBe("review");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(
     page
