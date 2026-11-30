@@ -438,17 +438,15 @@ export function StageCard({
       )}
 
       <div className={styles.field}>
-        <span className={styles.fieldLabel}>父框类别（留空=对全部父框跑；按检测框类名匹配）</span>
         <ChipMultiSelect
+          label="父框类别（留空=对全部父框跑；按检测框类名匹配）"
           options={(parentClassOptions?.length ? parentClassOptions : projectClasses).map((c) => ({
             value: c,
             label: c,
           }))}
           selected={classFilter}
           onChange={setClassFilter}
-          allowFreeText
-          freeTextPlaceholder="输入类名添加（匹配检测框类名）"
-          emptyHint="留空=对全部父框跑"
+          createPlaceholder="搜索或添加类名"
         />
       </div>
 
@@ -487,13 +485,15 @@ export function StageCard({
 
       {!isGeometryDownstream && (
         <div className={styles.field}>
-          <span className={styles.fieldLabel}>
-            写回属性键（留空=接收下游返回的全部键）
-            {backendAttrOptions.length === 0 && attrKeyOptions.length > 0 && (
-              <span className={styles.fieldHint}> · 选项来自项目属性定义</span>
-            )}
-          </span>
           <ChipMultiSelect
+            label={
+              <>
+                写回属性键（留空=接收下游返回的全部键）
+                {backendAttrOptions.length === 0 && attrKeyOptions.length > 0 && (
+                  <span className={styles.fieldHint}> · 选项来自项目属性定义</span>
+                )}
+              </>
+            }
             options={attrKeyOptions}
             selected={writeKeys}
             onChange={setWriteKeys}

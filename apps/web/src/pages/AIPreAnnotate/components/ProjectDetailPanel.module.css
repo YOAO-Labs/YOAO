@@ -234,6 +234,72 @@
   box-shadow: inset 2px 0 0 var(--sc-destructive);
 }
 
+.choiceField,
+.choiceChips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.choiceField {
+  padding: 3px 6px;
+  color: var(--sc-foreground);
+  background: var(--sc-background);
+  border: 1px solid var(--sc-border);
+  border-radius: var(--sc-radius);
+}
+
+.choiceField:focus-within {
+  border-color: var(--sc-ring);
+  outline: 1px solid var(--sc-ring);
+}
+
+.choiceChips {
+  flex: 1;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.choiceInput {
+  flex: 1 1 8rem;
+  width: 0;
+  min-width: 0;
+  min-height: 24px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.choiceIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  cursor: pointer;
+}
+
+.choicePopup {
+  width: var(--anchor-width);
+  max-width: calc(100vw - 16px);
+  max-height: min(15rem, var(--available-height));
+  padding: 4px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--sc-popover-foreground);
+  background: var(--sc-popover);
+  border: 1px solid var(--sc-border);
+  border-radius: var(--sc-radius);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--sc-foreground) 16%, transparent);
+}
+
+.choicePopup [data-highlighted] {
+  background: var(--sc-accent);
+  color: var(--sc-accent-foreground);
+  outline: 1px solid var(--sc-ring);
+  outline-offset: -1px;
+}
+
 .stageEmptyHint {
   color: var(--sc-muted-foreground);
   font-size: 11px;
