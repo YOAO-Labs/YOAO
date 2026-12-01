@@ -48,6 +48,7 @@ async def _seed_model_version_and_backend(db, actor):
         manifest={"samples": []},
         package_key="owned/dataset.zip",
         package_sha256="c" * 64,
+        size_bytes=1024,
     )
     db.add(ds)
     await db.flush()

@@ -61,6 +61,15 @@ def test_literal_search_and_utc_calendar_bounds():
 async def version(
     db, project, *, name="Frozen", task="detect", status="ready", **extra
 ):
+    ready_defaults = (
+        {
+            "package_key": "owned/dataset.zip",
+            "package_sha256": "c" * 64,
+            "size_bytes": 1024,
+        }
+        if status == "ready"
+        else {}
+    )
     row = TrainingDatasetVersion(
         project_id=project.id,
         request_id=uuid.uuid4(),
@@ -74,7 +83,7 @@ async def version(
         manifest={"summary": {"samples": 8}},
         status=status,
         created_at=START,
-        **extra,
+        **{**ready_defaults, **extra},
     )
     db.add(row)
     await db.flush()

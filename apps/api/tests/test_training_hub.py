@@ -137,6 +137,7 @@ async def test_project_readiness_uses_frozen_versions_and_reports_configuration_
         "/api/v1/training/projects?search=%25", headers=headers(super_admin)
     )
     assert response.json()["total"] == 1
+    dataset.status = "failed"
     dataset.package_sha256 = None
     await db_session.flush()
     response = await httpx_client.get(

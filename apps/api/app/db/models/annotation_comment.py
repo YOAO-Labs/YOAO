@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Any
-from sqlalchemy import Boolean, DateTime, ForeignKey, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -11,6 +11,12 @@ class AnnotationComment(Base):
     """逐框评论，支持 mentions、attachments 和 canvas_drawing。"""
 
     __tablename__ = "annotation_comments"
+    __table_args__ = (
+        CheckConstraint(
+            "NOT (is_active = false AND is_resolved = true)",
+            name="ck_annotation_comments_inactive_not_resolved",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

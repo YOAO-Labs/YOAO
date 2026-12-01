@@ -51,6 +51,7 @@ async def seed_source(db, owner, *, project=None):
         manifest={"samples": []},
         package_key="owned/dataset.zip",
         package_sha256="c" * 64,
+        size_bytes=1024,
     )
     db.add(dataset)
     await db.flush()

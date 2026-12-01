@@ -388,16 +388,14 @@ async def add_bug_comment(
     will_reopen = (
         current_user.id == before.reporter_id and before.status in TERMINAL_STATUSES
     )
+    reopen_rkey = f"bug:reopen:{current_user.id}:{report_id}:day"
     if will_reopen:
-        rkey = f"bug:reopen:{current_user.id}:{report_id}:day"
         r = _get_bug_reopen_redis()
         try:
-            count = await r.incr(rkey)
-            if count == 1:
-                await r.expire(rkey, 86400)
+            raw_count = await r.get(reopen_rkey)
         finally:
             await r.aclose(close_connection_pool=False)
-        if count > 5:
+        if raw_count is not None and int(raw_count) >= 5:
             raise HTTPException(
                 status_code=429,
                 detail="reopen 次数超出每日上限（5 次/日）",
@@ -490,6 +488,19 @@ async def add_bug_comment(
                 pending_notifications = [row]
 
     await db.commit()
+    if was_reopened:
+        r = _get_bug_reopen_redis()
+        try:
+            count = await r.incr(reopen_rkey)
+            if count == 1:
+                await r.expire(reopen_rkey, 86400)
+        except Exception:
+            log.warning("Failed to record bug reopen quota for report %s", report_id)
+        finally:
+            try:
+                await r.aclose(close_connection_pool=False)
+            except Exception:
+                pass
     if pending_notifications:
         await NotificationService(db).publish_committed(pending_notifications)
     return comment

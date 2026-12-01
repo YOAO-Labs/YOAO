@@ -903,3 +903,30 @@ def run_training_dataset(self, version_id: str, job_id: str, attempt_id: str) ->
             await engine.dispose()
 
     asyncio.run(run())
+
+
+async def recover_pending_datasets_once(
+    factory: async_sessionmaker,
+    *,
+    dispatcher=None,
+) -> int:
+    from app.services.training_datasets import recover_stalled_dispatches
+    from app.workers.training_dataset_dispatch import CeleryTrainingDatasetDispatcher
+
+    active_dispatcher = dispatcher or CeleryTrainingDatasetDispatcher()
+    async with factory() as db:
+        return await recover_stalled_dispatches(db, dispatcher=active_dispatcher)
+
+
+@celery_app.task(name="app.workers.training_dataset.recover_pending_datasets")
+def recover_pending_datasets() -> int:
+    async def run() -> int:
+        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        try:
+            return await recover_pending_datasets_once(
+                async_sessionmaker(engine, expire_on_commit=False)
+            )
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())

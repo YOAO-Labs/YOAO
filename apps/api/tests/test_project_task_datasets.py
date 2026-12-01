@@ -57,7 +57,9 @@ async def add_version(db, project, *, snapshot=None, status="ready", created_at=
         ),
         snapshot_digest="b" * 64,
         manifest={"summary": {"images": 2}},
+        package_key="owned/dataset.zip" if status == "ready" else None,
         package_sha256="c" * 64,
+        size_bytes=1024 if status == "ready" else None,
         **({"created_at": created_at} if created_at else {}),
     )
     db.add(version)

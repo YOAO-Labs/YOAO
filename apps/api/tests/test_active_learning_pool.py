@@ -395,6 +395,9 @@ async def test_later_content_alias_membership_blocks_accept_and_retained_window_
             snapshot_digest=content_digest(snapshot),
             manifest=manifest,
             status="ready",
+            package_key="owned/alias.zip",
+            package_sha256="f" * 64,
+            size_bytes=1024,
         )
     )
     await db_session.flush()
@@ -462,6 +465,7 @@ async def test_held_out_evaluation_reference_blocks_evaluation_deletion(
         status="ready",
         package_key=f"held-out/{uuid.uuid4()}.zip",
         package_sha256=hashlib.sha256(package_raw).hexdigest(),
+        size_bytes=len(package_raw),
     )
     db_session.add(held_out)
     await db_session.flush()

@@ -125,6 +125,11 @@ MANIFEST = BuiltinModuleManifest(
             task="app.workers.training_study.check_studies",
             schedule=timedelta(seconds=10),
         ),
+        BeatScheduleSpec(
+            name="recover-pending-training-datasets",
+            task="app.workers.training_dataset.recover_pending_datasets",
+            schedule=CronSpec(minute="*"),
+        ),
     ),
     migrations=MigrationSurface(
         orm_models=(

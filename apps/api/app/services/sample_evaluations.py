@@ -404,12 +404,14 @@ async def create_run(
 async def retry_run(db, run):
     previous = await data.get_attempt(db, run.id, run.current_attempt_id)
     await new_attempt(db, run)
-    if previous and previous.status == "lost":
-        await jobs.mark_failed(
-            db,
-            previous.async_job_id,
-            error="旧执行已被新尝试接管；后端请求仍通过同一把锁防止重叠",
-        )
+    if previous and previous.status == "lost" and previous.async_job_id is not None:
+        previous_job = await jobs.get_job(db, previous.async_job_id)
+        if previous_job is not None and previous_job.status in {"pending", "running"}:
+            await jobs.mark_failed(
+                db,
+                previous.async_job_id,
+                error="旧执行已被新尝试接管；后端请求仍通过同一把锁防止重叠",
+            )
     return await load_run(db, run.project_id, run.id)
 
 
@@ -843,8 +845,11 @@ async def read_report(db, run, attempt):
 async def mark_lost(db, run, attempt, *, code, message):
     if not await data.mark_lost(db, run, attempt, code=code, message=message):
         return False
-    await jobs.mark_failed(db, attempt.async_job_id, error=message)
-    await notify_job_terminal(db, job_id=attempt.async_job_id)
+    if attempt.async_job_id is not None:
+        job = await jobs.get_job(db, attempt.async_job_id)
+        if job is not None and job.status in {"pending", "running"}:
+            await jobs.mark_failed(db, attempt.async_job_id, error=message)
+            await notify_job_terminal(db, job_id=attempt.async_job_id)
     return True
 
 

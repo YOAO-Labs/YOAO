@@ -491,3 +491,12 @@ async def delete_version(db: AsyncSession, version: DatasetVersion) -> None:
         raise TrainingDatasetError(
             "execution_superseded", "训练构建版本已变化", status_code=409
         )
+
+
+async def stalled_dispatch_ids(
+    db: AsyncSession, *, cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    source = func.yoao_learning_v1.training_dataset_stalled_dispatches(
+        cutoff, limit
+    ).table_valued("id")
+    return list((await db.scalars(select(source.c.id))).all())

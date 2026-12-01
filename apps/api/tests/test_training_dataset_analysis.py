@@ -362,7 +362,9 @@ async def version(
         snapshot_digest=digest,
         manifest=manifest,
         preparation_report=report,
+        package_key="owned/dataset.zip",
         package_sha256="f" * 64,
+        size_bytes=1024,
     )
     db.add(value)
     await db.flush()

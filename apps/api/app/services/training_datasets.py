@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import logging
 import uuid
 from typing import NamedTuple
@@ -820,7 +821,18 @@ async def dispatch_dataset(
         version.attempt_id,
     )
     job = await jobs.get_job(db, version.async_job_id)
+    if job is None:
+        return
     jobs.bind_execution_id(job, task_id)
+    await jobs.update_payload(
+        db,
+        job.id,
+        {
+            "dispatch_state": "dispatching",
+            "dispatch_requested_at": datetime.now(timezone.utc).isoformat(),
+            "attempt_id": str(attempt_id),
+        },
+    )
     await db.commit()
     try:
         await dispatcher.dispatch_dataset(
@@ -847,6 +859,60 @@ async def dispatch_dataset(
             await jobs.mark_failed(db, job_id, error=message)
             await notify_job_terminal(db, job_id=job_id)
         await db.commit()
+        return
+    try:
+        current_job = await jobs.get_job(db, job_id, populate_existing=True)
+        if (
+            current_job is not None
+            and current_job.status == "pending"
+            and current_job.celery_task_id == task_id
+        ):
+            await jobs.update_payload(
+                db, current_job.id, {"dispatch_state": "dispatched"}
+            )
+            await db.commit()
+    except Exception:
+        await db.rollback()
+        log.warning(
+            "Training dataset dispatch acknowledgement deferred version=%s",
+            version_id,
+        )
+
+
+async def recover_stalled_dispatches(
+    db: AsyncSession,
+    *,
+    dispatcher: TrainingDatasetDispatcher,
+    stale_after: timedelta = timedelta(seconds=30),
+    limit: int = 50,
+) -> int:
+    """Re-dispatch pending dataset builds stranded between bind_execution_id commit and enqueue."""
+    cutoff = datetime.now(timezone.utc) - stale_after
+    candidate_ids = await data.stalled_dispatch_ids(db, cutoff=cutoff, limit=limit)
+    recovered = 0
+    for version_id in candidate_ids:
+        current = await data.read_version_facts(db, version_id, lock=True)
+        if (
+            current is None
+            or current.status != "pending"
+            or current.async_job_id is None
+        ):
+            await db.rollback()
+            continue
+        job = await jobs.get_job(db, current.async_job_id, populate_existing=True)
+        if (
+            job is None
+            or job.status != "pending"
+            or (
+                job.celery_task_id is not None
+                and (job.payload or {}).get("dispatch_state") == "dispatched"
+            )
+        ):
+            await db.rollback()
+            continue
+        await dispatch_dataset(db, current, dispatcher=dispatcher)
+        recovered += 1
+    return recovered
 
 
 async def lock_dataset_execution(db: AsyncSession, version_id: uuid.UUID) -> None:

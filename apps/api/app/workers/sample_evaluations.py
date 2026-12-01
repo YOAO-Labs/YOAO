@@ -577,12 +577,15 @@ async def maintain(factory):
             ):
                 continue
             if run.deletion_requested_at:
-                await db.commit()
-                try:
-                    await service.purge_requested(db, run.id)
-                except Exception:
-                    log.warning("Evaluation deletion deferred evaluation=%s", run.id)
-                continue
+                if run.status in service.TERMINAL:
+                    await db.commit()
+                    try:
+                        await service.purge_requested(db, run.id)
+                    except Exception:
+                        log.warning(
+                            "Evaluation deletion deferred evaluation=%s", run.id
+                        )
+                    continue
             if run.status == "running" and (
                 not attempt.heartbeat_at
                 or attempt.heartbeat_at < service.now() - timedelta(seconds=45)

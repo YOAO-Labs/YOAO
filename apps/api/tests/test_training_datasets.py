@@ -448,6 +448,10 @@ async def test_dispatch_exception_never_overwrites_an_accepted_attempt(
 
     async def broker_response_lost(*args, **kwargs):
         version.status = accepted_status
+        if accepted_status == "ready":
+            version.package_key = "owned/dataset.zip"
+            version.package_sha256 = "c" * 64
+            version.size_bytes = 1024
         await db_session.commit()
         raise OSError("broker response lost")
 

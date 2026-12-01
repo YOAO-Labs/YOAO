@@ -168,6 +168,10 @@ class ActiveLearningCandidate(Base):
             "disposition IS NULL OR disposition IN ('accepted','rejected')",
             name="ck_active_learning_disposition",
         ),
+        CheckConstraint(
+            "disposition IS NULL OR (status = 'succeeded' AND decision_id IS NOT NULL)",
+            name="ck_active_learning_candidate_disposition_shape",
+        ),
     )
 
     round_id: Mapped[uuid.UUID] = mapped_column(
