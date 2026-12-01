@@ -124,13 +124,9 @@ image_bench 'image-bench rejects fixture mismatches$' mismatch
 
 布局功能集在图片、视频、点云的标注与审核六种上下文中各做一次标签合并、一次面板浮动。每条都检查画布身份、紧凑模式切换、只写当前上下文的偏好，以及刷新后的实际布局。每种上下文连续重排 54 次的覆盖保留在 `@stress`。
 
-CI 调度规则由根目录 `scripts/plan-e2e-suites.mjs` 维护：
+`CI / Plan` 用 `scripts/plan-e2e-suites.mjs` 生成 E2E 矩阵。当前 PR、推送到 `dev` 和每日定时运行都执行全量，包含布局压力测试。定时运行时间为 UTC 20:17（北京时间次日 04:17）。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。
 
-- 只改已识别的独立 Vitest／pytest 用例时跳过浏览器，不跳过应用 CI。登录页改动跑核心 smoke；有明确归属的产品改动加跑对应功能用例，不能只跑登录冒烟。视频、Mask、点云按各自运行条件选片。共享依赖、测试夹具、空差异和未映射路径保留全量。
-- 主分支和 `E2E extended` 定时运行使用全量选集。每天 UTC 20:17（台北时间次日 04:17）计划触发一轮。手动运行默认选择 `extended`，仅执行布局压力集；选择 `full` 执行全量选集。
-- PR 路径读取失败会使计划 job 失败；`Frontend E2E` 汇总同时要求计划和所有已选套件成功，不会把漏跑当作通过。
-- 全量矩阵包含 32 个套件任务及 33 份必需报告；额外报告来自 `mask-native` 内的独立 `mask-worker`。默认 Chromium 分片中的条件跳过必须在专项逐项执行：视频写入由视频专项覆盖，原生 AI、工具栏及异步阶段由各自的专项覆盖。数量以当前 `--list` 和执行报告为准。
-- `e2e-selection-report` 分开记录建议选集 `gates.planned`、本次实际选集 `gates.effective` 和回退 `gates.rollback`。仓库变量 `E2E_SELECTION_MODE=legacy` 启用原固定门禁；它不等于当前的全量计划。独立 Chromium 时间轴检查随视频、布局和全量路径运行。
+`CI / Verdict` 核对 32 个 E2E 任务的 33 份必需报告。额外一份是 `mask-native` 运行的独立 `mask-worker`。某个套件漏跑或没有执行用例都会导致验收失败。`e2e-selection-report` 制品记录本次选集，独立的 Chromium 时间轴检查由 `CI / Web` 运行。
 
 默认 Chromium 功能回归和视频专项均按用例而不是按 spec 文件分片（分别为 16 片和 4 片）。每片仍只有一个 worker，串行执行并独占自己的数据库和存储。这样单个较大的测试文件不会挤占下一片、留下空 Job。改动分片时，核对每片非空，各片 `--list` 并集与未分片清单相同且不重叠，再运行实际浏览器。
 

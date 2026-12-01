@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -41,7 +41,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(`Test roots without an execution owner: ${inventory.unmapped.join(", ")}`);
     process.exitCode = 1;
   } else if (process.argv.includes("--owner-matrix")) {
-    console.log(`matrix=${JSON.stringify({ include: registry.owner_contracts })}`);
+    const include = registry.owner_contracts.map((suite) => ({
+      ...suite,
+      id: basename(suite.directory).replaceAll("_", "-"),
+    }));
+    console.log(`matrix=${JSON.stringify({ include })}`);
   } else {
     console.log(JSON.stringify(inventory, null, 2));
   }
