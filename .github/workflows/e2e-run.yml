@@ -149,17 +149,9 @@ jobs:
         run: uv sync --project apps/api --frozen --no-dev --python 3.11
       - name: Start MinIO
         id: minio
-        run: |
-          minio=(docker compose --project-name "$E2E_MINIO_PROJECT" --file .github/e2e-minio.yml)
-          for attempt in 1 2 3; do
-            if "${minio[@]}" pull minio; then break; fi
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            sleep "$((attempt * 5))"
-          done
-          if ! "${minio[@]}" up --detach --pull never --wait --wait-timeout 30 minio; then
-            "${minio[@]}" logs minio
-            exit 1
-          fi
+        uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.E2E_MINIO_PROJECT }}
       - name: Prepare pinned MinIO client
         run: |
           mkdir -p "$RUNNER_TEMP/minio-client"

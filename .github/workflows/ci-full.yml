@@ -39,9 +39,15 @@ jobs:
           path: ${{ runner.temp }}/plugin-sdk/*.whl
           if-no-files-found: error
 
+  test-minio:
+    name: CI test MinIO preparation
+    needs: e2e-plan
+    if: needs.e2e-plan.outputs.docs-only != 'true'
+    uses: ./.github/workflows/minio-prepare.yml
+
   backend-tests-shard-zero:
     name: Backend tests shard zero
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     uses: ./.github/workflows/backend-test.yml
     with:
       shard-index: 0
@@ -49,7 +55,7 @@ jobs:
 
   backend-tests-shard-one:
     name: Backend tests shard one
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     uses: ./.github/workflows/backend-test.yml
     with:
       shard-index: 1
@@ -57,7 +63,7 @@ jobs:
 
   backend-tests-shard-two:
     name: Backend tests shard two
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     uses: ./.github/workflows/backend-test.yml
     with:
       shard-index: 2
@@ -65,7 +71,7 @@ jobs:
 
   backend-tests-shard-three:
     name: Backend tests shard three
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     uses: ./.github/workflows/backend-test.yml
     with:
       shard-index: 3
@@ -166,7 +172,7 @@ jobs:
 
   backend-module-data-reclamation:
     name: Backend module data reclamation acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -206,7 +212,7 @@ jobs:
 
   backend-module-data-m2b:
     name: Backend module data ordinary login acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -250,7 +256,7 @@ jobs:
 
   backend-gpu-arbiter:
     name: Backend GPU arbiter and routing acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -300,7 +306,7 @@ jobs:
 
   backend-fixture-governance:
     name: Backend fixture governance acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -372,7 +378,7 @@ jobs:
 
   backend-fixture-attachments:
     name: Backend fixture attachment acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -436,7 +442,7 @@ jobs:
 
   backend-fixture-seed-owned:
     name: Backend fixture seed owned acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -500,7 +506,7 @@ jobs:
 
   backend-fixture-seed-router:
     name: Backend fixture seed router acceptance
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -564,7 +570,7 @@ jobs:
 
   worktree-tests:
     name: Backend worktree and maintenance tests
-    needs: plugin-sdk
+    needs: [plugin-sdk, test-minio]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1056,7 +1062,7 @@ jobs:
 
   e2e-suites:
     name: Frontend E2E execution
-    needs: [e2e-plan]
+    needs: [e2e-plan, test-minio]
     if: needs.e2e-plan.outputs.run-suites == 'true'
     uses: ./.github/workflows/e2e-run.yml
     with:
