@@ -251,7 +251,6 @@ const test = base.extend<{ issueCase: IssueCase; videoFixture: string }>({
         page.removeAllListeners("console");
         for (const release of fixture.releaseMedia) release();
         await page.unrouteAll({ behavior: "ignoreErrors" });
-        if (!page.isClosed()) await page.goto("about:blank");
       }
     }
   },
@@ -593,9 +592,6 @@ test.describe("video Issue source-frame ownership", () => {
     expect(issue.anchor_position).toMatchObject({ frame: 17 });
     expect(issue.anchor_position!.x).toBeCloseTo(anchor.x, 12);
     expect(issue.anchor_position!.y).toBeCloseTo(anchor.y, 12);
-    expect((await listIssues(request, fixture)).find((item) => item.id === issue.id)).toEqual(
-      issue,
-    );
     expect(
       await json<unknown[]>(
         await request.get(`${API_BASE}/api/v1/tasks/${fixture.taskId}/annotations`, {

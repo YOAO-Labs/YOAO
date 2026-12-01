@@ -33,3 +33,11 @@
 [PR #235 的第二轮全量](https://github.com/YOAO-Labs/YOAO/actions/runs/46693635969) 中，两个媒体 Owner 与四个 Pytest 分片均通过。[E2E default-13](https://github.com/YOAO-Labs/YOAO/actions/runs/46693635969/job/142818943276) 已装好 Ubuntu 依赖，随后从 Google 下载 145 MiB 的 Chrome 安装包时，HTTP/2 连接在 77% 处断开，该分片未执行测试。
 
 [该次 runner 的软件清单](https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md) 包含 Google Chrome Stable。CI 现在复用 Playwright 对应通道的系统可执行文件，仍安装其系统依赖和 FFmpeg。缺少 Chrome 时沿用完整安装。离线 Linux 检查验证了这两条路径、仅安装 Chromium headless shell 的路径，以及系统依赖安装失败时的退出状态。
+
+[下一轮的 default-15](https://github.com/YOAO-Labs/YOAO/actions/runs/46713453153/job/142882621791) 使用 runner 上的 Google Chrome 158.0.8127.36，14 项全部通过。该分片的安装日志确认省去了 Chrome 安装包下载。
+
+## 切片 1 · 视频问题标记的夹具清理
+
+[video-pipeline-1 的失败](https://github.com/YOAO-Labs/YOAO/actions/runs/46713453153/job/142882621685) 发生在 F17 问题标记用例。原始 trace 显示，真实像素、卡片及时间线定位和刷新后的服务端读回均通过，页面也成功关闭。夹具在清理阶段报 `RuntimeError`，随后重试因前一个作用域尚未释放收到 `fixture_scope_busy`。公开日志缺少首次 Python 异常的具体原因。
+
+在 Ubuntu 24.04 的较新 runner 镜像上保留原代码，关闭重试后[连续六次](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228433)通过。使用与失败任务相同的镜像重放[完整原分片](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228499)也一次通过全部 18 项。移除了该用例刷新前的重复查询，以及共享夹具关闭页面前的空白页跳转。帧号、真实点击坐标、问题持久化和作用域互斥继续由原断言和清理机制验证。
