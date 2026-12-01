@@ -2,6 +2,8 @@ import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { cn } from "@/lib/utils";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -262,6 +264,8 @@ function UsersPageContent() {
   );
   const selectedUsers = useMemo(() => Object.values(selectedUsersById), [selectedUsersById]);
   const pageUserIds = filtered.map((user) => user.id);
+  const somePageSelected =
+    pageUserIds.length > 0 && pageUserIds.some((id) => selectedUserIds.includes(id));
   const allPageSelected =
     pageUserIds.length > 0 && pageUserIds.every((id) => selectedUserIds.includes(id));
 
@@ -561,32 +565,22 @@ function UsersPageContent() {
 
         {tab === "members" && (
           <TabsPanel value="members" className={listStyles.pane}>
-            {selectedUserIds.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
-                <span>已选择 {selectedUserIds.length} 名成员（可跨页累计）</span>
-                <div className="flex gap-2">
-                  {canManageGroups && (
-                    <Button size="sm" onClick={() => setBulkGroupOpen(true)}>
-                      批量分配数据组
-                    </Button>
-                  )}
-                  <Button size="sm" onClick={clearSelection}>
-                    清除选择
-                  </Button>
-                </div>
-              </div>
-            )}
-            <div className={listStyles.viewport}>
-              <table className={`${listStyles.table} min-w-[1040px]`}>
-                <thead>
-                  <tr>
-                    <th className={TH_CLASS}>
-                      <input
-                        type="checkbox"
-                        aria-label="选择本页成员"
-                        checked={allPageSelected}
-                        onChange={(event) =>
-                          (() => {
+            <div className={listStyles.selectionHost}>
+              <div
+                className={cn(
+                  listStyles.viewport,
+                  selectedUserIds.length > 0 && listStyles.selectionViewportPadding,
+                )}
+              >
+                <table className={`${listStyles.table} min-w-[1040px]`}>
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>
+                        <SelectionCheckbox
+                          aria-label="选择本页成员"
+                          checked={allPageSelected}
+                          indeterminate={somePageSelected && !allPageSelected}
+                          onChange={(event) => {
                             setSelectedUserIds((current) =>
                               event.target.checked
                                 ? Array.from(new Set([...current, ...pageUserIds]))
@@ -601,271 +595,299 @@ function UsersPageContent() {
                               }
                               return next;
                             });
-                          })()
-                        }
-                      />
-                    </th>
-                    {["成员", "角色", "数据组", "状态", "近期标注量", "准确率", "加入时间", ""].map(
-                      (h, i) => (
+                          }}
+                        />
+                      </th>
+                      {[
+                        "成员",
+                        "角色",
+                        "数据组",
+                        "状态",
+                        "近期标注量",
+                        "准确率",
+                        "加入时间",
+                        "",
+                      ].map((h, i) => (
                         <th key={i} className={`${TH_CLASS} ${i === 0 ? "pl-4" : ""}`}>
                           {h}
                         </th>
-                      ),
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersPaused && filtered.length > 0 && (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="px-3 py-2.5 text-center text-xs text-status-caution"
+                        >
+                          当前离线，正在等待网络恢复；以下为上次加载的数据。
+                        </td>
+                      </tr>
                     )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersPaused && filtered.length > 0 && (
-                    <tr>
-                      <td
-                        colSpan={9}
-                        className="px-3 py-2.5 text-center text-xs text-status-caution"
-                      >
-                        当前离线，正在等待网络恢复；以下为上次加载的数据。
-                      </td>
-                    </tr>
-                  )}
-                  {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center">
-                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                          <Icon name="monitor" size={22} className="text-status-caution" />
-                          <span className="font-medium">暂时离线，等待网络恢复</span>
-                          <span className="text-xs text-muted-foreground">
-                            网络恢复后会自动继续加载用户列表。
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {isLoading && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center text-muted-foreground">
-                        加载中...
-                      </td>
-                    </tr>
-                  )}
-                  {usersError && !isLoading && !usersPaused && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center">
-                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                          <Icon
-                            name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
-                            size={22}
-                            className={
-                              userQueryStatus === 403 ? "text-status-caution" : "text-status-danger"
-                            }
-                          />
-                          <span className="font-medium">{userQueryTitle}</span>
-                          <span className="text-xs text-muted-foreground">
-                            <CopyableError message={userQueryErrorCopy} />
-                          </span>
-                          <Button
-                            size="sm"
-                            onClick={() => void refetchUsers()}
-                            disabled={usersFetching}
-                          >
-                            <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center text-sm text-muted-foreground">
-                        {queryDraft || selectedRole !== "全部" || groupFilter
-                          ? "没有匹配的账号。"
-                          : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
-                      </td>
-                    </tr>
-                  )}
-                  {filtered.map((u: UserResponse) => {
-                    const isActive = u.is_active !== false;
-                    const statusLabel = isActive ? (STATUS_LABEL[u.status] ?? u.status) : "已停用";
-                    const disabledKindLabel = u.disabled_kind
-                      ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
-                      : null;
-                    return (
-                      <tr key={u.id}>
-                        <td className={TD_CLASS}>
-                          <input
-                            type="checkbox"
-                            aria-label={`选择 ${u.name}`}
-                            checked={selectedUserIds.includes(u.id)}
-                            onChange={(event) => {
-                              setSelectedUserIds((current) =>
-                                event.target.checked
-                                  ? [...current, u.id]
-                                  : current.filter((id) => id !== u.id),
-                              );
-                              setSelectedUsersById((current) => {
-                                const next = { ...current };
-                                if (event.target.checked) next[u.id] = u;
-                                else delete next[u.id];
-                                return next;
-                              });
-                            }}
-                          />
-                        </td>
-                        <td className={`${TD_CLASS} pl-4`}>
-                          <div className="flex items-center gap-2.5">
-                            <UserAvatar user={u} size="md" />
-                            <div className="min-w-0">
-                              <div className="max-w-[240px] truncate text-sm font-medium">
-                                {u.name}
-                              </div>
-                              <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
-                                {u.email}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className={TD_CLASS}>
-                          <Badge variant={ROLE_COLORS[u.role] || "outline"}>
-                            {ROLE_LABELS[u.role as UserRole] ?? u.role}
-                          </Badge>
-                        </td>
-                        <td className={`${TD_CLASS} max-w-[160px] truncate`}>
-                          {u.group_name ?? "—"}
-                        </td>
-                        <td className={TD_CLASS}>
-                          <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
-                            {statusLabel}
-                          </Badge>
-                          {!isActive && disabledKindLabel && (
-                            <div className="mt-1 max-w-[180px] text-2xs text-muted-foreground">
-                              <div className="truncate">{disabledKindLabel}</div>
-                              <div className="truncate">时间：{formatDateTime(u.disabled_at)}</div>
-                              <div className="truncate" title={u.disabled_reason ?? undefined}>
-                                原因：{u.disabled_reason || "未填写"}
-                              </div>
-                            </div>
-                          )}
-                        </td>
-                        <td className={TD_CLASS}>
-                          <span className="text-xs text-muted-foreground">—</span>
-                        </td>
-                        <td className={TD_CLASS}>
-                          <span className="text-xs text-muted-foreground">—</span>
-                        </td>
-                        <td className={`${TD_CLASS} text-xs text-muted-foreground`}>
-                          {formatDate(u.created_at)}
-                        </td>
-                        <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
-                          <div className="inline-flex gap-0.5 whitespace-nowrap">
-                            {canViewAudit && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => navigate(`/audit?actor_id=${u.id}`)}
-                                title={`查看 ${u.name} 的审计追溯`}
-                              >
-                                <Icon name="activity" size={11} />
-                              </Button>
-                            )}
-                            {me?.id !== u.id &&
-                            editableTargets.includes(u.role as UserRole) &&
-                            u.is_managed !== false ? (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => setEditing(u)}
-                                  title="编辑成员"
-                                >
-                                  <Icon name="edit" size={11} />
-                                </Button>
-                                {isActive && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setResettingPwd(u)}
-                                    title="重置密码"
-                                  >
-                                    <Icon name="key" size={11} />
-                                  </Button>
-                                )}
-                                {isActive && u.is_lifecycle_managed !== false && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setOffboardingUser(u)}
-                                    title="离职处理"
-                                  >
-                                    <Icon
-                                      name="shieldAlert"
-                                      size={11}
-                                      className="text-status-caution"
-                                    />
-                                  </Button>
-                                )}
-                                {isActive && u.is_lifecycle_managed !== false && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setDeleting(u)}
-                                    title="删除账号"
-                                  >
-                                    <Icon name="trash" size={11} className="text-status-danger" />
-                                  </Button>
-                                )}
-                                {!isActive &&
-                                  u.is_lifecycle_managed !== false &&
-                                  REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
-                                    <>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setOffboardingUser(u)}
-                                        title="继续交接"
-                                      >
-                                        <Icon
-                                          name="arrowRight"
-                                          size={11}
-                                          className="text-status-caution"
-                                        />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setReactivatingUser(u)}
-                                        title="恢复账号"
-                                      >
-                                        <Icon
-                                          name="rotate-ccw"
-                                          size={11}
-                                          className="text-status-positive"
-                                        />
-                                      </Button>
-                                    </>
-                                  )}
-                              </>
-                            ) : (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled
-                                title={
-                                  me?.id === u.id
-                                    ? "不能修改自己"
-                                    : u.is_managed === false
-                                      ? u.role === "super_admin"
-                                        ? "仅可查看：超级管理员账号"
-                                        : "该用户不在你管理的项目内，仅可查看"
-                                      : "无权修改该用户"
-                                }
-                              >
-                                <Icon name="edit" size={11} className="opacity-40" />
-                              </Button>
-                            )}
+                    {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center">
+                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                            <Icon name="monitor" size={22} className="text-status-caution" />
+                            <span className="font-medium">暂时离线，等待网络恢复</span>
+                            <span className="text-xs text-muted-foreground">
+                              网络恢复后会自动继续加载用户列表。
+                            </span>
                           </div>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    )}
+                    {isLoading && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center text-muted-foreground">
+                          加载中...
+                        </td>
+                      </tr>
+                    )}
+                    {usersError && !isLoading && !usersPaused && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center">
+                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                            <Icon
+                              name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
+                              size={22}
+                              className={
+                                userQueryStatus === 403
+                                  ? "text-status-caution"
+                                  : "text-status-danger"
+                              }
+                            />
+                            <span className="font-medium">{userQueryTitle}</span>
+                            <span className="text-xs text-muted-foreground">
+                              <CopyableError message={userQueryErrorCopy} />
+                            </span>
+                            <Button
+                              size="sm"
+                              onClick={() => void refetchUsers()}
+                              disabled={usersFetching}
+                            >
+                              <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center text-sm text-muted-foreground">
+                          {queryDraft || selectedRole !== "全部" || groupFilter
+                            ? "没有匹配的账号。"
+                            : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
+                        </td>
+                      </tr>
+                    )}
+                    {filtered.map((u: UserResponse) => {
+                      const isActive = u.is_active !== false;
+                      const statusLabel = isActive
+                        ? (STATUS_LABEL[u.status] ?? u.status)
+                        : "已停用";
+                      const disabledKindLabel = u.disabled_kind
+                        ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
+                        : null;
+                      const isSelected = selectedUserIds.includes(u.id);
+                      return (
+                        <tr key={u.id} data-selected={isSelected || undefined}>
+                          <td className={TD_CLASS}>
+                            <SelectionCheckbox
+                              aria-label={`选择 ${u.name}`}
+                              checked={isSelected}
+                              onChange={(event) => {
+                                setSelectedUserIds((current) =>
+                                  event.target.checked
+                                    ? Array.from(new Set([...current, u.id]))
+                                    : current.filter((id) => id !== u.id),
+                                );
+                                setSelectedUsersById((current) => {
+                                  const next = { ...current };
+                                  if (event.target.checked) next[u.id] = u;
+                                  else delete next[u.id];
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                          <td className={`${TD_CLASS} pl-4`}>
+                            <div className="flex items-center gap-2.5">
+                              <UserAvatar user={u} size="md" />
+                              <div className="min-w-0">
+                                <div className="max-w-[240px] truncate text-sm font-medium">
+                                  {u.name}
+                                </div>
+                                <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
+                                  {u.email}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className={TD_CLASS}>
+                            <Badge variant={ROLE_COLORS[u.role] || "outline"}>
+                              {ROLE_LABELS[u.role as UserRole] ?? u.role}
+                            </Badge>
+                          </td>
+                          <td className={`${TD_CLASS} max-w-[160px] truncate`}>
+                            {u.group_name ?? "—"}
+                          </td>
+                          <td className={TD_CLASS}>
+                            <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
+                              {statusLabel}
+                            </Badge>
+                            {!isActive && disabledKindLabel && (
+                              <div className="mt-1 max-w-[180px] text-2xs text-muted-foreground">
+                                <div className="truncate">{disabledKindLabel}</div>
+                                <div className="truncate">
+                                  时间：{formatDateTime(u.disabled_at)}
+                                </div>
+                                <div className="truncate" title={u.disabled_reason ?? undefined}>
+                                  原因：{u.disabled_reason || "未填写"}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td className={TD_CLASS}>
+                            <span className="text-xs text-muted-foreground">—</span>
+                          </td>
+                          <td className={TD_CLASS}>
+                            <span className="text-xs text-muted-foreground">—</span>
+                          </td>
+                          <td className={`${TD_CLASS} text-xs text-muted-foreground`}>
+                            {formatDate(u.created_at)}
+                          </td>
+                          <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
+                            <div className="inline-flex gap-0.5 whitespace-nowrap">
+                              {canViewAudit && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => navigate(`/audit?actor_id=${u.id}`)}
+                                  title={`查看 ${u.name} 的审计追溯`}
+                                >
+                                  <Icon name="activity" size={11} />
+                                </Button>
+                              )}
+                              {me?.id !== u.id &&
+                              editableTargets.includes(u.role as UserRole) &&
+                              u.is_managed !== false ? (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setEditing(u)}
+                                    title="编辑成员"
+                                  >
+                                    <Icon name="edit" size={11} />
+                                  </Button>
+                                  {isActive && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setResettingPwd(u)}
+                                      title="重置密码"
+                                    >
+                                      <Icon name="key" size={11} />
+                                    </Button>
+                                  )}
+                                  {isActive && u.is_lifecycle_managed !== false && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setOffboardingUser(u)}
+                                      title="离职处理"
+                                    >
+                                      <Icon
+                                        name="shieldAlert"
+                                        size={11}
+                                        className="text-status-caution"
+                                      />
+                                    </Button>
+                                  )}
+                                  {isActive && u.is_lifecycle_managed !== false && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setDeleting(u)}
+                                      title="删除账号"
+                                    >
+                                      <Icon name="trash" size={11} className="text-status-danger" />
+                                    </Button>
+                                  )}
+                                  {!isActive &&
+                                    u.is_lifecycle_managed !== false &&
+                                    REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
+                                      <>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setOffboardingUser(u)}
+                                          title="继续交接"
+                                        >
+                                          <Icon
+                                            name="arrowRight"
+                                            size={11}
+                                            className="text-status-caution"
+                                          />
+                                        </Button>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setReactivatingUser(u)}
+                                          title="恢复账号"
+                                        >
+                                          <Icon
+                                            name="rotate-ccw"
+                                            size={11}
+                                            className="text-status-positive"
+                                          />
+                                        </Button>
+                                      </>
+                                    )}
+                                </>
+                              ) : (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled
+                                  title={
+                                    me?.id === u.id
+                                      ? "不能修改自己"
+                                      : u.is_managed === false
+                                        ? u.role === "super_admin"
+                                          ? "仅可查看：超级管理员账号"
+                                          : "该用户不在你管理的项目内，仅可查看"
+                                        : "无权修改该用户"
+                                  }
+                                >
+                                  <Icon name="edit" size={11} className="opacity-40" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <SelectionBar
+                placement="dock"
+                count={selectedUserIds.length}
+                label={`已选择 ${selectedUserIds.length} 名成员`}
+                hint="可跨页累计"
+                ariaLabel="成员批量操作"
+                onClear={clearSelection}
+                clearLabel="清除选择"
+              >
+                {canManageGroups && (
+                  <Button size="sm" variant="primary" onClick={() => setBulkGroupOpen(true)}>
+                    批量分配数据组
+                  </Button>
+                )}
+              </SelectionBar>
             </div>
             <ListPagination
               label="成员"

@@ -2,6 +2,8 @@ import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { cn } from "@/lib/utils";
 import { useListPageState } from "@/hooks/useListPageState";
 import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -93,15 +95,18 @@ function TaskRow({
 }) {
   return (
     <div
-      className={`${listStyles.row} grid grid-cols-[32px_48px_minmax(0,1fr)_100px_160px_80px] items-center gap-3 max-lg:grid-cols-[24px_40px_minmax(0,1fr)_80px] max-lg:[&>:nth-last-child(2)]:hidden max-lg:[&>:nth-last-child(3)]:hidden`}
+      data-selected={checked || undefined}
+      className={cn(
+        listStyles.row,
+        "grid grid-cols-[32px_48px_minmax(0,1fr)_100px_160px_80px] items-center gap-3 max-lg:grid-cols-[24px_40px_minmax(0,1fr)_80px] max-lg:[&>:nth-last-child(2)]:hidden max-lg:[&>:nth-last-child(3)]:hidden",
+      )}
     >
       <label className="inline-flex cursor-pointer items-center">
-        <input
-          type="checkbox"
+        <SelectionCheckbox
+          aria-label={`选择任务 ${task.display_id}`}
           checked={checked}
           onChange={onToggle}
           onClick={(e) => e.stopPropagation()}
-          className="cursor-pointer accent-primary"
         />
       </label>
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
@@ -337,12 +342,14 @@ export function ReviewPage() {
       return n;
     });
   };
+  const allChecked = tasks.length > 0 && tasks.every((task) => checkedIds.has(task.id));
+  const someChecked = tasks.length > 0 && tasks.some((task) => checkedIds.has(task.id));
+
   const toggleAll = () => {
-    const allOnPage = tasks.every((task) => checkedIds.has(task.id));
     setCheckedIds((previous) => {
       const next = new Set(previous);
       for (const task of tasks) {
-        if (allOnPage) next.delete(task.id);
+        if (allChecked) next.delete(task.id);
         else next.add(task.id);
       }
       return next;
@@ -682,53 +689,55 @@ export function ReviewPage() {
             </>
           ) : (
             <>
-              <div
-                className={`mb-3 flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-muted-foreground ${
-                  checkedIds.size > 0 ? "bg-selected" : "bg-card"
-                }`}
-              >
+              <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3 text-xs text-muted-foreground">
                 <label className="inline-flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={tasks.length > 0 && tasks.every((task) => checkedIds.has(task.id))}
+                  <SelectionCheckbox
+                    checked={allChecked}
+                    indeterminate={someChecked && !allChecked}
                     onChange={toggleAll}
-                    className="cursor-pointer accent-primary"
                   />
-                  <span>
-                    {checkedIds.size > 0
-                      ? `已选 ${checkedIds.size} 个任务`
-                      : `共 ${total} 个待审核任务`}
-                  </span>
+                  <span>共 {total} 个待审核任务</span>
                 </label>
-                {checkedIds.size > 0 && (
-                  <div className="flex gap-1.5">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() =>
-                        runBatchApprove(queueScopeKeyRef.current, checkedIdsKeyRef.current)
-                      }
-                    >
-                      <Icon name="check" size={11} />
-                      批量通过 ({checkedIds.size})
-                    </Button>
-                    <Button variant="danger" size="sm" onClick={() => void handleTasksReject()}>
-                      <Icon name="x" size={11} />
-                      批量退回 ({checkedIds.size})
-                    </Button>
-                  </div>
-                )}
               </div>
-              <div className={listStyles.viewport}>
-                {tasks.map((t) => (
-                  <TaskRow
-                    key={t.id}
-                    task={t}
-                    checked={checkedIds.has(t.id)}
-                    onToggle={() => toggleChecked(t.id)}
-                    onOpen={() => openTask(t.id)}
-                  />
-                ))}
+              <div className={listStyles.selectionHost}>
+                <div
+                  className={cn(
+                    listStyles.viewport,
+                    checkedIds.size > 0 && listStyles.selectionViewportPadding,
+                  )}
+                >
+                  {tasks.map((t) => (
+                    <TaskRow
+                      key={t.id}
+                      task={t}
+                      checked={checkedIds.has(t.id)}
+                      onToggle={() => toggleChecked(t.id)}
+                      onOpen={() => openTask(t.id)}
+                    />
+                  ))}
+                </div>
+                <SelectionBar
+                  placement="dock"
+                  count={checkedIds.size}
+                  label={`已选 ${checkedIds.size} 个任务`}
+                  ariaLabel="审核任务批量操作"
+                  onClear={() => setCheckedIds(new Set())}
+                >
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() =>
+                      runBatchApprove(queueScopeKeyRef.current, checkedIdsKeyRef.current)
+                    }
+                  >
+                    <Icon name="check" size={11} />
+                    批量通过 ({checkedIds.size})
+                  </Button>
+                  <Button variant="danger" size="sm" onClick={() => void handleTasksReject()}>
+                    <Icon name="x" size={11} />
+                    批量退回 ({checkedIds.size})
+                  </Button>
+                </SelectionBar>
               </div>
               <ListPagination
                 label="任务"

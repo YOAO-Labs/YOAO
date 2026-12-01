@@ -750,4 +750,47 @@ describe("UsersPage", () => {
       expect(screen.getByLabelText("账号状态")).toHaveValue("active");
     });
   });
+
+  it("tracks indeterminate header state, row selection styling, and docked selection bar actions", async () => {
+    installUsersApi();
+    renderUsers();
+    await screen.findByText("Alice");
+
+    const selectAll = screen.getByRole("checkbox", { name: "选择本页成员" });
+    expect(selectAll).toBeInstanceOf(HTMLInputElement);
+    if (!(selectAll instanceof HTMLInputElement)) {
+      throw new Error("expected select-all checkbox input");
+    }
+    const aliceRow = screen.getByRole("row", { name: /Alice/ });
+    const bobRow = screen.getByRole("row", { name: /Bob/ });
+
+    expect(screen.queryByRole("region", { name: "成员批量操作" })).not.toBeInTheDocument();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(aliceRow).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 Alice" }));
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(true);
+    expect(aliceRow).toHaveAttribute("data-selected", "true");
+    expect(bobRow).not.toHaveAttribute("data-selected");
+
+    const bar = screen.getByRole("region", { name: "成员批量操作" });
+    expect(bar).toHaveAttribute("data-placement", "dock");
+    expect(within(bar).getByText("已选择 1 名成员")).toBeInTheDocument();
+    expect(within(bar).getByText("可跨页累计")).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "批量分配数据组" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 Bob" }));
+    expect(selectAll).toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(bobRow).toHaveAttribute("data-selected", "true");
+    expect(within(bar).getByText("已选择 2 名成员")).toBeInTheDocument();
+
+    fireEvent.click(within(bar).getByRole("button", { name: "清除选择" }));
+    expect(screen.queryByRole("region", { name: "成员批量操作" })).not.toBeInTheDocument();
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(aliceRow).not.toHaveAttribute("data-selected");
+    expect(bobRow).not.toHaveAttribute("data-selected");
+  });
 });
