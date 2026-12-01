@@ -12,7 +12,16 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -125,6 +134,9 @@ class AsyncJob(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        _ABSENT_ON_CREATE_TIMESTAMP, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -136,6 +148,20 @@ class AsyncJob(Base):
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'failed', 'cancelled')",
+            name="ck_async_jobs_status",
+        ),
+        CheckConstraint(
+            "progress_pct BETWEEN 0 AND 100",
+            name="ck_async_jobs_progress_pct",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND completed_at IS NULL) "
+            "OR (status = 'running' AND started_at IS NOT NULL AND completed_at IS NULL) "
+            "OR (status IN ('completed', 'failed', 'cancelled') AND completed_at IS NOT NULL)",
+            name="ck_async_jobs_lifecycle_timestamps",
+        ),
         Index("ix_async_jobs_user_status_created", "user_id", "status", "created_at"),
         Index("ix_async_jobs_project_kind_status", "project_id", "kind", "status"),
         Index("ix_async_jobs_celery_task", "celery_task_id"),

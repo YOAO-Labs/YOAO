@@ -25,6 +25,13 @@ class MaskRepairBatch(Base):
             "plan_digest ~ '^[0-9a-f]{64}$'",
             name="ck_mask_repair_batches_plan_digest",
         ),
+        CheckConstraint(
+            "(status IN ('planned', 'pending', 'running') AND completed_at IS NULL AND rolled_back_at IS NULL) "
+            "OR (status IN ('completed', 'partial', 'failed', 'cancelled', 'rolling_back', 'rollback_failed') "
+            "AND completed_at IS NOT NULL AND rolled_back_at IS NULL) "
+            "OR (status = 'rolled_back' AND completed_at IS NOT NULL AND rolled_back_at IS NOT NULL)",
+            name="ck_mask_repair_batches_lifecycle",
+        ),
         Index(
             "ix_mask_repair_batches_project_created",
             "project_id",

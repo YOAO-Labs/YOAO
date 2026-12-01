@@ -132,9 +132,9 @@ class SqlAlchemyProjectTaskSourceReader(ProjectTaskSourceReader):
                 )
                 for annotation in raw_annotations
             )
-            current_skip = (
-                task.skipped_at is not None and task.skipped_at == task.submitted_at
-            )
+            from app.services.labeling_tasks import is_task_currently_skipped
+
+            current_skip = is_task_currently_skipped(task)
             reviewed = task.status == "completed" and task.reviewed_at is not None
             task_facts.append(
                 TaskLabelingSourceFact(

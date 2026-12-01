@@ -1129,6 +1129,8 @@ class LocalPluginDeployment:
                     receipt["started_at"],
                     self.docker.verify_running(container),
                 )
+                receipt["phase"] = "active"
+                self.store.save(receipt)
             return result
 
     @staticmethod
@@ -1282,14 +1284,21 @@ class LocalPluginDeployment:
         receipt: dict, result: PluginInstallationResponse, intent: dict, *, active: bool
     ) -> None:
         revision = intent.get("revision")
+        revision_valid = (
+            type(revision) is int
+            and revision >= 1
+            and (
+                result.installation.revision >= revision
+                if active
+                else result.installation.revision > revision
+            )
+        )
         if (
-            type(revision) is not int
+            not revision_valid
             or not intent.get("started_at")
             or intent.get("launch") != receipt.get("launch")
             or intent.get("started_at") != receipt.get("started_at")
             or intent.get("registry_id") != str(result.registry_id)
-            or result.installation.revision
-            not in ({revision} if active else {revision + 1, revision + 2})
         ):
             raise SDKError(
                 "Pending restart intent does not match the original launch and revision"
@@ -1322,6 +1331,7 @@ class LocalPluginDeployment:
         receipt["container_candidate_token"] = candidate["token"]
         receipt.pop("quiescence", None)
         receipt.pop("restart_intent", None)
+        receipt["phase"] = "active"
         self.store.save(receipt)
         return result
 
@@ -1428,16 +1438,19 @@ class LocalPluginDeployment:
                         or exc.detail.get("error_code") != "plugin_launch_unrecorded"
                     ):
                         raise
-                    if (
-                        receipt.get("launch_attempted")
-                        or receipt.get("launch")
-                        or self.docker.exists(
-                            self._container(receipt, result, provision=False)
-                        )
-                    ):
+                    container_exists = self.docker.exists(
+                        self._container(receipt, result, provision=False)
+                    )
+                    if container_exists:
                         raise SDKError(
                             "Unrecorded local launch prevents cancellation"
                         ) from exc
+                    if receipt.get("launch_attempted") or receipt.get("launch"):
+                        receipt.pop("launch_attempted", None)
+                        receipt.pop("launch", None)
+                        receipt.pop("started_at", None)
+                        receipt["phase"] = "prepared"
+                        self.store.save(receipt)
                     result = self.plugins.cancel_prepared(
                         receipt["installation_id"], result.installation.revision
                     )
@@ -1465,5 +1478,6 @@ class LocalPluginDeployment:
                 _check_private(token_file, directory=False)
                 token_file.unlink()
             receipt.pop("token", None)
+            receipt["phase"] = "retired"
             self.store.save(receipt)
             return result

@@ -118,6 +118,23 @@ class StorageMigrationCopyAttempt(Base):
             "operation IN ('prepare','run','verify')",
             name="ck_migration_copy_attempt_operation",
         ),
+        CheckConstraint(
+            "(status = 'pending' AND started_at IS NULL AND completed_at IS NULL) "
+            "OR (status = 'running' AND started_at IS NOT NULL AND completed_at IS NULL) "
+            "OR (status IN ('completed', 'failed', 'cancelled') AND completed_at IS NOT NULL)",
+            name="ck_migration_copy_attempt_lifecycle",
+        ),
+        CheckConstraint(
+            "((lease_token IS NULL) = (lease_expires_at IS NULL)) "
+            "AND (status = 'running' OR (lease_token IS NULL AND lease_expires_at IS NULL)) "
+            "AND (status <> 'running' OR (lease_token IS NOT NULL AND lease_expires_at IS NOT NULL AND heartbeat_at IS NOT NULL))",
+            name="ck_migration_copy_attempt_lease",
+        ),
+        Index(
+            "ix_migration_copy_attempt_lease_expires",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
         Index(
             "uq_migration_copy_active_attempt",
             "copy_id",
@@ -151,6 +168,9 @@ class StorageMigrationCopyAttempt(Base):
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    lease_token: Mapped[uuid.UUID | None]
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(80))
     result: Mapped[dict | None] = mapped_column(JSONB)
 

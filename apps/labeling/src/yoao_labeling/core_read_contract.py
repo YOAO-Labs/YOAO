@@ -72,6 +72,8 @@ CORE_READ_COLUMNS = {
         "updated_at",
         "thumbnail_output_id",
         "original_id",
+        "submission_kind",
+        "review_outcome",
     ),
     "batch_rows": (
         "id",

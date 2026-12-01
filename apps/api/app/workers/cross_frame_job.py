@@ -180,12 +180,13 @@ async def _born_dataset_scope_matches(
 
 
 async def _cancel_requested(db: AsyncSession, job_id: uuid.UUID) -> bool:
-    job = await async_job_svc.get_job(db, job_id)
+    job = await async_job_svc.get_job(db, job_id, populate_existing=True)
     if job is None:
         return True
-    await db.refresh(job)
-    return job.status == AsyncJobStatus.CANCELLED.value or bool(
-        (job.payload or {}).get("cancel_requested")
+    return (
+        job.status == AsyncJobStatus.CANCELLED.value
+        or job.cancel_requested_at is not None
+        or bool((job.payload or {}).get("cancel_requested"))
     )
 
 
@@ -244,8 +245,12 @@ async def execute_cross_frame_job(
         return
     await async_job_svc.mark_running(db, job_id, celery_task_id=celery_task_id)
     await db.commit()
-    job = await async_job_svc.get_job(db, job_id)
-    if job is None or job.kind != JOB_KIND:
+    job = await async_job_svc.get_job(db, job_id, populate_existing=True)
+    if (
+        job is None
+        or job.kind != JOB_KIND
+        or job.status != AsyncJobStatus.RUNNING.value
+    ):
         return
     payload = job.payload or {}
     targets = payload.get("targets")

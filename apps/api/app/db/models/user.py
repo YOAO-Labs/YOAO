@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     String,
     Boolean,
     DateTime,
@@ -16,6 +17,25 @@ from app.db.base import Base
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "account_status IN ('active', 'pending_deactivation', 'suspended', 'disabled', 'deleted')",
+            name="ck_users_account_status",
+        ),
+        CheckConstraint(
+            "disabled_kind IS NULL OR disabled_kind IN ("
+            "'suspended', 'emergency_suspended', 'deleted', 'manual', 'historical_unknown')",
+            name="ck_users_disabled_kind",
+        ),
+        CheckConstraint(
+            "(account_status = 'active' AND is_active IS TRUE AND disabled_kind IS NULL AND deactivation_scheduled_at IS NULL) "
+            "OR (account_status = 'pending_deactivation' AND is_active IS TRUE AND disabled_kind IS NULL AND deactivation_scheduled_at IS NOT NULL) "
+            "OR (account_status = 'suspended' AND is_active IS FALSE AND disabled_kind IN ('suspended', 'emergency_suspended')) "
+            "OR (account_status = 'disabled' AND is_active IS FALSE AND (disabled_kind IS NULL OR disabled_kind IN ('manual', 'historical_unknown'))) "
+            "OR (account_status = 'deleted' AND is_active IS FALSE AND disabled_kind = 'deleted' AND deactivation_scheduled_at IS NULL)",
+            name="ck_users_account_status_binding",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -72,3 +92,4 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    account_status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)

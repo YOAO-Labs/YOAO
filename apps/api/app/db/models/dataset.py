@@ -448,6 +448,21 @@ class VideoSegment(Base):
             "locked_by",
             "lock_expires_at",
         ),
+        CheckConstraint(
+            "status IN ('open', 'assigned', 'locked', 'completed')",
+            name="ck_video_segments_status",
+        ),
+        CheckConstraint(
+            "segment_index >= 0 AND start_frame >= 0 AND end_frame >= start_frame",
+            name="ck_video_segments_frame_bounds",
+        ),
+        CheckConstraint(
+            "((locked_by IS NULL AND locked_at IS NULL AND lock_expires_at IS NULL) "
+            "OR (locked_by IS NOT NULL AND lock_expires_at IS NOT NULL)) "
+            "AND (status <> 'completed' OR locked_by IS NULL) "
+            "AND (status <> 'locked' OR (locked_by IS NOT NULL AND lock_expires_at IS NOT NULL))",
+            name="ck_video_segments_lock_fields",
+        ),
     )
 
 

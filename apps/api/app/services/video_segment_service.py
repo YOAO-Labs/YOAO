@@ -40,6 +40,8 @@ from app.services.annotation_evidence import (
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_core_read_relations import (
     get_core_row,
+    lock_batch_rows_for_core_read,
+    lock_task_for_core_read,
     lock_video_segment_for_core_read,
     task_row,
     video_segment_row,
@@ -376,6 +378,43 @@ async def release_segment(
     return await _segment_out_for_context(db, ctx, row)
 
 
+async def _lock_parent_task_for_segment_transition(
+    db: AsyncSession, ctx: VideoContext, task: Task | None
+) -> Task | None:
+    """Acquire TaskBatch -> Task row locks before mutating video segments."""
+    task = await _task_scope(db, ctx, task)
+    if task is None:
+        return None
+    if task.batch_id is not None:
+        await lock_batch_rows_for_core_read(
+            db, [task.batch_id], project_id=task.project_id, populate_existing=True
+        )
+    locked = await lock_task_for_core_read(
+        db,
+        task.id,
+        project_id=task.project_id,
+        lock_mode="update",
+        populate_existing=True,
+    )
+    if locked is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return locked
+
+
+async def _sync_video_task_counters(
+    db: AsyncSession, task: Task, *, check_auto_transition: bool
+) -> None:
+    from app.services.batch import BatchService
+
+    batch_svc = BatchService(db)
+    if task.batch_id is not None:
+        await batch_svc.recalculate_counters(task.batch_id)
+        if check_auto_transition:
+            await batch_svc.check_auto_transitions(task.batch_id)
+    else:
+        await batch_svc._sync_project_counters(task.project_id)
+
+
 async def submit_segment(
     db: AsyncSession,
     ctx: VideoContext,
@@ -385,7 +424,7 @@ async def submit_segment(
     privileged: bool,
     task: Task | None = None,
 ) -> VideoSegmentOut:
-    _assert_context_task_binding(ctx, task)
+    task = await _lock_parent_task_for_segment_transition(db, ctx, task)
     if task is not None:
         from app.services.annotation_evidence import refresh_task_evidence
 
@@ -417,7 +456,6 @@ async def submit_segment(
                     .select_from(video_segment_row)
                     .where(
                         video_segment_row.dataset_item_id == ctx.dataset_item_id,
-                        video_segment_row.id != row.id,
                         video_segment_row.status != "completed",
                     )
                 )
@@ -434,6 +472,7 @@ async def submit_segment(
                 submitter_id=user.id,
                 contributor_ids=contributor_ids,
             )
+            await _sync_video_task_counters(db, task, check_auto_transition=True)
     await db.flush()
     return await _segment_out_for_context(db, ctx, row)
 
@@ -446,7 +485,7 @@ async def reopen_segment(
     task: Task | None = None,
     actor_id: uuid.UUID | None = None,
 ) -> VideoSegmentOut:
-    _assert_context_task_binding(ctx, task)
+    task = await _lock_parent_task_for_segment_transition(db, ctx, task)
     if task is not None:
         await refresh_task_evidence(db, task)
     await _load_segment_for_update(db, ctx, segment_id, task=task)
@@ -469,6 +508,7 @@ async def reopen_segment(
         labeling = LabelingTaskService(db)
         await labeling.reopen_video_segment(task, actor_id=actor_id)
         await labeling.clear_review_contributor_evidence(task, actor_id=actor_id)
+        await _sync_video_task_counters(db, task, check_auto_transition=False)
     await db.flush()
     return await _segment_out_for_context(db, ctx, row)
 

@@ -378,9 +378,11 @@ def test_unrecorded_local_container_prevents_cancellation(tmp_path):
     assert docker.running and "cancel" not in core.events
 
 
-def test_crashed_launch_attempt_blocks_cancellation_even_if_container_disappeared(
+def test_crashed_launch_attempt_reconciles_and_cancels_when_container_absent(
     tmp_path,
 ):
+    """ISM-04: When local container does not exist and server reports plugin_launch_unrecorded,
+    uninstall reconciles leftover launch_attempted state instead of deadlocking."""
     core = Core()
     docker = LocalDocker(core.events)
     deployment = LocalPluginDeployment(
@@ -395,10 +397,77 @@ def test_crashed_launch_attempt_blocks_cancellation_even_if_container_disappeare
     docker.ensure_started = failed_start
     with pytest.raises(SDKError, match="outcome unknown"):
         deployment.install(report)
-    with pytest.raises(SDKError, match="Unrecorded local launch"):
-        deployment.uninstall()
-    assert core.result.installation.status == "prepared"
-    assert "cancel" not in core.events
+    saved = deployment.store.load()
+    assert saved["schema_version"] == 2
+    assert saved["phase"] == "launching"
+    assert saved["operation_id"]
+
+    result = deployment.uninstall()
+    assert result.installation.status == "retired"
+    assert "cancel" in core.events
+    after = deployment.store.load()
+    assert after["phase"] == "retired"
+    assert "launch_attempted" not in after
+
+
+def test_restart_intent_allows_cross_revision_advance_beyond_plus_two(tmp_path):
+    """ISM-04: Restart succeeds when disabled server revision advances past revision + 2."""
+    core = Core()
+    docker = LocalDocker(core.events)
+    deployment = LocalPluginDeployment(
+        core, "https://api.example", tmp_path / "state", docker
+    )
+    deployment.prepare(config())
+    deployment.install(report_file(tmp_path))
+
+    class InterruptedOnce(Core):
+        pass
+
+    original_quiesce = core.quiesce
+    calls = {"n": 0}
+
+    def fail_first_quiesce(installation_id, revision):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise SDKError("transient quiesce failure")
+        return original_quiesce(installation_id, revision)
+
+    core.quiesce = fail_first_quiesce
+    with pytest.raises(SDKError, match="transient quiesce failure"):
+        deployment.restart()
+
+    core.result = core.result.model_copy(
+        update={
+            "installation": core.result.installation.model_copy(
+                update={"revision": core.result.installation.revision + 4}
+            )
+        }
+    )
+    resumed = deployment.restart()
+    assert resumed.installation.status == "active"
+    saved = deployment.store.load()
+    assert saved["schema_version"] == 2
+    assert saved["phase"] == "active"
+    assert "restart_intent" not in saved
+
+
+def test_legacy_v1_receipt_upgrades_smoothly_to_schema_v2(tmp_path):
+    """ISM-04: Legacy v1 receipt.json without schema_version/operation_id/phase loads cleanly."""
+    from yoao._plugin_receipt import ReceiptStore, parse_receipt_state
+
+    store = ReceiptStore(tmp_path / "legacy-state")
+    with store.locked(create=True):
+        store.path.write_text(
+            json.dumps({"installation_id": str(uuid4()), "launch_attempted": True}),
+            encoding="utf-8",
+        )
+        store.path.chmod(0o600)
+        loaded = store.load()
+        assert loaded["schema_version"] == 2
+        assert loaded["phase"] == "launching"
+        assert isinstance(loaded["operation_id"], str) and loaded["operation_id"]
+        parsed = parse_receipt_state(loaded)
+        assert parsed.phase == "launching"
 
 
 def test_retired_retry_rejects_same_name_replacement(tmp_path):

@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -24,6 +25,16 @@ class TrainingStudy(Base):
     __table_args__ = (
         UniqueConstraint("project_id", "request_id", name="uq_training_study_request"),
         Index("ix_training_study_project_created", "project_id", "created_at"),
+        CheckConstraint(
+            "status IN ('active', 'cancelling', 'cancelled', 'blocked', 'completed', 'budget_exhausted')",
+            name="ck_training_studies_status",
+        ),
+        CheckConstraint(
+            "(status IN ('completed', 'budget_exhausted', 'cancelled') AND completed_at IS NOT NULL AND scheduling IS FALSE) "
+            "OR (status = 'blocked' AND scheduling IS FALSE AND completed_at IS NULL) "
+            "OR (status IN ('active', 'cancelling') AND completed_at IS NULL)",
+            name="ck_training_studies_lifecycle",
+        ),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     project_id: Mapped[uuid.UUID] = mapped_column(

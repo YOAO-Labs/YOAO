@@ -567,6 +567,8 @@ async def _correction_seed(
         if task is not None and segment is not None
         else (-1, -1)
     )
+    from app.services.video_collaboration import is_segment_lock_active
+
     lease_enforced = segment_snapshot.get("lease_enforced") is not False
     if (
         segment is None
@@ -580,8 +582,7 @@ async def _correction_seed(
                 != segment_snapshot.get("locked_by")
                 or (segment.locked_at.isoformat() if segment.locked_at else None)
                 != segment_snapshot.get("locked_at")
-                or segment.lock_expires_at is None
-                or segment.lock_expires_at <= _now()
+                or not is_segment_lock_active(segment, now=_now())
             )
         )
     ):
@@ -1872,11 +1873,14 @@ async def _lock_tracker_review_context(
             or job.from_frame < work_start
             or job.to_frame > work_end
         )
+        from app.services.video_collaboration import (
+            is_segment_lock_active,
+            is_segment_locked_by_other,
+        )
+
         active_other_lock = bool(
             segment
-            and segment.locked_by not in (None, effective_actor)
-            and segment.lock_expires_at is not None
-            and segment.lock_expires_at > now
+            and is_segment_locked_by_other(segment, actor_id=effective_actor, now=now)
         )
         annotating_lease_invalid = bool(
             segment
@@ -1884,9 +1888,9 @@ async def _lock_tracker_review_context(
             and not privileged
             and (
                 segment.assignee_id not in (None, effective_actor)
-                or segment.locked_by != effective_actor
-                or segment.lock_expires_at is None
-                or segment.lock_expires_at <= now
+                or not is_segment_lock_active(
+                    segment, now=now, actor_id=effective_actor
+                )
             )
         )
         if invalid_scope or active_other_lock or annotating_lease_invalid:
@@ -2977,6 +2981,8 @@ async def accept_tracker_job(
             if segment is not None
             else (-1, -1)
         )
+        from app.services.video_collaboration import is_segment_lock_active
+
         if (
             segment is None
             or segment.dataset_item_id != job.dataset_item_id
@@ -2986,9 +2992,9 @@ async def accept_tracker_job(
                 not privileged
                 and (
                     segment.assignee_id not in (None, effective_actor)
-                    or segment.locked_by != effective_actor
-                    or segment.lock_expires_at is None
-                    or segment.lock_expires_at <= now
+                    or not is_segment_lock_active(
+                        segment, now=now, actor_id=effective_actor
+                    )
                 )
             )
         ):

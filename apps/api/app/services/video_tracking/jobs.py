@@ -226,11 +226,9 @@ async def _is_privileged(
 def _lock_valid_for_user(
     row: VideoSegment, user: User | IdentityActorFacts, now: datetime
 ) -> bool:
-    return bool(
-        row.locked_by == user.id
-        and row.lock_expires_at is not None
-        and row.lock_expires_at > now
-    )
+    from app.services.video_collaboration import is_segment_lock_active
+
+    return is_segment_lock_active(row, now=now, actor_id=user.id)
 
 
 async def _assert_segment_lock(

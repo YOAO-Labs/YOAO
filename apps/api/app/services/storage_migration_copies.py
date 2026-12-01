@@ -51,6 +51,8 @@ from app.services.storage_migration_copy import (
 KIND = "storage_migration_copy"
 ACTIVE = {"pending", "running"}
 STATES = ("verified", "pending", "writing", "uncertain", "failed", "skipped")
+LEASE_TTL_SECONDS = 180
+LEASE_RENEW_INTERVAL_SECONDS = 30
 row_digest = digest
 authority = inventories.authority
 reject = inventories.reject
@@ -589,13 +591,57 @@ async def generation(db, parent_id, actor, body, *, api_key_id=None, request=Non
     return row, job, False
 
 
+async def _lease_expired(db, a, at=None) -> bool:
+    if a is None or a.status != "running":
+        return False
+    lease = await data.read_lease(db, a.id)
+    if lease is None or lease["lease_expires_at"] is None:
+        return False
+    return lease["lease_expires_at"] <= (at or now())
+
+
+async def lease_token(db, attempt_id):
+    lease = await data.read_lease(db, attempt_id)
+    return lease["lease_token"] if lease is not None else None
+
+
+async def renew_lease(
+    db, copy_id, attempt_id, task_id, token, *, ttl_seconds=LEASE_TTL_SECONDS
+) -> bool:
+    return await data.renew_lease(
+        db, copy_id, attempt_id, task_id, token, now(), ttl_seconds
+    )
+
+
+async def reap_expired(db, *, at=None, limit=20) -> list[dict]:
+    stamp = at or now()
+    rows = await data.reap_expired(db, stamp, limit=limit)
+    reaped = []
+    for entry in rows:
+        job_id = entry["async_job_id"]
+        if job_id is not None:
+            job = await db.scalar(
+                job_lock_statement(job_id, mode="update", populate_existing=True)
+            )
+            if job is not None:
+                JobsLifecycleManager(
+                    JobsLifecyclePostgresData(db), clock=lambda: stamp
+                ).mark_failed(job, error="copy_lease_expired")
+        reaped.append(dict(entry))
+    if reaped:
+        await db.flush()
+    return reaped
+
+
 async def settle_dead(db, a):
     existing = await data.permits_open(db, a, lock=True)
     if existing is None:
         reject("copy_execution_unsettled")
     if a.status != "running" and not existing:
         return
-    if not proven_dead(a.process):
+    at = now()
+    expired = await _lease_expired(db, a, at)
+    if not expired and not proven_dead(a.process):
         reject("copy_execution_unsettled")
     job = (
         await db.scalar(
@@ -604,7 +650,6 @@ async def settle_dead(db, a):
         if a.status == "running" and a.async_job_id
         else None
     )
-    at = now()
     try:
         async with db.begin_nested():
             settled = await data.settle_process(db, a, at)
@@ -617,7 +662,9 @@ async def settle_dead(db, a):
     if job:
         JobsLifecycleManager(
             JobsLifecyclePostgresData(db), clock=lambda: at
-        ).mark_failed(job, error="copy_process_ended")
+        ).mark_failed(
+            job, error="copy_lease_expired" if expired else "copy_process_ended"
+        )
     await db.flush()
 
 
@@ -634,7 +681,11 @@ async def attempt(db, copy_id, actor, body, *, api_key_id=None, request=None):
             StorageMigrationCopyAttemptRequest,
         )
 
-        if a is None or a.status == "pending" or not proven_dead(a.process):
+        if (
+            a is None
+            or a.status == "pending"
+            or (not await _lease_expired(db, a) and not proven_dead(a.process))
+        ):
             reject("copy_execution_unsettled")
         body = StorageMigrationCopyAttemptRequest(
             operation=a.operation,
@@ -642,7 +693,9 @@ async def attempt(db, copy_id, actor, body, *, api_key_id=None, request=None):
             retry_object_ids=a.retry_object_ids,
         )
     if a and a.status in ACTIVE:
-        if a.status == "pending" or not proven_dead(a.process):
+        if a.status == "pending" or (
+            not await _lease_expired(db, a) and not proven_dead(a.process)
+        ):
             if (
                 a.requested_by == actor.id
                 and a.operation == body.operation
@@ -934,7 +987,7 @@ def safe_summary(result):
     return summary
 
 
-async def save_delta(db, job_id, task_id, delta, checksum):
+async def save_delta(db, job_id, task_id, delta, checksum, *, lease_token=None):
     """Persist physical facts independently of current permission/cancellation."""
     a = await by_job(db, job_id)
     if a is None:
@@ -949,7 +1002,9 @@ async def save_delta(db, job_id, task_id, delta, checksum):
         or a.operation == "prepare"
     ):
         reject("copy_context_changed")
-    receipt = await data.record_delta(db, a, packed(delta), checksum, now())
+    receipt = await data.record_delta(
+        db, a, packed(delta), checksum, now(), lease_token=lease_token
+    )
     if receipt["error_code"]:
         reject(receipt["error_code"])
     if receipt["changed"]:

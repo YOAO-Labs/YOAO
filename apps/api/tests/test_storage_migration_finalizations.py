@@ -5,6 +5,7 @@ the independent materialized-evidence validator's qualification.
 """
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
 import uuid
@@ -411,7 +412,13 @@ async def test_bind_rejects_actual_or_queued_responsibility(db_session, control,
         )
     else:
         attempt = await db_session.get(Attempt, control.parent.last_attempt_id)
+        now = datetime.now(timezone.utc)
         attempt.status = "running"
+        attempt.started_at = attempt.started_at or now
+        attempt.completed_at = None
+        attempt.lease_token = uuid.uuid4()
+        attempt.heartbeat_at = now
+        attempt.lease_expires_at = now + timedelta(seconds=180)
     await db_session.flush()
     await code(
         "finalization_unsettled",

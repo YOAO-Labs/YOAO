@@ -269,6 +269,7 @@ async def execute(db, job_id, task_id):
         threading.Event(),
     )
     deadline = time.monotonic() + limits["max_seconds"]
+    token = await service.lease_token(db, job_id)
     observation = _Progress(bind, loop, stop, job_id, task_id)
 
     async def fresh():
@@ -276,6 +277,23 @@ async def execute(db, job_id, task_id):
             bind=bind, expire_on_commit=False, autoflush=False
         ) as owned:
             await service.checkpoint(owned, job_id, task_id)
+
+    async def renew_loop():
+        while not stop.is_set():
+            await asyncio.sleep(service.LEASE_RENEW_INTERVAL_SECONDS)
+            if stop.is_set() or token is None:
+                return
+            try:
+                async with AsyncSession(
+                    bind=bind, expire_on_commit=False, autoflush=False
+                ) as owned:
+                    ok = await service.renew_lease(owned, job_id, task_id, token)
+                    await owned.commit()
+                if not ok:
+                    stop.set()
+                    return
+            except Exception:
+                log.debug("Storage inventory lease renewal failed job=%s", job_id)
 
     def checkpoint():
         if stop.is_set():
@@ -296,6 +314,7 @@ async def execute(db, job_id, task_id):
 
     report, failure, cancelled, unhandled = None, None, False, None
     reading = None
+    renewing = asyncio.create_task(renew_loop())
     try:
         observations = await collect_observations(
             bind,
@@ -361,6 +380,11 @@ async def execute(db, job_id, task_id):
     except BaseException as exc:
         unhandled = exc
     finally:
+        renewing.cancel()
+        try:
+            await renewing
+        except asyncio.CancelledError:
+            pass
         try:
             await observation.close()
         except asyncio.CancelledError as exc:
@@ -406,3 +430,19 @@ async def _run(job_id, task_id):
 )
 def inventory_configured_source(self, job_id):
     return asyncio.run(_run(uuid.UUID(str(job_id)), str(self.request.id or "")))
+
+
+async def _reap_expired_inventories():
+    async with task_session() as db:
+        reaped = await service.reap_expired(db)
+        for job_id in reaped:
+            await notify_job_terminal(db, job_id=job_id)
+        await db.commit()
+        return len(reaped)
+
+
+@celery_app.task(
+    name="app.workers.storage_migration_inventory.reap_expired_inventories"
+)
+def reap_expired_inventories():
+    return asyncio.run(_reap_expired_inventories())

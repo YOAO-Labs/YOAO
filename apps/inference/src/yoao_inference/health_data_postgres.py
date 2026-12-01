@@ -429,7 +429,13 @@ class HealthDataPostgresData:
         registry_id: UUID,
         values: dict[str, Any],
     ) -> int | None:
-        allowed = {"state", "last_checked_at", "health_meta", "is_interactive"}
+        allowed = {
+            "state",
+            "last_checked_at",
+            "health_meta",
+            "is_interactive",
+            "error_message",
+        }
         if (
             type(values) is not dict
             or not {"state", "last_checked_at", "health_meta"} <= set(values)

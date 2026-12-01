@@ -348,6 +348,7 @@ async def test_pending_dispatch_recovery_reuses_attempt_and_overlapping_check_is
         config=policy.config,
         authorization={},
         enabled=True,
+        state="waiting",
     )
     db_session.add(other_policy)
     await db_session.flush()
@@ -409,6 +410,7 @@ async def test_failure_retains_baseline_and_val_only_change_cannot_retry_gpu(
         and run.config["framework_version"] == ULTRALYTICS_VERSION
     )
     run.status = "failed"
+    run.completed_at = runs.now()
     await db_session.flush()
     await check_policy_with_db_reader(db_session, policy.id, force=True)
     await db_session.flush()
@@ -443,6 +445,7 @@ async def test_success_alone_advances_baseline_and_edits_during_training_survive
     )
     assert policy.baseline == {}
     run.status = "succeeded"
+    run.completed_at = runs.now()
     await db_session.flush()
     await check_policy_with_db_reader(db_session, policy.id, force=True)
     await db_session.flush()
@@ -646,6 +649,7 @@ async def test_revoked_policy_still_reconciles_started_terminal_run(
     await db_session.flush()
     assert trigger.status == "running" and not policy.enabled
     run.status = "failed"
+    run.completed_at = runs.now()
     await db_session.flush()
     await check_policy_with_db_reader(db_session, policy.id, force=True)
     await db_session.flush()
@@ -693,8 +697,10 @@ async def test_resume_rejects_another_candidate_and_explicit_resume_can_continue
     )
     t, data, run = await build_candidate(db_session, policy)
     run.status = "cancelled"
+    run.completed_at = runs.now()
     attempt = await db_session.get(TrainingAttempt, run.current_attempt_id)
     attempt.status = "cancelled"
+    attempt.completed_at = runs.now()
     attempt.artifacts = {
         "last.pt": {
             "role": "checkpoint",
@@ -761,6 +767,7 @@ async def test_bounded_tick_rotates_fairly_across_more_than_one_page(
             project_id=p.id,
             creator_id=owner.id,
             enabled=True,
+            state="waiting",
             config={},
             authorization={},
         )
@@ -795,6 +802,7 @@ async def test_success_parent_advance_without_source_change_does_not_repackage(
     )
     trigger, data, run = await build_candidate(db_session, policy)
     run.status = "succeeded"
+    run.completed_at = runs.now()
     await db_session.flush()
     await check_policy_with_db_reader(db_session, policy.id, force=True)
     await db_session.flush()
@@ -839,6 +847,7 @@ async def test_contract_upgrade_does_not_retry_same_failed_training_content(
     saved_manifest = copy.deepcopy(old_data.manifest)
     saved_digest = old.train_digest
     run.status = "failed"
+    run.completed_at = runs.now()
     await db_session.flush()
     await check_policy_with_db_reader(db_session, policy.id, force=True)
     if changed_validation:
@@ -880,6 +889,7 @@ async def test_disable_policy_inflight_completion_preserves_disabled_state_and_b
     assert not policy.enabled and policy.state == "disabled" and policy.revision == 2
 
     run.status = "succeeded"
+    run.completed_at = runs.now()
     await db_session.flush()
     assert not await selection_data.advance_baseline(
         db_session, policy, trigger, data, semantic_partitions(data.manifest)
@@ -920,6 +930,7 @@ async def test_suspended_policy_allows_deleting_terminal_run_without_409(
     assert trigger.status == "running"
 
     run.status = "failed"
+    run.completed_at = runs.now()
     owner.is_active = True
     await db_session.flush()
 

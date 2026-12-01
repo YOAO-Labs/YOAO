@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -56,6 +57,15 @@ class TrainingRun(Base):
         CheckConstraint(
             "status IN ('queued','preparing','training','evaluating','uploading','cancelling','lost','succeeded','failed','cancelled')",
             name="ck_training_run_status",
+        ),
+        CheckConstraint(
+            "(status IN ('queued','preparing','training','evaluating','uploading','cancelling','lost') AND completed_at IS NULL) "
+            "OR (status IN ('succeeded','failed','cancelled') AND completed_at IS NOT NULL)",
+            name="ck_training_run_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'succeeded' OR error_message IS NULL",
+            name="ck_training_run_succeeded_clean",
         ),
         CheckConstraint(
             TRAINING_RUN_STORAGE_REF_CHECK, name="ck_training_run_storage_ref"
@@ -130,6 +140,15 @@ class TrainingAttempt(Base):
             "status IN ('queued','preparing','training','evaluating','uploading','cancelling','lost','succeeded','failed','cancelled')",
             name="ck_training_attempt_status",
         ),
+        CheckConstraint(
+            "(status IN ('queued','preparing','training','evaluating','uploading','cancelling','lost') AND completed_at IS NULL) "
+            "OR (status IN ('succeeded','failed','cancelled') AND completed_at IS NOT NULL)",
+            name="ck_training_attempt_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'succeeded' OR (failure IS NULL AND error_message IS NULL)",
+            name="ck_training_attempt_succeeded_clean",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -148,6 +167,7 @@ class TrainingAttempt(Base):
     executor_id: Mapped[str | None] = mapped_column(String(100))
     boot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     lease_digest: Mapped[str | None] = mapped_column(String(64))
+    lease_fence_epoch: Mapped[int | None] = mapped_column(BigInteger)
     claim_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     finish_request_digest: Mapped[str | None] = mapped_column(String(64))
     resource_id: Mapped[str | None] = mapped_column(String(200))
@@ -169,12 +189,20 @@ class TrainingAttempt(Base):
 
 class TrainingResourceLease(Base):
     __tablename__ = "training_resource_leases"
+    __table_args__ = (
+        CheckConstraint(
+            "fence_epoch >= 0", name="ck_training_resource_lease_fence_epoch"
+        ),
+    )
 
     resource_id: Mapped[str] = mapped_column(String(200), primary_key=True)
     attempt_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("training_attempts.id", ondelete="RESTRICT"),
         unique=True,
+    )
+    fence_epoch: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
     )
     executor_id: Mapped[str | None] = mapped_column(String(100))
     boot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

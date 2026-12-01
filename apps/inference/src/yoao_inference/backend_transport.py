@@ -372,7 +372,15 @@ class BackendTransport:
                 resp = await client.get(
                     f"{self.base_url}/health", headers=self._headers()
                 )
-                return resp.status_code == 200
+                if resp.status_code != 200:
+                    return False
+                try:
+                    data = resp.json()
+                except Exception:
+                    return True
+                if isinstance(data, dict) and data.get("ready") is False:
+                    return False
+                return True
         except (httpx.RequestError, httpx.TimeoutException):
             return False
 
@@ -425,6 +433,8 @@ class BackendTransport:
                     data = resp.json()
                 except Exception:
                     return True, None
+                if isinstance(data, dict) and data.get("ready") is False:
+                    return False, None
                 meta = {
                     k: data[k]
                     for k in (

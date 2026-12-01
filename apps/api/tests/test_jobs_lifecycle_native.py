@@ -168,6 +168,7 @@ async def test_strict_login_creates_scoped_job_and_rejects_private_legacy_writes
             job = await async_job_svc.get_job(owner, created_id, populate_existing=True)
             await async_job_svc.mark_running(owner, created_id)
             job.status = "completed"
+            job.completed_at = datetime.now(timezone.utc)
             await owner.flush()
             assert job.status == "completed"
             assert job.started_at is not None
@@ -383,10 +384,11 @@ async def test_dispatch_failure_preserves_claimed_state_cache_and_no_autoflush(
     dispatch_error = await async_job_svc.create_job(db_session, kind="audit_archive")
     rollback_job = await async_job_svc.create_job(db_session, kind="audit_archive")
     legacy = await async_job_svc.create_job(db_session, kind="audit_archive")
+    now = datetime.now(timezone.utc)
     await db_session.scalar(
         update(AsyncJob)
         .where(AsyncJob.id == legacy.id, AsyncJob.status == "pending")
-        .values(status="failed", error_message="x" * 4000)
+        .values(status="failed", completed_at=now, error_message="x" * 4000)
         .returning(AsyncJob.id)
         .execution_options(synchronize_session="fetch")
     )
@@ -394,7 +396,7 @@ async def test_dispatch_failure_preserves_claimed_state_cache_and_no_autoflush(
     await db_session.execute(
         update(AsyncJob)
         .where(AsyncJob.id == claimed.id)
-        .values(status="running", result={"worker_claimed": True})
+        .values(status="running", started_at=now, result={"worker_claimed": True})
         .execution_options(synchronize_session=False)
     )
     assert claimed.status == "pending"
@@ -676,3 +678,119 @@ async def test_owner_fetch_synchronizes_exact_rows_and_restores_strict_login_ide
                 ),
                 {"matched": matched_id, "unmatched": unmatched_id},
             )
+
+
+@pytest.mark.asyncio
+async def test_ism01_concurrent_cancel_refuses_mark_running_resurrection_and_preserves_cancel_flag(
+    test_engine,
+):
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    async with sessions() as setup:
+        pending_job = await async_job_svc.create_job(
+            setup, kind="audit_archive", payload={"step": 0}
+        )
+        running_job = await async_job_svc.create_job(
+            setup, kind="audit_archive", payload={"step": 0}
+        )
+        await async_job_svc.mark_running(setup, running_job.id)
+        await setup.commit()
+        pending_id, running_id = pending_job.id, running_job.id
+
+    try:
+        async with sessions() as worker_session, sessions() as cancel_session:
+            stale_worker_job = await async_job_svc.get_job(
+                worker_session, pending_id, populate_existing=True
+            )
+            assert stale_worker_job is not None and stale_worker_job.status == "pending"
+
+            await async_job_svc.mark_cancelled(
+                cancel_session, pending_id, result={"reason": "cancelled_by_user"}
+            )
+            await cancel_session.commit()
+
+            await async_job_svc.mark_running(
+                worker_session, pending_id, celery_task_id="late-exec"
+            )
+            await worker_session.commit()
+
+            assert stale_worker_job.status == "cancelled"
+            assert stale_worker_job.completed_at is not None
+
+        async with sessions() as verify:
+            persisted = await async_job_svc.get_job(
+                verify, pending_id, populate_existing=True
+            )
+            assert persisted is not None
+            assert persisted.status == "cancelled"
+            assert persisted.completed_at is not None
+            assert persisted.started_at is None
+            assert persisted.result == {"reason": "cancelled_by_user"}
+
+        async with sessions() as worker_session, sessions() as cancel_session:
+            stale_running = await async_job_svc.get_job(
+                worker_session, running_id, populate_existing=True
+            )
+            assert stale_running is not None and stale_running.status == "running"
+
+            await async_job_svc.request_cancel(cancel_session, running_id)
+            await cancel_session.commit()
+
+            await async_job_svc.update_progress(
+                worker_session,
+                running_id,
+                42,
+                extra_payload={"step": 2, "worker_note": "still-ticking"},
+            )
+            await worker_session.commit()
+
+        async with sessions() as verify:
+            persisted = await async_job_svc.get_job(
+                verify, running_id, populate_existing=True
+            )
+            assert persisted is not None
+            assert persisted.progress_pct == 42
+            assert persisted.payload["step"] == 2
+            assert persisted.payload["worker_note"] == "still-ticking"
+            assert persisted.payload["cancel_requested"] is True
+            assert persisted.payload["cancel_requested_at"] is not None
+            db_cancel_at = await verify.scalar(
+                text(
+                    "SELECT cancel_requested_at FROM public.async_jobs WHERE id = :id"
+                ),
+                {"id": running_id},
+            )
+            assert db_cancel_at is not None
+    finally:
+        async with sessions.begin() as cleanup:
+            await cleanup.execute(
+                text("DELETE FROM public.async_jobs WHERE id IN (:p, :r)"),
+                {"p": pending_id, "r": running_id},
+            )
+
+
+@pytest.mark.asyncio
+async def test_ism08_async_job_pg_check_constraints_reject_illegal_shapes(db_session):
+    now = datetime.now(timezone.utc)
+    with pytest.raises(DBAPIError) as exc1:
+        async with db_session.begin_nested():
+            db_session.add(_job(status="running", started_at=None))
+            await db_session.flush()
+    assert _sqlstate(exc1.value) == "23514"
+
+    with pytest.raises(DBAPIError) as exc2:
+        async with db_session.begin_nested():
+            db_session.add(_job(status="completed", completed_at=None))
+            await db_session.flush()
+    assert _sqlstate(exc2.value) == "23514"
+
+    with pytest.raises(DBAPIError) as exc3:
+        async with db_session.begin_nested():
+            db_session.add(_job(status="running", started_at=now, completed_at=now))
+            await db_session.flush()
+    assert _sqlstate(exc3.value) == "23514"
+
+    with pytest.raises(DBAPIError) as exc4:
+        async with db_session.begin_nested():
+            db_session.add(_job(status="pending", progress_pct=150))
+            await db_session.flush()
+    assert _sqlstate(exc4.value) == "23514"

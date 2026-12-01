@@ -405,6 +405,7 @@ async def test_fill_holes_union_is_exact_and_live_repair_ledger_is_a_gc_root(
 
     assert object_key in await referenced_raster_mask_keys(db_session)
     batch.status = "failed"
+    batch.completed_at = datetime.now(timezone.utc)
     await db_session.flush()
     assert object_key not in await referenced_raster_mask_keys(db_session)
 

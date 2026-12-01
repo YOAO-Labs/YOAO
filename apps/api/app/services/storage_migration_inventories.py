@@ -42,6 +42,8 @@ from app.services.storage_migration_window_access import (
 
 KIND = "storage_migration_inventory"
 ACTIVE = {"pending", "running"}
+LEASE_TTL_SECONDS = 180
+LEASE_RENEW_INTERVAL_SECONDS = 30
 SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,79}")
 
 _BY_JOB = text("SELECT * FROM yoao_assets_v1.read_migration_inventory(:job_id, :lock)")
@@ -89,6 +91,16 @@ _HISTORY = text(
 _HISTORY_COUNT = text("SELECT yoao_assets_v1.migration_inventory_history_count()")
 _ACTIVE_WINDOW = text(
     "SELECT yoao_assets_v1.migration_window_has_active_inventory(:window_id)"
+)
+_READ_LEASE = text(
+    "SELECT * FROM yoao_assets_v1.read_migration_inventory_lease(:job_id)"
+)
+_RENEW_LEASE = text(
+    "SELECT yoao_assets_v1.renew_migration_inventory_lease("
+    ":job_id, :task_id, :lease_token, :at, :ttl_seconds)"
+)
+_REAP_EXPIRED = text(
+    "SELECT * FROM yoao_assets_v1.reap_expired_migration_inventories(:at, :limit)"
 )
 
 
@@ -682,3 +694,48 @@ async def signal_interrupted(db, job_id, task_id, *, cancelled):
         if cancelled and row.status == "pending"
         else "inventory_interrupted",
     )
+
+
+async def lease_token(db, job_id):
+    row = (await db.execute(_READ_LEASE, {"job_id": job_id})).mappings().one_or_none()
+    return row["lease_token"] if row is not None else None
+
+
+async def renew_lease(
+    db, job_id, task_id, token, *, ttl_seconds=LEASE_TTL_SECONDS
+) -> bool:
+    return bool(
+        await db.scalar(
+            _RENEW_LEASE,
+            {
+                "job_id": job_id,
+                "task_id": task_id,
+                "lease_token": token,
+                "at": now(),
+                "ttl_seconds": ttl_seconds,
+            },
+        )
+    )
+
+
+async def reap_expired(db, *, at=None, limit=20) -> list[uuid.UUID]:
+    stamp = at or now()
+    rows = (
+        (await db.execute(_REAP_EXPIRED, {"at": stamp, "limit": limit}))
+        .mappings()
+        .all()
+    )
+    reaped = []
+    for entry in rows:
+        job_id = entry["async_job_id"]
+        job = await db.scalar(
+            job_lock_statement(job_id, mode="update", populate_existing=True)
+        )
+        if job is not None:
+            JobsLifecycleManager(
+                JobsLifecyclePostgresData(db), clock=lambda: stamp
+            ).mark_failed(job, error="inventory_lease_expired")
+        reaped.append(job_id)
+    if reaped:
+        await db.flush()
+    return reaped

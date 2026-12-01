@@ -222,6 +222,8 @@ def _batch_control_cache_fields(request: BatchControlCommand) -> set[str]:
             and request.target_status == "reviewing"
         ):
             fields.update(("review_feedback", "reviewed_at", "reviewed_by"))
+        elif request.target_status == "approved":
+            fields.add("review_feedback")
         return fields
     if isinstance(request, SetBatchAdminLock):
         return {
@@ -243,7 +245,7 @@ def _batch_control_cache_fields(request: BatchControlCommand) -> set[str]:
     if isinstance(request, BulkBatchStatus):
         return {"status", "updated_at"}
     if isinstance(request, BulkApproveBatches):
-        return {"status", "updated_at"}
+        return {"status", "review_feedback", "updated_at"}
     if isinstance(request, BulkRejectBatches):
         return {
             "status",
@@ -328,6 +330,8 @@ async def execute_batch_control(
             raise HTTPException(409, detail="Batch is already locked") from exc
         if exc.code == "batch_not_locked":
             raise HTTPException(409, detail="Batch is not locked") from exc
+        if exc.code == "batch_admin_locked":
+            raise HTTPException(409, detail={"reason": "batch_admin_locked"}) from exc
         raise HTTPException(409, detail={"reason": exc.code, **details}) from exc
 
     tracked = {
@@ -338,9 +342,30 @@ async def execute_batch_control(
             task = tracked.get(state.id)
             if task is None:
                 continue
+            was_status = task.status
             fields = _task_control_cache_fields_for_row(request, task, result)
             for field in fields:
                 set_committed_value(task, field, getattr(state, field))
+            if (
+                isinstance(request, (RejectBatch, BulkRejectBatches))
+                and was_status in {"review", "completed"}
+            ) or (isinstance(request, PrepareBatchCleanup) and was_status != "pending"):
+                for cleared_field in (
+                    "submitted_at",
+                    "submission_kind",
+                    "reviewed_at",
+                    "review_outcome",
+                    "reviewer_claimed_at",
+                    "review_round_id",
+                    "reject_reason",
+                    "reject_reason_type",
+                    "skip_reason",
+                    "skipped_at",
+                ):
+                    set_committed_value(task, cleared_field, None)
+                if isinstance(request, (RejectBatch, BulkRejectBatches)):
+                    set_committed_value(task, "reviewer_id", None)
+                    set_committed_value(task, "reviewer_is_override", False)
     annotation_fields: tuple[str, ...] = ()
     if isinstance(request, DeactivatePredictionAnnotations):
         annotation_fields = ("is_active", "updated_at")

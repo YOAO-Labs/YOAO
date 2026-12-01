@@ -929,12 +929,10 @@ class MaskMutationService:
             )
         if project is not None and is_privileged_for_project(actor, project):
             return
+        from app.services.video_collaboration import is_segment_lock_active
+
         now = datetime.now(timezone.utc)
-        if (
-            segment.locked_by != actor.id
-            or segment.lock_expires_at is None
-            or segment.lock_expires_at <= now
-        ):
+        if not is_segment_lock_active(segment, now=now, actor_id=actor.id):
             raise _MaskMutationError(
                 status_code=409,
                 reason="segment_lock_conflict",
