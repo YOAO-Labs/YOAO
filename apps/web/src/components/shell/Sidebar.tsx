@@ -18,7 +18,7 @@ import type { PageKey } from "@/types";
 import type { IconName } from "@/components/ui/Icon";
 
 const NAV_ITEM_CLASS =
-  "relative flex flex-wrap items-center gap-2.5 rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm font-medium text-secondary-foreground no-underline cursor-pointer select-none transition-colors duration-200 hover:bg-accent hover:text-foreground";
+  "relative flex min-h-8 flex-wrap items-center gap-2.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm font-medium text-secondary-foreground no-underline cursor-pointer select-none transition-colors duration-200 hover:bg-accent hover:text-foreground";
 const NAV_ITEM_ACTIVE_CLASS =
   "bg-selected text-foreground hover:bg-selected before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-['']";
 const BADGE_BASE =
@@ -185,21 +185,23 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
       )}
       <div
         id={drawer ? undefined : "sidebar-navigation"}
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1"
+        className={clsx(
+          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1 [scrollbar-gutter:auto]",
+          collapsed && "[scrollbar-width:none]",
+        )}
       >
-        {visibleSections.map((sec) => (
-          <div
-            key={sec.label}
-            className={clsx(collapsed && "border-b border-border py-2 last:border-0")}
-          >
-            <div
-              className={clsx(
-                "px-2.5 pb-1.5 pt-3.5 text-xs font-medium text-muted-foreground",
-                collapsed && "sr-only",
-              )}
-            >
-              {sec.label}
-            </div>
+        {visibleSections.map((sec, index) => (
+          <div key={sec.label}>
+            {collapsed ? (
+              <div className="flex h-9 items-center justify-center">
+                <span className="sr-only">{sec.label}</span>
+                {index > 0 && <span aria-hidden="true" className="h-px w-4 bg-border" />}
+              </div>
+            ) : (
+              <div className="px-2.5 pb-1.5 pt-3.5 text-xs font-medium leading-4 text-muted-foreground">
+                {sec.label}
+              </div>
+            )}
             {sec.items.map((item) => (
               <NavLink
                 key={item.path}
@@ -209,7 +211,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
                 className={({ isActive }) =>
                   cn(
                     NAV_ITEM_CLASS,
-                    collapsed && "justify-center px-0 py-2",
+                    collapsed && "justify-center px-0",
                     isActive && NAV_ITEM_ACTIVE_CLASS,
                   )
                 }

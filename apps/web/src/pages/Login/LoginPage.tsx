@@ -105,8 +105,8 @@ export function LoginPage() {
         </div>
 
         <div className="px-8 pb-8 pt-7">
-          <h1 className="mb-1 text-lg font-semibold">登录</h1>
-          <p className="mb-6 text-sm text-body">使用工作账号登录标注平台</p>
+          <h1 className="mb-1 text-center text-lg font-semibold">登录</h1>
+          <p className="mb-6 text-center text-sm text-body">使用工作账号登录标注平台</p>
 
           {login.isError && (
             <div
