@@ -1336,17 +1336,21 @@ function BoxesList({
   });
 
   const items = virtualizer.getVirtualItems();
+  const onFetchMoreRef = useRef(onFetchMore);
   useEffect(() => {
-    if (!items.length || !hasMore || isFetchingMore || !onFetchMore) return;
+    onFetchMoreRef.current = onFetchMore;
+  }, [onFetchMore]);
+  const canFetchMore = Boolean(hasMore && !isFetchingMore && onFetchMore);
+  useEffect(() => {
+    if (!items.length || !canFetchMore) return;
     const aiEndIndex = aiBoxes.length;
     const visibleAiNearEnd =
       aiBoxes.length > 0 &&
       items.some(
         (item) => item.index <= aiEndIndex && item.index >= Math.max(1, aiBoxes.length - 4),
       );
-    if (visibleAiNearEnd) onFetchMore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, hasMore, isFetchingMore, aiBoxes.length]);
+    if (visibleAiNearEnd) onFetchMoreRef.current?.();
+  }, [items, canFetchMore, aiBoxes.length]);
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
 
   return (

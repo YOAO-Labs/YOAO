@@ -111,6 +111,16 @@ function argsToStage(
   };
 }
 
+function resolveStageRunState(
+  stageIndex: number,
+  stagesRunning: boolean,
+  stageStatByIndex: ReadonlyMap<number, PipelineStageStat>,
+): "pending" | "running" | "done" {
+  if (stagesRunning) return "running";
+  if (stageStatByIndex.has(stageIndex)) return "done";
+  return "pending";
+}
+
 interface Props {
   initialCatalogModelId?: string | null;
   projectId: string;
@@ -304,19 +314,13 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
     return m;
   }, [stageStats]);
   const sourceDetected = stageStatByIndex.get(0)?.detected;
-  const stageRunState = (si: number): "pending" | "running" | "done" => {
-    if (stagesRunning) return "running";
-    if (stageStatByIndex.has(si)) return "done";
-    return "pending";
-  };
 
   useEffect(() => {
     setSelectedBatchIds(new Set());
     resetComposer();
     setLastPipelineJobId(null);
     setKeyConflictLastWins(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [projectId, resetComposer]);
 
   const trigger = useTriggerPreannotation(projectId);
 
@@ -400,7 +404,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
           parentSid: e.parentSid,
           role: srcShape.role,
           detail: srcShape.productLabel,
-          runState: stageRunState(0),
+          runState: resolveStageRunState(0, stagesRunning, stageStatByIndex),
           ok: sourceDetected ?? undefined,
           producesGeometry: true,
           canAddChild: canAddChildAt(e.sid),
@@ -419,7 +423,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
         parentSid: e.parentSid,
         role: roleOf(p),
         detail: detailOf(p),
-        runState: stageRunState(i - 1),
+        runState: resolveStageRunState(i - 1, stagesRunning, stageStatByIndex),
         targeted: stat?.targeted,
         ok: stat?.ok,
         producesGeometry: producesGeometry(p),
@@ -435,10 +439,10 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
         variantInfo: variantText(p),
       };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     stagesGraph,
     downstreamPayloads,
+    stageCapsRef,
     canAddChildAt,
     stageStatByIndex,
     stagesRunning,
@@ -446,8 +450,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
     selectedBackend?.name,
     conflictInfo,
     cfg.configReady,
-    cfg.primaryModel?.id,
-    cfg.primaryModel?.task,
+    cfg.primaryModel,
     sourceMeta,
     backends,
   ]);
@@ -915,7 +918,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
                     projectAttributeKeys={projectAttributeKeys}
                     conflictKeys={conflictInfo.perCard[e.sid]}
                     stat={stageStatByIndex.get(i - 1)}
-                    runState={stageRunState(i - 1)}
+                    runState={resolveStageRunState(i - 1, stagesRunning, stageStatByIndex)}
                     hidden={selectedSid !== e.sid}
                     onChange={onStageChange}
                     onCaps={onStageCaps}
