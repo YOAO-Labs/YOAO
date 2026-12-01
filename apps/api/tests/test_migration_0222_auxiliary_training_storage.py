@@ -149,6 +149,7 @@ async def create(db, kind, *, pinned=False):
             upload_inventory={},
             artifacts={},
             expires_at=datetime.now(timezone.utc),
+            completed_at=datetime.now(timezone.utc),
         )
     else:
         values.update(

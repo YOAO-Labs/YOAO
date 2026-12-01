@@ -231,7 +231,7 @@ async def test_early_return_creates_no_recorder_or_intent(
     construct = Mock(side_effect=AssertionError("no physical delete"))
     monkeypatch.setattr(cache.removal, "Recorder", construct)
     assert await cache.purge(world.factory, world.entry.id) == (
-        "deferred" if reason == "identity" else "skipped"
+        "quarantined" if reason == "identity" else "skipped"
     )
     assert not construct.called and not world.provider.calls
     assert await mutations(world) == []

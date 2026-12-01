@@ -129,7 +129,7 @@ async def allocate_case(db, kind, *, count=1):
             original_ref={},
             auth_ref={},
             storage_ref=video_ref(identifier, bucket=bucket),
-            state="building",
+            state="pending",
             created_at=old,
             updated_at=old,
         )

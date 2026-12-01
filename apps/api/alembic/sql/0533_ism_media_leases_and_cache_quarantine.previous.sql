@@ -235,3 +235,184 @@ ALTER TABLE public.video_derivative_outputs
     ADD CONSTRAINT ck_video_derivative_lease
         CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))
             AND (state != 'ready' OR lease_token IS NOT NULL));
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_assets_v1.legacy_video_retirement_candidates(
+    p_now timestamptz, p_cutoff timestamptz, p_limit integer
+)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE PARALLEL UNSAFE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+    SELECT output.id FROM public.video_derivative_outputs AS output
+    WHERE output.state <> 'deleted' AND output.updated_at < p_cutoff
+      AND (output.state <> 'building' OR yoao_assets_v1._legacy_video_expired(output, p_now))
+      AND yoao_assets_v1._legacy_video_unreferenced(output.id)
+      AND yoao_assets_v1._legacy_video_idle(output.id)
+      AND yoao_assets_v1.fixture_media_ordinary_gc('video_output', output.id, 0)
+    ORDER BY output.updated_at, output.id
+    LIMIT CASE WHEN p_limit BETWEEN 1 AND 1000 THEN p_limit ELSE 0 END;
+$function$;
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_assets_v1.legacy_video_begin_sweep(
+    p_output uuid, p_now timestamptz, p_cutoff timestamptz
+)
+RETURNS TABLE (id uuid, dataset_item_id uuid, kind text, spec jsonb, original_ref jsonb,
+    auth_ref jsonb, metadata_output_id uuid, storage_ref jsonb, state text,
+    lease_token uuid, lease_expires_at timestamptz, inventory jsonb, result jsonb,
+    error_code text, created_at timestamptz, updated_at timestamptz, fixture_request_versions jsonb,
+    published boolean)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE v_output public.video_derivative_outputs%ROWTYPE;
+BEGIN
+    v_output := yoao_assets_v1._legacy_video_gc_lock(p_output);
+    IF v_output.id IS NULL OR v_output.state = 'deleted' OR p_cutoff IS NULL
+       OR p_now IS NULL OR p_cutoff > p_now - interval '3600 seconds'
+       OR v_output.updated_at >= p_cutoff
+       OR (v_output.state = 'building' AND v_output.lease_expires_at > p_now)
+       OR NOT yoao_assets_v1._legacy_video_unreferenced(p_output)
+       OR NOT yoao_assets_v1._legacy_video_idle(p_output) THEN
+        RETURN;
+    END IF;
+    RETURN QUERY UPDATE public.video_derivative_outputs AS output
+    SET state = 'retiring', updated_at = CASE WHEN output.state = 'ready' THEN p_now ELSE output.updated_at END
+    WHERE output.id = p_output
+    RETURNING output.id, output.dataset_item_id, output.kind::text, output.spec, output.original_ref,
+        output.auth_ref, output.metadata_output_id, output.storage_ref, output.state::text,
+        output.lease_token, output.lease_expires_at, output.inventory, output.result,
+        output.error_code::text, output.created_at, output.updated_at, output.fixture_request_versions,
+        v_output.state = 'ready';
+END;
+$function$;
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_assets_v1.guard_fixture_media_output_mutation()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $function$
+DECLARE v_kind text; v_birth yoao_assets_v1.fixture_media_births%ROWTYPE;
+    v_root uuid; v_root_state text; v_state text;
+BEGIN
+    v_kind := CASE TG_TABLE_NAME WHEN 'thumbnail_outputs' THEN 'thumbnail'
+        WHEN 'image_pyramid_outputs' THEN 'pyramid_output'
+        WHEN 'video_derivative_outputs' THEN 'video_output' END;
+    SELECT * INTO v_birth FROM yoao_assets_v1.fixture_media_births
+    WHERE owner_kind=v_kind AND owner_id=OLD.id AND generation=0;
+    IF NOT FOUND THEN
+        IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+    END IF;
+    IF TG_OP='DELETE' THEN
+        IF v_kind='video_output' AND OLD.state='deleted' AND EXISTS (
+            SELECT 1 FROM yoao_assets_v1.fixture_video_output_anchors AS anchor
+            WHERE anchor.output_id=OLD.id AND anchor.run_id=v_birth.run_id
+              AND anchor.dataset_id=v_birth.dataset_id AND anchor.item_id=v_birth.item_id
+              AND anchor.snapshot=pg_catalog.to_jsonb(OLD)
+        ) AND COALESCE((
+            SELECT pg_catalog.pg_has_role(SESSION_USER,pg_catalog.pg_get_userbyid(c.relowner),'MEMBER')
+            FROM pg_catalog.pg_class AS c WHERE c.oid=pg_catalog.to_regclass('public.fixture_export_zip_retirements')
+        ),false) THEN RETURN OLD; END IF;
+        RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='fixture_media_output_retained';
+    END IF;
+    SELECT COALESCE(parent_run_id,id) INTO v_root FROM yoao_fixture_v1.fixture_runs WHERE id=v_birth.run_id;
+    SELECT state INTO v_root_state FROM yoao_fixture_v1.fixture_runs
+    WHERE id=v_root AND parent_run_id IS NULL FOR SHARE;
+    SELECT state INTO v_state FROM yoao_fixture_v1.fixture_runs
+    WHERE id=v_birth.run_id AND COALESCE(parent_run_id,id)=v_root FOR SHARE;
+    IF v_root_state='open' AND v_state='open' THEN RETURN NEW; END IF;
+    IF v_root_state IN ('open','sealing') AND v_state='sealing' AND v_birth.dataset_id IS NOT NULL THEN
+        IF NOT pg_catalog.pg_try_advisory_xact_lock_shared(
+            pg_catalog.hashtextextended('aap-fixture-media:retirement:' || v_birth.dataset_id::text,0)
+        ) THEN
+            RAISE EXCEPTION USING ERRCODE='55P03', MESSAGE='fixture_media_retirement_busy';
+        END IF;
+        IF yoao_jobs_v1.fixture_media_retirement_started(v_birth.run_id,v_birth.dataset_id) IS FALSE THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    IF v_root_state NOT IN ('open','sealing') OR v_state IS DISTINCT FROM 'sealing'
+       OR v_birth.dataset_id IS NULL
+       OR yoao_jobs_v1.fixture_media_retirement_current(v_birth.run_id,v_birth.dataset_id) IS DISTINCT FROM true
+       OR NOT ((OLD.state IN ('building','ready','failed') AND NEW.state='retiring')
+            OR (OLD.state='retiring' AND NEW.state='deleted'))
+       OR (CASE WHEN v_kind='thumbnail' THEN
+            (pg_catalog.to_jsonb(NEW)-'state'-'retired_at') IS DISTINCT FROM
+            (pg_catalog.to_jsonb(OLD)-'state'-'retired_at')
+            OR (pg_catalog.to_jsonb(OLD) ->> 'retired_at' IS NOT NULL
+                AND pg_catalog.to_jsonb(NEW) -> 'retired_at' IS DISTINCT FROM pg_catalog.to_jsonb(OLD) -> 'retired_at')
+            OR (NEW.state='retiring' AND pg_catalog.to_jsonb(NEW) ->> 'retired_at' IS NULL)
+           ELSE (pg_catalog.to_jsonb(NEW)-'state') IS DISTINCT FROM (pg_catalog.to_jsonb(OLD)-'state') END)
+    THEN RAISE EXCEPTION USING ERRCODE='23514', MESSAGE='fixture_media_output_sealed'; END IF;
+    RETURN NEW;
+END;
+$function$;
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_assets_v1.transition_fixture_media_output(
+    p_run uuid,p_dataset uuid,p_token uuid,p_kind text,p_owner uuid,p_expected text,p_next text
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $function$
+DECLARE v_manifest jsonb;
+BEGIN
+    IF yoao_jobs_v1.fixture_media_retirement_authorized(p_run,p_dataset,p_token) IS DISTINCT FROM true
+       OR NOT ((p_expected IN ('building','ready','failed') AND p_next='retiring')
+            OR (p_expected='retiring' AND p_next='deleted')) THEN RETURN false; END IF;
+    v_manifest := yoao_assets_v1.fixture_media_output_inventory(p_run,p_dataset,p_token,p_kind,p_owner);
+    IF v_manifest ->> 'state' IS DISTINCT FROM p_expected
+       OR (p_next='deleted' AND yoao_assets_v1.fixture_media_output_retirement_done(
+           p_run,p_dataset,p_token,p_kind,p_owner) IS DISTINCT FROM true) THEN RETURN false; END IF;
+    IF p_kind='thumbnail' THEN
+        UPDATE public.thumbnail_outputs SET state=p_next,retired_at=COALESCE(retired_at,pg_catalog.now())
+        WHERE id=p_owner AND state=p_expected;
+    ELSIF p_kind='pyramid_output' THEN
+        UPDATE public.image_pyramid_outputs SET state=p_next WHERE id=p_owner AND state=p_expected;
+    ELSIF p_kind='video_output' THEN
+        UPDATE public.video_derivative_outputs SET state=p_next WHERE id=p_owner AND state=p_expected;
+    ELSE RETURN false; END IF;
+    RETURN FOUND;
+END;
+$function$;
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_assets_v1.reuse_fixture_screenshot_producer(p_id uuid,p_output uuid)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $function$
+DECLARE v_admission yoao_assets_v1.fixture_screenshot_producer_admissions%ROWTYPE;
+BEGIN
+    SELECT * INTO v_admission FROM yoao_assets_v1.fixture_screenshot_producer_admissions WHERE id=p_id FOR UPDATE;
+    IF NOT FOUND OR yoao_jobs_v1.fixture_media_principal_matches(v_admission.run_id) IS DISTINCT FROM true
+       OR yoao_assets_v1.fixture_native_source_lock_held(v_admission.business_pid,p_id) IS DISTINCT FROM true THEN RETURN 'blocked'; END IF;
+    IF v_admission.state='reused' AND v_admission.output_id=p_output THEN RETURN 'reused'; END IF;
+    IF v_admission.state='rejected' AND v_admission.output_id=p_output THEN RETURN 'unqualified'; END IF;
+    IF v_admission.state<>'admitted' OR EXISTS (
+        SELECT 1 FROM yoao_assets_v1.fixture_media_births WHERE producer_admission_id=p_id
+    ) OR EXISTS (
+        SELECT 1 FROM yoao_assets_v1.fixture_independent_media_births WHERE delivery_id=v_admission.delivery_id
+    ) OR NOT EXISTS (
+        SELECT 1 FROM yoao_assets_v1.fixture_screenshot_producer_candidates AS candidate
+        JOIN public.video_derivative_outputs AS output ON output.id=candidate.output_id
+        WHERE candidate.admission_id=p_id AND output.id=p_output
+          AND output.dataset_item_id=v_admission.item_id AND output.kind='metadata'
+          AND output.state IN ('building','ready')
+          AND output.dataset_item_id::text=candidate.snapshot ->> 'dataset_item_id'
+          AND output.kind=candidate.snapshot ->> 'kind'
+          AND output.original_ref IS NOT DISTINCT FROM candidate.snapshot -> 'original_ref'
+          AND output.auth_ref IS NOT DISTINCT FROM candidate.snapshot -> 'auth_ref'
+          AND output.storage_ref IS NOT DISTINCT FROM candidate.snapshot -> 'storage_ref'
+          AND output.metadata_output_id IS NOT DISTINCT FROM (candidate.snapshot ->> 'metadata_output_id')::uuid
+          AND yoao_assets_v1.media_source_binding('dataset_item',v_admission.item_id,output.original_ref)
+              @> pg_catalog.jsonb_build_object('ownership','fixture','run_id',v_admission.run_id,
+                                               'dataset_id',v_admission.dataset_id,'item_id',v_admission.item_id)
+    ) THEN RETURN 'blocked'; END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM yoao_assets_v1.fixture_media_births AS birth
+        WHERE birth.owner_kind='video_output' AND birth.owner_id=p_output AND birth.generation=0
+          AND birth.run_id=v_admission.run_id AND birth.dataset_id=v_admission.dataset_id
+          AND birth.item_id=v_admission.item_id
+    ) THEN
+        UPDATE yoao_assets_v1.fixture_screenshot_producer_admissions
+        SET state='rejected',output_id=p_output WHERE id=p_id AND state='admitted';
+        RETURN CASE WHEN FOUND THEN 'unqualified' ELSE 'blocked' END;
+    END IF;
+    UPDATE yoao_assets_v1.fixture_screenshot_producer_admissions
+    SET state='reused',output_id=p_output WHERE id=p_id AND state='admitted';
+    RETURN CASE WHEN FOUND THEN 'reused' ELSE 'blocked' END;
+END;
+$function$;

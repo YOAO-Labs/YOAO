@@ -230,6 +230,7 @@ async def test_unverified_or_active_copy_is_retained_without_pin(
         store.objects[next(iter(store.objects))] += b"changed"
     elif change == "active":
         row.status = "lost"
+        row.completed_at = None
     elif change == "busy":
         adoption.CAPACITY.acquire()
     else:
@@ -281,6 +282,7 @@ async def test_final_context_mutation_refuses_publication(
 
     async def changed(*args, **kwargs):
         result = await original(*args, **kwargs)
+        row.status = "failed"
         row.error_message = "Changed while verification was settling"
         await db_session.flush()
         return result

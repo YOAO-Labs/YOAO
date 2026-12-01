@@ -1144,6 +1144,8 @@ async def test_legacy_reconcile_never_retires_owned_native_saved_output(
         text(
             "UPDATE public.image_pyramid_generations "
             "SET status = 'failed', "
+            "    lease_token = NULL, "
+            "    lease_expires_at = NULL, "
             "    updated_at = clock_timestamp() - interval '10 days' "
             "WHERE asset_id = CAST(:asset_id AS uuid) AND generation = :generation"
         ),

@@ -370,6 +370,9 @@ async def test_active_old_runs_and_last_complete_survive_new_failure_and_job_ret
     assert not stale["scan"]["last_complete"]["matches_current_config"]
     assert not stale["preflight"]["recent"]["matches_current_config"]
     active_scan.status = active.status = "cancelled"
+    active_scan.lease_token = active.lease_token = None
+    active_scan.lease_expires_at = active.lease_expires_at = None
+    active_scan.completed_at = active.completed_at = now
     await db.commit()
     recent = (await read_summary(httpx_client, world, super_admin))["items"][0][
         "diagnostics"

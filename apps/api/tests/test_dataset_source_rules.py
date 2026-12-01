@@ -70,7 +70,12 @@ async def test_rules_preserve_task_content_and_invalidate_preflight_and_plan(
         world[2],
     )
     await db.commit()
-    row.scan_id, row.registration_id, row.state = world[6].id, run.id, "awaiting_review"
+    row.scan_id, row.registration_id, row.state, row.next_run_at = (
+        world[6].id,
+        run.id,
+        "awaiting_review",
+        None,
+    )
     original_config = copy.deepcopy(world[5].config)
     value = payload(world, exclude_globs=["*.png"])
     impact = await rules.preview(db, world[5].id, value, world[2])

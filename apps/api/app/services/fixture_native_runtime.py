@@ -62,15 +62,17 @@ _VIDEO_REQUEST_PUBLICATIONS = text("""
                 AND attempt.output_id IS NOT NULL AND execution.token IS NOT NULL
                 AND pg_catalog.jsonb_typeof(output.fixture_request_versions) = 'object'
                 AND output.fixture_request_versions <> '{}'::jsonb THEN 'published'
-               WHEN output.state = 'building' AND output.error_code IS NULL
+               WHEN output.state = 'pending' AND output.error_code IS NULL
                 AND output.fixture_request_versions = '{}'::jsonb
                 AND output.lease_token IS NULL AND output.lease_expires_at IS NULL
                 AND execution.delivery_id IS NULL THEN 'queued'
-               WHEN output.state = 'building' AND output.error_code IS NULL
+               WHEN output.state IN ('pending', 'building') AND output.error_code IS NULL
                 AND output.fixture_request_versions = '{}'::jsonb
                 AND (
-                    (output.lease_token IS NULL AND output.lease_expires_at IS NULL)
-                    OR (output.lease_token IS NOT NULL
+                    (output.state = 'pending'
+                        AND output.lease_token IS NULL AND output.lease_expires_at IS NULL)
+                    OR (output.state = 'building'
+                        AND output.lease_token IS NOT NULL
                         AND output.lease_expires_at > pg_catalog.clock_timestamp())
                 )
                 AND execution.state = 'running' THEN
