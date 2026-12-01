@@ -30,7 +30,12 @@ from verify_storage_source_fence import until_ready
 from storage_s3_contract import ContractError, require
 
 
-MINIO_IMAGE = "icr.io/fusion-open/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
+_MINIO_REGISTRY = os.environ.get("YOAO_TEST_MINIO_REGISTRY", "icr.io")
+require(
+    _MINIO_REGISTRY in {"icr.io", "registry.bluemix.net"},
+    "fixture_image_registry_untrusted",
+)
+MINIO_IMAGE = f"{_MINIO_REGISTRY}/fusion-open/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
 
 
 def _client(endpoint, access, secret):

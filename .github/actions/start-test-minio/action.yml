@@ -13,12 +13,16 @@ runs:
         MINIO_PROJECT: ${{ inputs.project-name }}
       run: |
         minio=(docker compose --project-name "$MINIO_PROJECT" --file .github/e2e-minio.yml)
-        for attempt in 1 2 3; do
-          if "${minio[@]}" pull minio; then break; fi
-          if [ "$attempt" -eq 3 ]; then exit 1; fi
-          sleep "$((attempt * 5))"
+        for attempt in 1 2; do
+          for registry in icr.io registry.bluemix.net; do
+            export YOAO_TEST_MINIO_REGISTRY="$registry"
+            if "${minio[@]}" pull minio; then break 2; fi
+          done
+          if [ "$attempt" -eq 2 ]; then exit 1; fi
+          sleep 5
         done
         if ! "${minio[@]}" up --detach --pull never --wait --wait-timeout 30 minio; then
           "${minio[@]}" logs minio
           exit 1
         fi
+        echo "YOAO_TEST_MINIO_REGISTRY=$YOAO_TEST_MINIO_REGISTRY" >> "$GITHUB_ENV"
