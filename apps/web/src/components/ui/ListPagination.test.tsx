@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ListPagination, listPageSize } from "./ListPagination";
+import { listStyles } from "./listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
 
 afterEach(cleanup);
@@ -96,5 +97,43 @@ describe("shared list pagination", () => {
     for (const value of [10, "20", 50, "100"]) expect(listPageSize(value)).toBe(Number(value));
     for (const value of [null, "", "-1", "0", "25", "invalid"])
       expect(listPageSize(value)).toBe(20);
+  });
+
+  it("exposes a stable clearance marker matching docked listStyles selectors", () => {
+    const props = {
+      label: "项目",
+      page: 0,
+      pageSize: 20,
+      total: 40,
+      onPageChange: vi.fn(),
+      onPageSizeChange: vi.fn(),
+    };
+    const { container, rerender } = render(
+      <div>
+        <div className={listStyles.viewport} />
+        <ListPagination {...props} />
+      </div>,
+    );
+    const nav = screen.getByRole("navigation", { name: "项目分页" });
+    expect(nav).toHaveAttribute("data-list-pagination", "");
+    expect(nav).toHaveAttribute("data-slot", "pagination");
+    expect(container.querySelector("div ~ [data-list-pagination]")).toBe(nav);
+
+    rerender(
+      <div>
+        <div className={listStyles.selectionHost} />
+        <footer>
+          <ListPagination {...props} />
+        </footer>
+      </div>,
+    );
+    expect(container.querySelector("div ~ footer [data-list-pagination]")).toBe(
+      screen.getByRole("navigation", { name: "项目分页" }),
+    );
+
+    for (const hostClass of [listStyles.viewport, listStyles.selectionHost]) {
+      expect(hostClass).toContain("[&~[data-list-pagination]]:pr-16");
+      expect(hostClass).toContain("[&~footer_[data-list-pagination]]:pr-16");
+    }
   });
 });

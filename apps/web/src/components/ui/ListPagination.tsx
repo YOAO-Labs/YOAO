@@ -58,7 +58,7 @@ export function ListPagination({
 
   return (
     <Pagination
-      data-slot="list-pagination"
+      data-list-pagination=""
       aria-label={`${label}分页`}
       aria-busy={loading}
       page={Math.min(Math.max(1, page + 1), pageCount)}

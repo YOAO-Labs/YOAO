@@ -2,9 +2,9 @@ export const listStyles = {
   page: "flex h-full min-w-0 flex-col",
   pane: "flex min-h-0 min-w-0 flex-1 flex-col",
   selectionHost:
-    "relative flex min-h-0 min-w-0 flex-1 flex-col [&~[data-slot=list-pagination]]:pr-16 [&~footer_[data-slot=list-pagination]]:pr-16",
+    "relative flex min-h-0 min-w-0 flex-1 flex-col [&~[data-list-pagination]]:pr-16 [&~footer_[data-list-pagination]]:pr-16",
   viewport:
-    "min-h-24 min-w-0 flex-1 overflow-auto [&~[data-slot=list-pagination]]:pr-16 [&~footer_[data-slot=list-pagination]]:pr-16",
+    "min-h-24 min-w-0 flex-1 overflow-auto [&~[data-list-pagination]]:pr-16 [&~footer_[data-list-pagination]]:pr-16",
   selectionViewportPadding: "pb-16",
   surface: "overflow-hidden rounded-xl border border-border bg-card",
   scroll: "overflow-x-auto",
