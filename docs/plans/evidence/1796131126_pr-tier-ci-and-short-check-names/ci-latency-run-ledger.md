@@ -40,4 +40,12 @@
 
 [video-pipeline-1 的失败](https://github.com/YOAO-Labs/YOAO/actions/runs/46713453153/job/142882621685) 发生在 F17 问题标记用例。原始 trace 显示，真实像素、卡片及时间线定位和刷新后的服务端读回均通过，页面也成功关闭。夹具在清理阶段报 `RuntimeError`，随后重试因前一个作用域尚未释放收到 `fixture_scope_busy`。公开日志缺少首次 Python 异常的具体原因。
 
-在 Ubuntu 24.04 的较新 runner 镜像上保留原代码，关闭重试后[连续六次](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228433)通过。使用与失败任务相同的镜像重放[完整原分片](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228499)也一次通过全部 18 项。移除了该用例刷新前的重复查询，以及共享夹具关闭页面前的空白页跳转。帧号、真实点击坐标、问题持久化和作用域互斥继续由原断言和清理机制验证。
+在 Ubuntu 24.04 的较新 runner 镜像上保留原代码，关闭重试后[连续六次](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228433)通过。使用与失败任务相同的镜像重放[完整原分片](https://github.com/YOAO-Labs/YOAO/actions/runs/46725643749/job/142927228499)也一次通过全部 18 项。移除了该用例刷新前的重复查询，以及共享夹具关闭页面前的空白页跳转。[清理后的分片](https://github.com/YOAO-Labs/YOAO/actions/runs/46733984115/job/142971603653)一次通过全部 18 项，验证了帧号、真实点击坐标和问题持久化。
+
+## 切片 1 · 工作台提交与图片读取重叠
+
+[角色 smoke 用例](https://github.com/YOAO-Labs/YOAO/actions/runs/46733984115/job/142971603167)在同一账户的两个标签页中分别标注项目 A、审核项目 B。trace 显示 A 的标注已保存（HTTP 201），随后工作台刷新 A 的任务列表。用户在刷新期间点击提交，服务端返回 `409 task_busy`。
+
+在隔离的 PostgreSQL 16 库中，用图片读取路径的 `read_image_task_source_share` 持有该任务的共享锁，同时调用真实送审流程，复现了相同的 409，也验证了这次拒绝未产生提交副作用。释放读事务后，同一员工提交成功，独立会话读到任务已进入审核。CI trace 记录了请求重叠，未采集数据库持锁会话。
+
+[本轮全量](https://github.com/YOAO-Labs/YOAO/actions/runs/46733984115) 从创建到 Verdict 用时 94 分 33 秒，合计 627.1 job-分钟。81 项中 79 项通过，失败项为 smoke 和汇总它的 Verdict。两个媒体 Owner、修订过的存储观测率用例所在的 Pytest 分片，以及全部视频专项均通过。#235 尚待全绿合入和 `dev` 手动全量基线。
