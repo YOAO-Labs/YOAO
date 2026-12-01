@@ -1498,7 +1498,7 @@ async def _cleanup_video_item(maker, item_id, dataset_id, user_id):
                 update(VideoDerivativeOutput)
                 .where(
                     VideoDerivativeOutput.id.in_(identifiers),
-                    VideoDerivativeOutput.state.in_(["building", "ready"]),
+                    VideoDerivativeOutput.state.in_(["pending", "building", "ready"]),
                 )
                 .values(state="retiring")
             )
@@ -1591,7 +1591,7 @@ async def _concurrent_video_prepare(test_engine, kind):
             )
             assert len(slots) == len(outputs) == 1
             assert slots[0].output_id == outputs[0].id == identifiers[0]
-            assert outputs[0].state == "building" and outputs[0].lease_token is None
+            assert outputs[0].state == "pending" and outputs[0].lease_token is None
     finally:
         await _cleanup_video_item(maker, item_id, dataset_id, user_id)
 

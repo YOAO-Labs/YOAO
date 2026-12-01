@@ -864,6 +864,8 @@ async def _seed_dataset_case(test_engine, *, lease_seconds: int) -> dict:
         generation=1,
         source_identity=sibling_source_key,
         status="ready",
+        manifest_key=f"image-pyramids/{sibling_asset_id}/g1/manifest.json",
+        overview_key=f"image-pyramids/{sibling_asset_id}/g1/overview.webp",
         normalization_version="cleanup-runtime-v1",
     )
     task_generation = ImagePyramidGeneration(

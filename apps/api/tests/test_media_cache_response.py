@@ -700,7 +700,11 @@ async def admitted_output(test_engine, monkeypatch, request):
     receipt = {"sha256": SHA, "size_bytes": len(RAW)}
     objects = {saved["prefix"] + relative: receipt}
     instant = datetime.now(timezone.utc)
-    values = {"id": identifier, "storage_ref": saved, "state": "building"}
+    values = {
+        "id": identifier,
+        "storage_ref": saved,
+        "state": "pending" if kind == "video-derivative" else "building",
+    }
     publication = {}
     if kind == "thumbnail":
         values |= {
@@ -757,6 +761,7 @@ async def admitted_output(test_engine, monkeypatch, request):
         db.add(row)
         await db.flush()
         if kind == "video-derivative":
+            row.state = "building"
             row.lease_token, row.lease_expires_at = uuid.uuid4(), instant
             await db.flush()
         for name, value in publication.items():

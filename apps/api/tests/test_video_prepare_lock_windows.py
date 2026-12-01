@@ -170,7 +170,7 @@ async def committed_video(test_engine, monkeypatch):
                     update(Output)
                     .where(
                         Output.id.in_(identifiers),
-                        Output.state.in_(["building", "ready"]),
+                        Output.state.in_(["pending", "building", "ready"]),
                     )
                     .values(state="retiring")
                 )
@@ -242,7 +242,7 @@ async def test_each_prepare_releases_item_before_next_slot_and_physical_delivery
         assert len(pending) == 2
         assert all(
             output.kind == kind
-            and output.state == "building"
+            and output.state == "pending"
             and output.lease_token is None
             for output in pending
         )
@@ -613,7 +613,7 @@ async def test_mid_batch_fence_change_never_delivers_or_dispatches_committed_att
                 select(Output).where(
                     Output.dataset_item_id == state.item_id,
                     Output.kind == "frame",
-                    Output.state == "building",
+                    Output.state == "pending",
                 )
             )
         )
@@ -742,7 +742,7 @@ async def test_ordinary_video_login_keeps_current_and_historical_receipts_withou
             output, enqueue = await core.prepare(
                 db, state.item_id, state.authority, "metadata", force=True
             )
-            assert enqueue and output.id != ready.id and output.state == "building"
+            assert enqueue and output.id != ready.id and output.state == "pending"
             assert await objects.get_output(db, output.id) is None
             assert (
                 await core.item_row(db, state.item_id)

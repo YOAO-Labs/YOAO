@@ -242,6 +242,8 @@ async def _seed(test_engine) -> dict[str, uuid.UUID]:
                 generation=1,
                 source_identity=f"fixture:{asset_id}",
                 status="ready",
+                manifest_key=f"image-pyramids/{asset_id}/g1/manifest.json",
+                overview_key=f"image-pyramids/{asset_id}/g1/overview.webp",
                 normalization_version="test-v1",
             )
             for asset_id in (

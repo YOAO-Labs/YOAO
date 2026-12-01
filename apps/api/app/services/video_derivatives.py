@@ -524,7 +524,7 @@ async def check(
     ):
         reject()
     if building and token is None:
-        if current.state != "building" or current.lease_token is not None:
+        if current.state != "pending" or current.lease_token is not None:
             reject("video_derivative_lease_lost")
     elif token is None:
         if current.state != "ready" or (

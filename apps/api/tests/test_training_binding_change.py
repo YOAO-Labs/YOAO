@@ -522,7 +522,9 @@ async def test_history_counts_all_states_including_unpinned_owners(
             id=uuid.uuid4(),
             model_version_id=model["id"],
             registry_id=registry.id,
+            check_expires_at=NOW + timedelta(minutes=5),
         )
+        preview_status = "expired" if status == "cancelled" else status
         await insert(
             db,
             "training_previews",
@@ -537,7 +539,10 @@ async def test_history_counts_all_states_including_unpinned_owners(
             authorization={},
             resource_id="fixture",
             expires_at=NOW + timedelta(days=1),
-            status="expired" if status == "cancelled" else status,
+            status=preview_status,
+            completed_at=NOW
+            if preview_status in {"succeeded", "failed", "cancelled", "expired"}
+            else None,
             storage_ref=None,
         )
         await insert(

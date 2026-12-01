@@ -549,6 +549,9 @@ async def test_whole_group_is_qualified_before_first_object_put(
         bad["token_meta"]["segmentation"]["decoder"] = "contours"
     elif fault == "model":
         w.deployment.status = "failed"
+        w.deployment.receipt = {}
+        w.deployment.trial = {}
+        w.deployment.error_message = "deployment_failed"
         await w.db.flush()
     elif fault == "lineage":
         bad["pipeline_extra"]["pipeline"]["shape_lineage"][0]["stage"] = 99
@@ -714,6 +717,9 @@ async def test_native_acceptance_checks_current_content_and_self_contained_proof
             )
         )
         w.deployment.status = "failed"
+        w.deployment.receipt = {}
+        w.deployment.trial = {}
+        w.deployment.error_message = "deployment_failed"
     await w.db.commit()
     response = await httpx_client.post(
         f"/api/v1/tasks/{task_id}/predictions/{prediction.id}/accept",
