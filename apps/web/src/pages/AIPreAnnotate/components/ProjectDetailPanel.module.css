@@ -467,10 +467,11 @@
   min-width: 180px;
 }
 
-.concurrencyGroup {
-  display: inline-flex;
-  gap: 14px;
-  font-size: 11px;
+.runOptionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
 }
 
 .actions {

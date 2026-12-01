@@ -52,14 +52,25 @@ describe("HistoryTable 多选", () => {
 
   it("逐行选择与当前页全选、取消更新批量操作计数", () => {
     renderUI([makeItem({ batch_id: "b1" }), makeItem({ batch_id: "b2", batch_name: "B2" })]);
-    expect(screen.queryByText(/已选/)).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: "选择 B1" }));
+    expect(screen.queryByRole("region", { name: "已就绪批次批量操作" })).toBeNull();
+    const headerCheck = screen.getByRole("checkbox", { name: "全选当前页" });
+    if (!(headerCheck instanceof HTMLInputElement)) {
+      throw new Error("expected header checkbox input");
+    }
+    const firstCheck = screen.getByRole("checkbox", { name: "选择 B1" });
+    fireEvent.click(firstCheck);
+    expect(headerCheck.indeterminate).toBe(true);
+    expect(firstCheck.closest("tr")).toHaveAttribute("data-selected", "true");
+    const selectionBar = screen.getByRole("region", { name: "已就绪批次批量操作" });
+    expect(selectionBar).toHaveAttribute("data-placement", "floating");
     expect(screen.getByText("已选 1 项")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 B2" }));
+    expect(headerCheck.indeterminate).toBe(false);
+    expect(headerCheck).toBeChecked();
     expect(screen.getByText(/已选 2 项/)).toBeInTheDocument();
-    const headerCheck = screen.getByRole("checkbox", { name: "全选当前页" });
     fireEvent.click(headerCheck);
-    expect(screen.queryByText(/已选/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "已就绪批次批量操作" })).toBeNull();
+    expect(headerCheck.indeterminate).toBe(false);
     fireEvent.click(headerCheck);
     expect(screen.getByText("已选 2 项")).toBeInTheDocument();
   });

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,5 +82,19 @@ describe("MyBatchesCard", () => {
     );
     renderUI();
     expect(screen.queryByText("提交质检")).not.toBeInTheDocument();
+  });
+
+  it("勾选可提交批次时标记行选中态并更新头部计数", () => {
+    mockUseMyBatches.mockReturnValue(batchesQuery([batch]));
+    renderUI();
+    const checkbox = screen.getByRole("checkbox", { name: "选择 批次一" });
+    const rowButton = checkbox.closest("button");
+    expect(rowButton).not.toHaveAttribute("data-selected");
+    expect(screen.getByText("已选 0 / 1 可提交")).toBeInTheDocument();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(rowButton).toHaveAttribute("data-selected", "true");
+    expect(screen.getByText("已选 1 / 1 可提交")).toBeInTheDocument();
   });
 });

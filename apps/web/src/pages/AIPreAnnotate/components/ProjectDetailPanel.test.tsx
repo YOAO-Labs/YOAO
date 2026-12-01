@@ -554,15 +554,26 @@ describe("ProjectDetailPanel", () => {
 
   it("选中 1 个 batch 后显示 prompt 表单 (无并发模式)", () => {
     renderUI();
+    const headerCheck = screen.getByRole("checkbox", { name: /全选可预标批次/ });
+    if (!(headerCheck instanceof HTMLInputElement)) {
+      throw new Error("expected header checkbox input");
+    }
     const batchChecks = screen.getAllByRole("checkbox", { name: /选择/ });
     fireEvent.click(batchChecks[0]);
+    expect(headerCheck.indeterminate).toBe(true);
     expect(screen.getByPlaceholderText(/car, person/)).toBeInTheDocument();
     expect(screen.queryByRole("radiogroup", { name: /并发模式/ })).toBeNull();
   });
 
   it("选中 ≥2 个 batch 时出现串/并行单选", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("checkbox", { name: /全选可预标批次/ }));
+    const headerCheck = screen.getByRole("checkbox", { name: /全选可预标批次/ });
+    if (!(headerCheck instanceof HTMLInputElement)) {
+      throw new Error("expected header checkbox input");
+    }
+    fireEvent.click(headerCheck);
+    expect(headerCheck.indeterminate).toBe(false);
+    expect(headerCheck).toBeChecked();
     expect(screen.getByRole("radiogroup", { name: /并发模式/ })).toBeInTheDocument();
   });
 

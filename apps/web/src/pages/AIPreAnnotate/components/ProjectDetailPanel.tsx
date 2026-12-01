@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
+import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useToastStore } from "@/components/ui/Toast";
@@ -69,6 +70,11 @@ const PIPELINE_SCOPE_LABELS: Record<ProjectPipelineScope, string> = {
 };
 
 type ConcurrencyMode = "serial" | "parallel";
+
+const CONCURRENCY_OPTIONS: ReadonlyArray<readonly [ConcurrencyMode, string]> = [
+  ["serial", "串行（依次入队）"],
+  ["parallel", "并行（同时入队）"],
+];
 
 function cx(...classNames: Array<string | false | null | undefined>) {
   return classNames.filter(Boolean).join(" ");
@@ -324,6 +330,7 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
   };
 
   const allSelected = batches.length > 0 && batches.every((b) => selectedBatchIds.has(b.id));
+  const someSelected = batches.length > 0 && batches.some((b) => selectedBatchIds.has(b.id));
   const toggleAll = () => {
     setSelectedBatchIds((s) => {
       const n = new Set(s);
@@ -705,9 +712,9 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
           <strong className={styles.sectionTitle}>待预标批次（{batches.length}）</strong>
           {batches.length > 0 && (
             <label className={styles.inlineCheckbox}>
-              <input
-                type="checkbox"
+              <SelectionCheckbox
                 checked={allSelected}
+                indeterminate={someSelected && !allSelected}
                 onChange={toggleAll}
                 aria-label="全选可预标批次"
               />
@@ -725,33 +732,33 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
             </div>
           ) : (
             <ul className={styles.batchList}>
-              {batches.map((b) => (
-                <li
-                  key={b.id}
-                  className={cx(
-                    styles.batchItem,
-                    selectedBatchIds.has(b.id) && styles.batchItemSelected,
-                  )}
-                  onClick={() => toggleBatch(b.id)}
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={`选择 ${b.name}`}
-                    checked={selectedBatchIds.has(b.id)}
-                    onChange={() => toggleBatch(b.id)}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                  <span className={styles.batchName}>
-                    {b.name} <span className={styles.subtleText}>({b.display_id})</span>
-                  </span>
-                  {b.status === "draft" && (
-                    <Badge variant="default" dot>
-                      草稿·未分派
-                    </Badge>
-                  )}
-                  <span className={styles.taskCount}>{b.total_tasks ?? "—"} 任务</span>
-                </li>
-              ))}
+              {batches.map((b) => {
+                const isSelected = selectedBatchIds.has(b.id);
+                return (
+                  <li
+                    key={b.id}
+                    data-selected={isSelected || undefined}
+                    className={cx(styles.batchItem, isSelected && styles.batchItemSelected)}
+                    onClick={() => toggleBatch(b.id)}
+                  >
+                    <SelectionCheckbox
+                      aria-label={`选择 ${b.name}`}
+                      checked={isSelected}
+                      onChange={() => toggleBatch(b.id)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                    <span className={styles.batchName}>
+                      {b.name} <span className={styles.subtleText}>({b.display_id})</span>
+                    </span>
+                    {b.status === "draft" && (
+                      <Badge variant="default" dot>
+                        草稿·未分派
+                      </Badge>
+                    )}
+                    <span className={styles.taskCount}>{b.total_tasks ?? "—"} 任务</span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -939,61 +946,66 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
             </div>
           )}
 
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>
-              已预标任务
-              {predictMode === "overwrite" && (
-                <span className={styles.fieldHint}> · 覆盖会删除已有 AI 标注</span>
-              )}
-            </span>
-            <SegmentedControl
-              aria-label="已预标任务处理方式"
-              value={predictMode}
-              onValueChange={(next) => setPredictMode(next as PredictMode)}
-            >
-              {PREDICT_MODES.map((mode) => (
-                <SegmentedControlItem key={mode} value={mode} className="h-7">
-                  {PREDICT_MODE_LABELS[mode]}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-          </div>
-
-          {selectedBatchIds.size > 1 && (
-            <div className={styles.concurrencyGroup}>
-              <RadioGroup
-                aria-label="并发模式"
-                value={concurrency}
+          <div className={styles.runOptionsRow}>
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>
+                已预标任务
+                {predictMode === "overwrite" && (
+                  <span className={styles.fieldHint}> · 覆盖会删除已有 AI 标注</span>
+                )}
+              </span>
+              <SegmentedControl
+                aria-label="已预标任务处理方式"
+                value={predictMode}
                 onValueChange={(next) => {
-                  if (next) setConcurrency(next as ConcurrencyMode);
+                  if (next === "skip_predicted" || next === "overwrite" || next === "append") {
+                    setPredictMode(next);
+                  }
                 }}
-                className="flex flex-wrap items-center gap-3"
               >
-                {(
-                  [
-                    ["serial", "串行（依次入队）"],
-                    ["parallel", "并行（同时入队）"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Radio
-                    key={value}
-                    value={value}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground"
-                  >
-                    <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-primary">
-                      <RadioIndicator className="size-2 rounded-full bg-primary" />
-                    </span>
-                    {label}
-                  </Radio>
+                {PREDICT_MODES.map((mode) => (
+                  <SegmentedControlItem key={mode} value={mode} className="h-7">
+                    {PREDICT_MODE_LABELS[mode]}
+                  </SegmentedControlItem>
                 ))}
-              </RadioGroup>
-              {summary?.ml_backend_max_concurrency != null && (
-                <span className={styles.mutedInline}>
-                  （模型服务最多 {summary.ml_backend_max_concurrency} 并发）
-                </span>
-              )}
+              </SegmentedControl>
             </div>
-          )}
+
+            {selectedBatchIds.size > 1 && (
+              <div className={styles.field}>
+                <span className={styles.fieldLabel}>
+                  多批并发
+                  {summary?.ml_backend_max_concurrency != null && (
+                    <span className={styles.mutedInline}>
+                      {" "}
+                      · 模型服务最多 {summary.ml_backend_max_concurrency} 并发
+                    </span>
+                  )}
+                </span>
+                <RadioGroup
+                  aria-label="并发模式"
+                  value={concurrency}
+                  onValueChange={(next) => {
+                    if (next === "serial" || next === "parallel") setConcurrency(next);
+                  }}
+                  className="flex min-h-8 flex-wrap items-center gap-3"
+                >
+                  {CONCURRENCY_OPTIONS.map(([value, label]) => (
+                    <Radio
+                      key={value}
+                      value={value}
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground"
+                    >
+                      <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-border data-checked:border-primary">
+                        <RadioIndicator className="size-2 rounded-full bg-primary" />
+                      </span>
+                      {label}
+                    </Radio>
+                  ))}
+                </RadioGroup>
+              </div>
+            )}
+          </div>
 
           <div className={styles.actions}>
             <Button

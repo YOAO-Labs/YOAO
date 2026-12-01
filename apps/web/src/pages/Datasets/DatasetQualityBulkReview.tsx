@@ -17,6 +17,7 @@ import {
 } from "@/hooks/useDatasetQualityReview";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { SelectionBar } from "@/components/ui/SelectionBar";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -212,6 +213,15 @@ export function DatasetQualityBulkReview({
       if (current()) setPending(false);
     }
   }
+  function openBulkReviewModal(triggerElement: HTMLElement) {
+    trigger.current = triggerElement;
+    setScope(selectedIds.length ? "selected" : "filtered");
+    setDecision("confirmed");
+    setNote("");
+    setPreview(null);
+    setError(null);
+    setForm({ ids: [...selectedIds], query: { ...query } });
+  }
   const active = ["pending", "running"].includes(run.status);
   const expired = !!preview && new Date(preview.expires_at).getTime() <= clock;
   const batch = detail.data;
@@ -222,28 +232,30 @@ export function DatasetQualityBulkReview({
           size="sm"
           variant="default"
           disabled={active || pending}
-          onClick={(e) => {
-            trigger.current = e.currentTarget;
-            setScope(selectedIds.length ? "selected" : "filtered");
-            setDecision("confirmed");
-            setNote("");
-            setPreview(null);
-            setError(null);
-            setForm({ ids: [...selectedIds], query: { ...query } });
-          }}
+          onClick={(e) => openBulkReviewModal(e.currentTarget)}
         >
           批量复核
         </Button>
-        <p className="text-xs text-muted-foreground">
-          已选 {selectedIds.length} 项 · 最多勾选 200 项，也可复核全部筛选结果
-        </p>
-        {!!selectedIds.length && (
-          <Button size="sm" variant="ghost" onClick={clearSelection}>
-            清空勾选
-          </Button>
-        )}
+        <p className="text-xs text-muted-foreground">最多勾选 200 项，也可复核全部筛选结果</p>
         {active && <p className="text-xs text-muted-foreground">检测停止后可生成批量预览。</p>}
       </div>
+      <SelectionBar
+        placement="floating"
+        count={selectedIds.length}
+        label={`已选 ${selectedIds.length} / 200 项`}
+        ariaLabel="质量结果批量操作"
+        onClear={clearSelection}
+        clearLabel="清空勾选"
+      >
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={active || pending}
+          onClick={(e) => openBulkReviewModal(e.currentTarget)}
+        >
+          批量复核已选
+        </Button>
+      </SelectionBar>
       {!!history.error && <Failure error={history.error} />}
       {!!(error && !form && !batchId) && <Failure error={error} />}
       {!!history.data?.total && (

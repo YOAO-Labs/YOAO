@@ -88,9 +88,7 @@
 }
 
 .groupLabel,
-.rowActions,
-.bulkActionSummary,
-.bulkActionButtons {
+.rowActions {
   display: inline-flex;
 }
 
@@ -101,16 +99,6 @@
 
 .rowActions {
   gap: 6px;
-}
-
-.bulkActionSummary {
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.bulkActionButtons {
-  gap: 8px;
 }
 
 .mutedText,
@@ -134,7 +122,6 @@
 }
 
 .selectedRow {
-  background: var(--sc-selected);
   box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
@@ -156,21 +143,6 @@
 
 .helperInline {
   font-size: 11px;
-}
-
-.bulkActionBar {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  background: var(--sc-card);
-  box-shadow: var(--shadow-md);
 }
 
 .confirmForm,

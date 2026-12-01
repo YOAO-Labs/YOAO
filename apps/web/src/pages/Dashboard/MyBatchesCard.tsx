@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { useToastStore } from "@/components/ui/Toast";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -286,7 +287,7 @@ export function MyBatchesCard() {
           </h3>
           {submittable.length > 0 && (
             <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs tabular-nums text-muted-foreground">
                 已选 {selectedSubmittable.length} / {submittable.length} 可提交
               </span>
               <Button
@@ -333,21 +334,22 @@ export function MyBatchesCard() {
 
             const canSelect = canBatchSubmit(b);
             const submittableCount = unsubmittedTasks(b);
+            const isSelected = selectedIds.has(b.batch_id);
             return (
               <button
                 key={b.batch_id}
                 type="button"
+                data-selected={isSelected || undefined}
                 onClick={() => navigate(annotateUrl)}
                 className={`flex w-full cursor-pointer appearance-none items-center justify-between gap-3 border-0 bg-transparent text-left text-inherit [font-family:inherit] ${listStyles.row}`}
               >
                 {canSelect && (
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(b.batch_id)}
+                  <SelectionCheckbox
+                    checked={isSelected}
+                    aria-label={`选择 ${b.batch_name}`}
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => toggleSelected(b.batch_id)}
                     title="选中以批量提交质检"
-                    className="m-0 flex-[0_0_auto] cursor-pointer"
                   />
                 )}
                 <div className="min-w-0 flex-1">
