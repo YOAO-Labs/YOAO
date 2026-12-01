@@ -1,6 +1,7 @@
 """Copy observation never replaces the durability policy for late physical ACKs."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 
 import pytest
 
@@ -93,7 +94,12 @@ async def test_late_or_unobservable_ack_stays_durable_without_refresh(
         if late == "terminal":
             a = await db.get(Attempt, (await copies.by_job(db, world.job_id)).id)
             job = await db.get(AsyncJob, world.job_id)
+            now = datetime.now(timezone.utc)
             a.status = job.status = "failed"
+            a.completed_at = job.completed_at = now
+            a.lease_token = None
+            a.lease_expires_at = None
+            job.cancel_requested_at = None
         elif late == "revoked":
             actor = await db.get(User, world.actor_id)
             actor.role = "annotator"

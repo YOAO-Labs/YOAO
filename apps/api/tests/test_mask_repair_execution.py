@@ -985,7 +985,9 @@ async def test_tracker_unknown_publish_resumes_same_durable_child(
         batch = await db.get(MaskRepairBatch, world.batch_id)
         job = await db.get(AsyncJob, world.job_id)
         job.status = "running"
+        job.completed_at = None
         batch.status = "running"
+        batch.completed_at = None
         await db.commit()
         late_attempt = RepairAttempt(
             batch_id=world.batch_id,

@@ -670,6 +670,7 @@ async def target_world(db_session, super_admin):
         plan_json={"private": PRIVATE},
         receipt_expires_at=NOW + timedelta(hours=1),
         status="failed",
+        completed_at=NOW,
     )
     version = await saved_version(
         db,
@@ -696,6 +697,7 @@ async def target_world(db_session, super_admin):
         config={"private": PRIVATE},
         config_digest=SHA,
         status="failed",
+        completed_at=NOW,
         storage_ref=saved_ref(
             b,
             "training-run",
@@ -712,6 +714,7 @@ async def target_world(db_session, super_admin):
         run_id=run["id"],
         ordinal=1,
         status="failed",
+        completed_at=NOW,
     )
     model = await insert(
         db,
