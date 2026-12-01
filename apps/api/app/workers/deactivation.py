@@ -17,6 +17,7 @@ from app.workers._db import task_session
 from app.workers.celery_app import celery_app
 
 log = logging.getLogger(__name__)
+_MAX_ZERO_PROGRESS_PAGES = 16
 
 
 @celery_app.task(
@@ -41,6 +42,7 @@ async def _process_async(run_id: uuid.UUID | None = None) -> dict:
     processed = 0
     blocked = 0
     page = 0
+    zero_progress_pages = 0
     async with task_session() as db:
         operator = IdentityDeactivationDueCommands(db, get_identity_gateway())
         while True:
@@ -54,8 +56,16 @@ async def _process_async(run_id: uuid.UUID | None = None) -> dict:
             result = await operator.process_due_deactivations(request)
             processed += result.processed
             blocked += result.blocked_last_super_admin
-            if not result.has_more or result.processed == 0:
+            if not result.has_more:
                 break
+            if result.processed == 0:
+                if result.blocked_last_super_admin == 0:
+                    break
+                zero_progress_pages += 1
+                if zero_progress_pages >= _MAX_ZERO_PROGRESS_PAGES:
+                    break
+            else:
+                zero_progress_pages = 0
             page += 1
     log.info(
         "process_deactivation_requests done: processed=%d blocked_last_super_admin=%d",

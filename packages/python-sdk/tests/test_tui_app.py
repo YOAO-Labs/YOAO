@@ -747,3 +747,45 @@ async def test_me_failure_degrades_people_tab():
         assert app.query_one("#people-table", DataTable).row_count == 0
         assert "本人 Me" in str(app.query_one("#people-self", Static).render())
         assert "角色未知" in str(app.query_one("#people-note", Static).render())
+
+
+async def test_refresh_guards_release_after_exception_and_map_training_statuses(
+    monkeypatch,
+):
+    from yoao.tui.app import _TRAINING_STATUS_STYLE
+
+    for status in ("preparing", "training", "evaluating", "uploading"):
+        assert _TRAINING_STATUS_STYLE.get(status)
+
+    app = _make_app()
+    async with app.run_test(size=(120, 32)) as pilot:
+        await _settle(app, pilot)
+        original_run_worker = app.run_worker
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("worker dispatch failed")
+
+        monkeypatch.setattr(app, "run_worker", boom)
+        with pytest.raises(RuntimeError, match="worker dispatch failed"):
+            app._refresh_jobs()
+        assert app._jobs_refreshing is False
+
+        monkeypatch.setattr(app, "run_worker", original_run_worker)
+        app.query_one("#tabs", TabbedContent).active = "tab-training"
+        await _settle(app, pilot)
+        monkeypatch.setattr(app, "run_worker", boom)
+        with pytest.raises(RuntimeError, match="worker dispatch failed"):
+            app._refresh_training()
+        assert app._training_refreshing is False
+
+        monkeypatch.setattr(app, "run_worker", original_run_worker)
+        app._jobs_refreshing = True
+        app._jobs_refresh_pending = True
+        app._render_jobs(
+            JobPage(items=[_job("running")], total=1),
+            offset=app._jobs_offset,
+            request=app._jobs_request + 1,
+        )
+        await _settle(app, pilot)
+        assert app._jobs_refreshing is False
+        assert app._jobs_refresh_pending is False

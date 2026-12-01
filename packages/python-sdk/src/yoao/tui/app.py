@@ -23,6 +23,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widget import Widget
+from textual.worker import Worker, WorkerState
 from textual.widgets import (
     Button,
     DataTable,
@@ -78,6 +79,10 @@ _TRAINING_OBSERVATION_LIMIT = 120
 _TRAINING_STATUS_STYLE = {
     "queued": "grey50",
     "pending": "grey50",
+    "preparing": "yellow",
+    "training": "yellow",
+    "evaluating": "yellow",
+    "uploading": "yellow",
     "running": "yellow",
     "cancelling": "yellow",
     "succeeded": "green",
@@ -2525,21 +2530,28 @@ class TuiApp(App[None]):
             self._jobs_refresh_pending = True
             return
         self._jobs_refreshing = True
-        raw_status = self.query_one("#jobs-status", Select).value
-        raw_kind = self.query_one("#jobs-kind", Select).value
-        status = str(raw_status) if raw_status else None
-        kind = str(raw_kind) if raw_kind else None
-        self._job_filter = (status or "", kind or "")
-        offset = self._jobs_offset
-        self._jobs_request += 1
-        request = self._jobs_request
-        self._begin_view("tab-jobs")
-        self.run_worker(
-            lambda: self._load_jobs(status, kind, offset, request),
-            thread=True,
-            exclusive=True,
-            group="jobs",
-        )
+        started = False
+        try:
+            raw_status = self.query_one("#jobs-status", Select).value
+            raw_kind = self.query_one("#jobs-kind", Select).value
+            status = str(raw_status) if raw_status else None
+            kind = str(raw_kind) if raw_kind else None
+            self._job_filter = (status or "", kind or "")
+            offset = self._jobs_offset
+            self._jobs_request += 1
+            request = self._jobs_request
+            self._begin_view("tab-jobs")
+            self.run_worker(
+                lambda: self._load_jobs(status, kind, offset, request),
+                thread=True,
+                exclusive=True,
+                group="jobs",
+            )
+            started = True
+        finally:
+            if not started:
+                self._jobs_refreshing = False
+                self._jobs_refresh_pending = False
 
     def _training_visible(self) -> bool:
         try:
@@ -2557,18 +2569,33 @@ class TuiApp(App[None]):
             self._training_refresh_pending = True
             return
         self._training_refreshing = True
-        project_id = str(self.query_one("#training-project", Select).value or "")
-        state = str(self.query_one("#training-state", Select).value or "all")
-        self._training_filter = (project_id, state)
-        offset = self._training_offset
-        self._training_request += 1
-        request = self._training_request
-        self._begin_view("tab-training")
-        self.run_worker(
-            lambda: self._load_training(project_id or None, state, offset, request),
-            thread=True,
-            group="training",
-        )
+        started = False
+        try:
+            project_id = str(self.query_one("#training-project", Select).value or "")
+            state = str(self.query_one("#training-state", Select).value or "all")
+            self._training_filter = (project_id, state)
+            offset = self._training_offset
+            self._training_request += 1
+            request = self._training_request
+            self._begin_view("tab-training")
+            self.run_worker(
+                lambda: self._load_training(project_id or None, state, offset, request),
+                thread=True,
+                group="training",
+            )
+            started = True
+        finally:
+            if not started:
+                self._training_refreshing = False
+                self._training_refresh_pending = False
+
+    def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.state not in (WorkerState.CANCELLED, WorkerState.ERROR):
+            return
+        if event.worker.group == "jobs" and self._jobs_refreshing:
+            self._finish_jobs_refresh()
+        elif event.worker.group == "training" and self._training_refreshing:
+            self._finish_training_refresh()
 
     def _refresh_ml_backends(self) -> None:
         self._begin_view("tab-ml-backends")
@@ -2620,40 +2647,62 @@ class TuiApp(App[None]):
     def _load_jobs(
         self, status: str | None, kind: str | None, offset: int, request: int
     ) -> None:
+        dispatched = False
         try:
-            page = self._client.jobs.list(
-                status=status,
-                kind=kind,
-                limit=_PAGE_SIZE,
-                offset=offset,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.call_from_thread(
-                self._jobs_failed,
-                "tab-jobs",
-                "jobs",
-                exc,
-                "_jobs_request",
-                request,
-            )
-            return
-        self.call_from_thread(self._render_jobs, page, offset, request)
+            try:
+                page = self._client.jobs.list(
+                    status=status,
+                    kind=kind,
+                    limit=_PAGE_SIZE,
+                    offset=offset,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.call_from_thread(
+                    self._jobs_failed,
+                    "tab-jobs",
+                    "jobs",
+                    exc,
+                    "_jobs_request",
+                    request,
+                )
+                dispatched = True
+                return
+            self.call_from_thread(self._render_jobs, page, offset, request)
+            dispatched = True
+        finally:
+            if not dispatched:
+                try:
+                    self.call_from_thread(self._finish_jobs_refresh)
+                except Exception:  # noqa: BLE001
+                    self._jobs_refreshing = False
+                    self._jobs_refresh_pending = False
 
     def _load_training(
         self, project_id: str | None, state: str | None, offset: int, request: int
     ) -> None:
+        dispatched = False
         try:
-            page = self._client.training.runs(
-                state=state,
-                project_id=project_id,
-                framework=None,
-                limit=_TRAINING_PAGE_SIZE,
-                offset=offset,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.call_from_thread(self._training_failed, exc, request)
-            return
-        self.call_from_thread(self._render_training, page, offset, request)
+            try:
+                page = self._client.training.runs(
+                    state=state,
+                    project_id=project_id,
+                    framework=None,
+                    limit=_TRAINING_PAGE_SIZE,
+                    offset=offset,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.call_from_thread(self._training_failed, exc, request)
+                dispatched = True
+                return
+            self.call_from_thread(self._render_training, page, offset, request)
+            dispatched = True
+        finally:
+            if not dispatched:
+                try:
+                    self.call_from_thread(self._finish_training_refresh)
+                except Exception:  # noqa: BLE001
+                    self._training_refreshing = False
+                    self._training_refresh_pending = False
 
     def _finish_jobs_refresh(self) -> None:
         self._jobs_refreshing = False
@@ -2669,53 +2718,60 @@ class TuiApp(App[None]):
         request_attr: str,
         request: int,
     ) -> None:
-        self._view_failed_if_current(tab, label, exc, request_attr, request)
-        self._finish_jobs_refresh()
+        try:
+            self._view_failed_if_current(tab, label, exc, request_attr, request)
+        finally:
+            self._finish_jobs_refresh()
 
     def _render_training(self, page: Any, offset: int, request: int) -> None:
-        if offset != self._training_offset or request != self._training_request:
+        try:
+            if offset != self._training_offset or request != self._training_request:
+                return
+            items = list(_field(page, "items", []) or [])
+            runs = [_field(item, "run", item) for item in items]
+            self._training_runs = {
+                str(_field(run, "id")): run
+                for run in runs
+                if _field(run, "id") is not None
+            }
+            table = self.query_one("#training-table", DataTable)
+            table.clear()
+            for item, run in zip(items, runs, strict=True):
+                project_id = str(_field(run, "project_id", ""))
+                project = self._projects.get(project_id)
+                project_label = (
+                    _field(item, "project_display_id")
+                    or _field(item, "project_name")
+                    or (project.display_id if project is not None else project_id)
+                )
+                run_id = str(_field(run, "id", "-"))
+                status = str(_field(run, "status", "未知"))
+                attempt_id = str(_field(run, "current_attempt_id", "") or "")
+                table.add_row(
+                    project_label or "-",
+                    str(_field(run, "name", run_id)),
+                    str(_field(run, "task", "-")),
+                    Text(status, style=_TRAINING_STATUS_STYLE.get(status, "")),
+                    attempt_id[:8] or "-",
+                    _brief(_field(run, "metrics"), 110),
+                    key=run_id,
+                )
+            self._restore_cursor(table, "training-table")
+            total = int(_field(page, "total", len(runs)))
+            table.border_title = f"训练运行 · {total}"
+            self._training_total = total
+            self._update_page("training", offset, total, _TRAINING_PAGE_SIZE)
+            self._mark_refreshed("tab-training")
+        finally:
             self._finish_training_refresh()
-            return
-        items = list(_field(page, "items", []) or [])
-        runs = [_field(item, "run", item) for item in items]
-        self._training_runs = {
-            str(_field(run, "id")): run for run in runs if _field(run, "id") is not None
-        }
-        table = self.query_one("#training-table", DataTable)
-        table.clear()
-        for item, run in zip(items, runs, strict=True):
-            project_id = str(_field(run, "project_id", ""))
-            project = self._projects.get(project_id)
-            project_label = (
-                _field(item, "project_display_id")
-                or _field(item, "project_name")
-                or (project.display_id if project is not None else project_id)
-            )
-            run_id = str(_field(run, "id", "-"))
-            status = str(_field(run, "status", "未知"))
-            attempt_id = str(_field(run, "current_attempt_id", "") or "")
-            table.add_row(
-                project_label or "-",
-                str(_field(run, "name", run_id)),
-                str(_field(run, "task", "-")),
-                Text(status, style=_TRAINING_STATUS_STYLE.get(status, "")),
-                attempt_id[:8] or "-",
-                _brief(_field(run, "metrics"), 110),
-                key=run_id,
-            )
-        self._restore_cursor(table, "training-table")
-        total = int(_field(page, "total", len(runs)))
-        table.border_title = f"训练运行 · {total}"
-        self._training_total = total
-        self._update_page("training", offset, total, _TRAINING_PAGE_SIZE)
-        self._mark_refreshed("tab-training")
-        self._finish_training_refresh()
 
     def _training_failed(self, exc: Exception, request: int) -> None:
-        self._view_failed_if_current(
-            "tab-training", "training", exc, "_training_request", request
-        )
-        self._finish_training_refresh()
+        try:
+            self._view_failed_if_current(
+                "tab-training", "training", exc, "_training_request", request
+            )
+        finally:
+            self._finish_training_refresh()
 
     def _finish_training_refresh(self) -> None:
         self._training_refreshing = False
@@ -2912,48 +2968,49 @@ class TuiApp(App[None]):
         self._mark_refreshed("tab-datasets")
 
     def _render_jobs(self, page: Any, offset: int, request: int) -> None:
-        if offset != self._jobs_offset or request != self._jobs_request:
+        try:
+            if offset != self._jobs_offset or request != self._jobs_request:
+                return
+            jobs = page.items
+            table = self.query_one("#jobs-table", DataTable)
+            flipped = {
+                str(j.id)
+                for j in jobs
+                if j.status == "completed"
+                and self._job_prev.get(str(j.id)) in ("pending", "running")
+            }
+            self._job_prev = {str(j.id): j.status for j in jobs}
+            self._jobs = {str(j.id): j for j in jobs}
+            table.clear()
+            for j in jobs:
+                key = str(j.id)
+                if key in flipped:
+                    style = _FLIP_STYLE
+                    status_text = f"{j.status} ✔"
+                else:
+                    style = ""
+                    status_text = j.status
+                status_style = style or _STATUS_STYLE.get(j.status, "")
+                table.add_row(
+                    Text(j.kind, style=style),
+                    Text(status_text, style=status_style),
+                    Text(_progress_cell(j.progress_pct), style=style),
+                    Text(_fmt_dt(j.created_at), style=style),
+                    key=key,
+                )
+            table.border_title = self._count_title("异步任务", len(jobs))
+            self._restore_cursor(table, "jobs-table")
+            self._jobs_total = page.total
+            self._update_page("jobs", self._jobs_offset, self._jobs_total)
+            self._mark_refreshed("tab-jobs")
+            if self._after_jobs_refresh:
+                self._set_status(self._after_jobs_refresh)
+                self._after_jobs_refresh = None
+            if flipped:
+                self._set_status(f"{len(flipped)} 个 job 刚完成")
+                self.notify(f"{len(flipped)} 个 job 刚完成", severity="information")
+        finally:
             self._finish_jobs_refresh()
-            return
-        jobs = page.items
-        table = self.query_one("#jobs-table", DataTable)
-        flipped = {
-            str(j.id)
-            for j in jobs
-            if j.status == "completed"
-            and self._job_prev.get(str(j.id)) in ("pending", "running")
-        }
-        self._job_prev = {str(j.id): j.status for j in jobs}
-        self._jobs = {str(j.id): j for j in jobs}
-        table.clear()
-        for j in jobs:
-            key = str(j.id)
-            if key in flipped:
-                style = _FLIP_STYLE
-                status_text = f"{j.status} ✔"
-            else:
-                style = ""
-                status_text = j.status
-            status_style = style or _STATUS_STYLE.get(j.status, "")
-            table.add_row(
-                Text(j.kind, style=style),
-                Text(status_text, style=status_style),
-                Text(_progress_cell(j.progress_pct), style=style),
-                Text(_fmt_dt(j.created_at), style=style),
-                key=key,
-            )
-        table.border_title = self._count_title("异步任务", len(jobs))
-        self._restore_cursor(table, "jobs-table")
-        self._jobs_total = page.total
-        self._update_page("jobs", self._jobs_offset, self._jobs_total)
-        self._mark_refreshed("tab-jobs")
-        if self._after_jobs_refresh:
-            self._set_status(self._after_jobs_refresh)
-            self._after_jobs_refresh = None
-        if flipped:
-            self._set_status(f"{len(flipped)} 个 job 刚完成")
-            self.notify(f"{len(flipped)} 个 job 刚完成", severity="information")
-        self._finish_jobs_refresh()
 
     def _render_ml_backends(self, rows: list[tuple[MLBackend, list[Project]]]) -> None:
         self._ml_rows = rows

@@ -7,6 +7,13 @@ import re
 
 logger = logging.getLogger(__name__)
 _KEY_PREFIX = "login_failed:"
+_INCREMENT_WITH_TTL_LUA = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 or redis.call('TTL', KEYS[1]) < 0 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+"""
 
 
 class RedisLoginCounter:
@@ -72,11 +79,11 @@ class RedisLoginCounter:
         try:
             client = self._client()
             key = f"{_KEY_PREFIX}{ip}"
-            count = await client.incr(key)
+            count = await client.eval(
+                _INCREMENT_WITH_TTL_LUA, 1, key, self.window_seconds
+            )
             if type(count) is not int or count < 0:
                 raise ValueError("Invalid login-failure counter")
-            if count == 1:
-                await client.expire(key, self.window_seconds)
             return count
         except Exception as error:
             self._log_failure("increment", error)

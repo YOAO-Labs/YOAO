@@ -1108,32 +1108,38 @@ async def reconcile_job_terminal(db: AsyncSession, terminal: JobTerminal) -> Non
     )
 
 
-async def request_job_cancel(
-    db: AsyncSession, job_id: uuid.UUID, *, pending: bool
-) -> str:
+async def request_job_cancel(db: AsyncSession, job_id: uuid.UUID) -> str:
     """Keep immediate pending cancellation distinct from running shard cancellation."""
     batch = await load_repair_batch_for_job(db, job_id=job_id, lock=True)
-    if pending:
+    if batch is None:
         await async_job_svc.mark_cancelled(
             db, job_id, result={"reason": "cancelled_by_user"}
         )
-        if batch is not None and batch.status == "pending":
-            await quality_data_command(
-                db,
-                CancelRepairBatch(
-                    schema=QUALITY_DATA_PROTOCOL,
-                    operation="cancel_pending",
-                    batch_id=batch.id,
-                    status=(
-                        "partial" if _committed_repair_units(batch) else "cancelled"
-                    ),
-                    completed_at=datetime.now(timezone.utc),
-                ),
-            )
         await notify_job_terminal(db, job_id=job_id)
         return "cancelled"
-    await async_job_svc.request_cancel(db, job_id)
-    return "cancel_requested"
+    if batch.status == "pending":
+        await quality_data_command(
+            db,
+            CancelRepairBatch(
+                schema=QUALITY_DATA_PROTOCOL,
+                operation="cancel_pending",
+                batch_id=batch.id,
+                status=("partial" if _committed_repair_units(batch) else "cancelled"),
+                completed_at=datetime.now(timezone.utc),
+            ),
+        )
+        await async_job_svc.mark_cancelled(
+            db, job_id, result={"reason": "cancelled_by_user"}
+        )
+        await notify_job_terminal(db, job_id=job_id)
+        return "cancelled"
+    if batch.status in {"running", "rolling_back"}:
+        await async_job_svc.request_cancel(db, job_id)
+        return "cancel_requested"
+    raise HTTPException(
+        status_code=409,
+        detail=f"cannot cancel terminal mask repair batch (status={batch.status})",
+    )
 
 
 __all__ = [

@@ -407,3 +407,55 @@ async def test_fill_holes_union_is_exact_and_live_repair_ledger_is_a_gc_root(
     batch.status = "failed"
     await db_session.flush()
     assert object_key not in await referenced_raster_mask_keys(db_session)
+
+
+@pytest.mark.asyncio
+async def test_cancel_uses_locked_repair_batch_state_when_job_read_was_stale_pending(
+    db_session, super_admin
+):
+    from app.application.job_cancellation import SqlJobCancellation
+    from app.db.models.async_job import AsyncJob, AsyncJobStatus
+
+    user, _token = super_admin
+    project, *_ = await _seed_repair_issue(db_session, owner_id=user.id)
+    job = AsyncJob(
+        kind="mask_repair",
+        user_id=user.id,
+        project_id=project.id,
+        status=AsyncJobStatus.PENDING.value,
+        payload={},
+        result={},
+    )
+    db_session.add(job)
+    await db_session.flush()
+    batch = MaskRepairBatch(
+        project_id=project.id,
+        requested_by_id=user.id,
+        async_job_id=job.id,
+        token_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+        status="running",
+        plan_digest="b" * 64,
+        request_json={},
+        plan_json={},
+        result_json={},
+        receipt_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    db_session.add(batch)
+    await db_session.flush()
+
+    revoked: list[str] = []
+    cancellation = SqlJobCancellation(
+        db_session,
+        execution_control=SimpleNamespace(request_cancel=revoked.append),
+    )
+    outcome = await cancellation.cancel(
+        job_id=job.id, actor_id=user.id, api_key_id=None
+    )
+
+    await db_session.flush()
+    await db_session.refresh(job)
+    await db_session.refresh(batch)
+    assert outcome == "cancel_requested"
+    assert job.status != AsyncJobStatus.CANCELLED.value
+    assert (job.payload or {}).get("cancel_requested") is True
+    assert batch.status == "running"
