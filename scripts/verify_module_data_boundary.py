@@ -11858,8 +11858,8 @@ def main(
                 password=owner_password,
                 database=database,
                 sql=(
-                    "INSERT INTO public.async_jobs(id,kind,status,payload,result) VALUES ("
-                    f"'{jobs_scope_id}'::uuid,'{jobs_scope_kind}','completed','{{}}'::jsonb,'{{}}'::jsonb) "
+                    "INSERT INTO public.async_jobs(id,kind,status,completed_at,payload,result) VALUES ("
+                    f"'{jobs_scope_id}'::uuid,'{jobs_scope_kind}','completed',pg_catalog.now(),'{{}}'::jsonb,'{{}}'::jsonb) "
                     "RETURNING to_jsonb(async_jobs);"
                 ),
             )

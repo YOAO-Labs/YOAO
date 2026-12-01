@@ -506,7 +506,11 @@ async def test_guard_execution_observes_current_job_or_version_cancellation(
     values = (
         {"payload": {**world.job.payload, "cancel_requested": True}}
         if cancel == "requested"
-        else {"status": "cancelled"}
+        else (
+            {"status": "cancelled", "completed_at": datetime.now(timezone.utc)}
+            if cancel == "job"
+            else {"status": "cancelled"}
+        )
     )
     await world.db.execute(
         update(model)
