@@ -1,5 +1,5 @@
 import { storageAccessDenied } from "./storageQueryState";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@ui-sdk/react/tabs";
@@ -69,27 +69,46 @@ const CAPABILITY: Record<string, string> = {
 };
 type Location = StorageLocationOut & { allowed_actions?: string[] };
 
-export function StorageLocationsConsole() {
-  const revision = useSessionRevision();
-  const { role } = usePermissions();
-  return <ConsoleOwner key={`${revision}/${role}`} />;
+export interface StorageLocationsConsoleProps {
+  usagePanel?: ReactNode;
+  videoFailuresPanel?: ReactNode;
 }
 
-function ConsoleOwner() {
+export function StorageLocationsConsole({
+  usagePanel,
+  videoFailuresPanel,
+}: StorageLocationsConsoleProps = {}) {
+  const revision = useSessionRevision();
+  const { role } = usePermissions();
+  return (
+    <ConsoleOwner
+      key={`${revision}/${role}`}
+      usagePanel={usagePanel}
+      videoFailuresPanel={videoFailuresPanel}
+    />
+  );
+}
+
+function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsoleProps) {
   const { role } = usePermissions();
   const owner = useAuthStore((s) => `${s.user?.id}/${s.sessionId}/${s.user?.role}`);
   const location = useLocation();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const allowed = role === "super_admin" || role === "project_admin";
+  const rawTab = params.get("tab");
   const tab =
-    params.get("tab") === "agents"
+    rawTab === "agents"
       ? "agents"
-      : params.get("tab") === "migration"
+      : rawTab === "migration"
         ? "migration"
-        : params.get("tab") === "bindings"
+        : rawTab === "bindings"
           ? "bindings"
-          : "locations";
+          : rawTab === "usage"
+            ? "usage"
+            : rawTab === "video-failures"
+              ? "video-failures"
+              : "locations";
   const rawId = params.get("location") ?? "";
   const locationId = UUID.test(rawId) ? rawId : "";
   const pageValue = Number(params.get("page") ?? 1);
@@ -183,12 +202,27 @@ function ConsoleOwner() {
           <PageTab value="bindings">用途映射</PageTab>
           <PageTab value="migration">迁移准备</PageTab>
           {role === "super_admin" && <PageTab value="agents">站点与 Agent</PageTab>}
+          {role === "super_admin" && <PageTab value="usage">平台对象占用</PageTab>}
+          <PageTab value="video-failures">视频资产失败</PageTab>
         </PageTabsList>
       </Tabs>
       {tab === "agents" ? (
         <SiteAgentsPanel />
       ) : tab === "migration" ? (
         <MigrationInventoryPanel />
+      ) : tab === "usage" ? (
+        role !== "super_admin" ? (
+          <Card>
+            <div className="p-4">
+              <h2 className="mb-1 text-md font-semibold">平台对象占用</h2>
+              <p className="text-xs text-muted-foreground">平台对象占用仅超级管理员可查看。</p>
+            </div>
+          </Card>
+        ) : (
+          (usagePanel ?? null)
+        )
+      ) : tab === "video-failures" ? (
+        (videoFailuresPanel ?? null)
       ) : tab === "bindings" ? (
         <Card>
           <div className="p-4">

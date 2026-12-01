@@ -21,14 +21,6 @@ vi.mock("@/hooks/useAudit", () => ({
 vi.mock("@/hooks/useFailedPredictions", () => ({
   useFailedPredictions: (...args: unknown[]) => mockUseFailedPredictions(...args),
 }));
-vi.mock("@/components/projects/CreateProjectWizard", () => ({
-  CreateProjectWizard: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="cp-wizard" /> : null,
-}));
-vi.mock("@/components/datasets/ImportDatasetWizard", () => ({
-  ImportDatasetWizard: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="id-wizard" /> : null,
-}));
 
 import { AdminDashboard } from "./AdminDashboard";
 
@@ -75,12 +67,13 @@ describe("AdminDashboard", () => {
     mockUseFailedPredictions.mockReturnValue({ data: { total: 0, items: [] } });
   });
 
-  it("isLoading=true 时保留页头并显示加载中，且 ?new=1 仍可打开向导", async () => {
+  it("isLoading=true 时保留页头并显示加载中，且页头不渲染导入或新建按钮", () => {
     mockUseAdminStats.mockReturnValue({ data: undefined, isLoading: true });
-    renderUI("/overview?new=1");
+    renderUI();
     expect(screen.getByRole("heading", { level: 1, name: "平台概览" })).toBeInTheDocument();
     expect(screen.getByText("加载中...")).toBeInTheDocument();
-    expect(await screen.findByTestId("cp-wizard")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导入数据集" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新建项目" })).not.toBeInTheDocument();
   });
 
   it("统计请求失败时允许重新加载", () => {
@@ -138,11 +131,10 @@ describe("AdminDashboard", () => {
     );
   });
 
-  it("后台刷新失败时保留统计和已打开向导，重试成功后更新统计", () => {
+  it("后台刷新失败时保留统计并允许重试，重试成功后更新统计", () => {
     const refetch = vi.fn();
     mockUseAdminStats.mockReturnValue({ data: baseStats, isLoading: false, refetch });
     const view = renderUI();
-    fireEvent.click(screen.getByRole("button", { name: "导入数据集" }));
     mockUseAdminStats.mockReturnValue({
       data: baseStats,
       isLoading: false,
@@ -155,7 +147,6 @@ describe("AdminDashboard", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("1,234")).toBeInTheDocument();
-    expect(screen.getByTestId("id-wizard")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("刷新失败，当前显示上次成功加载的统计");
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(refetch).toHaveBeenCalledOnce();
@@ -173,7 +164,6 @@ describe("AdminDashboard", () => {
     );
     expect(screen.getByText("2,345")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByTestId("id-wizard")).toBeInTheDocument();
   });
 
   it("ML backend > 0 时展示 h2 分区、在线汇总、核心指标及按服务明细，并支持切换 7 天", () => {
@@ -279,10 +269,14 @@ describe("AdminDashboard", () => {
     expect(screen.getByText("共 10 人 · 邀请 4 · 开放 6")).toBeInTheDocument();
   });
 
-  it("项目列表 0 → 空态文案", () => {
+  it("项目列表 0 时引导前往项目管理新建", () => {
     mockUseAdminStats.mockReturnValue({ data: baseStats, isLoading: false });
     renderUI();
-    expect(screen.getByText("暂无项目，点击右上角「新建项目」开始")).toBeInTheDocument();
+    expect(screen.getByText(/暂无项目/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "项目管理" })).toHaveAttribute(
+      "href",
+      "/dashboard?new=1",
+    );
   });
 
   it("以分页参数请求最近 5 个项目并展示任务进度与状态筛选链接", () => {
@@ -328,28 +322,6 @@ describe("AdminDashboard", () => {
     );
     expect(screen.getByRole("button", { name: "Demo 项目设置" }).textContent).toBe("");
     expect(screen.getByRole("button", { name: "打开 Demo 工作台" }).textContent).toBe("");
-  });
-
-  it("点击「新建项目」→ wizard open", async () => {
-    mockUseAdminStats.mockReturnValue({ data: baseStats, isLoading: false });
-    renderUI();
-    expect(screen.queryByTestId("cp-wizard")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("新建项目"));
-    expect(await screen.findByTestId("cp-wizard")).toBeInTheDocument();
-  });
-
-  it("初始 ?new=1 → wizard 加载后 open", async () => {
-    mockUseAdminStats.mockReturnValue({ data: baseStats, isLoading: false });
-    renderUI("/overview?new=1");
-    expect(await screen.findByTestId("cp-wizard")).toBeInTheDocument();
-  });
-
-  it("点击「导入数据集」→ import wizard open", () => {
-    mockUseAdminStats.mockReturnValue({ data: baseStats, isLoading: false });
-    renderUI();
-    expect(screen.queryByTestId("id-wizard")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("导入数据集"));
-    expect(screen.getByTestId("id-wizard")).toBeInTheDocument();
   });
 
   it("recentActivity 空 → 显示「暂无业务事件」", () => {

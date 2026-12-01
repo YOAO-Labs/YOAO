@@ -24,7 +24,7 @@ const VIDEO_ASSET_LABELS: Record<VideoAssetKind, string> = {
   chunk: "视频分块",
   frame: "帧缓存",
 };
-const CARD_TITLE_CLASS = "m-0 text-sm font-semibold";
+const CARD_TITLE_CLASS = "m-0 text-md font-semibold";
 
 function assetDetail(asset: VideoAssetFailureItem): string {
   if (asset.asset_type === "chunk") return `chunk #${asset.chunk_id ?? "?"}`;
@@ -81,13 +81,13 @@ function VideoAssetFailuresPanel() {
   const tdClass = "px-3 py-2.5 align-middle";
 
   return (
-    <div className="mt-4">
+    <div>
       <Card>
         <div className="flex justify-between gap-3 px-4 py-3.5">
           <div>
-            <h3 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
+            <h2 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
               视频资产失败
-            </h3>
+            </h2>
             <p className="mt-[3px] text-xs text-muted-foreground">
               集中查看视频信息、预览、帧时间表、分块和帧缓存的失败记录。
             </p>
@@ -119,7 +119,7 @@ function VideoAssetFailuresPanel() {
         ) : isError && !data ? null : items.length === 0 ? (
           !isError && (
             <div className="px-4 py-8.5 text-center text-sm text-muted-foreground">
-              <Icon name="check" size={26} className="mb-2 opacity-[0.28]" />
+              <Icon name="check" size={26} className="mx-auto mb-2 opacity-[0.28]" />
               <div>当前可见范围暂无视频资产失败记录</div>
             </div>
           )
@@ -254,9 +254,10 @@ function StoragePageOwner() {
           </Button>
         }
       />
-      <StorageLocationsConsole />
-      <StorageUsagePanel />
-      <VideoAssetFailuresPanel />
+      <StorageLocationsConsole
+        usagePanel={<StorageUsagePanel />}
+        videoFailuresPanel={<VideoAssetFailuresPanel />}
+      />
     </Page>
   );
 }

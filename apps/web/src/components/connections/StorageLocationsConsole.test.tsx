@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -52,6 +53,41 @@ it("opens Agent management without fetching another tab and preserves existing d
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
   expect(screen.getByTestId("url")).toHaveTextContent("page=3&page_size=50");
   expect(screen.getByTestId("url")).toHaveTextContent("returnTo=");
+});
+
+it("scopes platform object usage and video asset failures exclusively to their own tabs", () => {
+  const panels = {
+    usagePanel: <div data-testid="usage-panel">平台对象占用内容</div>,
+    videoFailuresPanel: <div data-testid="video-failures-panel">视频资产失败内容</div>,
+  };
+
+  const view = mount("/storage?tab=locations", panels);
+  expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "平台对象占用" }));
+  expect(screen.getByTestId("usage-panel")).toBeInTheDocument();
+  expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
+  expect(screen.getByTestId("url")).toHaveTextContent("tab=usage");
+
+  fireEvent.click(screen.getByRole("tab", { name: "视频资产失败" }));
+  expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
+  expect(screen.getByTestId("video-failures-panel")).toBeInTheDocument();
+  expect(screen.getByTestId("url")).toHaveTextContent("tab=video-failures");
+
+  fireEvent.click(screen.getByRole("tab", { name: "用途映射" }));
+  expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
+  view.unmount();
+
+  api.locationPage.mockClear();
+  state.role = "project_admin";
+  mount("/storage?tab=usage", panels);
+  expect(screen.queryByRole("tab", { name: "平台对象占用" })).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "视频资产失败" })).toBeInTheDocument();
+  expect(screen.getByText("平台对象占用仅超级管理员可查看。")).toBeInTheDocument();
+  expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
+  expect(api.locationPage).not.toHaveBeenCalled();
 });
 const storage = vi.hoisted(() => ({
   bindings: vi.fn(),
@@ -170,13 +206,16 @@ function RouterState() {
     </output>
   );
 }
-function mount(url = `/storage?location=${ID}`) {
+function mount(
+  url = `/storage?location=${ID}`,
+  panels?: { usagePanel?: ReactNode; videoFailuresPanel?: ReactNode },
+) {
   const client = createTestQueryClient();
   clients.push(client);
   const tree = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
-        <StorageLocationsConsole />
+        <StorageLocationsConsole {...panels} />
         <RouterState />
       </MemoryRouter>
     </QueryClientProvider>

@@ -1,12 +1,7 @@
-import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
-import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
-import { CreateProjectWizard } from "@/components/projects/LazyCreateProjectWizard";
 import { useAdminStats } from "@/hooks/useDashboard";
 import { useFailedPredictions } from "@/hooks/useFailedPredictions";
 import { OverviewAttentionBar } from "./overview/OverviewAttentionBar";
@@ -18,25 +13,7 @@ import { OverviewTeamSection } from "./overview/OverviewTeamSection";
 export function AdminDashboard() {
   const { data: stats, isLoading, isError, refetch } = useAdminStats();
   const failedQuery = useFailedPredictions(1, 1, false);
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const wizardOpen = searchParams.get("new") === "1";
-  const wizardSourceProjectId = searchParams.get("from") || undefined;
-  const [importOpen, setImportOpen] = useState(false);
-
   const failedTotal = failedQuery.data?.total ?? 0;
-
-  const openWizard = () => {
-    const next = new URLSearchParams(searchParams);
-    next.set("new", "1");
-    setSearchParams(next);
-  };
-  const closeWizard = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete("new");
-    next.delete("from");
-    setSearchParams(next, { replace: true });
-  };
 
   const refreshNotice =
     isError && stats ? (
@@ -57,28 +34,6 @@ export function AdminDashboard() {
         title={NAV.overview.label}
         description="集中掌握项目推进、模型服务开销与近期平台变更"
         notice={refreshNotice}
-        actions={
-          <>
-            <Button onClick={() => setImportOpen(true)}>
-              <Icon name="upload" size={13} />
-              导入数据集
-            </Button>
-            <ImportDatasetWizard
-              open={importOpen}
-              onClose={() => setImportOpen(false)}
-              onUploaded={() => navigate("/datasets")}
-            />
-            <Button variant="primary" onClick={openWizard}>
-              <Icon name="plus" size={13} />
-              新建项目
-            </Button>
-            <CreateProjectWizard
-              open={wizardOpen}
-              onClose={closeWizard}
-              sourceProjectId={wizardSourceProjectId}
-            />
-          </>
-        }
       />
 
       {isError && !stats ? (

@@ -217,7 +217,13 @@ export function OverviewProjectsSection({
           </div>
         )}
         {!isLoading && !isError && projects.length === 0 && (
-          <div className={listStyles.empty}>暂无项目，点击右上角「新建项目」开始</div>
+          <div className={listStyles.empty}>
+            暂无项目，可前往{" "}
+            <Link to="/dashboard?new=1" className="text-foreground underline underline-offset-2">
+              项目管理
+            </Link>{" "}
+            新建
+          </div>
         )}
         {!isLoading && !isError && projects.length > 0 && (
           <div className={listStyles.scroll}>
