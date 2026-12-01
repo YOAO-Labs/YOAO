@@ -30,14 +30,11 @@
     },
     "current_base": {
       "branch": "dev",
-      "commit": "2f99ea65b0065ad7df17e4e73b062919be0cbeaf",
-      "origin_dev_at_mapping": "2f99ea65b0065ad7df17e4e73b062919be0cbeaf",
-      "commits_ahead_of_origin": 0,
-      "deduplication_applied": {
+      "origin_dev_at_mapping": "40d1db55f076e20465196116f0c11b08e36fb8d6",
+      "governance_updates": {
         "file": "scripts/verify_module_data_boundary.py",
-        "removed_duplicate_selector": "tests/test_notification_delivery_scope.py",
-        "removed_line_on_base": 2914,
-        "retained_line_on_base": 2897,
+        "wave4_silent_skip_remediation": "Removed AAP_MODULE_DATA_ROLE_ACCEPTANCE silent skips from identity_e2e_support.py and 19 active native suites; split 5 mixed ordinary/native test modules; routed all 21 CI_NATIVE_ROUTED_TESTS into parallel ci-full.yml native jobs (backend-gpu-arbiter, backend-fixture-governance, and backend-fixture-seed) disjoint from ordinary backend-test.yml shards.",
+        "gpu_eviction_auth_revision_fix": "bo0521 restores auth_revision fencing in yoao_inference_gpu_v1._registry_doc and gpu_authority_step.",
         "anti_drift_guard": "scripts/test_module_data_selection.py"
       }
     }
@@ -45,19 +42,19 @@
   "current_collection": {
     "mode": "Read-only pytest --collect-only via CollectionManifest over scripts.verify_module_data_boundary.TEST_FILES; no test execution.",
     "exit_code": 0,
-    "selectors_total": 438,
-    "selectors_unique": 438,
-    "distinct_test_files": 430,
+    "selectors_total": 457,
+    "selectors_unique": 457,
+    "distinct_test_files": 449,
     "duplicate_selectors": 0,
-    "collected_nodes": 3320,
-    "collected_unique_nodes": 3320,
+    "collected_nodes": 3564,
+    "collected_unique_nodes": 3564,
     "duplicate_nodes": 0,
     "unmatched_nodes": 0,
     "zero_node_selectors": 0,
     "profiles_total": 33,
     "ordinary_profile": {
-      "selector_count": 404,
-      "collected_nodes": 3217
+      "selector_count": 423,
+      "collected_nodes": 3461
     },
     "isolated_profiles_summary": {
       "profile_count": 32,
@@ -77,8 +74,8 @@
   },
   "profile_routing": {
     "ordinary": {
-      "selector_count": 404,
-      "collected_nodes": 3217,
+      "selector_count": 423,
+      "collected_nodes": 3461,
       "selectors": [
         "tests/test_video_frame_service.py",
         "tests/test_video_control_worker_binding.py",
@@ -483,29 +480,38 @@
         "tests/test_batch_split_semantics.py",
         "tests/test_project_scene_mode.py",
         "tests/test_operational_ingest_boundaries.py",
-        "tests/test_storage_connections_api.py"
+        "tests/test_gpu_membership_activation.py",
+        "tests/test_gpu_backend_fence.py",
+        "tests/test_gpu_rollout_control.py",
+        "tests/test_gpu_plugin_admission_native.py",
+        "tests/test_gpu_plugin_routing_replacement_native.py",
+        "tests/test_gpu_plugin_terminal_endpoint_native.py",
+        "tests/test_gpu_arbiter_proof_recovery.py",
+        "tests/test_ml_routing_router.py",
+        "tests/test_trained_model_routing_native.py",
+        "tests/test_seed_owned.py",
+        "tests/test_seed_comment_attachments.py",
+        "tests/test_seed_guide_assets.py",
+        "tests/test_guide_asset_contention.py",
+        "tests/test_seed_task_originals.py",
+        "tests/test_fixture_backend_lifecycle.py",
+        "tests/test_filter_seed.py",
+        "tests/test_seed_router_native.py",
+        "tests/test_project_role_audit.py",
+        "tests/test_storage_connections_fenced_native.py",
+        "tests/test_video_frame_service_native.py"
       ]
     },
     "isolated_profiles": {
-      "identity-image-import": {
+      "audit-maintenance-native": {
         "selector_count": 1,
         "collected_nodes": 2,
-        "selectors": ["tests/test_image_import_identity_profile.py"]
-      },
-      "fixture-auxiliary-retirement": {
-        "selector_count": 1,
-        "collected_nodes": 1,
-        "selectors": ["tests/test_fixture_auxiliary_retirement.py"]
+        "selectors": ["tests/test_audit_maintenance_native.py"]
       },
       "fixture-audit-migration": {
         "selector_count": 1,
         "collected_nodes": 2,
         "selectors": ["tests/test_fixture_audit_migration.py"]
-      },
-      "audit-maintenance-native": {
-        "selector_count": 1,
-        "collected_nodes": 2,
-        "selectors": ["tests/test_audit_maintenance_native.py"]
       },
       "audit-maintenance-module": {
         "selector_count": 1,
@@ -522,30 +528,30 @@
         "collected_nodes": 1,
         "selectors": ["tests/test_audit_maintenance_consumers_cold.py"]
       },
-      "parent-seed-native": {
+      "identity-e2e": {
         "selector_count": 1,
-        "collected_nodes": 27,
-        "selectors": ["tests/test_seed_parent_operator_native.py"]
+        "collected_nodes": 1,
+        "selectors": ["tests/test_identity_e2e_live.py"]
       },
       "identity-role-audit": {
         "selector_count": 1,
         "collected_nodes": 2,
         "selectors": ["tests/test_identity_role_audit_live.py"]
       },
-      "identity-e2e": {
-        "selector_count": 1,
-        "collected_nodes": 1,
-        "selectors": ["tests/test_identity_e2e_live.py"]
-      },
       "scale-seed": {
         "selector_count": 1,
         "collected_nodes": 1,
         "selectors": ["tests/test_identity_seed_selection_live.py"]
       },
-      "notifications-restore": {
+      "identity-image-import": {
         "selector_count": 1,
         "collected_nodes": 2,
-        "selectors": ["tests/test_notifications_module_assembly_live.py"]
+        "selectors": ["tests/test_image_import_identity_profile.py"]
+      },
+      "fixture-auxiliary-retirement": {
+        "selector_count": 1,
+        "collected_nodes": 1,
+        "selectors": ["tests/test_fixture_auxiliary_retirement.py"]
       },
       "media-seed": {
         "selector_count": 1,
@@ -557,10 +563,10 @@
         "collected_nodes": 1,
         "selectors": ["tests/test_seed_parent_operator_live.py"]
       },
-      "workspace-assembly": {
+      "parent-seed-native": {
         "selector_count": 1,
-        "collected_nodes": 1,
-        "selectors": ["tests/test_workspace_module_assembly_live.py"]
+        "collected_nodes": 27,
+        "selectors": ["tests/test_seed_parent_operator_native.py"]
       },
       "workspace-seed": {
         "selector_count": 1,
@@ -577,20 +583,35 @@
         "collected_nodes": 2,
         "selectors": ["tests/test_workspace_video_tracker_worker_live.py"]
       },
+      "workspace-assembly": {
+        "selector_count": 1,
+        "collected_nodes": 1,
+        "selectors": ["tests/test_workspace_module_assembly_live.py"]
+      },
       "video-deletion-http": {
         "selector_count": 1,
         "collected_nodes": 8,
         "selectors": ["tests/test_video_deletion_retirement_http_native.py"]
       },
-      "pre-retry-migration": {
+      "notifications-restore": {
+        "selector_count": 1,
+        "collected_nodes": 2,
+        "selectors": ["tests/test_notifications_module_assembly_live.py"]
+      },
+      "native-lifecycle": {
         "selector_count": 1,
         "collected_nodes": 1,
-        "selectors": ["tests/test_prediction_retry_legacy_migration.py"]
+        "selectors": ["tests/test_native_pyramid_lifecycle_live.py"]
       },
       "video-input-lanes": {
         "selector_count": 1,
         "collected_nodes": 13,
         "selectors": ["tests/test_video_tracker_input_lifecycle.py"]
+      },
+      "pre-retry-migration": {
+        "selector_count": 1,
+        "collected_nodes": 1,
+        "selectors": ["tests/test_prediction_retry_legacy_migration.py"]
       },
       "mask-gc-fences": {
         "selector_count": 3,
@@ -600,11 +621,6 @@
           "tests/test_mask_gc_protocol_native.py",
           "tests/test_mask_gc_live.py"
         ]
-      },
-      "native-lifecycle": {
-        "selector_count": 1,
-        "collected_nodes": 1,
-        "selectors": ["tests/test_native_pyramid_lifecycle_live.py"]
       },
       "mask-gc-collection": {
         "selector_count": 1,
@@ -793,6 +809,126 @@
         "profile": "reclaim-original-retention",
         "commit": "8fd3c64dced0c2a9a890902d47f79db4f36c51f1",
         "reason": "Original-owner live retention refusal isolated profile (requires empty registration and Jobs ledger)."
+      },
+      {
+        "selector": "tests/test_gpu_membership_activation.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU membership activation native verifier contract routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_backend_fence.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU backend fence native contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_rollout_control.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU rollout control native contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_plugin_admission_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU plugin admission native contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_plugin_routing_replacement_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU plugin routing replacement native contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_plugin_terminal_endpoint_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU plugin terminal endpoint native contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_gpu_arbiter_proof_recovery.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "GPU arbiter proof recovery native contract (including auth_aba fixed by bo0521) restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_ml_routing_router.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "ML routing router native admission contract restored from Wave-4 silent skip and routed to backend-gpu-arbiter CI job."
+      },
+      {
+        "selector": "tests/test_trained_model_routing_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "Split native routing_admission tests from test_trained_model_routing.py; routed to backend-gpu-arbiter CI job with zero skips."
+      },
+      {
+        "selector": "tests/test_seed_owned.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 cross-run fixture ownership cleanup and neighbor protection restored from Wave-4 silent skip and routed to backend-fixture-seed CI job."
+      },
+      {
+        "selector": "tests/test_seed_comment_attachments.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 comment attachment fixture cleanup and neighbor protection restored from Wave-4 silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_seed_guide_assets.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 guide asset fixture cleanup and neighbor protection restored from Wave-4 silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_guide_asset_contention.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 guide asset contention and in-flight read retirement protection routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_seed_task_originals.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 task original fixture neighbor protection restored from silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_fixture_backend_lifecycle.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 fixture ML backend lifecycle cleanup and neighbor protection restored from Wave-4 silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_filter_seed.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "T2 filter seed fixture cleanup and scope isolation restored from Wave-4 silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_seed_router_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#189",
+        "reason": "Split native fixture_and_fenced_http tests from test_seed_router.py; routed to backend-fixture-seed CI job with zero skips."
+      },
+      {
+        "selector": "tests/test_project_role_audit.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "Project role audit native contract restored from Wave-4 silent skip and routed to backend-fixture-governance CI job."
+      },
+      {
+        "selector": "tests/test_storage_connections_fenced_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "Split fenced storage connection API tests from test_storage_connections_api.py; routed to backend-fixture-governance CI job with zero skips."
+      },
+      {
+        "selector": "tests/test_video_frame_service_native.py",
+        "profile": "ordinary",
+        "selection_issue": "#190",
+        "reason": "Split fenced video collaboration enablement test from test_video_frame_service.py; routed to backend-fixture-governance CI job with zero skips."
       }
     ],
     "profile_routing_changes": [
@@ -1004,7 +1140,7 @@
   "issue_189_t2_shared_receipt_boundary": {
     "issue": "#189",
     "policy": "T2 cross-run cleanup and neighbor protection shares receipts with T1 during any maintainer-approved formal default run on one frozen candidate: do not duplicate execution, do not cross-sign across different candidates, and do not resurrect retired screenshot/recording fixtures to match the historical 44-node count.",
-    "combined_baseline_alignment": "Integrated with #190 on the same dev baseline: adds 4 fast native fixture guards (tests/test_jobs_fixture_cleanup_native.py, tests/test_jobs_fixture_media_publication_native.py, tests/test_fixture_export_owner_native.py, and tests/test_fixture_audit_migration.py routed to isolated fixture-audit-migration) while scripts/test_module_data_selection.py enforces structural invariants instead of hard-coding len(TEST_FILES).",
+    "combined_baseline_alignment": "Integrated with #190 on origin/dev (40d1db55f): retains the 4 fast native fixture guards and restores all 8 active fixture cleanup / neighbor-protection suites from Wave-4 silent skips into both default TEST_FILES and the parallel backend-fixture-governance CI native job, while scripts/test_module_data_selection.py enforces exact shard/native partitioning and zero silent skips.",
     "active_t2_related_selectors_in_current_default": [
       {
         "selector": "tests/test_identity_e2e_live.py",
@@ -1089,6 +1225,54 @@
         "profile": "ordinary",
         "collected_nodes": 20,
         "historical_t2_role": "synchronous_fixture_import_rejection_guards"
+      },
+      {
+        "selector": "tests/test_seed_owned.py",
+        "profile": "ordinary",
+        "collected_nodes": 30,
+        "historical_t2_role": "owned_fixture_cross_run_cleanup_and_neighbor_protection"
+      },
+      {
+        "selector": "tests/test_seed_comment_attachments.py",
+        "profile": "ordinary",
+        "collected_nodes": 25,
+        "historical_t2_role": "comment_attachment_fixture_cleanup_and_neighbor_protection"
+      },
+      {
+        "selector": "tests/test_seed_guide_assets.py",
+        "profile": "ordinary",
+        "collected_nodes": 9,
+        "historical_t2_role": "guide_asset_fixture_cleanup_and_neighbor_protection"
+      },
+      {
+        "selector": "tests/test_guide_asset_contention.py",
+        "profile": "ordinary",
+        "collected_nodes": 3,
+        "historical_t2_role": "guide_asset_inflight_read_retirement_guard"
+      },
+      {
+        "selector": "tests/test_seed_task_originals.py",
+        "profile": "ordinary",
+        "collected_nodes": 1,
+        "historical_t2_role": "task_original_fixture_neighbor_protection"
+      },
+      {
+        "selector": "tests/test_fixture_backend_lifecycle.py",
+        "profile": "ordinary",
+        "collected_nodes": 8,
+        "historical_t2_role": "fixture_backend_lifecycle_cleanup_and_neighbor_protection"
+      },
+      {
+        "selector": "tests/test_filter_seed.py",
+        "profile": "ordinary",
+        "collected_nodes": 3,
+        "historical_t2_role": "filter_seed_fixture_cleanup_and_scope_isolation"
+      },
+      {
+        "selector": "tests/test_seed_router_native.py",
+        "profile": "ordinary",
+        "collected_nodes": 20,
+        "historical_t2_role": "fixture_seed_router_fenced_native_contracts"
       }
     ],
     "retired_historical_t2_selector": {

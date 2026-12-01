@@ -39,14 +39,6 @@ from scripts.audit_project_roles import (
 from tests.factory import create_project, create_task, create_user
 
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
-
 _API_ROOT = Path(__file__).resolve().parents[1]
 _SENSITIVE_KEYS = {"password_hash", "token", "email", "invite_url", "signed_url"}
 _EMAIL_SENTINEL = "email-sentinel-probe"

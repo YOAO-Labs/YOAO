@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-import os
 import time
 import uuid
 
@@ -23,10 +22,7 @@ from tests.identity_e2e_support import (
 )
 from tests.test_seed_guide_assets import build, context as context
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-    reason="requires verifier-owned module-data PostgreSQL environment",
-)
+pytestmark = pytest.mark.asyncio
 
 
 async def post_image(ctx, world):
@@ -89,10 +85,9 @@ async def test_short_contention_waits_then_rechecks_the_original_credential(
                 await ctx.db.rollback()
                 assert await ctx.db.scalar(select(GuideAssetUpload.id)) is None
             else:
-                row = await ctx.db.get(
-                    GuideAssetUpload,
-                    uuid.UUID(response.json()["key"].rsplit("/", 1)[1]),
-                )
+                upload_id = uuid.UUID(response.json()["key"].rsplit("/", 1)[1])
+                ctx.guide_ids.add(upload_id)
+                row = await ctx.db.get(GuideAssetUpload, upload_id)
                 assert (
                     row.state == "ready"
                     and len(ctx.objects.data) == len(before_objects) + 1

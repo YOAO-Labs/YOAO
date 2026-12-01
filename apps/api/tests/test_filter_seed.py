@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,13 +15,7 @@ from tests.identity_e2e_support import (
 )
 
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 NAMESPACE = "filterseed"
 
@@ -516,7 +509,8 @@ async def test_filtering_seed_cleanup_removes_manifest_rows_only(
         source_project_id=keep_project.id,
     )
     keep_job = AsyncJob(
-        kind="export",
+        kind="audit_archive",
+        project_id=keep_project.id,
         user_id=UUID(manifest["users"]["admin"]),
         status="completed",
         progress_pct=100,

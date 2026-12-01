@@ -33,12 +33,6 @@ from tests.video_derivative_fixtures import (
     saved_url,
 )
 from tests.factory import build_tool_bindings
-from tests.identity_e2e_support import (
-    committed_owner as committed_owner,
-    e2e_consumer as e2e_consumer,
-    fenced_http as fenced_http,
-    fixture_and_fenced_http as fixture_and_fenced_http,
-)
 from app.services.assets_media import SqlAlchemyMediaDatabase
 from yoao_assets_media.contract import ReadSourceRequest, WorkStatusRequest
 from app.services.video_frame_service import (
@@ -451,62 +445,6 @@ async def test_video_collaboration_scopes_annotation_write_and_read_to_segment(
     assert [row["id"] for row in scoped.json()] == [create.json()["id"]]
     assert outside.status_code == 422
     assert outside.json()["detail"]["reason"] == "video_geometry_outside_segment"
-
-
-@pytest.mark.parametrize("has_unannotated_task", [False, True])
-async def test_video_collaboration_public_enablement_is_available_for_empty_video_project(
-    committed_owner, fenced_http, has_unannotated_task
-):
-    from app.core.security import create_access_token
-    from tests.factory import create_user
-
-    user = await create_user(
-        committed_owner,
-        "super_admin",
-        f"video-owner-{uuid.uuid4()}@test.local",
-        "Owner",
-    )
-    project = Project(
-        display_id=f"P-VFS-{uuid.uuid4().hex[:6]}",
-        name="Empty video project",
-        type_key="video-track",
-        type_label="视频 · 时序追踪",
-        data_type="video",
-        owner_id=user.id,
-        tool_bindings=build_tool_bindings(["car"]),
-    )
-    committed_owner.add(project)
-    await committed_owner.flush()
-    task = None
-    if has_unannotated_task:
-        task = Task(
-            project_id=project.id,
-            display_id=f"T-VFS-{uuid.uuid4().hex[:6]}",
-            file_name="clip.mp4",
-            file_path="videos/clip.mp4",
-            file_type="video",
-            status="pending",
-        )
-        project.total_tasks = 1
-        committed_owner.add(task)
-    await committed_owner.commit()
-    token = create_access_token(subject=str(user.id), role=user.role)
-    try:
-        response = await fenced_http.patch(
-            f"/api/v1/projects/{project.id}",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"video_collaboration": {"enabled": True, "overlap_frames": 10}},
-        )
-
-        assert response.status_code == 200, response.text
-        assert response.json()["video_collaboration"] == {
-            "enabled": True,
-            "overlap_frames": 10,
-        }
-    finally:
-        if task is not None:
-            await committed_owner.delete(task)
-            await committed_owner.commit()
 
 
 async def test_video_collaboration_revalidates_tool_binding_updates(

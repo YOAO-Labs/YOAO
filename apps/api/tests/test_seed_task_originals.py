@@ -1,6 +1,5 @@
 """Business fixture cleanup cannot erase independent Task original responsibility."""
 
-import os
 import uuid
 
 import pytest
@@ -13,14 +12,13 @@ from app.services import managed_original_creation as creations
 from app.services.storage import storage_service
 from tests.identity_e2e_support import (
     committed_owner as committed_owner,
+    e2e_consumer as e2e_consumer,
+    fenced_http as fenced_http,
     fixture_and_fenced_http as fixture_and_fenced_http,
 )
 from tests.seed_owned_scenarios import _build_owned, _cleanup_owned
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-    reason="requires verifier-owned module-data PostgreSQL environment",
-)
+pytestmark = pytest.mark.asyncio
 
 
 async def test_namespace_cleanup_preserves_known_and_unfinished_task_originals(

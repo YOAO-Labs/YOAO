@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import json
-import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -28,13 +27,7 @@ from tests.test_inference_routing_native import (
 )
 
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 
 @asynccontextmanager

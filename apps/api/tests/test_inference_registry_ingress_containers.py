@@ -23,7 +23,7 @@ from tests.inference_owner_container_helpers import (
 )
 from tests.labeling_class_query_helpers import assert_owned_test_database
 from tests.test_inference_registry_ingress_bindings import _receipt_ids
-from tests.test_inference_registry_ingress_legacy import _server
+from tests.inference_registry_ingress_legacy_helpers import _server
 from tests.test_inference_registry_ingress_native import _cleanup_registries, _connect
 from tests.test_inference_routing_owner_integration import _OwnerHttpProxy
 

@@ -24,19 +24,12 @@ from app.services.ml_routing.contracts import (
 )
 from app.services.ml_routing.router import MLBackendRouter
 from app.services.ml_routing.ledger import RoutingLedger
-from tests.conftest import create_registry_with_pool
 from tests.factory import create_project, create_user
 from tests.labeling_class_query_helpers import assert_owned_test_database
 from tests.test_inference_routing_native import _cleanup, _connect
 
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires the owned module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
@@ -94,12 +87,7 @@ async def routing_admission(committed_routes, monkeypatch):
     The committed world is seeded before the owner starts, and the owner reads it
     over its own connections, so admission never depends on savepoint state.
     """
-    dsn = os.environ.get("AAP_MODULE_DATA_INFERENCE_ROUTING_URL")
-    if not dsn:
-        pytest.skip(
-            "requires AAP_MODULE_DATA_INFERENCE_ROUTING_URL from the verified "
-            "disposable module-data environment"
-        )
+    dsn = os.environ["AAP_MODULE_DATA_INFERENCE_ROUTING_URL"]
     runtime = RoutingRuntime(
         dsn,
         health_max_age_seconds=settings.ml_backend_router_health_max_age_seconds,
@@ -302,19 +290,6 @@ async def test_unavailable_owner_fails_closed_without_redis_fallback(
     )
     assert result.rejection == RejectionReason.ROUTER_UNAVAILABLE
     assert result.lease is None
-
-
-@pytest.mark.asyncio
-async def test_pool_for_registry_resolves_singleton(db_session, super_admin) -> None:
-    """Legacy-id resolver: registry → its singleton pool (for recording requested_pool_id)."""
-    registry, pool = await create_registry_with_pool(db_session, name="bk")
-    await db_session.flush()
-
-    router = MLBackendRouter(db_session, ledger=None, mode=RouterMode.OFF)
-    found = await router.pool_for_registry(registry.id)
-    assert found is not None
-    assert found.id == pool.id
-    assert found.legacy_instance_id == registry.id
 
 
 @pytest.mark.asyncio

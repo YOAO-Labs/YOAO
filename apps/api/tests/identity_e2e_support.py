@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -47,13 +49,94 @@ def scenario_rle_bindings(request):
 
 @pytest.fixture
 async def e2e_consumer(test_engine):
-    if os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1":
-        pytest.skip("requires the owned module-data PostgreSQL verifier")
     async with _world(test_engine, apply=True) as (_owner, consumer, role, _url):
         async with test_engine.begin() as db:
             await db.execute(
                 text(
-                    f'GRANT EXECUTE ON FUNCTION yoao_assets_v1.create_spatial_scene(uuid,uuid,uuid,text,text,jsonb,uuid), yoao_assets_v1.assign_spatial_items(uuid,uuid,jsonb), yoao_assets_v1.upsert_spatial_poses(uuid,uuid,jsonb) TO "{role}"'
+                    "GRANT USAGE ON SCHEMA yoao_labeling_v1, yoao_workspace_v1, "
+                    "yoao_workspace_configuration_v1, yoao_assets_v1, "
+                    "yoao_assets_storage_v1 "
+                    f'TO "{role}"'
+                )
+            )
+            await db.execute(
+                text(
+                    "GRANT SELECT ON yoao_assets_storage_v1.location_metadata, "
+                    "yoao_assets_storage_v1.connector_origins, "
+                    "yoao_assets_storage_v1.purpose_bindings, "
+                    "yoao_assets_storage_v1.agent_facts, "
+                    "yoao_assets_storage_v1.site_facts, "
+                    "yoao_assets_storage_v1.agent_location_status, "
+                    "yoao_assets_storage_v1.probe_health, "
+                    "yoao_assets_storage_v1.gate_status, "
+                    "yoao_labeling_v1.annotation_comment_facts "
+                    f'TO "{role}"'
+                )
+            )
+            await db.execute(
+                text(
+                    "GRANT EXECUTE ON FUNCTION "
+                    "yoao_assets_storage_v1._location_config(jsonb), "
+                    "yoao_assets_storage_v1._connector_origin(text,jsonb), "
+                    "yoao_assets_storage_v1.initialize_gate(uuid), "
+                    "yoao_assets_storage_v1.gate_facts(uuid,text), "
+                    "yoao_assets_storage_v1.begin_physical_io(uuid,uuid,text,text,integer), "
+                    "yoao_assets_storage_v1.settle_physical_io(uuid,uuid,integer), "
+                    "yoao_assets_storage_v1.physical_io_is_open(text,uuid,uuid), "
+                    "yoao_assets_storage_v1.physical_io_receipt(uuid), "
+                    "yoao_assets_storage_v1.maintenance_status(uuid), "
+                    "yoao_assets_storage_v1.maintenance_dependency_snapshot(uuid,boolean), "
+                    "yoao_assets_storage_v1.location_storage_referenced(uuid), "
+                    "yoao_assets_storage_v1.location_facts(uuid,text,uuid,text,boolean), "
+                    "yoao_assets_storage_v1.connector_origin(uuid,text), "
+                    "yoao_assets_storage_v1.purpose_binding(text,text), "
+                    "yoao_assets_storage_v1.location_visible(uuid,text,uuid), "
+                    "yoao_assets_storage_v1.ensure_embedded_targets(jsonb,jsonb), "
+                    "yoao_assets_v1.create_spatial_scene(uuid,uuid,uuid,text,text,jsonb,uuid), "
+                    "yoao_assets_v1.assign_spatial_items(uuid,uuid,jsonb), "
+                    "yoao_assets_v1.upsert_spatial_poses(uuid,uuid,jsonb), "
+                    "yoao_workspace_configuration_v1.configuration_policy(), "
+                    "yoao_workspace_configuration_v1.configuration_step(jsonb,text,jsonb,text[],text[]), "
+                    "yoao_workspace_configuration_v1.guide_assets_step(jsonb,text,jsonb), "
+                    "yoao_workspace_v1.guide_clone_snapshot(uuid), "
+                    "yoao_workspace_v1.stage_guide_upload(uuid,uuid,uuid,jsonb,text,integer,text,text,timestamptz), "
+                    "yoao_workspace_v1.lock_guide_upload(uuid,boolean), "
+                    "yoao_workspace_v1.mount_guide_upload(uuid,uuid), "
+                    "yoao_workspace_v1.guide_upload_has_reference(uuid), "
+                    "yoao_workspace_v1.guide_retirement_candidates(integer), "
+                    "yoao_workspace_v1.attempt_guide_retirement(uuid,timestamptz), "
+                    "yoao_workspace_v1.settle_guide_retirement(uuid,jsonb), "
+                    "yoao_workspace_v1.guide_binding_history(), "
+                    "yoao_labeling_v1.discussion_command(jsonb), "
+                    "yoao_labeling_v1.stage_comment_attachment(uuid,uuid,uuid,uuid,uuid,jsonb,text,integer,text,text,timestamptz), "
+                    "yoao_labeling_v1.lock_comment_attachment(uuid,boolean), "
+                    "yoao_labeling_v1.comment_attachment_binding(uuid), "
+                    "yoao_labeling_v1.publish_comment_attachment(uuid,jsonb), "
+                    "yoao_labeling_v1.bind_comment_attachment(uuid,uuid), "
+                    "yoao_labeling_v1.retire_comment_attachments(uuid[],timestamptz), "
+                    "yoao_labeling_v1.comment_attachment_retirement_candidates(timestamptz,integer), "
+                    "yoao_labeling_v1.attempt_comment_attachment_retirement(uuid,timestamptz), "
+                    "yoao_labeling_v1.settle_comment_attachment_retirement(uuid,jsonb,timestamptz), "
+                    "yoao_labeling_v1.annotation_binding_history(), "
+                    "yoao_labeling_v1.stage_raster_object(uuid,text,text,integer,integer,integer,integer,text,text,integer,jsonb,timestamptz), "
+                    "yoao_labeling_v1.ready_raster_owner(text,boolean), "
+                    "yoao_labeling_v1.lock_raster_owners(uuid[],boolean), "
+                    "yoao_labeling_v1.lock_raster_ready_for_publish(uuid), "
+                    "yoao_labeling_v1.publish_raster_object(uuid,jsonb,timestamptz), "
+                    "yoao_labeling_v1.touch_ready_raster_object(uuid,jsonb,timestamptz), "
+                    "yoao_labeling_v1.retire_raster_object(uuid,text,jsonb,timestamptz,timestamptz), "
+                    "yoao_labeling_v1.raster_physical_gc_candidates(timestamptz,integer,boolean), "
+                    "yoao_labeling_v1.note_raster_gc_attempts(uuid[],timestamptz[]), "
+                    "yoao_labeling_v1.settle_raster_gc(uuid,jsonb), "
+                    "yoao_labeling_v1.open_raster_publication(uuid,uuid,integer,timestamptz), "
+                    "yoao_labeling_v1.raster_publication_matches(uuid,uuid,integer), "
+                    "yoao_labeling_v1.release_raster_publication(uuid,uuid,integer), "
+                    "yoao_labeling_v1.lock_raster_publications(uuid[]), "
+                    "yoao_labeling_v1.consume_raster_publications(uuid[],uuid[],integer[]), "
+                    "yoao_labeling_v1.raster_object_has_publication(uuid), "
+                    "yoao_labeling_v1.expire_unlinked_raster_uploads(timestamptz), "
+                    "yoao_labeling_v1.raster_physical_reference_keys(text) "
+                    f'TO "{role}"'
                 )
             )
         yield consumer.kw["bind"]
@@ -62,8 +145,6 @@ async def e2e_consumer(test_engine):
 @pytest.fixture
 async def fixture_operator(test_engine):
     """A separate operator LOGIN for explicit fixture capability tests only."""
-    if os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1":
-        pytest.skip("requires the owned module-data PostgreSQL verifier")
     async with _world(test_engine, apply=True) as (_owner, consumer, role, _url):
         result = await _grants(
             test_engine,
@@ -286,8 +367,81 @@ async def fixture_routing_owner(test_engine, monkeypatch):
             yield
 
 
+def _fixture_saved_io_server(request, test_engine):
+    """Start one Assets Source Saved I/O process per session for registered fixture stores."""
+    from tests.saved_io_live import real_source
+
+    encryption_key = (
+        os.environ.get("CONNECTOR_ENCRYPTION_KEY") or settings.connector_encryption_key
+    )
+    key = (
+        test_engine.url.host,
+        test_engine.url.port,
+        test_engine.url.database,
+        encryption_key,
+    )
+    cache = getattr(request.session, "_yoao_fixture_saved_io_cache", None)
+    if cache is None:
+        cache = {}
+        request.session._yoao_fixture_saved_io_cache = cache
+    if key in cache:
+        return cache[key]
+
+    allowlist: list[str] = []
+    raw_allowlist = os.environ.get("CONNECTOR_HOST_ALLOWLIST", "")
+    if raw_allowlist:
+        for host in json.loads(raw_allowlist):
+            if isinstance(host, str) and host and host not in allowlist:
+                allowlist.append(host)
+    for raw_endpoint in (
+        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}",
+        os.environ.get("AAP_ASSETS_ADDITIONAL_ORIGINAL_ENDPOINT", ""),
+    ):
+        host = urlsplit(raw_endpoint).hostname if raw_endpoint else None
+        if host and host not in allowlist:
+            allowlist.append(host)
+    stack = ExitStack()
+    try:
+        directory = Path(
+            stack.enter_context(tempfile.TemporaryDirectory(prefix="fixture-saved-io-"))
+        )
+        source = stack.enter_context(
+            real_source(
+                test_engine,
+                directory,
+                s3_credentials=(settings.minio_access_key, settings.minio_secret_key),
+                allowlist=allowlist,
+                encryption_key=encryption_key or None,
+                require_shared_bootstrap=False,
+            )
+        )
+    except BaseException:
+        stack.close()
+        raise
+    request.session.addfinalizer(stack.close)
+    cache[key] = source
+    return source
+
+
+@asynccontextmanager
+async def fixture_saved_io(request, test_engine, monkeypatch):
+    """Point both in-process product HTTP and private seed-request at Saved I/O."""
+    source = _fixture_saved_io_server(request, test_engine)
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "assets_source_url", source.origin)
+        patch.setenv("ASSETS_SOURCE_URL", source.origin)
+        for scope in ("read", "write", "cleanup"):
+            token = source.tokens[scope]
+            patch.setattr(settings, f"assets_source_saved_io_{scope}_token", token)
+            patch.setattr(settings, f"assets_source_saved_io_{scope}_token_file", "")
+            env_name = f"ASSETS_SOURCE_SAVED_IO_{scope.upper()}_TOKEN"
+            patch.setenv(env_name, token)
+            patch.setenv(f"{env_name}_FILE", "")
+        yield source
+
+
 @pytest.fixture
-async def fixture_and_fenced_http(fenced_http, test_engine, monkeypatch):
+async def fixture_and_fenced_http(request, fenced_http, test_engine, monkeypatch):
     """Route only seed requests to the guarded owner process, never on error."""
     owner = make_url(os.environ["PLAYWRIGHT_E2E_DATABASE_URL"])
     target = test_engine.url
@@ -299,6 +453,7 @@ async def fixture_and_fenced_http(fenced_http, test_engine, monkeypatch):
 
     async with (
         fixture_routing_owner(test_engine, monkeypatch),
+        fixture_saved_io(request, test_engine, monkeypatch),
         private_owned_suite() as suite,
     ):
 
@@ -385,7 +540,8 @@ async def _committed_owner(engine, fixture_http):
                         db.sync_session, "persistent_to_transient", rolled_back
                     )
     finally:
-        await fixture_http.owner_suite.finish()
+        if fixture_http is not None:
+            await fixture_http.owner_suite.finish()
         added = {
             model: [id_ for cls, id_ in created.values() if cls is model]
             for model in models
@@ -409,6 +565,12 @@ async def _committed_owner(engine, fixture_http):
             await db.execute(
                 text("DELETE FROM users WHERE id=ANY(:ids)"), {"ids": added[User]}
             )
+
+
+@pytest.fixture
+async def committed_db_owner(test_engine):
+    async with _committed_owner(test_engine, None) as db:
+        yield db
 
 
 @pytest.fixture

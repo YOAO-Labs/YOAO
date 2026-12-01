@@ -1,16 +1,24 @@
 """Selected acceptance targets must remain inside the API test tree."""
 
+import ast
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from scripts.verify_module_data_boundary import (
+    CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
+    CI_FIXTURE_GOVERNANCE_NATIVE_TESTS,
+    CI_FIXTURE_SEED_OWNED_NATIVE_TESTS,
+    CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS,
+    CI_GPU_NATIVE_TESTS,
+    CI_NATIVE_ROUTED_TESTS,
     ROOT,
     TEST_FILES,
     _RECLAMATION_PROFILES,
@@ -20,6 +28,15 @@ from scripts.verify_module_data_boundary import (
     _passed_test_count,
     _run_strict_default,
     main,
+)
+
+NON_DEFAULT_LIVE_FIXTURE_CONSUMERS = frozenset(
+    {
+        "tests/test_fixture_export_worker_live.py",
+        "tests/test_fixture_image_readers_live.py",
+        "tests/test_fixture_inference_retirement_live.py",
+        "tests/test_fixture_playwright_exit_live.py",
+    }
 )
 
 RETIRED_MODULE_DATA_SELECTORS = frozenset(
@@ -593,6 +610,154 @@ class ModuleDataSelectionTests(unittest.TestCase):
                     ),
                     target,
                 )
+
+    def test_ci_native_routed_tests_partition_ordinary_shards_and_native_jobs(self):
+        backend_workflow = (ROOT / ".github/workflows/backend-test.yml").read_text(
+            encoding="utf-8"
+        )
+        full_workflow = (ROOT / ".github/workflows/ci-full.yml").read_text(
+            encoding="utf-8"
+        )
+        ignored = re.findall(r"--ignore=(tests/[\w./-]+\.py)", backend_workflow)
+        self.assertEqual(ignored, list(CI_NATIVE_ROUTED_TESTS))
+        self.assertEqual(len(ignored), len(set(ignored)))
+
+        gpu_section = re.search(
+            r"(?ms)^  backend-gpu-arbiter:\n(.*?)^  backend-fixture-governance:",
+            full_workflow,
+        )
+        fixture_section = re.search(
+            r"(?ms)^  backend-fixture-governance:\n(.*?)^  backend-fixture-attachments:",
+            full_workflow,
+        )
+        attachments_section = re.search(
+            r"(?ms)^  backend-fixture-attachments:\n(.*?)^  backend-fixture-seed-owned:",
+            full_workflow,
+        )
+        seed_owned_section = re.search(
+            r"(?ms)^  backend-fixture-seed-owned:\n(.*?)^  backend-fixture-seed-router:",
+            full_workflow,
+        )
+        seed_router_section = re.search(
+            r"(?ms)^  backend-fixture-seed-router:\n(.*?)^  worktree-tests:",
+            full_workflow,
+        )
+        self.assertIsNotNone(gpu_section)
+        self.assertIsNotNone(fixture_section)
+        self.assertIsNotNone(attachments_section)
+        self.assertIsNotNone(seed_owned_section)
+        self.assertIsNotNone(seed_router_section)
+        gpu_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", gpu_section.group(1)
+        )
+        fixture_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", fixture_section.group(1)
+        )
+        attachments_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", attachments_section.group(1)
+        )
+        seed_owned_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", seed_owned_section.group(1)
+        )
+        seed_router_targets = re.findall(
+            r"--test-file\s+(tests/[\w./:-]+)", seed_router_section.group(1)
+        )
+        self.assertEqual(gpu_targets, list(CI_GPU_NATIVE_TESTS))
+        self.assertEqual(fixture_targets, list(CI_FIXTURE_GOVERNANCE_NATIVE_TESTS))
+        self.assertEqual(attachments_targets, list(CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS))
+        self.assertEqual(seed_owned_targets, list(CI_FIXTURE_SEED_OWNED_NATIVE_TESTS))
+        self.assertEqual(seed_router_targets, list(CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS))
+        groups = [
+            set(gpu_targets),
+            set(fixture_targets),
+            set(attachments_targets),
+            set(seed_owned_targets),
+            set(seed_router_targets),
+        ]
+        for idx, left in enumerate(groups):
+            for right in groups[idx + 1 :]:
+                self.assertEqual(left & right, set())
+        self.assertEqual(set().union(*groups), set(ignored))
+        self.assertTrue(set(CI_NATIVE_ROUTED_TESTS) <= set(TEST_FILES))
+
+    def test_ci_native_routed_tests_and_e2e_support_never_skip_on_role_acceptance(self):
+        e2e_support = (ROOT / "apps/api/tests/identity_e2e_support.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("AAP_MODULE_DATA_ROLE_ACCEPTANCE", e2e_support)
+        self.assertNotIn("pytest.skip(", e2e_support)
+        for target in CI_NATIVE_ROUTED_TESTS:
+            source = (ROOT / "apps/api" / target).read_text(encoding="utf-8")
+            with self.subTest(target=target):
+                self.assertNotIn("AAP_MODULE_DATA_ROLE_ACCEPTANCE", source)
+                self.assertNotIn("pytest.skip(", source)
+
+    def test_active_e2e_and_routing_admission_consumers_stay_in_verifier_scope(self):
+        selected_files = {target.split("::", 1)[0] for target in TEST_FILES}
+        native_fixture_tokens = (
+            "e2e_consumer",
+            "fixture_operator",
+            "fixture_and_fenced_http",
+            "fenced_http",
+            "routing_admission",
+        )
+        tests_dir = ROOT / "apps/api/tests"
+        untracked = []
+        for path in sorted(tests_dir.glob("test_*.py")):
+            rel = f"tests/{path.name}"
+            source = path.read_text(encoding="utf-8")
+            if any(token in source for token in native_fixture_tokens):
+                if (
+                    rel not in selected_files
+                    and rel not in NON_DEFAULT_LIVE_FIXTURE_CONSUMERS
+                ):
+                    untracked.append(rel)
+        self.assertEqual(untracked, [])
+
+    def test_every_api_test_module_defines_at_least_one_test(self):
+        tests_dir = ROOT / "apps/api/tests"
+        empty = []
+        for path in sorted(tests_dir.glob("test_*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            has_test = any(
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name.startswith("test_")
+                for node in ast.walk(tree)
+            )
+            if not has_test:
+                empty.append(f"tests/{path.name}")
+        self.assertEqual(empty, [])
+
+    def test_t1_scope_mapping_reconciles_with_verifier_selection(self):
+        mapping_path = (
+            ROOT
+            / "docs/plans/evidence/1793261328_test-governance-module-plugin-contracts/t1-current-scope-mapping.json"
+        )
+        mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
+        ordinary = mapping["profile_routing"]["ordinary"]["selectors"]
+        isolated_profiles = mapping["profile_routing"]["isolated_profiles"]
+        isolated = [
+            selector
+            for profile in isolated_profiles.values()
+            for selector in profile["selectors"]
+        ]
+        self.assertEqual(set(ordinary) & set(isolated), set())
+        self.assertEqual(set(ordinary) | set(isolated), set(TEST_FILES))
+        self.assertEqual(
+            len(ordinary) + len(isolated),
+            mapping["current_collection"]["selectors_total"],
+        )
+        mapped_strict = {
+            selector: profile_name
+            for profile_name, profile in isolated_profiles.items()
+            for selector in profile["selectors"]
+        }
+        self.assertEqual(mapped_strict, dict(_STRICT_PROFILE_TARGETS))
+        retired = {
+            entry["selector"]
+            for entry in mapping["delta_from_f6e349674"]["retired_selectors"]
+        }
+        self.assertEqual(retired & set(TEST_FILES), set())
 
 
 if __name__ == "__main__":

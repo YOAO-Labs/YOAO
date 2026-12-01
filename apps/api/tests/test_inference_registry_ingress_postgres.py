@@ -19,7 +19,7 @@ from yoao_inference_contract.registry_ingress import (
     registry_env_sync_command_sha256,
 )
 from tests.labeling_class_query_helpers import assert_owned_test_database
-from tests.test_inference_registry_ingress_legacy import _server
+from tests.inference_registry_ingress_legacy_helpers import _server
 from tests.test_inference_registry_ingress_native import (
     _connect,
     _cleanup_registries,
