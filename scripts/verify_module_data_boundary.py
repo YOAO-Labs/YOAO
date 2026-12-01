@@ -343,7 +343,6 @@ FUNCTION_BODY_ARTIFACTS = {
         signature: "0463_native_pyramid_reads_retirement.sql"
         for signature in (
             "yoao_assets_v1.read_image_generation(uuid,uuid,uuid,integer,text)",
-            "yoao_assets_v1._cancel_image_source_work(text,uuid,text)",
             "yoao_assets_v1.cancel_image_media(uuid,uuid,uuid)",
             "yoao_assets_v1._image_enqueue(uuid,uuid,jsonb,jsonb,boolean)",
             "yoao_assets_v1._image_pyramid_summary(jsonb)",
@@ -1398,6 +1397,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_assets_v1.legacy_video_abandoned_attempts(timestamptz,integer)",
             "yoao_assets_v1.legacy_video_expire_attempt(uuid,timestamptz)",
             "yoao_assets_v1.reap_expired_image_pyramid_generations(timestamptz,integer)",
+            "yoao_assets_v1._cancel_image_source_work(text,uuid,text)",
             "yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)",
             "yoao_assets_v1.original_cache_charge(uuid)",
             "yoao_assets_v1.due_original_cache_checks(timestamptz,integer)",

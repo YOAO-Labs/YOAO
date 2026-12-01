@@ -668,6 +668,11 @@ async def test_stale_deployment_check_cannot_publish_older_trial(
     version = await db_session.get(TrainedModelVersion, uuid.UUID(first["id"]))
     backend, deployment = await ready_deployment(db_session, project, version)
     deployment.status = "failed"
+    deployment.error_message = "previous_probe_failed"
+    deployment.last_ready_receipt = deployment.receipt
+    deployment.last_ready_trial = deployment.trial
+    deployment.receipt = {}
+    deployment.trial = {}
     await db_session.flush()
     newer_check_id = uuid.uuid4()
 
@@ -694,8 +699,10 @@ async def test_stale_deployment_check_cannot_publish_older_trial(
     await db_session.refresh(deployment)
     assert deployment.check_id == newer_check_id
     assert deployment.status == "checking"
-    assert deployment.receipt == service.expected_receipt(version)
-    assert deployment.trial == {"result": []}
+    assert deployment.receipt == {}
+    assert deployment.trial == {}
+    assert deployment.last_ready_receipt == service.expected_receipt(version)
+    assert deployment.last_ready_trial == {"result": []}
 
 
 def prediction_result(ref, **extra):
