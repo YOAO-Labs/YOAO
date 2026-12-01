@@ -27,3 +27,9 @@
 在一次性 PostgreSQL 16 实例上，给行更新增加 400 毫秒延迟，旧用例在持久化断言处失败。相同条件下，修订后的用例和原有的锁定跳过用例均通过。移除延迟后，两个相关测试文件共 44 项通过，零跳过。
 
 [PR #236 修订后的全量](https://github.com/YOAO-Labs/YOAO/actions/runs/46678476338) 用时 73 分 11 秒。83 项成功，试点快检按配置跳过。第 2 号后端分片的 JUnit 确认修订用例实际执行并通过。`media-probe` 的 34 项和 `assets-media` 的 794 项全部通过。#236 合入 `dev` 后，#235 将三个旧工作流中 11 处 APT 和 Playwright 安装调用逐处迁到 `ci.yml`，沿用已验证的安装脚本。
+
+## 切片 1 · E2E 浏览器安装
+
+[PR #235 的第二轮全量](https://github.com/YOAO-Labs/YOAO/actions/runs/46693635969) 中，两个媒体 Owner 与四个 Pytest 分片均通过。[E2E default-13](https://github.com/YOAO-Labs/YOAO/actions/runs/46693635969/job/142818943276) 已装好 Ubuntu 依赖，随后从 Google 下载 145 MiB 的 Chrome 安装包时，HTTP/2 连接在 77% 处断开，该分片未执行测试。
+
+[该次 runner 的软件清单](https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md) 包含 Google Chrome Stable。CI 现在复用 Playwright 对应通道的系统可执行文件，仍安装其系统依赖和 FFmpeg。缺少 Chrome 时沿用完整安装。离线 Linux 检查验证了这两条路径、仅安装 Chromium headless shell 的路径，以及系统依赖安装失败时的退出状态。

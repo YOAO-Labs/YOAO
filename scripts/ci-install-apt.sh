@@ -17,7 +17,12 @@ EOF
 install_deps() {
   if [[ $1 == --playwright ]]; then
     shift
-    pnpm --filter web exec playwright install --with-deps "$@"
+    if [[ $# == 1 && $1 == chrome && -x /opt/google/chrome/chrome ]]; then
+      pnpm --filter web exec playwright install-deps chrome &&
+        pnpm --filter web exec playwright install ffmpeg
+    else
+      pnpm --filter web exec playwright install --with-deps "$@"
+    fi
   else
     sudo apt-get update &&
       sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"

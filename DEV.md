@@ -33,6 +33,8 @@
 
 CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版的 Ubuntu 签名源。APT 必须完整更新索引后才能安装软件包。主归档获取失败时，从 MIT 的 Ubuntu HTTPS 镜像重新获取索引并重试一次。
 
+需要 Chrome 的 E2E 使用 runner 自带的 Google Chrome Stable，并安装 Playwright 所需的系统库和 FFmpeg。runner 缺少该浏览器时由 Playwright 安装。运行日志会记录实际 Chrome 版本。
+
 `CI / MinIO` 准备固定摘要的 `linux/amd64` 镜像，供同一次运行的后端和 E2E 作业共用。首次从 IBM 全球 Registry 下载并保存镜像索引和平台清单，后续运行可复用 Actions 缓存。各 runner 离线启动前会核验平台清单和镜像 ID。
 
 分片依据完整 CI 的四份 JUnit 报告分配最慢的测试模块，其余按模块路径哈希分配。复现时，在隔离测试环境的 `apps/api` 中使用对应 Pytest 作业的命令，包括全部 `--ignore` 参数。界面分片编号从 1 开始，pytest 的 `--shard-index` 从 0 开始。GPU 成员激活用例由 `CI / GPU arbiter` 在独立数据库和专用进程角色下运行，并上传 JUnit 报告。pytest 和 Vitest 默认不采集覆盖率。
