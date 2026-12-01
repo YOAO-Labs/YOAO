@@ -1,5 +1,5 @@
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -407,17 +407,20 @@ export function AdminProjectsDashboard() {
           </StatStrip>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
-            <FilterGroup label="状态" hideLabel>
+            <SegmentedControl
+              aria-label="状态"
+              value={filter}
+              onValueChange={(next) => {
+                if (next !== null) updateFilterTab(next);
+              }}
+              className="flex-wrap"
+            >
               {FILTERS.map((option) => (
-                <FilterToggle
-                  key={option}
-                  active={filter === option}
-                  onClick={() => updateFilterTab(option)}
-                >
+                <SegmentedControlItem key={option} value={option}>
                   {option}
-                </FilterToggle>
+                </SegmentedControlItem>
               ))}
-            </FilterGroup>
+            </SegmentedControl>
             <div className="flex max-w-full flex-wrap gap-2">
               <SearchInput
                 placeholder="搜索项目..."

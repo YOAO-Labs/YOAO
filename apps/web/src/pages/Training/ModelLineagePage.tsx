@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -492,19 +493,20 @@ function LineageContent({
               <h2 id="lineage-related" className="text-sm font-semibold">
                 相关记录
               </h2>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <SegmentedControl<string>
+                aria-labelledby="lineage-related"
+                value={relation ?? null}
+                onValueChange={(next) => {
+                  if (next !== null) update({ relation: next, cursor: undefined });
+                }}
+                className="mt-3 flex-wrap"
+              >
                 {query.data.sections.map((section) => (
-                  <Button
-                    key={section}
-                    size="sm"
-                    variant={relation === section ? "primary" : "default"}
-                    aria-pressed={relation === section}
-                    onClick={() => update({ relation: section, cursor: undefined })}
-                  >
+                  <SegmentedControlItem key={section} value={section}>
                     {relationNames[section] ?? section}
-                  </Button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
               {!relation && (
                 <p className="mt-3 text-xs text-muted-foreground">
                   选择一类记录，按页查看来源和使用记录。

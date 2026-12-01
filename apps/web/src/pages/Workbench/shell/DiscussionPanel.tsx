@@ -21,11 +21,6 @@ import type {
   DiscussionCommentFocus,
 } from "../state/useDiscussionNavigation";
 
-const TAB_BUTTON_BASE =
-  "shrink-0 cursor-pointer appearance-none border-0 border-b-2 bg-transparent px-2 py-1 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [font:inherit]";
-const TAB_BUTTON_ACTIVE = "border-foreground bg-selected text-foreground";
-const TAB_BUTTON_INACTIVE = "border-transparent text-muted-foreground";
-
 function DiscussionCountBadge({
   count,
   loading,
@@ -48,7 +43,7 @@ function DiscussionCountBadge({
         : `${count} ${issues ? "个未解决" : "条评论"}`;
   return (
     <span
-      className={`relative -top-1 ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-2xs font-medium leading-none tabular-nums ${issues ? "bg-status-danger-soft text-status-danger" : "bg-muted text-foreground"}`}
+      className={`relative -top-1 ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-medium leading-none tabular-nums ${issues ? "bg-status-danger-soft text-status-danger" : "bg-muted text-foreground"}`}
       aria-label={label}
       title={label}
     >
@@ -283,11 +278,7 @@ export function DiscussionPanel({
             <Icon name={collapsed ? "chevRight" : "chevDown"} size={13} />
           </button>
         )}
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          role="tablist"
-          aria-label="讨论面板"
-        >
+        <div className="tab-list flex-1 gap-1" role="tablist" aria-label="讨论面板">
           {availableTabs.map((t) => (
             <button
               key={t.key}
@@ -297,7 +288,7 @@ export function DiscussionPanel({
               aria-controls={`${id}-panel-${t.key}`}
               aria-selected={tab === t.key}
               tabIndex={tab === t.key ? 0 : -1}
-              className={`${TAB_BUTTON_BASE} ${tab === t.key ? TAB_BUTTON_ACTIVE : TAB_BUTTON_INACTIVE}`}
+              className="tab-trigger h-7"
               onClick={() => {
                 setTab(t.key);
                 if (collapsed) toggleCollapsed();

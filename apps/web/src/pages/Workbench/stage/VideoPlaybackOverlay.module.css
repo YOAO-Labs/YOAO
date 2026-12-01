@@ -1114,12 +1114,13 @@
 }
 
 .loopChip {
+  font-size: var(--text-xs);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 1px 4px 1px 8px;
   border: 1px solid rgba(45, 212, 191, 0.45);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   color: rgb(94 234 212);
 }
 

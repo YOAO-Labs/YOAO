@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Icon } from "@/components/ui/Icon";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -607,18 +607,11 @@ function MLBackendsAndCostCard({
             aria-label="统计时间范围"
             value={range}
             onValueChange={(next) => setRange(next as "7d" | "30d")}
-            className="flex items-center gap-1"
           >
             {(["7d", "30d"] as const).map((r) => (
-              <SegmentedControlItem
-                key={r}
-                value={r}
-                render={(props) => (
-                  <Button {...props} size="sm" variant={range === r ? "primary" : "ghost"}>
-                    {r === "7d" ? "近 7 天" : "近 30 天"}
-                  </Button>
-                )}
-              />
+              <SegmentedControlItem key={r} value={r}>
+                {r === "7d" ? "近 7 天" : "近 30 天"}
+              </SegmentedControlItem>
             ))}
           </SegmentedControl>
         </div>

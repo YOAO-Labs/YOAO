@@ -3,15 +3,15 @@
   --dv-overlay-z-index: 20;
   --dv-group-view-background-color: var(--sc-card);
   --dv-tabs-and-actions-container-background-color: var(--sc-muted);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--sc-selected);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--sc-muted);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--sc-selected);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--sc-muted);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--sc-foreground);
   --dv-activegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
   --dv-inactivegroup-visiblepanel-tab-color: var(--sc-foreground);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
-  --dv-tab-divider-color: var(--sc-border);
+  --dv-tab-divider-color: transparent;
   --dv-separator-border: var(--sc-border);
   --dv-active-sash-color: var(--sc-primary);
   --dv-drag-over-background-color: var(--sc-accent);
@@ -58,10 +58,6 @@
 
 .workspace :global([data-workbench-clipped]) {
   clip-path: var(--workbench-clip) !important;
-}
-
-.workspace :global(.dv-tab) {
-  border-right: 1px solid var(--sc-border);
 }
 
 .workspace :global(.dv-tab.dv-active-tab) {

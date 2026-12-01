@@ -294,7 +294,7 @@ export function VideoChapterSidebar({
                   {idx + 1}. {chapter.title}
                   {chapter.source === "sampled" && (
                     <span
-                      className="ml-1.5 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-2xs font-medium align-middle"
+                      className="ml-1.5 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-xs font-medium align-middle"
                       title="由采样网格派生"
                     >
                       采样

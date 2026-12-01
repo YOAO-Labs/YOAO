@@ -1,6 +1,7 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterGroup } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
@@ -630,7 +631,7 @@ export function AIPredictionPopover({
             <b className="whitespace-nowrap text-sm">{aiPanelTitle}</b>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge variant={phase === "error" ? "danger" : "ai"} className="gap-1 text-2xs">
+            <Badge variant={phase === "error" ? "danger" : "ai"} className="gap-1">
               {running && <Icon name="loader2" size={10} />}
               {phaseLabels[phase]}
             </Badge>
@@ -1060,25 +1061,20 @@ function FrameFilterTabs({
     { value: "current", label: "当前帧" },
   ];
   return (
-    <div
+    <SegmentedControl
       aria-label="帧过滤"
-      className="grid grid-cols-2 overflow-hidden rounded-md border border-border bg-background"
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      className="grid w-full grid-cols-2"
     >
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <FilterToggle
-            key={option.value}
-            compact
-            active={active}
-            onClick={() => onChange(option.value)}
-            className="h-6 rounded-none border-0 py-0 text-xs"
-          >
-            {option.label}
-          </FilterToggle>
-        );
-      })}
-    </div>
+      {options.map((option) => (
+        <SegmentedControlItem key={option.value} value={option.value} className="h-6">
+          {option.label}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   );
 }
 
@@ -1345,51 +1341,47 @@ function BoxesList({
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       <div
         data-testid="boxes-list-sticky-header"
-        className="sticky top-0 z-base flex shrink-0 items-center justify-between border-b border-border bg-card/95 px-3 py-1.5 backdrop-blur-sm"
+        className="sticky top-0 z-base flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card/95 px-2 py-1.5 backdrop-blur-sm"
       >
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              const aiIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "ai");
-              if (aiIdx >= 0) virtualizer.scrollToIndex(aiIdx, { align: "start" });
-            }}
-            title="跳转到 AI 待审"
-            className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
-              filteredAiBoxes.length > 0
-                ? "border-status-info/30 bg-status-info-soft text-status-info hover:bg-status-info/20"
-                : "border-border bg-muted/40 text-muted-foreground",
-            )}
-          >
-            <Icon name="sparkle" size={10} />
-            <span>待审候选</span>
-            <span className="font-semibold tabular-nums">{filteredAiBoxes.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const userIdx = rows.findIndex(
-                (r) => r.kind === "header" && r.sectionKey === "manual",
-              );
-              if (userIdx >= 0) virtualizer.scrollToIndex(userIdx, { align: "start" });
-            }}
-            title="跳转到人工标注"
-            className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
-              filteredUserBoxes.length > 0
-                ? "border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-foreground"
-                : "border-border bg-muted/40 text-muted-foreground",
-            )}
-          >
-            <Icon name="check" size={10} />
-            <span>人工标注</span>
-            <span className="font-semibold tabular-nums">{filteredUserBoxes.length}</span>
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-          <span>共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象</span>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const aiIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "ai");
+            if (aiIdx >= 0) virtualizer.scrollToIndex(aiIdx, { align: "start" });
+          }}
+          title="跳转到 AI 待审"
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            filteredAiBoxes.length > 0
+              ? "border-status-info/30 bg-status-info-soft text-status-info hover:bg-status-info/20"
+              : "border-border bg-muted/40 text-muted-foreground",
+          )}
+        >
+          <Icon name="sparkle" size={10} />
+          <span>待审候选</span>
+          <span className="font-semibold tabular-nums">{filteredAiBoxes.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const userIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "manual");
+            if (userIdx >= 0) virtualizer.scrollToIndex(userIdx, { align: "start" });
+          }}
+          title="跳转到人工标注"
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            filteredUserBoxes.length > 0
+              ? "border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-foreground"
+              : "border-border bg-muted/40 text-muted-foreground",
+          )}
+        >
+          <Icon name="check" size={10} />
+          <span>人工标注</span>
+          <span className="font-semibold tabular-nums">{filteredUserBoxes.length}</span>
+        </button>
+        <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">
+          共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象
+        </span>
       </div>
       <div ref={parentRef} className="flex-1 overflow-y-auto px-2 py-1">
         <div
@@ -1475,11 +1467,7 @@ function BoxesList({
                     </div>
                   ))}
                 {r.kind === "frameFilter" && (
-                  <FilterGroup
-                    label="显示范围"
-                    compact
-                    className="mb-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5"
-                  >
+                  <FilterGroup label="显示范围" compact className="mb-1.5 grid gap-1">
                     <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
                   </FilterGroup>
                 )}

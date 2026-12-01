@@ -204,11 +204,11 @@
 
 .pill {
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--sc-muted-foreground);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .errorPanelTitleRow {

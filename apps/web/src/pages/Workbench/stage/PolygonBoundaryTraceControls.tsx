@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -47,7 +48,15 @@ export function PolygonBoundaryTraceControls({
           </p>
           {trace.paths && (
             <>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="边界路径">
+              <SegmentedControl
+                aria-label="边界路径"
+                value={trace.direction}
+                onValueChange={(next) => {
+                  if (next !== null) choose(next);
+                }}
+                disabled={trace.busy}
+                className="flex-wrap"
+              >
                 {(["clockwise", "counterclockwise"] as BoundaryDirection[]).map((direction) => {
                   const paths = trace.paths!;
                   const shorter =
@@ -55,20 +64,13 @@ export function PolygonBoundaryTraceControls({
                       ? paths.clockwise.length <= paths.counterclockwise.length
                       : paths.counterclockwise.length < paths.clockwise.length;
                   return (
-                    <Button
-                      key={direction}
-                      size="xs"
-                      variant={trace.direction === direction ? "primary" : "default"}
-                      aria-pressed={trace.direction === direction}
-                      disabled={trace.busy}
-                      onClick={() => choose(direction)}
-                    >
+                    <SegmentedControlItem key={direction} value={direction}>
                       {direction === "clockwise" ? "顺时针" : "逆时针"} ·{" "}
                       {paths[direction].points.length} 点{shorter ? " · 较短" : ""}
-                    </Button>
+                    </SegmentedControlItem>
                   );
                 })}
-              </div>
+              </SegmentedControl>
               <Button
                 size="xs"
                 variant="primary"

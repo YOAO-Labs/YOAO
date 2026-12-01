@@ -181,9 +181,9 @@ export function TemplateEditModal({ open, onClose, initial }: Props) {
     <Modal open={open} onClose={onClose} title={isEdit ? "编辑模板" : "新建模板"} width={680}>
       <div className={styles.modalBody}>
         <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} activation="manual">
-          <TabsList className={styles.tabs} aria-label="模板配置分类">
+          <TabsList className="mb-3.5" aria-label="模板配置分类">
             {(["basic", "tools", "rendering"] as Tab[]).map((t) => (
-              <TabsTab key={t} value={t} className={t === tab ? styles.tabActive : styles.tab}>
+              <TabsTab key={t} value={t}>
                 {t === "basic" ? "基础信息" : t === "tools" ? "工具与类别" : "渲染配置"}
               </TabsTab>
             ))}
@@ -248,7 +248,7 @@ export function TemplateEditModal({ open, onClose, initial }: Props) {
               {!annotationGuide.trim() && (
                 <button
                   type="button"
-                  className={styles.tab}
+                  className={styles.insertGuideButton}
                   onClick={() => setAnnotationGuide(ANNOTATION_GUIDE_STARTER)}
                   disabled={submitting}
                 >

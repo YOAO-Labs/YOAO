@@ -348,7 +348,7 @@ function InstanceRow({
               {backend.name}
             </span>
             <CopyValueButton value={backend.id} kind="id" label="复制实例 ID" />
-            <Badge variant="outline" className="shrink-0 text-2xs text-muted-foreground">
+            <Badge variant="outline" className="shrink-0 text-muted-foreground">
               {backend.source_project_name || "env"}
             </Badge>
           </div>
@@ -441,7 +441,7 @@ function TrafficStateCell({
     <div className="flex flex-col gap-1">
       <RuntimeStatusBadge axis="health" value={axis} />
       {trafficState && (
-        <Badge variant="outline" className="w-fit text-2xs">
+        <Badge variant="outline" className="w-fit">
           接流 · {trafficStateLabel(trafficState)}
         </Badge>
       )}
@@ -880,9 +880,7 @@ function DetailBody({
             </DetailRow>
             {gpuConfig.rollout_state && (
               <DetailRow label="rollout">
-                <Badge variant="outline" className="text-2xs">
-                  {gpuConfig.rollout_state}
-                </Badge>
+                <Badge variant="outline">{gpuConfig.rollout_state}</Badge>
               </DetailRow>
             )}
           </DetailSection>
@@ -901,7 +899,6 @@ function DetailBody({
                           ? "warning"
                           : "outline"
                     }
-                    className="text-2xs"
                   >
                     {d.level}
                   </Badge>
@@ -925,7 +922,7 @@ function DetailBody({
               <DetailRow label="能力">
                 <div className="flex flex-wrap gap-1">
                   {backend.health_meta.capabilities.modalities.map((m) => (
-                    <Badge key={m} variant="ai" className="text-2xs">
+                    <Badge key={m} variant="ai">
                       {m}
                     </Badge>
                   ))}

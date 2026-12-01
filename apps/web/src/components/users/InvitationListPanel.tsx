@@ -1,6 +1,7 @@
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterGroup, FilterSelect, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterSelect } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
@@ -173,21 +174,20 @@ export function InvitationListPanel() {
   return (
     <div className={`${styles.root} ${listStyles.pane}`}>
       <div className={`${styles.toolbar} flex-wrap gap-2`}>
-        <FilterGroup label="邀请状态" hideLabel compact>
+        <SegmentedControl
+          aria-label="邀请状态"
+          value={filters.status}
+          onValueChange={(status) => {
+            if (status !== null) patch({ status, page: 1 }, { replace: false });
+          }}
+          className="flex-wrap"
+        >
           {(["all", "pending", "accepted", "expired", "revoked"] as const).map((value) => (
-            <FilterToggle
-              compact
-              active={filters.status === value}
-              type="button"
-              key={value}
-              onClick={() => {
-                patch({ status: value, page: 1 }, { replace: false });
-              }}
-            >
+            <SegmentedControlItem key={value} value={value}>
               {value === "all" ? "全部" : STATUS_LABEL[value]}
-            </FilterToggle>
+            </SegmentedControlItem>
           ))}
-        </FilterGroup>
+        </SegmentedControl>
         <FilterPanel
           open={filtersOpen}
           onOpenChange={setFiltersOpen}

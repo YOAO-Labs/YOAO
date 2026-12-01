@@ -274,16 +274,16 @@ test("H3-1 concave source defaults to shorter arc, switches direction, appends a
   const first = await clickPoint(page, [0.94, 0.64]);
   await count(page, 1);
   await preview(page, concave[1], concave[4]);
-  await expect(controls(page).getByRole("button", { name: /^顺时针/ })).toHaveAttribute(
-    "aria-pressed",
+  await expect(controls(page).getByRole("radio", { name: /^顺时针/ })).toHaveAttribute(
+    "aria-checked",
     "true",
   );
-  await expect(controls(page).getByRole("button", { name: /^顺时针/ })).toContainText("较短");
+  await expect(controls(page).getByRole("radio", { name: /^顺时针/ })).toContainText("较短");
   await controls(page)
-    .getByRole("button", { name: /^逆时针/ })
+    .getByRole("radio", { name: /^逆时针/ })
     .click();
-  await expect(controls(page).getByRole("button", { name: /^逆时针/ })).toHaveAttribute(
-    "aria-pressed",
+  await expect(controls(page).getByRole("radio", { name: /^逆时针/ })).toHaveAttribute(
+    "aria-checked",
     "true",
   );
   await count(page, 1);
@@ -315,7 +315,7 @@ test("H3-2 wraps closure, snaps near vertices, deduplicates joins and cancels pr
   await clickPoint(page, square[3], [2, -2]);
   await clickPoint(page, square[1], [-2, 2]);
   await controls(page)
-    .getByRole("button", { name: /^顺时针/ })
+    .getByRole("radio", { name: /^顺时针/ })
     .click();
   await controls(page).getByRole("button", { name: "确认追加", exact: true }).click();
   await count(page, 3);

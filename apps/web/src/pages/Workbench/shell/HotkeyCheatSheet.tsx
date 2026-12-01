@@ -419,7 +419,7 @@ export function HotkeyCheatSheet({
             <span
               key={s}
               data-hotkey-stage={s}
-              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-2xs ${STAGE_CHIP_CLASS[s]}`}
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-xs ${STAGE_CHIP_CLASS[s]}`}
             >
               <span aria-hidden="true" className="size-1 rounded-full bg-current" />
               {HOTKEY_STAGE_LABEL[s]}
@@ -434,12 +434,12 @@ export function HotkeyCheatSheet({
           <span className={PRIMARY_LINE_CLASS}>
             <HighlightText text={h.desc} query={query} />
             {state?.customized && (
-              <span className="rounded-full bg-secondary px-1.5 py-px text-2xs font-medium text-foreground">
+              <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-medium text-foreground">
                 已自定义
               </span>
             )}
             {disabled && (
-              <span className="rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground">
+              <span className="rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
                 已停用
               </span>
             )}
@@ -453,7 +453,7 @@ export function HotkeyCheatSheet({
             )}
             {state && state.conflictsWith.length > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-2xs text-status-danger"
+                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-xs text-status-danger"
                 title="与其他命令争用同一按键，已暂停执行；请在面板中修正"
               >
                 <AlertTriangle aria-hidden="true" className="size-3" />
@@ -824,10 +824,7 @@ export function HotkeyCheatSheet({
                 />
               </Suspense>
             )}
-            <TabsList
-              aria-label="快捷键分类"
-              className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0 md:flex-col md:items-stretch"
-            >
+            <TabsList aria-label="快捷键分类" className="w-full gap-1">
               {HOTKEY_CATEGORIES.map((item) => (
                 <TabsTrigger
                   key={item}
@@ -835,7 +832,7 @@ export function HotkeyCheatSheet({
                   onClick={() => {
                     if (q && item === category) setCategory(item);
                   }}
-                  className="h-9 flex-none justify-start px-3 transition-none data-[state=active]:bg-card data-[state=active]:shadow-none"
+                  className="justify-start px-3 transition-none"
                 >
                   {HOTKEY_CATEGORY_LABEL[item]}
                 </TabsTrigger>

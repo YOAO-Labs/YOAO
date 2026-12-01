@@ -279,10 +279,7 @@ export function WorkbenchSettingsDialog({
                 )}
               </div>
             </div>
-            <TabsList
-              aria-label="设置分类"
-              className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0 md:items-stretch"
-            >
+            <TabsList aria-label="设置分类" className="w-full gap-1">
               {categories.map((item) => (
                 <TabsTrigger
                   key={item}
@@ -290,7 +287,7 @@ export function WorkbenchSettingsDialog({
                   onClick={() => {
                     if (searching && item === category) changeCategory(item);
                   }}
-                  className="h-10 flex-none px-3 transition-none"
+                  className="h-10 px-3 transition-none"
                 >
                   {WORKBENCH_SETTING_GROUPS[item].label}
                 </TabsTrigger>

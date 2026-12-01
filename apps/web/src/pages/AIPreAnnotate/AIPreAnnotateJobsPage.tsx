@@ -22,8 +22,6 @@ import styles from "./AIPreAnnotateJobsPage.module.css";
 
 type StatusFilter = "" | AsyncJobStatus;
 
-const JOB_TAB_CLASS =
-  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-selected:bg-selected aria-selected:font-semibold aria-selected:shadow-[inset_0_-2px_var(--sc-foreground)] aria-selected:text-foreground";
 const IMAGE_JOB_KINDS = ["batch_predict", "prediction_retry"];
 const STATUS_ORDER: AsyncJobStatus[] = ["pending", "running", "completed", "failed", "cancelled"];
 
@@ -58,13 +56,9 @@ export default function AIPreAnnotateJobsPage() {
       activation="manual"
       onValueChange={setTab}
     >
-      <TabsList aria-label="任务类型" className="inline-flex items-center gap-1">
-        <TabsTab value="image" className={JOB_TAB_CLASS}>
-          图像
-        </TabsTab>
-        <TabsTab value="video" className={JOB_TAB_CLASS}>
-          视频
-        </TabsTab>
+      <TabsList aria-label="任务类型">
+        <TabsTab value="image">图像</TabsTab>
+        <TabsTab value="video">视频</TabsTab>
       </TabsList>
       <TabsPanel value="image" className={listStyles.pane}>
         <ImageJobsPanel projectId={projectId} />

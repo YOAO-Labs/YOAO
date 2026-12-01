@@ -193,17 +193,14 @@ export function ProjectSettingsPage() {
         <TabsList
           ref={tablist}
           aria-label="项目设置分区"
-          className={cn(
-            "flex min-w-0 flex-col gap-0.5 self-start rounded-lg border border-border bg-card p-1.5 max-md:flex-row max-md:overflow-x-auto",
-            listSection && "md:max-h-full md:overflow-y-auto",
-          )}
+          className={cn("self-start md:gap-0.5", listSection && "md:max-h-full md:overflow-y-auto")}
         >
           {visibleSections.map(({ key, label, icon }) => (
             <TabsTab
               key={key}
               value={key}
               data-testid={`settings-tab-${key}`}
-              className="flex cursor-pointer items-center gap-2 self-stretch rounded-sm px-2.5 py-2 text-left text-sm font-medium whitespace-nowrap text-muted-foreground aria-selected:bg-selected aria-selected:font-semibold aria-selected:text-foreground max-md:shrink-0"
+              className="justify-start gap-2 px-2.5"
             >
               <Icon name={icon} size={13} />
               {label}

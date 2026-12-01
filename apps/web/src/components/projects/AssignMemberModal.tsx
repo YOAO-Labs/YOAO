@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { useQuery } from "@tanstack/react-query";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -131,14 +131,10 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
           value={role}
           disabled={submitting}
           onValueChange={(next) => setRole(next as MemberRole)}
-          className={styles.roleTabs}
+          className="grid w-full grid-cols-2"
         >
           {ROLES.map((nextRole) => (
-            <SegmentedControlItem
-              key={nextRole}
-              value={nextRole}
-              className={clsx(styles.roleButton, role === nextRole && styles.roleButtonActive)}
-            >
+            <SegmentedControlItem key={nextRole} value={nextRole}>
               {ROLE_LABEL[nextRole]}
             </SegmentedControlItem>
           ))}

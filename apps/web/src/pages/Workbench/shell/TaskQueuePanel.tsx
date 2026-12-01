@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
   useCallback,
@@ -148,7 +149,7 @@ function TaskItem({
               </span>
             )}
             {task.total_annotations > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-2xs font-medium whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-xs font-medium whitespace-nowrap">
                 {task.total_annotations}
               </span>
             )}
@@ -390,7 +391,7 @@ export function TaskQueuePanel({
               {rejectedCount > 0 && (
                 <span
                   title={`${rejectedCount} 个任务被退回，需重做`}
-                  className="inline-flex items-center gap-1 px-1.5 py-px border border-rose-500/30 rounded-full bg-status-danger-soft text-status-danger text-2xs font-semibold"
+                  className="inline-flex items-center gap-1 px-1.5 py-px border border-rose-500/30 rounded-full bg-status-danger-soft text-status-danger text-xs font-semibold"
                 >
                   <Icon name="warning" size={10} />
                   {rejectedCount} 待重做
@@ -499,30 +500,30 @@ export function TaskQueuePanel({
           {bboxCreation && (
             <div className="mb-2 flex items-center gap-2 text-xs" data-testid="bbox-creation-mode">
               <span className="shrink-0 text-muted-foreground">画框起点</span>
-              <div className="flex min-w-0 flex-1 gap-1" role="group" aria-label="画框起点">
+              <SegmentedControl
+                aria-label="画框起点"
+                value={bboxCreation.mode}
+                onValueChange={(next) => {
+                  if (next !== null) bboxCreation.onChange(next);
+                }}
+                disabled={bboxCreation.disabled}
+                className="flex-1"
+              >
                 {(["corner", "center"] as const).map((mode) => (
-                  <button
+                  <SegmentedControlItem
                     key={mode}
-                    type="button"
-                    aria-pressed={bboxCreation.mode === mode}
-                    disabled={bboxCreation.disabled}
-                    onClick={() => bboxCreation.onChange(mode)}
+                    value={mode}
                     title={
                       mode === "corner"
                         ? "从角点拖动；按住 Alt 可临时从中心开始"
                         : "以落点为中心对称展开"
                     }
-                    className={cn(
-                      "min-w-0 flex-1 rounded-sm border px-2 py-1 text-xs disabled:opacity-50",
-                      bboxCreation.mode === mode
-                        ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
-                        : "border-border bg-background text-muted-foreground enabled:hover:bg-accent",
-                    )}
+                    className="h-7 flex-1 px-2"
                   >
                     {mode === "corner" ? "角点" : "中心"}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             </div>
           )}
           {continuousCreation ? (

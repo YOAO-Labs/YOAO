@@ -129,9 +129,9 @@ beforeEach(() => {
 });
 
 describe("DiscussionIssuesTab", () => {
-  it("defaults to open, sends server filters, exposes exact counts and aria-pressed state", () => {
+  it("defaults to open, sends server filters, exposes exact counts and checked state", () => {
     setup();
-    expect(screen.getByTestId("issue-status-open")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("issue-status-open")).toHaveAttribute("aria-checked", "true");
     expect(mocks.useInfiniteFeedbacks).toHaveBeenLastCalledWith(
       expect.objectContaining({
         task_id: "T1",
@@ -144,7 +144,7 @@ describe("DiscussionIssuesTab", () => {
     expect(screen.getByTestId("issue-open-count")).toHaveTextContent("待处理 7");
     expect(screen.getByLabelText("当前任务已加载问题数量")).toHaveTextContent("已加载 1");
     fireEvent.click(screen.getByTestId("issue-status-resolved"));
-    expect(screen.getByTestId("issue-status-resolved")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("issue-status-resolved")).toHaveAttribute("aria-checked", "true");
     expect(mocks.useInfiniteFeedbacks).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: "resolved", root_only: true }),
     );

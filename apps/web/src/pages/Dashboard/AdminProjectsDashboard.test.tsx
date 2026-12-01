@@ -161,7 +161,7 @@ describe("AdminProjectsDashboard", () => {
     expect(mockUseProjectPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: "pending_review" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "已完成" }));
+    fireEvent.click(screen.getByRole("radio", { name: "已完成" }));
     expect(screen.getByTestId("location").textContent).toContain("status=completed");
     expect(screen.getByTestId("location").textContent).toContain("new=1");
     expect(screen.getByTestId("location").textContent).toContain("from=p1");

@@ -5,7 +5,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import {
   Slider,
   SliderControl,
@@ -558,19 +558,12 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                 onValueChange={(next) => setView(next as "list" | "kanban")}
                 activation="manual"
               >
-                <TabsList
-                  aria-label="批次视图"
-                  className="inline-flex overflow-hidden rounded-md border border-border bg-muted"
-                >
+                <TabsList aria-label="批次视图">
                   {(["list", "kanban"] as const).map((v) => (
                     <TabsTab
                       key={v}
                       value={v}
-                      className={cn(
-                        "inline-flex h-8 cursor-pointer items-center gap-1.5 appearance-none border-0 bg-transparent px-3 text-xs text-muted-foreground",
-                        view === v && "bg-card text-foreground",
-                        v === "list" && "border-r border-border",
-                      )}
+                      className="h-8 text-xs"
                       title={v === "list" ? "列表视图" : "看板视图（按状态分列）"}
                     >
                       <Icon name={v === "list" ? "list" : "grid"} size={11} />
@@ -1049,28 +1042,13 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             aria-label="切分方式"
             value={shuffle ? "shuffle" : "sequential"}
             onValueChange={(next) => setShuffle(next === "shuffle")}
-            className="flex gap-2"
           >
-            <SegmentedControlItem
-              value="sequential"
-              render={(props) => (
-                <Button
-                  {...props}
-                  variant={!shuffle ? "primary" : "default"}
-                  title="按任务导入顺序切分（不打乱）"
-                >
-                  顺序切分
-                </Button>
-              )}
-            />
-            <SegmentedControlItem
-              value="shuffle"
-              render={(props) => (
-                <Button {...props} variant={shuffle ? "primary" : "default"} title="随机打乱后切分">
-                  打乱切分
-                </Button>
-              )}
-            />
+            <SegmentedControlItem value="sequential" title="按任务导入顺序切分（不打乱）">
+              顺序切分
+            </SegmentedControlItem>
+            <SegmentedControlItem value="shuffle" title="随机打乱后切分">
+              打乱切分
+            </SegmentedControlItem>
           </SegmentedControl>
 
           <div className="flex flex-col gap-1.5 text-sm">

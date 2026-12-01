@@ -1,4 +1,4 @@
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -164,18 +164,14 @@ export function ProjectTemplatesPage() {
         <div className={styles.toolbar}>
           <SegmentedControl
             aria-label="模板范围"
-            className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-muted p-1"
+            className="flex-wrap"
             value={currentUrl.scope}
             onValueChange={(scope) => {
               if (scope !== null) urlState.patch({ scope }, { replace: false });
             }}
           >
             {TEMPLATE_SCOPE_VALUES.map((scope) => (
-              <SegmentedControlItem
-                key={scope}
-                value={scope}
-                className="cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-              >
+              <SegmentedControlItem key={scope} value={scope}>
                 {SCOPE_LABELS[scope]}
               </SegmentedControlItem>
             ))}

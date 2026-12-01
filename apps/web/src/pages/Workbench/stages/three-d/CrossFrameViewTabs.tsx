@@ -1,5 +1,4 @@
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
-import { Button } from "@/components/ui/Button";
 
 export interface CrossFrameViewTabsProps {
   view: "propagate" | "track";
@@ -16,23 +15,9 @@ export default function CrossFrameViewTabs({ view, onChange }: CrossFrameViewTab
       }}
       className="mb-4"
     >
-      <TabsList className="grid grid-cols-2 gap-2" aria-label="跨帧任务类型">
-        <TabsTab
-          value="propagate"
-          render={(props) => (
-            <Button {...props} size="sm" variant={view === "propagate" ? "primary" : "default"}>
-              批量传播
-            </Button>
-          )}
-        />
-        <TabsTab
-          value="track"
-          render={(props) => (
-            <Button {...props} size="sm" variant={view === "track" ? "primary" : "default"}>
-              轨迹生命周期
-            </Button>
-          )}
-        />
+      <TabsList className="grid grid-cols-2" aria-label="跨帧任务类型">
+        <TabsTab value="propagate">批量传播</TabsTab>
+        <TabsTab value="track">轨迹生命周期</TabsTab>
       </TabsList>
     </Tabs>
   );

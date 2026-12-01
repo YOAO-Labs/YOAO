@@ -5,6 +5,7 @@
 @import "./scrollbars.css";
 
 @custom-variant dark ([data-theme="dark"] &);
+@custom-variant toggle-on (&:is([data-state="on"], [aria-checked="true"]));
 
 @theme inline {
   --color-background: var(--sc-background);
@@ -356,6 +357,10 @@
   ):focus-visible {
   outline: 2px solid var(--sc-ring);
   outline-offset: 2px;
+
+  &:is([role="tab"], .tab-trigger) {
+    outline-offset: -4px;
+  }
 }
 
 select:has(> option[disabled][hidden]:checked) {
@@ -369,6 +374,41 @@ select:has(> option[disabled][hidden]) > option {
 
 select:has(> option[disabled][hidden]) > option:disabled {
   color: var(--sc-muted-foreground);
+}
+
+@layer components {
+  [data-slot="tabs-list"],
+  .tab-list {
+    @apply flex min-w-0 shrink-0 items-center gap-3 overflow-x-auto border-b border-border;
+
+    &[aria-orientation="vertical"] {
+      @apply flex-col items-stretch overflow-y-auto border-b-0;
+
+      & > [role="tab"] {
+        @apply border-b-0 border-l-2;
+      }
+    }
+  }
+
+  [data-slot="tabs-tab"],
+  [data-slot="tabs-trigger"],
+  .tab-trigger {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 border-transparent bg-transparent px-2 text-sm font-medium text-muted-foreground no-underline transition-colors;
+
+    &:hover {
+      @apply text-foreground;
+    }
+
+    &[aria-selected="true"],
+    &[aria-current="page"] {
+      @apply border-foreground text-foreground;
+    }
+
+    &:disabled,
+    &[aria-disabled="true"] {
+      @apply cursor-not-allowed opacity-50;
+    }
+  }
 }
 
 @layer utilities {

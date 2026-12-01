@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { storageApi, type StorageFaultFilter } from "@/api/storage";
 import type {
   StorageFaultOut,
@@ -218,18 +218,12 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
             setState(next as StorageFaultFilter);
             setOffset(0);
           }}
-          className="flex flex-wrap items-center gap-2"
+          className="flex-wrap"
         >
           {FILTERS.map(([value, label]) => (
-            <SegmentedControlItem
-              key={value}
-              value={value}
-              render={(props) => (
-                <Button {...props} size="sm" variant={state === value ? "primary" : "default"}>
-                  {label}
-                </Button>
-              )}
-            />
+            <SegmentedControlItem key={value} value={value}>
+              {label}
+            </SegmentedControlItem>
           ))}
         </SegmentedControl>
         {data && (

@@ -15,31 +15,6 @@
   font-family: inherit;
 }
 
-.roleTabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.roleButton {
-  padding: 7px 10px;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  background: var(--sc-muted);
-  color: var(--sc-muted-foreground);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.roleButtonActive {
-  border-color: var(--sc-border-strong);
-  background: var(--sc-selected);
-  color: var(--sc-foreground);
-  box-shadow: inset 0 -1px var(--sc-foreground);
-  font-weight: 600;
-}
-
 .list {
   max-height: 320px;
   overflow-y: auto;

@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { Icon } from "@/components/ui/Icon";
 import { VariantSelector } from "@/components/ml/VariantSelector";
@@ -253,14 +253,9 @@ export function PreannotateConfigForm({
                       aria-label="输出形态"
                       value={cfg.outputMode}
                       onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
-                      className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
                     >
                       {cfg.textOutputOptions.map((mode) => (
-                        <SegmentedControlItem
-                          key={mode}
-                          value={mode}
-                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-                        >
+                        <SegmentedControlItem key={mode} value={mode} className="h-7">
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>
                       ))}
@@ -274,14 +269,9 @@ export function PreannotateConfigForm({
                       aria-label="输出形态"
                       value={cfg.outputMode}
                       onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
-                      className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
                     >
                       {ALL_OUTPUT_MODES.map((mode) => (
-                        <SegmentedControlItem
-                          key={mode}
-                          value={mode}
-                          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-                        >
+                        <SegmentedControlItem key={mode} value={mode} className="h-7">
                           {OUTPUT_MODE_LABELS[mode]}
                         </SegmentedControlItem>
                       ))}

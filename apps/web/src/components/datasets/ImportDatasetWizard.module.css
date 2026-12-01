@@ -122,39 +122,6 @@
   resize: vertical;
 }
 
-.segmented {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.modeTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.segmentButton {
-  padding: 6px 12px;
-  color: var(--sc-foreground);
-  font-size: 13px;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-
-.modeButton {
-  padding: 6px 14px;
-}
-
-.segmentButtonActive {
-  color: var(--sc-foreground);
-  background: var(--sc-selected);
-  border-color: var(--sc-border-strong);
-  box-shadow: inset 0 -1px var(--sc-foreground);
-}
-
 .dropZone {
   padding: 28px 16px;
   text-align: center;

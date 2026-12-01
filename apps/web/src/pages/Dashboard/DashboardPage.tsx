@@ -1,4 +1,4 @@
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -438,17 +438,20 @@ export function DashboardPage() {
                 <h3 id="my-projects-title" className="text-sm font-semibold">
                   我的项目
                 </h3>
-                <FilterGroup label="状态" hideLabel>
+                <SegmentedControl
+                  aria-label="状态"
+                  value={filter}
+                  onValueChange={(next) => {
+                    if (next !== null) updateFilterTab(next);
+                  }}
+                  className="flex-wrap"
+                >
                   {FILTERS.map((option) => (
-                    <FilterToggle
-                      key={option}
-                      active={filter === option}
-                      onClick={() => updateFilterTab(option)}
-                    >
+                    <SegmentedControlItem key={option} value={option}>
                       {option}
-                    </FilterToggle>
+                    </SegmentedControlItem>
                   ))}
-                </FilterGroup>
+                </SegmentedControl>
               </div>
               <div className="flex gap-2 max-[900px]:flex-wrap">
                 <SearchInput

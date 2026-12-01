@@ -1062,11 +1062,7 @@ function ProjectLearningContent({
         </div>
       )}
       <Tabs value={tab} activationMode="manual" onValueChange={changeTab}>
-        <TabsList
-          variant="line"
-          aria-label="项目训练功能"
-          className="mb-5 w-full justify-start gap-1 overflow-x-auto border-b border-border pb-2 sm:gap-4"
-        >
+        <TabsList aria-label="项目训练功能" className="mb-5 gap-1 sm:gap-4">
           <TabsTrigger
             value="training"
             className="flex-1 px-1 text-xs sm:flex-none sm:px-2 sm:text-sm"

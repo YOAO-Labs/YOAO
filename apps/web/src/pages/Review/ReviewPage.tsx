@@ -69,11 +69,9 @@ function AnnotationPreview({ taskId }: { taskId: string }) {
   return (
     <div className="flex flex-wrap gap-1">
       {annotations.slice(0, 6).map((a) => (
-        <span key={a.id} className="[&_span]:px-1.5 [&_span]:py-px [&_span]:text-2xs">
-          <Badge variant={a.parent_prediction_id ? "ai" : "accent"}>
-            {a.class_name} {a.confidence ? `${(a.confidence * 100).toFixed(0)}%` : ""}
-          </Badge>
-        </span>
+        <Badge key={a.id} variant={a.parent_prediction_id ? "ai" : "accent"}>
+          {a.class_name} {a.confidence ? `${(a.confidence * 100).toFixed(0)}%` : ""}
+        </Badge>
       ))}
       {annotations.length > 6 && (
         <span className="text-2xs text-muted-foreground">+{annotations.length - 6}</span>

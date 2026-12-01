@@ -1,5 +1,5 @@
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -825,14 +825,10 @@ function Step1({
           onValueChange={(next) => {
             if (next) setDataType(next);
           }}
-          className={styles.segmented}
+          className="flex-wrap"
         >
           {DATA_TYPES.map((t) => (
-            <SegmentedControlItem
-              key={t.key}
-              value={t.key}
-              className={cx(styles.segmentButton, dataType === t.key && styles.segmentButtonActive)}
-            >
+            <SegmentedControlItem key={t.key} value={t.key}>
               {t.label}
             </SegmentedControlItem>
           ))}
@@ -925,7 +921,7 @@ function Step2({
           if (next === "files" || next === "zip" || next === "connection") setMode(next);
         }}
       >
-        <TabsList className={styles.modeTabs} aria-label="上传方式">
+        <TabsList className="flex-wrap" aria-label="上传方式">
           {(
             [
               { key: "files", label: "多文件" },
@@ -933,15 +929,7 @@ function Step2({
               { key: "connection", label: "连接器导入" },
             ] as const
           ).map((opt) => (
-            <TabsTab
-              key={opt.key}
-              value={opt.key}
-              className={cx(
-                styles.segmentButton,
-                styles.modeButton,
-                mode === opt.key && styles.segmentButtonActive,
-              )}
-            >
+            <TabsTab key={opt.key} value={opt.key}>
               {opt.label}
             </TabsTab>
           ))}

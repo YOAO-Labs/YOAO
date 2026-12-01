@@ -6,7 +6,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { Button } from "@/components/ui/Button";
 import type { VideoPropagateDirection } from "../state/videoTrackCommands";
@@ -110,7 +110,7 @@ export default function VideoKeyframesPropagateDialogContent({
             onValueChange={(next) => {
               if (next) setDirection(next as VideoPropagateDirection);
             }}
-            className="grid auto-cols-fr grid-flow-col gap-1"
+            className="grid w-full auto-cols-fr grid-flow-col"
           >
             {(["forward", "backward"] as VideoPropagateDirection[]).map((d) => (
               <SegmentedControlItem
@@ -122,12 +122,6 @@ export default function VideoKeyframesPropagateDialogContent({
                     ? "向后: 复制框到更晚 (时间轴更右) 的帧"
                     : "向前: 复制框到更早 (时间轴更左) 的帧"
                 }
-                className={cn(
-                  "cursor-pointer whitespace-nowrap rounded-md border py-1.5 text-xs text-foreground",
-                  direction === d
-                    ? "border-strong bg-selected shadow-[inset_0_-2px_0_var(--sc-foreground)]"
-                    : "border-border bg-background",
-                )}
               >
                 {d === "forward" ? "更晚帧 →" : "← 更早帧"}
               </SegmentedControlItem>

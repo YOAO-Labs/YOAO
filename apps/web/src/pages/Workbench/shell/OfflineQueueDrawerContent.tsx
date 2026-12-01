@@ -1,4 +1,5 @@
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterGroup } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Drawer,
@@ -250,36 +251,29 @@ export default function OfflineQueueDrawerContent({
             className="border-b border-border px-4 py-2 text-xs text-muted-foreground"
           >
             <span className="mr-1">范围：</span>
-            <FilterToggle
-              compact
-              active={taskFilter === "all"}
-              onClick={() => setTaskFilter("all")}
+            <SegmentedControl
+              aria-label="离线操作范围"
+              value={taskFilter}
+              onValueChange={(next) => {
+                if (next !== null) setTaskFilter(next);
+              }}
             >
-              全部
-            </FilterToggle>
-            <FilterToggle
-              compact
-              active={taskFilter === "current"}
-              disabled={!currentTaskId}
-              onClick={() => setTaskFilter("current")}
-            >
-              当前题
-            </FilterToggle>
+              <SegmentedControlItem value="all">全部</SegmentedControlItem>
+              <SegmentedControlItem value="current" disabled={!currentTaskId}>
+                当前题
+              </SegmentedControlItem>
+            </SegmentedControl>
             <span className="ml-2 mr-1">状态：</span>
-            <FilterToggle
-              compact
-              active={retryFilter === "all"}
-              onClick={() => setRetryFilter("all")}
+            <SegmentedControl
+              aria-label="离线操作状态"
+              value={retryFilter}
+              onValueChange={(next) => {
+                if (next !== null) setRetryFilter(next);
+              }}
             >
-              全部
-            </FilterToggle>
-            <FilterToggle
-              compact
-              active={retryFilter === "failed"}
-              onClick={() => setRetryFilter("failed")}
-            >
-              失败 ≥ 3
-            </FilterToggle>
+              <SegmentedControlItem value="all">全部</SegmentedControlItem>
+              <SegmentedControlItem value="failed">失败 ≥ 3</SegmentedControlItem>
+            </SegmentedControl>
           </FilterGroup>
         )}
 

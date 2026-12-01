@@ -1188,25 +1188,10 @@ function MarkdownEditorDocument({
           if (next === "edit" || next === "source" || next === "preview") setMode(next);
         }}
       >
-        <TabsList className={styles.modeBar} aria-label="Markdown 编辑模式">
-          <TabsTab
-            value="edit"
-            className={mode === "edit" ? styles.modeButtonActive : styles.modeButton}
-          >
-            {MARKDOWN_EDITOR_LABELS.edit}
-          </TabsTab>
-          <TabsTab
-            value="source"
-            className={mode === "source" ? styles.modeButtonActive : styles.modeButton}
-          >
-            {MARKDOWN_EDITOR_LABELS.source}
-          </TabsTab>
-          <TabsTab
-            value="preview"
-            className={mode === "preview" ? styles.modeButtonActive : styles.modeButton}
-          >
-            {MARKDOWN_EDITOR_LABELS.preview}
-          </TabsTab>
+        <TabsList className="px-2" aria-label="Markdown 编辑模式">
+          <TabsTab value="edit">{MARKDOWN_EDITOR_LABELS.edit}</TabsTab>
+          <TabsTab value="source">{MARKDOWN_EDITOR_LABELS.source}</TabsTab>
+          <TabsTab value="preview">{MARKDOWN_EDITOR_LABELS.preview}</TabsTab>
         </TabsList>
       </Tabs>
 

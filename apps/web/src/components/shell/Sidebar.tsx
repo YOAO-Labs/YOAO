@@ -21,7 +21,7 @@ const NAV_ITEM_CLASS =
 const NAV_ITEM_ACTIVE_CLASS =
   "bg-selected text-foreground hover:bg-selected before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-['']";
 const BADGE_BASE =
-  "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-2xs font-medium";
+  "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium";
 const BADGE_AI = "bg-status-info-soft text-status-info";
 const BADGE_DANGER = "bg-status-danger-soft text-status-danger";
 

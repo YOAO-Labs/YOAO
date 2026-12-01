@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import shell from "@/App.module.css";
@@ -44,7 +44,7 @@ function Fixture() {
           <aside className="w-16 border-r border-border">导航</aside>
           <main data-testid="shell-main" className={shell.main}>
             <Rows long={long} />
-            <SegmentedControl aria-label="统计时间范围" defaultValue="30d" className="flex">
+            <SegmentedControl aria-label="统计时间范围" defaultValue="30d">
               <SegmentedControlItem value="7d">近 7 天</SegmentedControlItem>
               <SegmentedControlItem value="30d">近 30 天</SegmentedControlItem>
             </SegmentedControl>

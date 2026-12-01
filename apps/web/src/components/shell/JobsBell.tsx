@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
@@ -198,7 +198,7 @@ function StatusPill({ status }: { status: AsyncJobStatus }) {
         : "bg-muted text-muted-foreground";
   return (
     <span
-      className={`rounded-full px-1.5 py-px text-2xs font-semibold uppercase ${cls}`}
+      className={`rounded-full px-1.5 py-px text-xs font-semibold uppercase ${cls}`}
       data-testid={`job-status-${status}`}
     >
       {STATUS_LABEL[status]}
@@ -461,7 +461,7 @@ export function JobsBell() {
         <Icon name="layers" size={15} />
         {runningCount > 0 && (
           <span
-            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-center text-2xs font-semibold leading-4 text-secondary-foreground"
+            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-center text-xs font-semibold leading-4 text-secondary-foreground"
             data-testid="jobs-bell-badge"
           >
             {runningCount}
@@ -475,32 +475,20 @@ export function JobsBell() {
             <span>后台任务 {runningCount > 0 ? `(${runningCount} 进行中)` : ""}</span>
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <FilterGroup
-              label="状态"
-              hideLabel
-              compact
+            <SegmentedControl
               aria-label="任务筛选"
-              className="inline-flex rounded-md bg-muted/40 p-0.5"
+              value={filter}
+              onValueChange={(next) => {
+                if (next !== null) changeFilter(next);
+              }}
             >
-              <FilterToggle
-                compact
-                active={filter === "all"}
-                onClick={() => changeFilter("all")}
-                className="px-2.5 py-1 text-xs"
-                data-testid="jobs-bell-filter-all"
-              >
+              <SegmentedControlItem value="all" data-testid="jobs-bell-filter-all">
                 全部
-              </FilterToggle>
-              <FilterToggle
-                compact
-                active={filter === "active"}
-                onClick={() => changeFilter("active")}
-                className="px-2.5 py-1 text-xs"
-                data-testid="jobs-bell-filter-active"
-              >
+              </SegmentedControlItem>
+              <SegmentedControlItem value="active" data-testid="jobs-bell-filter-active">
                 进行中
-              </FilterToggle>
-            </FilterGroup>
+              </SegmentedControlItem>
+            </SegmentedControl>
             {visibleTerminalIds.length > 0 && (
               <button
                 type="button"

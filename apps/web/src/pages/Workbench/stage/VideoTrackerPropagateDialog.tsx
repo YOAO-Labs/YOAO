@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -590,7 +591,7 @@ export function VideoTrackerPropagateDialog({
             >
               <Info className="mt-0.5 size-4 shrink-0 text-status-info" />
               <div className="flex min-w-0 flex-col gap-1">
-                <span className="w-fit rounded-full border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground">
+                <span className="w-fit rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground">
                   {operationScope === "canvas"
                     ? "画布级 · 新建"
                     : operationScope === "batch"
@@ -627,31 +628,33 @@ export function VideoTrackerPropagateDialog({
                   >
                     追踪方向
                   </legend>
-                  <div className="grid grid-cols-1 gap-1 rounded-md bg-muted p-1 ring-1 ring-border @min-[240px]/tracker-panel:grid-cols-3">
+                  <SegmentedControl
+                    aria-label="追踪方向"
+                    value={direction}
+                    onValueChange={(next) => {
+                      if (next === null) return;
+                      setDirection(next);
+                      setCustomRange(null);
+                    }}
+                    className="grid w-full grid-cols-1 @min-[240px]/tracker-panel:grid-cols-3"
+                  >
                     {(["forward", "backward", "bidirectional"] as VideoTrackerDirection[]).map(
                       (d) => (
-                        <button
+                        <SegmentedControlItem
                           key={d}
-                          type="button"
+                          value={d}
                           data-testid={`tracker-direction-${d}`}
                           title={DIRECTION_META[d].title}
-                          aria-pressed={direction === d}
                           onClick={() => {
-                            setDirection(d);
-                            setCustomRange(null);
+                            if (direction === d && customRange) setCustomRange(null);
                           }}
-                          className={cn(
-                            "min-h-6 cursor-pointer whitespace-nowrap rounded-sm px-2 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.98]",
-                            direction === d
-                              ? "bg-background text-foreground shadow-sm"
-                              : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
-                          )}
+                          className="h-7"
                         >
                           {DIRECTION_META[d].label}
-                        </button>
+                        </SegmentedControlItem>
                       ),
                     )}
-                  </div>
+                  </SegmentedControl>
                 </fieldset>
 
                 <div className="flex min-w-0 flex-col gap-1.5">
@@ -821,30 +824,24 @@ export function VideoTrackerPropagateDialog({
                 {supportsSeedCapture(modelKey) && (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <div
-                        className="grid h-8 grid-cols-2 gap-1 rounded-md bg-background p-1 ring-1 ring-border"
-                        role="group"
+                      <SegmentedControl
                         aria-label="种子类型"
+                        value={seedMode}
+                        onValueChange={(next) => {
+                          if (next !== null) onChangeSeedMode?.(next);
+                        }}
+                        disabled={submitting}
                       >
                         {(["point", "box"] as const).map((m) => (
-                          <button
+                          <SegmentedControlItem
                             key={m}
-                            type="button"
+                            value={m}
                             data-testid={`tracker-seed-mode-${m}`}
-                            onClick={() => onChangeSeedMode?.(m)}
-                            disabled={submitting}
-                            aria-pressed={seedMode === m}
-                            className={cn(
-                              "cursor-pointer rounded-sm px-3 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50",
-                              seedMode === m
-                                ? "bg-primary text-primary-foreground shadow-sm"
-                                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                            )}
                           >
                             {m === "point" ? "点" : "框"}
-                          </button>
+                          </SegmentedControlItem>
                         ))}
-                      </div>
+                      </SegmentedControl>
                       <Button
                         type="button"
                         variant={seedCollecting ? "primary" : "default"}

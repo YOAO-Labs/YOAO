@@ -176,7 +176,7 @@ describe("VideoTrackerPropagateDialog", () => {
     rerender(view(true, 70));
     expect(onRangeChange).toHaveBeenLastCalledWith(brushedRange);
     expect(screen.getByTestId("tracker-direction-backward")).toHaveAttribute(
-      "aria-pressed",
+      "aria-checked",
       "true",
     );
     expect(screen.getByTestId("tracker-range-custom")).toBeInTheDocument();

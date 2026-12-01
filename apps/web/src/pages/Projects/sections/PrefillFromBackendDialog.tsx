@@ -285,7 +285,7 @@ export function PrefillFromBackendDialog({
                         <span className="text-sm font-medium text-foreground">
                           {item.label || item.key}
                         </span>
-                        <code className="rounded-sm bg-muted px-1 py-0.5 text-2xs text-muted-foreground">
+                        <code className="rounded-sm bg-muted px-1 py-0.5 text-xs text-muted-foreground">
                           {item.key}
                         </code>
                         <span className="text-2xs text-muted-foreground">

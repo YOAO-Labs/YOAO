@@ -465,9 +465,7 @@ function RecentReviewRow({ item, onClick }: { item: RecentReviewItem; onClick: (
           <span className={FILE_NAME}>{item.file_name}</span>
         </div>
         <div className={ROW_META}>
-          <span className="[&_span]:px-1.5 [&_span]:text-2xs">
-            <Badge variant="outline">{item.project_name}</Badge>
-          </span>
+          <Badge variant="outline">{item.project_name}</Badge>
         </div>
       </div>
       <div className={ROW_DATE}>审于 {reviewedAt}</div>
@@ -500,9 +498,9 @@ function ReviewTaskRow({
           <span className={FILE_NAME}>{task.file_name}</span>
         </div>
         <div className={ROW_META}>
-          <span className="mr-1.5 [&_span]:px-1.5 [&_span]:text-2xs">
-            <Badge variant="outline">{task.project_name}</Badge>
-          </span>
+          <Badge variant="outline" className="mr-1.5">
+            {task.project_name}
+          </Badge>
           {task.total_annotations} 个标注 · {task.total_predictions} 个预测
           {task.is_rework && <span className="ml-2 text-status-danger">返修重提</span>}
         </div>

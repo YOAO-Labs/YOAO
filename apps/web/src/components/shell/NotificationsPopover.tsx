@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
@@ -477,7 +477,7 @@ export function NotificationsPopover({
           <span
             data-testid="notifications-unread-badge"
             aria-hidden="true"
-            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-2xs font-semibold leading-[13px] text-primary-foreground"
+            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
           >
             {badgeText}
           </span>
@@ -619,27 +619,27 @@ function NotificationsPanel({
         </div>
       </div>
 
-      <FilterGroup
-        label="通知类型筛选"
-        hideLabel
-        compact
-        className="shrink-0 border-b border-border px-3.5 py-2.5"
-      >
-        <div className="grid min-w-0 flex-1 grid-cols-3 gap-1.5 sm:grid-cols-6">
+      <div className="shrink-0 border-b border-border px-3.5 py-2.5">
+        <SegmentedControl
+          aria-label="通知类型筛选"
+          value={activeFilter}
+          onValueChange={(next) => {
+            if (next !== null) setActiveFilter(next);
+          }}
+          className="grid w-full grid-cols-3 sm:grid-cols-6"
+        >
           {FILTERS.map((filter) => (
-            <FilterToggle
+            <SegmentedControlItem
               key={filter.key}
-              compact
-              active={activeFilter === filter.key}
-              onClick={() => setActiveFilter(filter.key)}
-              className="min-h-[30px] px-1 text-xs"
+              value={filter.key}
+              className="px-1"
               data-testid={`notification-filter-${filter.key}`}
             >
               {filter.label}
-            </FilterToggle>
+            </SegmentedControlItem>
           ))}
-        </div>
-      </FilterGroup>
+        </SegmentedControl>
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {notificationsQ.isPending ? (

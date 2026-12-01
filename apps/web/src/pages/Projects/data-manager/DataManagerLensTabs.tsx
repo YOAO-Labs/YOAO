@@ -27,7 +27,7 @@ export function DataManagerLensTabs({
       onValueChange={(value) => onScopeChange(value as DataManagerEntityScope)}
       className={listStyles.pane}
     >
-      <TabsList variant="line" aria-label="Data Manager 数据粒度" className="shrink-0">
+      <TabsList aria-label="Data Manager 数据粒度">
         {availableScopes.map((item) => (
           <TabsTrigger key={item} value={item}>
             {LABELS[item]}

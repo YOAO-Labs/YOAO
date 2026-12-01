@@ -13,7 +13,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -610,9 +609,7 @@ export function AuditPage() {
                           <span className={styles.actorEmail}>{it.actor_email}</span>
                         )}
                         {it.actor_role && (
-                          <span className={styles.tinyBadge}>
-                            <Badge variant="outline">{roleLabel(it.actor_role)}</Badge>
-                          </span>
+                          <Badge variant="outline">{roleLabel(it.actor_role)}</Badge>
                         )}
                       </div>
                     ) : (
@@ -620,9 +617,9 @@ export function AuditPage() {
                     )}
                   </div>
                   <div className={styles.cell}>
-                    <SmallBadge variant={it.action.startsWith("http.") ? "outline" : "accent"}>
+                    <Badge variant={it.action.startsWith("http.") ? "outline" : "accent"}>
                       {auditActionLabel(it.action)}
-                    </SmallBadge>
+                    </Badge>
                   </div>
                   <div className={styles.targetCell}>
                     {it.target_type && it.target_id ? (
@@ -1004,10 +1001,10 @@ function SummaryRanking({
 
 function statusBadge(code: number | null) {
   if (code === null) return <span className={styles.subtleText}>—</span>;
-  if (code >= 500) return <SmallBadge variant="danger">{code}</SmallBadge>;
-  if (code >= 400) return <SmallBadge variant="warning">{code}</SmallBadge>;
-  if (code >= 200) return <SmallBadge variant="success">{code}</SmallBadge>;
-  return <SmallBadge variant="outline">{code}</SmallBadge>;
+  if (code >= 500) return <Badge variant="danger">{code}</Badge>;
+  if (code >= 400) return <Badge variant="warning">{code}</Badge>;
+  if (code >= 200) return <Badge variant="success">{code}</Badge>;
+  return <Badge variant="outline">{code}</Badge>;
 }
 
 function KV({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -1016,20 +1013,6 @@ function KV({ label, value, mono }: { label: string; value: string; mono?: boole
       <div className={styles.kvLabel}>{label}</div>
       <div className={mono ? `mono ${styles.kvValue}` : styles.kvValue}>{value}</div>
     </div>
-  );
-}
-
-function SmallBadge({
-  children,
-  variant = "accent",
-}: {
-  children: ReactNode;
-  variant?: ComponentProps<typeof Badge>["variant"];
-}) {
-  return (
-    <Badge variant={variant} className={styles.smallBadge}>
-      {children}
-    </Badge>
   );
 }
 

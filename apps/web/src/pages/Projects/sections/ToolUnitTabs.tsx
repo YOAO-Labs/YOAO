@@ -1,6 +1,5 @@
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Icon } from "@/components/ui/Icon";
-import { clsx } from "clsx";
 import { TOOL_UNIT_GROUPS, type ProjectDataType, type ToolUnitId } from "@/constants/toolUnits";
 import type { UnitBindingMap } from "./useProjectToolBindings";
 
@@ -28,21 +27,13 @@ export function ToolUnitTabs({
       onValueChange={(next) => onSelect(next as ToolUnitId)}
       activation="manual"
     >
-      <TabsList className="mb-3 flex flex-wrap gap-1.5 pb-2" aria-label="工具单位">
+      <TabsList className="mb-3 flex-wrap" aria-label="工具单位">
         {visible.map((g) => {
           const ub = bindings[g.id];
-          const active = activeUnit === g.id;
           const enabled = !!ub?.enabled;
           const label = toolUnitLabel(g.id, g.label, dataType);
           return (
-            <div
-              key={g.id}
-              className={clsx(
-                "inline-flex items-center gap-1 rounded-md border px-1 py-0.5",
-                active ? "border-strong bg-selected" : "border-transparent",
-                !enabled && "[&_button]:opacity-50",
-              )}
-            >
+            <div key={g.id} className="inline-flex items-center gap-1">
               {allowToggle && onToggle && (
                 <input
                   type="checkbox"
@@ -53,17 +44,11 @@ export function ToolUnitTabs({
                   title={enabled ? "点击禁用此工具单位" : "点击启用此工具单位"}
                 />
               )}
-              <TabsTab
-                value={g.id}
-                className={clsx(
-                  "inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-sm border-0 bg-transparent px-2 py-1 text-xs text-foreground enabled:hover:bg-accent",
-                  active && "font-semibold",
-                )}
-              >
+              <TabsTab value={g.id} className={enabled ? undefined : "opacity-50"}>
                 <Icon name={g.icon} size={12} />
                 <span>{label}</span>
                 {ub && ub.classRows.length > 0 && (
-                  <span className="rounded-sm bg-border px-1.5 py-px text-2xs text-muted-foreground">
+                  <span className="rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
                     {ub.classRows.length}
                   </span>
                 )}

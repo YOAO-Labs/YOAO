@@ -207,7 +207,7 @@ export function MaskToolbar({
         <b className="text-xs font-semibold tracking-wide">Mask 编辑</b>
         <span
           className={cn(
-            "rounded-full bg-muted px-2 py-0.5 text-2xs font-medium",
+            "rounded-full bg-muted px-2 py-0.5 text-xs font-medium",
             dirty ? "text-status-caution" : "text-muted-foreground",
           )}
         >
@@ -229,11 +229,10 @@ export function MaskToolbar({
           <ToggleGroup
             type="single"
             value={tool}
-            variant="outline"
             size="sm"
             disabled={!canEdit}
             aria-label="Mask pointer 工具"
-            className="[&_button]:h-6 [&_button]:gap-1 [&_button]:px-2 [&_button]:text-xs [&_svg]:size-3"
+            className="[&_button]:h-6 [&_button]:gap-1 [&_button]:px-2 [&_svg]:size-3"
             onValueChange={(value) => value && onSetTool(value as MaskEditorTool)}
           >
             <ToggleGroupItem value="brush" title="笔刷 (B)" aria-label="笔刷">

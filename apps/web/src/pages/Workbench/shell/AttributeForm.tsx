@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/Badge";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { AttributesMeta, AttributeMetaEntry } from "@/types";
@@ -197,22 +198,22 @@ export function AttributeForm({
           {f.label}
           {f.required && <span className="ml-1 text-status-danger">*</span>}
           {attributesMeta?.[f.key]?.origin === "ai" && (
-            <span
+            <Badge
+              variant="ai"
               title={aiChipTitle(attributesMeta[f.key])}
               data-testid={`attr-ai-origin-${f.key}`}
-              className="rounded-[3px] border border-strong bg-secondary px-1 py-px text-2xs font-semibold leading-[1.2] text-foreground"
             >
               ✦ AI
-            </span>
+            </Badge>
           )}
           {context === "video" && f.mutable === true && (
-            <span
+            <Badge
+              variant="warning"
               title="逐 keyframe 可变（mutable）"
               data-testid={`attr-mutable-badge-${f.key}`}
-              className="rounded-[3px] border border-amber-500/40 bg-status-caution-soft px-1.5 py-px text-2xs font-semibold uppercase leading-[1.2] tracking-[0.3px] text-status-caution"
             >
               逐帧
-            </span>
+            </Badge>
           )}
           {f.description && <DescriptionPopover description={f.description} />}
           {f.hotkey && (f.type === "boolean" || f.type === "select") && (

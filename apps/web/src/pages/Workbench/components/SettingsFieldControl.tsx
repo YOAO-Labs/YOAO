@@ -1,3 +1,4 @@
+import { FilterToggle } from "@/components/filters/FilterControls";
 import { useEffect, useId, useRef, useState } from "react";
 import { HighlightText } from "@/components/ui/HighlightText";
 import { Icon } from "@/components/ui/Icon";
@@ -268,7 +269,7 @@ function LabelContentByTypeControl({
       <TabsPrimitive.Content value={active} className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs cursor-default text-muted-foreground">
           <span>类别名</span>
-          <span className="px-1.5 py-px rounded-full bg-muted text-muted-foreground text-2xs">
+          <span className="px-1.5 py-px rounded-full bg-muted text-muted-foreground text-xs">
             必选
           </span>
         </div>
@@ -318,12 +319,10 @@ function MultiselectControl({
         const on = selected.has(opt.value);
         const atFloor = on && value.length <= min;
         return (
-          <button
+          <FilterToggle
             key={opt.value}
-            type="button"
-            className={`px-2.5 py-1 appearance-none border rounded-full text-xs cursor-pointer transition-[border-color,background,color] duration-150 hover:border-strong hover:text-foreground disabled:cursor-not-allowed ${on ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)] font-semibold disabled:opacity-70" : "border-border bg-card text-muted-foreground"}`}
+            active={on}
             aria-label={opt.label}
-            aria-pressed={on}
             disabled={disabled || atFloor}
             onClick={(e) => {
               e.preventDefault();
@@ -331,7 +330,7 @@ function MultiselectControl({
             }}
           >
             {opt.label}
-          </button>
+          </FilterToggle>
         );
       })}
     </span>

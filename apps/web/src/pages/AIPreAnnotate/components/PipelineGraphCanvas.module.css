@@ -75,10 +75,10 @@
   max-width: 100%;
   padding: 1px 7px;
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

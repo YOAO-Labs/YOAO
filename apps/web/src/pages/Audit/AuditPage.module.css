@@ -117,11 +117,11 @@
 
 .utcBadge {
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
@@ -424,14 +424,6 @@
 
 .actorEmail {
   font-size: 13px;
-}
-
-.tinyBadge > span {
-  font-size: 10px;
-}
-
-.smallBadge {
-  font-size: 11px;
 }
 
 .anonymous {

@@ -63,11 +63,7 @@ export function ErrorState({
 
 export function AffectedCountChip({ count }: { count: number }): ReactNode {
   if (count <= 0) return null;
-  return (
-    <Badge variant="outline" className="text-2xs">
-      影响 {count}
-    </Badge>
-  );
+  return <Badge variant="outline">影响 {count}</Badge>;
 }
 
 export function UrlIssueChips({

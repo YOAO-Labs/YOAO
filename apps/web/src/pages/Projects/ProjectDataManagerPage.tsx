@@ -2,7 +2,7 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -1443,25 +1443,15 @@ function TaskDataManagerPage({
                     aria-label="结果布局"
                     value={layout}
                     onValueChange={(next) => setLayout(next as "list" | "gallery")}
-                    className="flex shrink-0 rounded-sm border border-border"
+                    className="shrink-0"
                   >
-                    <SegmentedControlItem
-                      value="list"
-                      aria-label="列表视图"
-                      className={cn(
-                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base",
-                        layout === "list" && "bg-muted text-foreground",
-                      )}
-                    >
+                    <SegmentedControlItem value="list" aria-label="列表视图" className="size-9 p-0">
                       <Icon name="list" size={14} />
                     </SegmentedControlItem>
                     <SegmentedControlItem
                       value="gallery"
                       aria-label="画廊视图"
-                      className={cn(
-                        "inline-flex size-9 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base",
-                        layout === "gallery" && "bg-muted text-foreground",
-                      )}
+                      className="size-9 p-0"
                     >
                       <Icon name="grid" size={14} />
                     </SegmentedControlItem>

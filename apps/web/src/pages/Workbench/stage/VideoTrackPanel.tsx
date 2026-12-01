@@ -437,7 +437,7 @@ export function VideoTrackPanel({
                       </b>
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
+                          "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
                           ann.source === "prediction_based"
                             ? "bg-muted text-muted-foreground"
                             : "bg-secondary text-secondary-foreground",

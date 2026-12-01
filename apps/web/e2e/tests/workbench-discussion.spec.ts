@@ -818,7 +818,7 @@ test("未加载且被筛掉的图钉直接打开详情，不改列表筛选", as
     await expect(detail).toContainText(oldRoot.body);
     await expect(detail.getByRole("button", { name: "重新打开", exact: true })).toBeVisible();
     await detail.getByRole("button", { name: "返回问题列表", exact: true }).click();
-    await expect(panel.getByTestId("issue-status-open")).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByTestId("issue-status-open")).toHaveAttribute("aria-checked", "true");
     await expect(panel.getByTestId(`discussion-issue-card-${oldRoot.id}`)).toHaveCount(0);
     await expect(panel.getByTestId("issue-open-count")).toHaveText("待处理 51");
   } finally {
@@ -863,7 +863,7 @@ test("解决分页边界上的问题后继续下一条，返回列表保留阅�
     await expect
       .poll(() => list.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(scrollTop / 2);
-    await expect(panel.getByTestId("issue-status-open")).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByTestId("issue-status-open")).toHaveAttribute("aria-checked", "true");
     await expect(panel.getByTestId("issue-open-count")).toHaveText("待处理 51");
   } finally {
     await page.close();

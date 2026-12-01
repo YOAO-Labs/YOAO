@@ -6,7 +6,7 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPageState } from "@/hooks/useListPageState";
 import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
@@ -438,32 +438,23 @@ export function AnnotatePage() {
             </div>
           )}
 
-          <FilterGroup label="任务状态" hideLabel aria-label="任务状态筛选" className="mb-3">
-            <FilterToggle
-              active={!rejectedOnly}
-              onClick={() =>
-                setSearchParams((previous) => {
-                  const next = new URLSearchParams(previous);
-                  next.delete("status");
-                  return next;
-                })
-              }
-            >
-              全部任务
-            </FilterToggle>
-            <FilterToggle
-              active={rejectedOnly}
-              onClick={() =>
-                setSearchParams((previous) => {
-                  const next = new URLSearchParams(previous);
-                  next.set("status", "rejected");
-                  return next;
-                })
-              }
-            >
-              待重做
-            </FilterToggle>
-          </FilterGroup>
+          <SegmentedControl
+            aria-label="任务状态筛选"
+            value={rejectedOnly ? "rejected" : "all"}
+            onValueChange={(status) => {
+              if (status === null) return;
+              setSearchParams((previous) => {
+                const next = new URLSearchParams(previous);
+                if (status === "rejected") next.set("status", status);
+                else next.delete("status");
+                return next;
+              });
+            }}
+            className="mb-3"
+          >
+            <SegmentedControlItem value="all">全部任务</SegmentedControlItem>
+            <SegmentedControlItem value="rejected">待重做</SegmentedControlItem>
+          </SegmentedControl>
           {batchesRefreshPaused && <QueryPausedNotice resource="分派批次" />}
 
           {batchesQuery.isError && hasBatchData && (

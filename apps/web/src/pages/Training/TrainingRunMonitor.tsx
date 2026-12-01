@@ -376,11 +376,7 @@ export function TrainingRunMonitor({
           </section>
         )}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList
-            variant="line"
-            aria-label="实验详情视图"
-            className="mb-4 w-full justify-start overflow-x-auto border-b border-border pb-2 [&>button]:flex-none [&>button]:text-xs"
-          >
+          <TabsList aria-label="实验详情视图" className="mb-4 [&>button]:text-xs">
             <TabsTrigger value="metrics">
               <Activity className="size-3.5" />
               指标曲线

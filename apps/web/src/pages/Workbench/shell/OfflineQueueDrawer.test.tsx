@@ -67,7 +67,7 @@ describe("OfflineQueueDrawer", () => {
     const view = renderDrawer("task-a");
     await waitFor(() => expect(screen.getByText(/2 条/)).toBeInTheDocument());
 
-    await user.click(screen.getByRole("button", { name: "当前题" }));
+    await user.click(screen.getByRole("radio", { name: "当前题" }));
     expect(screen.getByText(/任务 task-a/)).toBeInTheDocument();
     expect(screen.queryByText(/任务 task-b/)).not.toBeInTheDocument();
 
@@ -89,7 +89,7 @@ describe("OfflineQueueDrawer", () => {
     renderDrawer("task-a");
     await waitFor(() => expect(mocks.getAll).toHaveBeenCalledWith({ userId: "user-1" }));
     expect(screen.getByText(/2 条/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "当前题" }));
+    fireEvent.click(screen.getByRole("radio", { name: "当前题" }));
     expect(mocks.drain).not.toHaveBeenCalled();
   });
 

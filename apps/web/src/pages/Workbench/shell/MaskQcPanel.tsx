@@ -1,5 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -417,17 +418,17 @@ export function MaskQcPanel({
       )}
 
       <FilterGroup label="范围" compact className="gap-1" aria-label="问题范围">
-        {(["task", "project"] as const).map((value) => (
-          <FilterToggle
-            compact
-            active={scope === value}
-            key={value}
-            type="button"
-            onClick={() => setScope(value)}
-          >
-            {value === "task" ? "当前任务" : "整个项目"}
-          </FilterToggle>
-        ))}
+        <SegmentedControl
+          aria-label="问题范围"
+          value={scope}
+          onValueChange={(next) => {
+            if (next !== null) setScope(next);
+          }}
+          className="flex-wrap"
+        >
+          <SegmentedControlItem value="task">当前任务</SegmentedControlItem>
+          <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
+        </SegmentedControl>
         {scope === "project" && (
           <span className="ml-auto self-center text-2xs text-muted-foreground">
             已加载 {issues.length} 条
@@ -436,25 +437,28 @@ export function MaskQcPanel({
       </FilterGroup>
 
       <FilterGroup label="状态" compact className="gap-1">
-        {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
-          <FilterToggle
-            compact
-            active={status === value}
-            key={value}
-            type="button"
-            onClick={() => setStatus(value)}
-          >
-            {value === "all"
-              ? "全部"
-              : value === "open"
-                ? "未解决"
-                : value === "resolved"
-                  ? "已解决"
-                  : value === "wont_fix"
-                    ? "搁置"
-                    : "已过期"}
-          </FilterToggle>
-        ))}
+        <SegmentedControl
+          aria-label="问题状态"
+          value={status}
+          onValueChange={(next) => {
+            if (next !== null) setStatus(next);
+          }}
+          className="flex-wrap"
+        >
+          {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
+            <SegmentedControlItem key={value} value={value}>
+              {value === "all"
+                ? "全部"
+                : value === "open"
+                  ? "未解决"
+                  : value === "resolved"
+                    ? "已解决"
+                    : value === "wont_fix"
+                      ? "搁置"
+                      : "已过期"}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </FilterGroup>
 
       <div className="grid grid-cols-2 gap-1">
@@ -734,22 +738,20 @@ export function MaskQcPanel({
               {compare.loss.length > 0 && (
                 <div className="text-2xs text-status-caution">损失：{compare.loss.join("、")}</div>
               )}
-              <div className="flex flex-wrap gap-1">
+              <SegmentedControl
+                aria-label="遮罩对比模式"
+                value={mode}
+                onValueChange={(next) => {
+                  if (next !== null) onSetMode(next);
+                }}
+                className="flex-wrap"
+              >
                 {MODE_LABELS.map((item) => (
-                  <button
-                    key={item.mode}
-                    type="button"
-                    onClick={() => onSetMode(item.mode)}
-                    className={cx(
-                      "cursor-pointer rounded border border-border bg-transparent px-2 py-0.5 text-2xs text-muted-foreground",
-                      mode === item.mode &&
-                        "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]",
-                    )}
-                  >
+                  <SegmentedControlItem key={item.mode} value={item.mode} className="h-7 px-2">
                     {item.label}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             </>
           )}
           {canDecideTrackerRegion && (

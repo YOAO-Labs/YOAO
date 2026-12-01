@@ -68,11 +68,6 @@
   white-space: nowrap;
 }
 
-.countBadge > :global(span) {
-  font-size: 10px;
-  padding: 0 6px;
-}
-
 .batchList {
   margin-left: 12px;
   border-left: 1px solid var(--sc-border);
@@ -115,11 +110,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.statusBadge > :global(span) {
-  font-size: 10px;
-  padding: 0 5px;
 }
 
 .batchMeta {

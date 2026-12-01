@@ -197,9 +197,9 @@ function OptionChip({
 }) {
   return (
     <span
-      className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs ${
+      className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-xs ${
         duplicate
-          ? "border-rose-500/60 bg-status-danger-soft text-status-danger"
+          ? "border-status-danger/60 bg-status-danger-soft text-status-danger"
           : "border-border bg-card text-foreground"
       }`}
     >
@@ -211,7 +211,7 @@ function OptionChip({
       >
         {option.label}
         {option.value !== option.label && (
-          <code className="translate-y-0.5 text-2xs text-muted-foreground">{option.value}</code>
+          <code className="text-xs text-muted-foreground">{option.value}</code>
         )}
       </button>
       <button

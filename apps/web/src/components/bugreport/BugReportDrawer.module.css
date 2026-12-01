@@ -358,9 +358,9 @@
 
 .badge {
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   background: var(--sc-muted);
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
 }
 
 .reopenBadge {
@@ -430,9 +430,9 @@
 .roleBadge {
   padding: 0 5px;
   margin-left: 6px;
-  font-size: 10px;
+  font-size: var(--text-xs);
   background: var(--sc-muted);
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
 }
 
 .commentTime {

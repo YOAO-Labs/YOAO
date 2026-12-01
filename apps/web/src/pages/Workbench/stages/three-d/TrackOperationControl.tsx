@@ -1,5 +1,4 @@
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { Button } from "@/components/ui/Button";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 export interface TrackOperationOption {
   value: string;
@@ -25,24 +24,12 @@ export default function TrackOperationControl({
       onValueChange={(next) => {
         if (next) onChange(next);
       }}
-      className="grid grid-cols-3 gap-2"
+      className="grid w-full grid-cols-3"
     >
       {options.map((item) => (
-        <SegmentedControlItem
-          key={item.value}
-          value={item.value}
-          disabled={item.disabled}
-          render={(props) => (
-            <Button
-              {...props}
-              size="sm"
-              variant={value === item.value ? "primary" : "default"}
-              disabled={item.disabled}
-            >
-              {item.label}
-            </Button>
-          )}
-        />
+        <SegmentedControlItem key={item.value} value={item.value} disabled={item.disabled}>
+          {item.label}
+        </SegmentedControlItem>
       ))}
     </SegmentedControl>
   );

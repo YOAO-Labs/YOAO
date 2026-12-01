@@ -505,7 +505,7 @@ function PoolRow({
             <div className="flex items-center gap-2">
               <span className="font-medium">{pool.name}</span>
               {poolOrdinal && (
-                <Badge variant="outline" className="text-2xs">
+                <Badge variant="outline">
                   同名服务池 {poolOrdinal.index}/{poolOrdinal.total}
                 </Badge>
               )}
@@ -514,11 +514,7 @@ function PoolRow({
                 kind="id"
                 label={poolOrdinal ? `复制服务池「${poolIdentity}」ID` : "复制服务池 ID"}
               />
-              {pool.enabled ? null : (
-                <Badge variant="outline" className="text-2xs">
-                  已停用
-                </Badge>
-              )}
+              {pool.enabled ? null : <Badge variant="outline">已停用</Badge>}
               {affectedCount > 0 && <AffectedCountChip count={affectedCount} />}
             </div>
             <div className="flex items-center gap-2">
@@ -538,14 +534,10 @@ function PoolRow({
             </span>
             <div className="flex flex-wrap gap-1">
               {pool.availability.draining > 0 && (
-                <Badge variant="warning" className="text-2xs">
-                  {pool.availability.draining} 停流
-                </Badge>
+                <Badge variant="warning">{pool.availability.draining} 停流</Badge>
               )}
               {pool.availability.offline > 0 && (
-                <Badge variant="danger" className="text-2xs">
-                  {pool.availability.offline} 离线
-                </Badge>
+                <Badge variant="danger">{pool.availability.offline} 离线</Badge>
               )}
             </div>
           </div>
@@ -623,9 +615,7 @@ function PoolStatusCell({
         <RuntimeStatusBadge axis="routing" value={effectiveRouting} prefix="路由" />
       </div>
       <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
-        <Badge variant="outline" className="text-2xs">
-          mode · {routerMode}
-        </Badge>
+        <Badge variant="outline">mode · {routerMode}</Badge>
         {routerFreshness && <FreshnessIndicator source={routerFreshness} />}
         {topologyFreshness && <FreshnessIndicator source={topologyFreshness} />}
       </div>
@@ -672,7 +662,7 @@ function PoolMembersSubRows({
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <span className="font-medium">{m.name}</span>
                   {memberOrdinal && (
-                    <Badge variant="outline" className="text-2xs">
+                    <Badge variant="outline">
                       同名实例 {memberOrdinal.index}/{memberOrdinal.total}
                     </Badge>
                   )}
@@ -682,9 +672,7 @@ function PoolMembersSubRows({
                     label={memberOrdinal ? `复制实例「${memberIdentity}」ID` : "复制实例 ID"}
                   />
                 </span>
-                <Badge variant="outline" className="text-2xs">
-                  {trafficStateLabel(m.traffic_state)}
-                </Badge>
+                <Badge variant="outline">{trafficStateLabel(m.traffic_state)}</Badge>
                 <span className="text-muted-foreground">
                   权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
                 </span>

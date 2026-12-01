@@ -135,11 +135,7 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                   <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                 </TreeItemIndicator>
                 <span className={styles.ellipsis}>{g.project_name}</span>
-                {g.remaining > 0 && (
-                  <span className={styles.countBadge}>
-                    <Badge>{g.remaining}</Badge>
-                  </span>
-                )}
+                {g.remaining > 0 && <Badge>{g.remaining}</Badge>}
               </TreeItemLabel>
 
               <TreeGroup className={styles.batchList}>
@@ -159,17 +155,15 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                         <div className={styles.batchTitleRow}>
                           <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
                           <span className={styles.batchName}>{b.batch_name}</span>
-                          <span className={styles.statusBadge}>
-                            <Badge variant={variant}>
-                              {b.status === "annotating"
-                                ? "进行"
-                                : b.status === "rejected"
-                                  ? "驳回"
-                                  : b.status === "reviewing"
-                                    ? "送审"
-                                    : "未启"}
-                            </Badge>
-                          </span>
+                          <Badge variant={variant}>
+                            {b.status === "annotating"
+                              ? "进行"
+                              : b.status === "rejected"
+                                ? "驳回"
+                                : b.status === "reviewing"
+                                  ? "送审"
+                                  : "未启"}
+                          </Badge>
                         </div>
                         <div className={styles.batchMeta}>
                           共 {b.total_tasks} · 完成 {b.completed_tasks}

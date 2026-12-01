@@ -1,7 +1,7 @@
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
@@ -86,17 +86,20 @@ export function ViewerDashboard() {
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
           <div className="flex items-center gap-3">
             <h3 className="text-sm font-semibold">项目列表</h3>
-            <FilterGroup label="状态" hideLabel>
+            <SegmentedControl
+              aria-label="状态"
+              value={filter}
+              onValueChange={(next) => {
+                if (next !== null) setFilter(next);
+              }}
+              className="flex-wrap"
+            >
               {FILTERS.map((option) => (
-                <FilterToggle
-                  key={option}
-                  active={filter === option}
-                  onClick={() => setFilter(option)}
-                >
+                <SegmentedControlItem key={option} value={option}>
                   {option}
-                </FilterToggle>
+                </SegmentedControlItem>
               ))}
-            </FilterGroup>
+            </SegmentedControl>
           </div>
           <SearchInput placeholder="搜索项目..." value={query} onChange={setQuery} width={220} />
         </div>

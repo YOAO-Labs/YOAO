@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useToastStore } from "@/components/ui/Toast";
 import { useProject, useUpdateProject } from "@/hooks/useProjects";
@@ -950,14 +950,9 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
               aria-label="已预标任务处理方式"
               value={predictMode}
               onValueChange={(next) => setPredictMode(next as PredictMode)}
-              className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
             >
               {PREDICT_MODES.map((mode) => (
-                <SegmentedControlItem
-                  key={mode}
-                  value={mode}
-                  className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-                >
+                <SegmentedControlItem key={mode} value={mode} className="h-7">
                   {PREDICT_MODE_LABELS[mode]}
                 </SegmentedControlItem>
               ))}

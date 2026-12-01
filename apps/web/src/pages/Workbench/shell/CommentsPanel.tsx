@@ -69,9 +69,6 @@ function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
-const TAB_BUTTON =
-  "cursor-pointer appearance-none border-0 border-b-2 border-transparent bg-transparent px-2 py-1 text-xs font-semibold text-muted-foreground [font:inherit]";
-const TAB_BUTTON_ACTIVE = "border-foreground bg-selected text-foreground";
 const ICON_BUTTON =
   "inline-flex min-h-7 min-w-7 cursor-pointer appearance-none items-center justify-center rounded-[3px] border-0 bg-transparent text-muted-foreground active:scale-[0.96]";
 
@@ -922,7 +919,7 @@ export function CommentsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border px-3 py-2.5">
       {!hideTabs && (
-        <div className="flex shrink-0 items-center gap-1" role="tablist" aria-label="讨论内容">
+        <div className="tab-list gap-1" role="tablist" aria-label="讨论内容">
           <button
             type="button"
             role="tab"
@@ -930,7 +927,7 @@ export function CommentsPanel({
             aria-selected={tab === "comments"}
             aria-controls={commentsPanelId}
             onClick={() => setTab("comments")}
-            className={cn(TAB_BUTTON, tab === "comments" && TAB_BUTTON_ACTIVE)}
+            className="tab-trigger h-7 text-xs"
           >
             评论{total !== undefined && ` (${total})`}
           </button>
@@ -941,7 +938,7 @@ export function CommentsPanel({
             aria-selected={tab === "history"}
             aria-controls={historyPanelId}
             onClick={() => setTab("history")}
-            className={cn(TAB_BUTTON, tab === "history" && TAB_BUTTON_ACTIVE)}
+            className="tab-trigger h-7 text-xs"
           >
             历史
           </button>

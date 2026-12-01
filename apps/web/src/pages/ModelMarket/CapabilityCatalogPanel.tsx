@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 
 import { useMemo, useState } from "react";
@@ -39,10 +40,6 @@ const RETRY_BTN_CLASS =
   "ml-1 cursor-pointer appearance-none rounded-md border border-border bg-card px-3 py-1 text-xs text-foreground";
 const SELECT_CLASS =
   "appearance-none rounded-md border border-border bg-muted px-2 py-1 text-xs text-foreground";
-const VIEW_BTN_CLASS =
-  "inline-flex h-[26px] w-7 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground";
-const VIEW_BTN_ON_CLASS =
-  "inline-flex h-[26px] w-7 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-card text-foreground ring-1 ring-border";
 
 interface BackendResult {
   backend: MLBackendItem;
@@ -436,26 +433,30 @@ export function CapabilityCatalogPanel() {
           className="w-full min-w-0 appearance-none border-0 bg-transparent text-xs text-foreground outline-none"
         />
       </label>
-      <div className="inline-flex gap-1 rounded-md border border-border bg-muted p-1">
-        <button
-          type="button"
-          className={viewMode === "cards" ? VIEW_BTN_ON_CLASS : VIEW_BTN_CLASS}
-          onClick={() => patchCatalog({ catalogView: "cards" })}
-          aria-pressed={viewMode === "cards"}
+      <SegmentedControl
+        aria-label="模型目录视图"
+        value={viewMode}
+        onValueChange={(next) => {
+          if (next !== null) patchCatalog({ catalogView: next });
+        }}
+      >
+        <SegmentedControlItem
+          value="cards"
+          aria-label="卡片视图"
           title="卡片视图"
+          className="size-7 px-0"
         >
           <Icon name="grid" size={13} />
-        </button>
-        <button
-          type="button"
-          className={viewMode === "list" ? VIEW_BTN_ON_CLASS : VIEW_BTN_CLASS}
-          onClick={() => patchCatalog({ catalogView: "list" })}
-          aria-pressed={viewMode === "list"}
+        </SegmentedControlItem>
+        <SegmentedControlItem
+          value="list"
+          aria-label="列表视图"
           title="列表视图"
+          className="size-7 px-0"
         >
           <Icon name="list" size={13} />
-        </button>
-      </div>
+        </SegmentedControlItem>
+      </SegmentedControl>
       <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
         分组
         <select

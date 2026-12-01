@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ApiError } from "@/api/client";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { Modal } from "@/components/ui/Modal";
@@ -133,18 +133,13 @@ export function ProjectDistributeBatchesModal({ projectId, batchIds, onClose }: 
           setScope(next as "unassigned" | "all");
           setPreview(null);
         }}
-        className={styles.scopeTabs}
+        className="mb-3 flex-wrap"
       >
-        <SegmentedControlItem
-          value="unassigned"
-          className={clsx(styles.scopeChip, scope === "unassigned" && styles.scopeChipActive)}
-          title="只填补未分派的职责，不覆盖已有负责人"
-        >
+        <SegmentedControlItem value="unassigned" title="只填补未分派的职责，不覆盖已有负责人">
           仅未分派的职责
         </SegmentedControlItem>
         <SegmentedControlItem
           value="all"
-          className={clsx(styles.scopeChip, scope === "all" && styles.scopeChipActive)}
           title={batchIds ? "覆盖所选批次中的已有分派" : "覆盖所有非归档批次（含已分派）"}
         >
           {batchIds ? "覆盖选中批次的分派" : "覆盖全部批次"}

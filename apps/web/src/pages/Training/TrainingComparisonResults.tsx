@@ -55,15 +55,9 @@ export function TrainingComparisonResults({
   return (
     <Tabs value={state.view} onValueChange={(view) => onChange("view", view)}>
       <TabsList aria-label="比较视图">
-        <TabsTrigger className="text-foreground" value="summary">
-          指标结果
-        </TabsTrigger>
-        <TabsTrigger className="text-foreground" value="inputs">
-          输入差异
-        </TabsTrigger>
-        <TabsTrigger className="text-foreground" value="curves">
-          训练曲线
-        </TabsTrigger>
+        <TabsTrigger value="summary">指标结果</TabsTrigger>
+        <TabsTrigger value="inputs">输入差异</TabsTrigger>
+        <TabsTrigger value="curves">训练曲线</TabsTrigger>
       </TabsList>
       <TabsContent value="summary" className="mt-4 space-y-5">
         <TrainingComparisonMetricTable experiments={experiments} source="best" />

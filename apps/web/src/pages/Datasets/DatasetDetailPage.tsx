@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ArrowLeft, Grid2X2, List, Upload } from "lucide-react";
 import {
   datasetsApi,
@@ -432,17 +432,11 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
           <CopyableError message={actionError} />
         </div>
       )}
-      <TabsList aria-label="数据集详情页签" className="mb-4 flex flex-wrap gap-1">
+      <TabsList aria-label="数据集详情页签" className="mb-4 flex-wrap">
         {tabs.map((tab) => (
-          <TabsTab
-            key={tab.value}
-            value={tab.value}
-            render={
-              <Button size="sm" variant={state.tab === tab.value ? "primary" : "ghost"}>
-                {tab.label}
-              </Button>
-            }
-          />
+          <TabsTab key={tab.value} value={tab.value}>
+            {tab.label}
+          </TabsTab>
         ))}
       </TabsList>
       {workbench.error && (
@@ -541,34 +535,13 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                   aria-label="内容展示视图"
                   value={state.view}
                   onValueChange={(next) => patch({ view: next === "grid" ? "grid" : undefined })}
-                  className="inline-flex items-center gap-1"
                 >
-                  <SegmentedControlItem
-                    value="table"
-                    aria-label="表格视图"
-                    render={(props) => (
-                      <Button
-                        {...props}
-                        size="sm"
-                        variant={state.view === "table" ? "primary" : "default"}
-                      >
-                        <List className="size-3.5" />
-                      </Button>
-                    )}
-                  />
-                  <SegmentedControlItem
-                    value="grid"
-                    aria-label="网格视图"
-                    render={(props) => (
-                      <Button
-                        {...props}
-                        size="sm"
-                        variant={state.view === "grid" ? "primary" : "default"}
-                      >
-                        <Grid2X2 className="size-3.5" />
-                      </Button>
-                    )}
-                  />
+                  <SegmentedControlItem value="table" aria-label="表格视图" className="size-8 p-0">
+                    <List className="size-3.5" />
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="grid" aria-label="网格视图" className="size-8 p-0">
+                    <Grid2X2 className="size-3.5" />
+                  </SegmentedControlItem>
                 </SegmentedControl>
               </div>
             </div>

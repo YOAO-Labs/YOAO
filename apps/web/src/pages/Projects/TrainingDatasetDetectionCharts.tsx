@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from "react";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
   TrainingDatasetDetectionStatistics,
   TrainingDatasetStatisticHeatmap,
@@ -90,7 +90,7 @@ function Heatmap({
         onValueChange={(next) => {
           if (next === "linear" || next === "sqrt") setScale(next);
         }}
-        className="mt-3 flex gap-1"
+        className="mt-3"
       >
         {(
           [
@@ -98,11 +98,7 @@ function Heatmap({
             ["sqrt", "增强稀疏区域"],
           ] as const
         ).map(([value, label]) => (
-          <SegmentedControlItem
-            key={value}
-            value={value}
-            className="cursor-pointer rounded-md border border-transparent px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-          >
+          <SegmentedControlItem key={value} value={value} className="h-7">
             {label}
           </SegmentedControlItem>
         ))}

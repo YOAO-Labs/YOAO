@@ -6,7 +6,7 @@ import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { bugReportsApi, type BugReportDetail } from "@/api/bug-reports";
 import { useToastStore } from "@/components/ui/Toast";
 import { Icon } from "@/components/ui/Icon";
@@ -431,18 +431,10 @@ export function BugsPage() {
               onValueChange={(next) => {
                 if (next && next !== detail.status) void updateStatus(detail.id, next);
               }}
-              className={styles.statusActions}
+              className="mb-3.5 flex-wrap"
             >
               {STATUS_OPTIONS.map((s) => (
-                <SegmentedControlItem
-                  key={s}
-                  value={s}
-                  className={
-                    detail.status === s
-                      ? `${styles.statusButton} ${styles.statusButtonActive}`
-                      : styles.statusButton
-                  }
-                >
+                <SegmentedControlItem key={s} value={s} className="h-7">
                   {statusLabel[s]}
                 </SegmentedControlItem>
               ))}

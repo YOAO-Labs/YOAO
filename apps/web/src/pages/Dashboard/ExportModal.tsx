@@ -548,7 +548,7 @@ function ExportForm({
                       {(() => {
                         const n = o.members.filter((m) => targets.includes(m.value)).length;
                         return n > 0 ? (
-                          <span className="rounded-full bg-secondary px-1.5 py-px text-2xs font-semibold text-secondary-foreground">
+                          <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold text-secondary-foreground">
                             {n}/{o.members.length}
                           </span>
                         ) : null;

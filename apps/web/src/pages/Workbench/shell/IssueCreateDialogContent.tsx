@@ -7,7 +7,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useCreateFeedback } from "@/hooks/useFeedbacks";
@@ -243,18 +243,12 @@ export default function IssueCreateDialogContent({
             onValueChange={(next) => {
               if (next) setSeverity(next as FeedbackSeverity);
             }}
-            className="flex gap-1.5"
           >
             {(["info", "warn", "blocker"] as const).map((s) => (
               <SegmentedControlItem
                 key={s}
                 value={s}
-                className={cn(
-                  "cursor-pointer appearance-none rounded-xl border px-2.5 py-1 text-xs [font:inherit]",
-                  severity === s
-                    ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
-                    : cn("border-border bg-muted", SEVERITY_TEXT[s]),
-                )}
+                className={SEVERITY_TEXT[s]}
                 data-severity={s}
               >
                 {s === "info" ? "提示" : s === "warn" ? "警告" : "阻断"}

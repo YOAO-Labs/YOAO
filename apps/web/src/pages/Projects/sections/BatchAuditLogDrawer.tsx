@@ -122,7 +122,7 @@ function Entry({ log }: { log: BatchAuditLogEntry }) {
           <span className="text-muted-foreground">
             {before} → <strong className="text-foreground">{after}</strong>
             {reverse && (
-              <span className="ml-1.5 rounded-full bg-status-caution-soft px-1.5 py-px text-2xs text-status-caution">
+              <span className="ml-1.5 rounded-full bg-status-caution-soft px-1.5 py-px text-xs text-status-caution">
                 逆向
               </span>
             )}

@@ -306,7 +306,7 @@ describe("AnnotatePage", () => {
     expect(screen.getByText("该批次没有待重做任务")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "返回全部批次" }));
     expect(screen.queryByRole("button", { name: "选择 b2" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "全部任务" }));
+    fireEvent.click(screen.getByRole("radio", { name: "全部任务" }));
     expect(screen.getByRole("button", { name: "选择 b2" })).toBeInTheDocument();
   });
 

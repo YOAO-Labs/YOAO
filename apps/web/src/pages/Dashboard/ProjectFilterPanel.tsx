@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
-import { FilterSection, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterSection } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Input } from "@/components/shadcn/ui/input";
@@ -99,17 +100,20 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
     >
       <div className="flex flex-col gap-4">
         <FilterSection title="状态">
-          <div className="flex flex-wrap gap-1.5">
+          <SegmentedControl
+            aria-label="项目状态"
+            value={draft.status ?? ""}
+            onValueChange={(next) => {
+              if (next !== null) setDraft({ ...draft, status: next || undefined });
+            }}
+            className="flex-wrap"
+          >
             {STATUS_OPTIONS.map((status) => (
-              <FilterToggle
-                key={status.value}
-                active={(draft.status ?? "") === status.value}
-                onClick={() => setDraft({ ...draft, status: status.value || undefined })}
-              >
+              <SegmentedControlItem key={status.value} value={status.value}>
                 {status.label}
-              </FilterToggle>
+              </SegmentedControlItem>
             ))}
-          </div>
+          </SegmentedControl>
         </FilterSection>
         <FilterSection title="数据类型">
           <div className="flex flex-wrap gap-2">
@@ -137,19 +141,19 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
         </FilterSection>
         <FilterSection title="成员">
           <div className="flex flex-wrap items-center gap-1.5">
-            <FilterToggle
-              active={Boolean(currentUser && draft.member_id === currentUser.id)}
-              disabled={!currentUser}
-              onClick={() => setDraft({ ...draft, member_id: currentUser?.id })}
+            <SegmentedControl
+              aria-label="成员范围"
+              value={!draft.member_id ? "all" : draft.member_id === currentUser?.id ? "mine" : null}
+              onValueChange={(next) => {
+                if (next !== null)
+                  setDraft({ ...draft, member_id: next === "mine" ? currentUser?.id : undefined });
+              }}
             >
-              我参与的
-            </FilterToggle>
-            <FilterToggle
-              active={!draft.member_id}
-              onClick={() => setDraft({ ...draft, member_id: undefined })}
-            >
-              不限
-            </FilterToggle>
+              <SegmentedControlItem value="mine" disabled={!currentUser}>
+                我参与的
+              </SegmentedControlItem>
+              <SegmentedControlItem value="all">不限</SegmentedControlItem>
+            </SegmentedControl>
             {draft.member_id && (
               <ActiveFilterChip
                 label="已选成员"

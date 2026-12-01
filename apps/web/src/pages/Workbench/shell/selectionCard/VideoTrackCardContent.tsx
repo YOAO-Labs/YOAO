@@ -34,7 +34,7 @@ import { VideoKeyframeControls } from "./VideoKeyframeControls";
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
 
 const FRAME_CHIP_BASE =
-  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-2xs font-medium tabular-nums whitespace-nowrap";
+  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium tabular-nums whitespace-nowrap";
 const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-secondary text-secondary-foreground`;
 const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-status-danger`;
 
@@ -73,7 +73,7 @@ const KF_ACTION_ROW_CLASS = "flex min-w-0 flex-wrap justify-end gap-1";
 const KF_BUTTON_CLASS = "size-7! min-w-7! justify-center! rounded-lg! p-0!";
 const SUCCESS_BUTTON_CLASS = "text-status-positive!";
 const DANGER_BUTTON_CLASS = "text-status-danger!";
-const COMPACT_BADGE_CLASS = "[&_span]:text-2xs! [&_span]:px-1.5!";
+const COMPACT_BADGE_CLASS = "[&_span]:px-1.5!";
 
 export interface VideoTrackCardContentProps {
   selectedTrack: VideoTrackAnnotation;

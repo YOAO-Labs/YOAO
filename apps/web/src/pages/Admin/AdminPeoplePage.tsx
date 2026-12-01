@@ -12,7 +12,7 @@ import {
   DrawerContent,
   DrawerTitle,
 } from "@ui-sdk/react/drawer";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -376,14 +376,10 @@ function PeopleFilterOptions<Value extends string>({
           const option = options.find(({ v }) => v === next);
           if (option) onChange(option.v);
         }}
-        className="flex h-9 min-w-0 gap-0.5 rounded-md bg-muted p-0.5"
+        className="w-full min-w-0"
       >
         {options.map(({ v, label }) => (
-          <SegmentedControlItem
-            key={v}
-            value={v}
-            className="flex-1 cursor-pointer whitespace-nowrap rounded-sm px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-checked:bg-selected data-checked:text-foreground data-checked:shadow-[inset_0_-2px_var(--sc-foreground)]"
-          >
+          <SegmentedControlItem key={v} value={v} className="h-7 flex-1 px-2">
             {label}
           </SegmentedControlItem>
         ))}

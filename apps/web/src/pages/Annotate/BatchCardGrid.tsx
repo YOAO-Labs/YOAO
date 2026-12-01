@@ -110,11 +110,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
             <div key={g.project_id} className={styles.projectSection}>
               <div className={styles.projectHeader}>
                 <span className={styles.projectName}>{g.project_name}</span>
-                {g.remaining > 0 && (
-                  <span className={styles.remainingBadge}>
-                    <Badge>待标 {g.remaining}</Badge>
-                  </span>
-                )}
+                {g.remaining > 0 && <Badge>待标 {g.remaining}</Badge>}
               </div>
               <div className={styles.grid}>
                 {g.items
@@ -144,11 +140,9 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                         <div className={styles.body}>
                           <div className={styles.cardTop}>
                             <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <span className={styles.cardStatus}>
-                              <Badge variant={s.variant} dot>
-                                {s.label}
-                              </Badge>
-                            </span>
+                            <Badge variant={s.variant} dot className="ml-auto">
+                              {s.label}
+                            </Badge>
                           </div>
                           <div className={styles.cardName}>{b.batch_name}</div>
                           <div className={styles.progress}>

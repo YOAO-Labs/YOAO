@@ -326,9 +326,7 @@ function DiagnosticRow({
           <Icon name={sevToken.icon} size={11} />
           <span>{sevToken.label}</span>
         </Badge>
-        <Badge variant="outline" className="text-2xs">
-          {diagnostic.code}
-        </Badge>
+        <Badge variant="outline">{diagnostic.code}</Badge>
         <span className="text-2xs text-muted-foreground">{diagnostic.source}</span>
       </div>
       <div className="text-sm">

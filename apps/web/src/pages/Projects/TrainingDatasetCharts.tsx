@@ -1,10 +1,9 @@
 import { useId, useState } from "react";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
   TrainingDatasetClassPage,
   TrainingDatasetInsightOverview,
 } from "@/api/trainingDatasets";
-import { Button } from "@/components/ui/Button";
 
 type Split = "train" | "val";
 
@@ -162,7 +161,6 @@ export function TrainingDatasetClassChart({
             aria-label="类别图计数单位"
             value={unit}
             onValueChange={(next) => setUnit(next as "images" | "instances")}
-            className="flex rounded-md border border-border p-0.5"
           >
             {(
               [
@@ -170,24 +168,9 @@ export function TrainingDatasetClassChart({
                 ["images", "图片"],
               ] as const
             ).map(([value, name]) => (
-              <SegmentedControlItem
-                key={value}
-                value={value}
-                render={(props) => (
-                  <Button
-                    {...props}
-                    size="xs"
-                    variant="ghost"
-                    className={
-                      unit === value
-                        ? "bg-selected font-semibold text-foreground"
-                        : "text-muted-foreground"
-                    }
-                  >
-                    {name}
-                  </Button>
-                )}
-              />
+              <SegmentedControlItem key={value} value={value} className="h-7">
+                {name}
+              </SegmentedControlItem>
             ))}
           </SegmentedControl>
           <label className="sr-only" htmlFor={`${id}-split`}>

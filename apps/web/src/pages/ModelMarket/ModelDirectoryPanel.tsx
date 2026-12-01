@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import {
   classSourceLabel,
   isImageDetectionEntry,
@@ -422,7 +422,7 @@ function VariantOptions({
       onValueChange={(next) => {
         if (next) onSelect(next);
       }}
-      className="flex flex-wrap gap-1.5"
+      className="flex-wrap"
     >
       {group.entries.map((variant) => (
         <SegmentedControlItem
@@ -433,7 +433,7 @@ function VariantOptions({
               .map(([key, value]) => `${key}=${value}`)
               .join(" · ") || "默认规格"
           }
-          className={`min-w-7 cursor-pointer rounded border px-2 py-1 font-mono text-xs transition-colors ${variant.id === entry.id ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+          className="h-7 px-2 font-mono"
         >
           {variantLabel(variant)}
         </SegmentedControlItem>

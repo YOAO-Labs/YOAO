@@ -3,11 +3,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const surfaces = [
-  ["project administrator", "pages/Dashboard/DashboardPage.tsx", "FilterGroup"],
-  ["super administrator", "pages/Dashboard/AdminProjectsDashboard.tsx", "FilterGroup"],
-  ["viewer projects", "pages/Dashboard/ViewerDashboard.tsx", "FilterGroup"],
+  ["project administrator", "pages/Dashboard/DashboardPage.tsx", "SegmentedControl"],
+  ["super administrator", "pages/Dashboard/AdminProjectsDashboard.tsx", "SegmentedControl"],
+  ["viewer projects", "pages/Dashboard/ViewerDashboard.tsx", "SegmentedControl"],
   ["datasets", "pages/Datasets/DatasetsPage.tsx", "FilterGroup"],
-  ["annotation queue", "pages/Annotate/AnnotatePage.tsx", "FilterGroup"],
+  ["annotation queue", "pages/Annotate/AnnotatePage.tsx", "SegmentedControl"],
   ["bug reports", "pages/Bugs/BugsPage.tsx", "FilterGroup"],
   ["review assignee", "pages/Review/ReviewPage.tsx", "FilterGroup"],
   ["people analysis", "pages/Admin/AdminPeoplePage.tsx", "FilterGroup"],
@@ -17,17 +17,17 @@ const surfaces = [
   ["image preannotation jobs", "pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx", "FilterGroup"],
   ["video tracker jobs", "pages/ModelMarket/VideoTrackerJobsPage.tsx", "FilterGroup"],
   ["members", "pages/Users/UsersPage.tsx", "FilterPanel"],
-  ["invitations", "components/users/InvitationListPanel.tsx", "FilterPanel"],
+  ["invitations", "components/users/InvitationListPanel.tsx", "SegmentedControl"],
   ["audit", "pages/Audit/AuditPage.tsx", "FilterPanel"],
   ["task batch scope", "pages/Workbench/shell/TaskQueuePanel.tsx", "FilterGroup"],
-  ["AI frame/source/confidence", "pages/Workbench/shell/AIInspectorPanel.tsx", "FilterGroup"],
-  ["offline queue", "pages/Workbench/shell/OfflineQueueDrawerContent.tsx", "FilterGroup"],
-  ["discussion issues", "pages/Workbench/shell/DiscussionIssuesTab.tsx", "FilterGroup"],
+  ["AI frame/source/confidence", "pages/Workbench/shell/AIInspectorPanel.tsx", "SegmentedControl"],
+  ["offline queue", "pages/Workbench/shell/OfflineQueueDrawerContent.tsx", "SegmentedControl"],
+  ["discussion issues", "pages/Workbench/shell/DiscussionIssuesTab.tsx", "SegmentedControl"],
   ["comment read scope", "pages/Workbench/shell/CommentsPanel.tsx", "FilterGroup"],
-  ["mask QC", "pages/Workbench/shell/MaskQcPanel.tsx", "FilterGroup"],
+  ["mask QC", "pages/Workbench/shell/MaskQcPanel.tsx", "SegmentedControl"],
   ["point-cloud QC", "pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx", "FilterGroup"],
-  ["notifications", "components/shell/NotificationsPopover.tsx", "FilterGroup"],
-  ["jobs center", "components/shell/JobsBell.tsx", "FilterGroup"],
+  ["notifications", "components/shell/NotificationsPopover.tsx", "SegmentedControl"],
+  ["jobs center", "components/shell/JobsBell.tsx", "SegmentedControl"],
   [
     "complex expressions",
     "pages/Projects/data-manager/DataManagerExpressionEditor.tsx",
@@ -64,6 +64,8 @@ function importsControl(tag, control) {
     : source.startsWith(".")
       ? resolve(dirname(declaration.getSourceFile().fileName), source)
       : undefined;
+  if (control === "SegmentedControl")
+    return target === resolve(src, "components/shadcn/ui/toggle-group");
   return target === filters || target?.startsWith(filters + sep);
 }
 

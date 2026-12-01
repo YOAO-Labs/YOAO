@@ -1,4 +1,4 @@
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 
 const OUTPUT_MODES: readonly TextOutputMode[] = ["box", "mask", "both"];
@@ -21,14 +21,9 @@ export default function SamOutputModeControl({ value, onChange }: SamOutputModeC
       onValueChange={(next) => {
         if (next) onChange(next as TextOutputMode);
       }}
-      className="inline-flex w-fit rounded-md border border-border bg-background p-0.5"
     >
       {OUTPUT_MODES.map((mode) => (
-        <SegmentedControlItem
-          key={mode}
-          value={mode}
-          className="cursor-pointer rounded-sm px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground"
-        >
+        <SegmentedControlItem key={mode} value={mode} className="h-7">
           {OUTPUT_MODE_LABELS[mode]}
         </SegmentedControlItem>
       ))}

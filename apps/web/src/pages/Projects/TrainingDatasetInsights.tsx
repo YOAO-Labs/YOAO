@@ -498,7 +498,7 @@ function InsightsContent({
           }
         }}
       >
-        <TabsList className="mt-4 flex gap-2 border-b border-border pb-3" aria-label="数据洞察视图">
+        <TabsList className="mt-4" aria-label="数据洞察视图">
           {(
             [
               ["overview", "概览与类别"],
@@ -506,11 +506,7 @@ function InsightsContent({
               ["compare", "版本比较"],
             ] as const
           ).map(([value, label]) => (
-            <TabsTab
-              key={value}
-              value={value}
-              className="cursor-pointer rounded-md border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-selected:bg-selected data-selected:font-semibold data-selected:shadow-[inset_0_-2px_var(--sc-foreground)] data-selected:text-foreground"
-            >
+            <TabsTab key={value} value={value}>
               {label}
             </TabsTab>
           ))}

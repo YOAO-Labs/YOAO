@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,7 +8,6 @@ import {
 } from "@/api/videoTracker";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { cn } from "@/lib/utils";
 
 function metric(value: unknown): string {
   return typeof value === "number" ? value.toFixed(3) : "暂无";
@@ -152,23 +152,20 @@ export function VideoTrackQualitySidebar({
           {runsQuery.data?.length ?? 0} boundaries
         </span>
       </div>
-      <div className="flex gap-1 overflow-x-auto pb-1">
+      <SegmentedControl
+        aria-label="质量分析记录"
+        value={selectedRunId}
+        onValueChange={(next) => {
+          if (next !== null) setRunId(next);
+        }}
+        className="overflow-x-auto"
+      >
         {(runsQuery.data ?? []).map((item, index) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setRunId(item.id)}
-            className={cn(
-              "min-h-10 shrink-0 rounded border px-2 text-xs active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              item.id === selectedRunId
-                ? "border-strong bg-selected text-foreground shadow-[inset_0_-2px_0_var(--sc-foreground)]"
-                : "border-border bg-card text-muted-foreground",
-            )}
-          >
+          <SegmentedControlItem key={item.id} value={item.id} className="h-10 px-2">
             B{index + 1} · {item.status}
-          </button>
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
       {run && (
         <>
           <div className="grid grid-cols-4 gap-px overflow-hidden rounded bg-border">

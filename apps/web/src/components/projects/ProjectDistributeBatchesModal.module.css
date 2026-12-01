@@ -4,30 +4,6 @@
   color: var(--sc-muted-foreground);
 }
 
-.scopeTabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-.scopeChip {
-  padding: 4px 10px;
-  border: 1px solid var(--sc-border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--sc-foreground);
-  cursor: pointer;
-  font-size: 12px;
-  font-family: inherit;
-}
-
-.scopeChipActive {
-  border-color: var(--sc-border-strong);
-  background: var(--sc-selected);
-  color: var(--sc-foreground);
-  box-shadow: inset 0 -1px var(--sc-foreground);
-}
-
 .loading {
   padding: 16px;
   text-align: center;

@@ -3,10 +3,9 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import {
   Table,
@@ -282,24 +281,9 @@ function BindingToolbar({
           onValueChange={(next) =>
             patchUrl({ bindingView: next === "by-pool" ? "by-pool" : "by-project" })
           }
-          className="inline-flex items-center gap-1"
         >
-          <SegmentedControlItem
-            value="by-project"
-            render={(props) => (
-              <Button {...props} size="sm" variant={isByProject ? "primary" : "ghost"}>
-                按项目
-              </Button>
-            )}
-          />
-          <SegmentedControlItem
-            value="by-pool"
-            render={(props) => (
-              <Button {...props} size="sm" variant={!isByProject ? "primary" : "ghost"}>
-                按服务池
-              </Button>
-            )}
-          />
+          <SegmentedControlItem value="by-project">按项目</SegmentedControlItem>
+          <SegmentedControlItem value="by-pool">按服务池</SegmentedControlItem>
         </SegmentedControl>
         <span
           className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground"
@@ -347,7 +331,7 @@ function ProjectBindingRow({
         <div className="flex min-w-0 items-center gap-1">
           <span className="font-medium">{binding.project_name}</span>
           {ordinal && (
-            <Badge variant="outline" className="text-2xs">
+            <Badge variant="outline">
               同名项目 {ordinal.index}/{ordinal.total}
             </Badge>
           )}
@@ -362,7 +346,7 @@ function ProjectBindingRow({
         {binding.pools.length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {binding.pools.map((p) => (
-              <Badge key={p.id} variant="outline" className="text-2xs">
+              <Badge key={p.id} variant="outline">
                 {p.name}
               </Badge>
             ))}
@@ -418,7 +402,7 @@ function PoolBindingRow({
         <div className="flex min-w-0 items-center gap-1">
           <span className="font-medium">{binding.pool.name}</span>
           {ordinal && (
-            <Badge variant="outline" className="text-2xs">
+            <Badge variant="outline">
               同名服务池 {ordinal.index}/{ordinal.total}
             </Badge>
           )}
@@ -439,7 +423,7 @@ function PoolBindingRow({
         {binding.projects.length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {binding.projects.map((p) => (
-              <Badge key={p.project_id} variant="outline" className="text-2xs">
+              <Badge key={p.project_id} variant="outline">
                 {p.project_name}
               </Badge>
             ))}
