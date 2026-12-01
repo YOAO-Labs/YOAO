@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
@@ -107,7 +108,7 @@ function start(): ManagedOriginalReclaimStart {
     existing: false,
   };
 }
-function mount(nested = false) {
+function mount(onCloseDetail?: () => void) {
   const client = createTestQueryClient();
   clients.push(client);
   const denied = vi.fn();
@@ -121,8 +122,8 @@ function mount(nested = false) {
     );
     return (
       <QueryClientProvider client={client}>
-        {nested ? (
-          <Modal open onClose={vi.fn()} title="托管原件保留详情">
+        {onCloseDetail ? (
+          <Modal open onClose={onCloseDetail} title="托管原件保留详情">
             {content}
           </Modal>
         ) : (
@@ -472,18 +473,24 @@ it.each(["record", "session", "policy"])(
 );
 
 it("scopes Escape to the confirmation and restores the trigger inside the original detail", async () => {
-  mount(true);
-  await expand();
-  const dialog = await review();
-  expect(dialog).toBeInTheDocument();
-  fireEvent.keyDown(dialog, { key: "Escape" });
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "确认准确版本回收" })).not.toBeInTheDocument(),
-  );
-  expect(screen.getByRole("dialog", { name: "托管原件保留详情" })).toBeInTheDocument();
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "预览准确版本回收" })).toHaveFocus(),
-  );
+  const user = userEvent.setup();
+  const closeDetail = vi.fn();
+  mount(closeDetail);
+  const detail = screen.getByRole("dialog", { name: "托管原件保留详情" });
+  await user.click(within(detail).getByText("受控回收", { selector: "summary" }));
+  const reasonField = await within(detail).findByRole("textbox", { name: "回收原因" });
+  fireEvent.change(reasonField, { target: { value: reason } });
+  const trigger = within(detail).getByRole("button", { name: "预览准确版本回收" });
+  await user.click(trigger);
+
+  const confirmation = await screen.findByRole("dialog", { name: "确认准确版本回收" });
+  expect(within(confirmation).getByRole("button", { name: "返回检查" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+
+  expect(confirmation).not.toBeInTheDocument();
+  expect(closeDetail).not.toHaveBeenCalled();
+  expect(detail).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });
 
 it("translates precise reference, Gate and immutable-version blockers without exposing internal codes", async () => {
