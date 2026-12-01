@@ -14,8 +14,7 @@ BEGIN
     );
     RETURN FOUND;
 END;
-$function$
-;
+$function$;
 -- aap-statement-break
 CREATE OR REPLACE FUNCTION yoao_learning_v1.selection_due_studies()
  RETURNS SETOF uuid
@@ -26,8 +25,7 @@ AS $function$
     SELECT s.id FROM public.training_studies AS s
     WHERE (s.scheduling AND s.status <> 'blocked') OR s.status IN ('active','cancelling')
     ORDER BY s.last_checked_at NULLS FIRST, s.id LIMIT 100
-$function$
-;
+$function$;
 -- aap-statement-break
 CREATE OR REPLACE FUNCTION yoao_identity_deactivation_v1.process_due_deactivations(p_request jsonb)
  RETURNS jsonb
@@ -218,8 +216,7 @@ BEGIN
         'blocked_last_super_admin', v_blocked, 'has_more', v_has_more
     );
 END;
-$function$
-;
+$function$;
 -- aap-statement-break
 CREATE OR REPLACE FUNCTION yoao_identity_suspensions_v1.execute_suspension_command(p_command jsonb)
  RETURNS jsonb
@@ -742,5 +739,4 @@ EXCEPTION
     WHEN OTHERS THEN
         RETURN yoao_identity_suspensions_v1._failure('unavailable', 503, NULL);
 END;
-$function$
-;
+$function$;
