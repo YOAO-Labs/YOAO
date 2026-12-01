@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
 import json
@@ -6628,13 +6628,15 @@ def _verify_audit_daily_projection_boundary(
         raise RuntimeError("Audit daily ownership or fixed refresh privileges differ")
 
     action = f"probe.audit.daily.{uuid4().hex}"
+    completed_day = datetime.now(timezone.utc).date().replace(day=1) - timedelta(days=1)
     execute(
         "owner",
         owner_password,
+        "SELECT yoao_audit_v1.maintenance_command(jsonb_build_object("
+        "'schema','aap-audit-maintenance/v1','operation','ensure',"
+        f"'month','{completed_day.replace(day=1)}')); "
         "INSERT INTO public.audit_logs(action,target_type,actor_role,status_code,created_at) "
-        f"VALUES ('{action}','verifier','super_admin',200,"
-        "(date_trunc('day',CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
-        "-interval '1 hour');",
+        f"VALUES ('{action}','verifier','super_admin',200,'{completed_day} 23:00:00+00');",
     )
     execute(
         AUDIT_DAILY_REFRESH_ROLE,
