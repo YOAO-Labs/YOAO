@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from datetime import timedelta
 import threading
 from types import SimpleNamespace
 import uuid
@@ -278,10 +279,18 @@ async def test_window_open_retains_original_parent_and_physical_identity_guards(
         prepared.baseline_sha256 = None
     elif problem == "active":
         last_attempt = await copies.last(db_session, prepared)
+        now = inventories.now()
         await db_session.execute(
             update(Attempt)
             .where(Attempt.id == last_attempt.id)
-            .values(status="running")
+            .values(
+                status="running",
+                started_at=now,
+                completed_at=None,
+                lease_token=uuid.uuid4(),
+                lease_expires_at=now + timedelta(minutes=5),
+                heartbeat_at=now,
+            )
         )
     elif problem == "permit":
         operation = StorageOperation(
@@ -479,6 +488,9 @@ async def bound_reader(world, kind):
                 window_revision=world.window_revision,
                 status="running",
                 started_at=inventories.now(),
+                lease_token=uuid.uuid4(),
+                lease_expires_at=inventories.now() + timedelta(minutes=5),
+                heartbeat_at=inventories.now(),
             )
             owner_id = job.id
         else:
@@ -517,6 +529,9 @@ async def bound_reader(world, kind):
                 operation="run",
                 status="running",
                 started_at=inventories.now(),
+                lease_token=uuid.uuid4(),
+                lease_expires_at=inventories.now() + timedelta(minutes=5),
+                heartbeat_at=inventories.now(),
             )
             child.last_attempt_id = record.id
             job.payload = {

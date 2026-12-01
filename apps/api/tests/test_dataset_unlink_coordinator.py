@@ -86,6 +86,12 @@ def _creation_job(
             "mode": "link",
         },
         result={"retained": str(job_id)},
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     if status in {"completed", "failed", "cancelled"}:
         job.completed_at = datetime(2026, 1, 2, tzinfo=timezone.utc)

@@ -330,6 +330,7 @@ async def test_actual_job_and_notification_lists_use_owner_scope(test_engine, ac
                 status="completed",
                 payload={},
                 result={},
+                completed_at=datetime.now(timezone.utc),
             )
             db.add(job)
             await db.flush()
@@ -369,6 +370,7 @@ async def test_actual_job_and_notification_lists_use_owner_scope(test_engine, ac
                     status="completed",
                     payload={},
                     result={},
+                    completed_at=datetime.now(timezone.utc),
                 )
                 db.add(denied_job)
                 await db.flush()

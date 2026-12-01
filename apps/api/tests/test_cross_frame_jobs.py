@@ -170,6 +170,16 @@ async def _create_worker_job(db, *, owner_id, target_statuses):
                 for frame_index in range(1, len(target_statuses) + 1)
             ],
         },
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db.add(job)
     await db.flush()
@@ -301,6 +311,11 @@ async def test_cross_frame_progress_replaces_result_and_persists_progress(
         status=AsyncJobStatus.RUNNING.value,
         started_at=datetime.now(timezone.utc),
         result={"obsolete_key": True},
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
@@ -346,6 +361,7 @@ async def test_cross_frame_cancel_writer_overwrites_terminal_job(
         completed_at=datetime.now(timezone.utc),
         result={"previous": True},
         error_message="earlier execution issue",
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
     )
     db_session.add(job)
     await db_session.flush()

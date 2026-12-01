@@ -92,6 +92,14 @@ class _SignalWorld:
                 payload=payload or {},
                 result=result or {},
                 celery_task_id=task_id,
+                started_at=(
+                    datetime.now(timezone.utc) if (status) == "running" else None
+                ),
+                completed_at=(
+                    datetime.now(timezone.utc)
+                    if (status) in ("completed", "failed", "cancelled")
+                    else None
+                ),
             )
             db.add(created)
             await db.commit()
@@ -116,6 +124,23 @@ class _SignalWorld:
                 rollback_async_job_id=async_job_id if rollback else None,
                 token_hash=uuid.uuid4().hex + uuid.uuid4().hex,
                 status=status,
+                completed_at=(
+                    datetime.now(timezone.utc)
+                    if status
+                    in (
+                        "completed",
+                        "partial",
+                        "failed",
+                        "cancelled",
+                        "rolling_back",
+                        "rollback_failed",
+                        "rolled_back",
+                    )
+                    else None
+                ),
+                rolled_back_at=(
+                    datetime.now(timezone.utc) if status == "rolled_back" else None
+                ),
                 plan_digest=_HEX64,
                 request_json={},
                 plan_json={},

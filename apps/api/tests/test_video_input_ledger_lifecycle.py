@@ -228,7 +228,9 @@ async def test_video_lineage_keeps_original_task_and_blocks_retirement_until_unr
         for task, raw in rows
     )
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": plan.input.job_id},
     )
     assert (await _sweep(db_session)).expired == 0
@@ -301,7 +303,9 @@ async def test_video_retirement_preserves_ready_receipts_and_terminalizes_every_
         ),
     )
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": plan.input.job_id},
     )
     await db_session.execute(

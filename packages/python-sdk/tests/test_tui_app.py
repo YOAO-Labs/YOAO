@@ -752,6 +752,10 @@ async def test_me_failure_degrades_people_tab():
 async def test_refresh_guards_release_after_exception_and_map_training_statuses(
     monkeypatch,
 ):
+    from types import SimpleNamespace
+
+    from textual.worker import WorkerState
+
     from yoao.tui.app import _TRAINING_STATUS_STYLE
 
     for status in ("preparing", "training", "evaluating", "uploading"):
@@ -779,12 +783,21 @@ async def test_refresh_guards_release_after_exception_and_map_training_statuses(
         assert app._training_refreshing is False
 
         monkeypatch.setattr(app, "run_worker", original_run_worker)
+        stale_worker = SimpleNamespace(group="jobs")
+        active_worker = SimpleNamespace(group="jobs")
         app._jobs_refreshing = True
         app._jobs_refresh_pending = True
+        app._jobs_worker = active_worker
+        app.on_worker_state_changed(
+            SimpleNamespace(worker=stale_worker, state=WorkerState.CANCELLED)
+        )
+        assert app._jobs_refreshing is True
+        assert app._jobs_refresh_pending is True
+
         app._render_jobs(
             JobPage(items=[_job("running")], total=1),
             offset=app._jobs_offset,
-            request=app._jobs_request + 1,
+            request=app._jobs_request,
         )
         await _settle(app, pilot)
         assert app._jobs_refreshing is False

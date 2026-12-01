@@ -1,5 +1,7 @@
 """Physical output verification and real training execution ownership fences."""
 
+from datetime import datetime, timezone
+
 import asyncio
 from copy import deepcopy
 from dataclasses import replace
@@ -343,6 +345,7 @@ async def execution_world(db_session, super_admin):
         status="running",
         celery_task_id="owned-training-task",
         payload={"training_dataset_id": str(version_id)},
+        started_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()

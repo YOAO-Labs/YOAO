@@ -1,5 +1,7 @@
 """Report evidence, pure-parse cache, independent attempts and project authority."""
 
+from datetime import datetime, timezone
+
 import copy
 import asyncio
 import hashlib
@@ -263,6 +265,7 @@ async def test_authorized_final_reader_is_independent_of_registration_and_curren
     report["comparison"]["evaluator"]["options"]["imgsz"] = 640
     raw = json.dumps(report).encode()
     attempt.status = run.status = "succeeded"
+    attempt.completed_at = run.completed_at = datetime.now(timezone.utc)
     storage_owner = training_run_storage.resolve(run)
     attempt.artifacts = {
         "metrics.json": {
@@ -356,6 +359,7 @@ async def test_report_read_serializes_run_deletion(test_engine, monkeypatch, mis
             config_digest=sample_run.config_digest,
             request_id=uuid.uuid4(),
             request_digest="a" * 64,
+            completed_at=datetime.now(timezone.utc),
         )
         seed.add(run)
         await seed.flush()
@@ -373,6 +377,7 @@ async def test_report_read_serializes_run_deletion(test_engine, monkeypatch, mis
                 },
                 "best.pt": {"role": "weights", "sha256": "b" * 64},
             },
+            completed_at=datetime.now(timezone.utc),
         )
         seed.add(attempt)
         await seed.flush()

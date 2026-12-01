@@ -1,5 +1,7 @@
 """Training hub discovery preserves management scope and execution identity."""
 
+from datetime import datetime, timezone
+
 import uuid
 from datetime import timedelta
 
@@ -41,6 +43,11 @@ async def add_run(
         status=status,
         config={"framework": framework, "parameters": {"epochs": 10}},
         config_digest="b" * 64,
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("succeeded", "failed", "cancelled")
+            else None
+        ),
     )
     db.add(run)
     await db.flush()

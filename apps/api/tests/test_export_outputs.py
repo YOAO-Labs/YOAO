@@ -677,6 +677,7 @@ async def test_project_and_job_removal_do_not_discard_output_deadline(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(job)
     await db_session.flush()

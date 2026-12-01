@@ -5,6 +5,7 @@ S2 · POST /batches/{id}/reset 终极重置到 draft（起始状态矩阵、鉴�
 """
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 
@@ -544,6 +545,7 @@ async def test_reset_to_draft_cascades_predictions(
             "total_tasks": 2,
         },
         result={"success_count": 1, "failed_count": 1},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(job)
     await db_session.commit()

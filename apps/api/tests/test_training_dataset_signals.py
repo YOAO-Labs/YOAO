@@ -82,6 +82,7 @@ def world(monkeypatch):
         status="running",
         completed_at=None,
         error_message=None,
+        started_at=datetime.now(timezone.utc),
     )
     db = Session(version, job)
     engine = SimpleNamespace(dispose=AsyncMock())

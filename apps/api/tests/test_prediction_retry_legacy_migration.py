@@ -1,5 +1,7 @@
 """Cold-upgrade legacy claim reclamation requires an explicit queue-drain gate."""
 
+from datetime import datetime, timezone
+
 from pathlib import Path
 import uuid
 
@@ -57,6 +59,7 @@ async def test_legacy_reclamation_refuses_active_jobs_and_requires_drain_ack(
         user_id=owner.id,
         status="running",
         payload={"failed_prediction_id": str(legacy.id)},
+        started_at=datetime.now(timezone.utc),
     )
     db_session.add(legacy_job)
     await db_session.flush()

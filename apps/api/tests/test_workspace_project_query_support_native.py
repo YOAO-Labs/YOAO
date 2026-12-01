@@ -848,6 +848,7 @@ async def test_project_query_batches_jobs_and_pool_keep_legacy_rules(test_engine
                         kind="create_tasks",
                         status="running",
                         created_at=timestamp,
+                        started_at=datetime.now(UTC),
                     ),
                     AsyncJob(
                         id=tie_ids[1],
@@ -855,18 +856,21 @@ async def test_project_query_batches_jobs_and_pool_keep_legacy_rules(test_engine
                         kind="create_tasks",
                         status="failed",
                         created_at=timestamp,
+                        completed_at=datetime.now(UTC),
                     ),
                     AsyncJob(
                         project_id=project.id,
                         kind="batch_predict",
                         status="completed",
                         created_at=timestamp + timedelta(days=1),
+                        completed_at=datetime.now(UTC),
                     ),
                     AsyncJob(
                         project_id=other.id,
                         kind="create_tasks",
                         status="completed",
                         created_at=timestamp + timedelta(days=2),
+                        completed_at=datetime.now(UTC),
                     ),
                 ]
             )

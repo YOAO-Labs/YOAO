@@ -426,6 +426,16 @@ async def test_cancel_uses_locked_repair_batch_state_when_job_read_was_stale_pen
         status=AsyncJobStatus.PENDING.value,
         payload={},
         result={},
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()

@@ -1,5 +1,7 @@
 """Training deletion commits a durable cleanup intent before destructive IO."""
 
+from datetime import datetime, timezone
+
 import os
 import uuid
 from contextlib import nullcontext
@@ -55,6 +57,7 @@ async def terminal_record(db, owner, kind):
         status="failed",
         config={},
         config_digest="a" * 64,
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(run)
     await db.flush()

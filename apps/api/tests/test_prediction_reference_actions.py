@@ -633,7 +633,7 @@ async def test_accept_refreshes_cached_batch_under_final_lock(
         values = (
             {"annotator_id": super_admin[0].id}
             if change == "assignment"
-            else {"status": "completed"}
+            else {"status": "approved"}
         )
         await db_session.execute(
             update(TaskBatch)

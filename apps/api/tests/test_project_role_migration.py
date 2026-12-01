@@ -112,7 +112,7 @@ def test_0174_converts_and_downgrade_refuses(test_db_url, apply_migrations):
                     ]
                     db.add_all(members)
                     batch = await create_batch(
-                        db, project_id=projects[0].id, status="completed"
+                        db, project_id=projects[0].id, status="approved"
                     )
                     batch.annotator_id, batch.reviewer_id = (
                         active_anno.id,

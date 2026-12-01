@@ -676,6 +676,14 @@ async def test_capture_legacy_project_query_and_projection_samples(
                     result={},
                     created_at=_PAST + timedelta(hours=index),
                     updated_at=_PAST + timedelta(hours=index),
+                    started_at=(
+                        datetime.now(timezone.utc) if (status) == "running" else None
+                    ),
+                    completed_at=(
+                        datetime.now(timezone.utc)
+                        if (status) in ("completed", "failed", "cancelled")
+                        else None
+                    ),
                 )
                 db.add(job)
                 jobs.append(job)

@@ -7,6 +7,7 @@ membership stops job/result access.
 """
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 
@@ -65,6 +66,7 @@ async def _make_job(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()
@@ -215,6 +217,7 @@ async def test_export_job_result_denied_to_annotator_membership(
         status="completed",
         payload={},
         result={"download_url": "https://download.invalid/export.zip"},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(job)
     await db_session.commit()

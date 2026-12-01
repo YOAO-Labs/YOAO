@@ -1,6 +1,7 @@
 """Jobs and Audit support contracts for Dataset/DatasetItem deletion."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import json
 from pathlib import Path
@@ -85,6 +86,12 @@ async def _insert_creation_job(
             status=status,
             payload=payload,
             result={"retained": str(job_id)},
+            started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+            completed_at=(
+                datetime.now(timezone.utc)
+                if (status) in ("completed", "failed", "cancelled")
+                else None
+            ),
         )
     )
     await db_session.flush()
@@ -109,6 +116,7 @@ async def test_dataset_import_guard_fails_closed_without_mutating_jobs(
         user_id=actor.id,
         status="running",
         payload={"dataset_id": str(other_dataset_id)},
+        started_at=datetime.now(timezone.utc),
     )
     malformed_jobs = [
         AsyncJob(
@@ -116,6 +124,7 @@ async def test_dataset_import_guard_fails_closed_without_mutating_jobs(
             user_id=actor.id,
             status="running",
             payload={},
+            started_at=datetime.now(timezone.utc),
         ),
         AsyncJob(
             kind="dataset_import",
@@ -128,6 +137,7 @@ async def test_dataset_import_guard_fails_closed_without_mutating_jobs(
             user_id=actor.id,
             status="running",
             payload={"dataset_id": 123},
+            started_at=datetime.now(timezone.utc),
         ),
     ]
     db_session.add_all([target_job, other_job, *malformed_jobs])
@@ -172,6 +182,7 @@ async def test_dataset_import_guard_ignores_terminal_imports(db_session, super_a
             user_id=actor.id,
             status="completed",
             payload={"dataset_id": str(dataset_id)},
+            completed_at=datetime.now(timezone.utc),
         )
     )
     await db_session.flush()

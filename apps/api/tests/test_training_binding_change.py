@@ -478,6 +478,11 @@ async def test_history_counts_all_states_including_unpinned_owners(
             config={},
             config_digest=SHA,
             status=status,
+            completed_at=(
+                datetime.now(timezone.utc)
+                if status in ("succeeded", "failed", "cancelled")
+                else None
+            ),
             storage_ref=None,
         )
         attempt = await insert(
@@ -487,6 +492,11 @@ async def test_history_counts_all_states_including_unpinned_owners(
             run_id=run["id"],
             ordinal=1,
             status=status,
+            completed_at=(
+                datetime.now(timezone.utc)
+                if status in ("succeeded", "failed", "cancelled")
+                else None
+            ),
         )
         model = await insert(
             db,

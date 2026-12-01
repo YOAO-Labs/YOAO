@@ -312,7 +312,7 @@ async def test_interactive_rechecks_batch_and_edit_lease(
 
     async def alter():
         if change == "batch_status":
-            batch.status = "completed"
+            batch.status = "approved"
         elif change == "batch_assignee":
             batch.annotator_id = reviewer[0].id
         else:

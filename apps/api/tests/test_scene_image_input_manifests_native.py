@@ -1,6 +1,7 @@
 """Native image-manifest scope for Scene-mode image Tasks."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from uuid import uuid4
 
@@ -177,6 +178,12 @@ async def test_0227_drain_query_classifies_legacy_scene_image_jobs(db_session):
             celery_task_id=str(job_id),
             payload={"batch_id": None, **(payload or {})},
             result={},
+            started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+            completed_at=(
+                datetime.now(timezone.utc)
+                if (status) in ("completed", "failed", "cancelled")
+                else None
+            ),
         )
 
     jobs = [

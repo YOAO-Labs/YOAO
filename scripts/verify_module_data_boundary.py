@@ -805,13 +805,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "public.check_image_export_scope_committed()",
         )
     },
-    **{
-        signature: "0432_jobs_fixture_presentation.sql"
-        for signature in (
-            "yoao_fixture_v1.guard_presentation_job_update()",
-            "yoao_fixture_v1.guard_presentation_job_dispatch()",
-        )
-    },
+    "yoao_fixture_v1.guard_presentation_job_dispatch()": "0432_jobs_fixture_presentation.sql",
     **{
         signature: "0432_fixture_dataset_identity.sql"
         for signature in (
@@ -1306,6 +1300,7 @@ FUNCTION_BODY_ARTIFACTS = {
         )
     },
     "yoao_jobs_v1.apply_lifecycle(uuid,jsonb)": "0523_ism_async_job_lifecycle_and_checks.sql",
+    "yoao_fixture_v1.guard_presentation_job_update()": "0523_ism_async_job_lifecycle_and_checks.sql",
     **{
         signature: "0524_ism_storage_migration_leases.sql"
         for signature in (
@@ -1505,6 +1500,7 @@ READ_RELATION_SPECS = {
             ("execution_state", "character varying(20)"),
             ("review_state", "character varying(20)"),
         ],
+        "frozen_exclude_columns": ("execution_state", "review_state"),
     },
     "yoao_labeling_v1.video_track_quality_run_rows": {
         "sql": "0428_video_export_core_reads.sql",
@@ -1588,6 +1584,7 @@ READ_RELATION_SPECS = {
             ("submission_kind", "character varying(20)"),
             ("review_outcome", "character varying(20)"),
         ],
+        "frozen_exclude_columns": ("submission_kind", "review_outcome"),
     },
     "yoao_labeling_v1.batch_rows": {
         "sql": "0352_labeling_core_read.sql",
@@ -7205,8 +7202,13 @@ def _normalize_read_relation_observations(
             else expected_owner
         )
         columns = observation.get("columns")
+        frozen_excluded = (
+            set(spec.get("frozen_exclude_columns", ())) if projected else set()
+        )
         expected_columns = [
-            {"name": name, "type": type_name} for name, type_name in spec["columns"]
+            {"name": name, "type": type_name}
+            for name, type_name in spec["columns"]
+            if name not in frozen_excluded
         ]
         owner = observation.get("owner")
         if (
@@ -7250,9 +7252,20 @@ def _read_relation_structure(snapshot: dict[str, dict]) -> dict[str, dict]:
 
 
 def _assert_read_relation_structure_matches(
-    reference: dict[str, dict], observed: dict[str, dict], *, phase: str
+    reference: dict[str, dict],
+    observed: dict[str, dict],
+    *,
+    phase: str,
+    allow_evolved_frozen: bool = False,
 ) -> None:
-    if _read_relation_structure(reference) != _read_relation_structure(observed):
+    ref_struct = _read_relation_structure(reference)
+    obs_struct = _read_relation_structure(observed)
+    if allow_evolved_frozen:
+        for name, spec in READ_RELATION_SPECS.items():
+            if spec.get("frozen_exclude_columns"):
+                ref_struct.pop(name, None)
+                obs_struct.pop(name, None)
+    if ref_struct != obs_struct:
         raise RuntimeError(f"read relation deparser/metadata changed during {phase}")
 
 
@@ -9813,6 +9826,7 @@ def main(
             read_relations_before,
             read_relations_frozen,
             phase="frozen SQL reinstall/rollback",
+            allow_evolved_frozen=True,
         )
         evidence["migrations"]["read_relations_frozen_sql_transaction"] = (
             read_relations_frozen

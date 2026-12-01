@@ -172,6 +172,7 @@ async def test_real_training_rows_protect_and_classify_until_their_saved_owner_i
             config={},
             config_digest="b" * 64,
             status="cancelled",
+            completed_at=datetime.now(timezone.utc),
         )
         purpose, namespace, category = "training-run", "runs", "other_platform"
     elif kind == "preview":

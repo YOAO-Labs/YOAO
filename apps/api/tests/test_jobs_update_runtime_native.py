@@ -394,7 +394,7 @@ async def test_filter_fixture_updates_through_real_login_and_node_contract(
         async with api_sessions() as api:
             await _assert_private_update_denied(
                 runtime,
-                "UPDATE public.async_jobs SET status='running', updated_at=pg_catalog.now() WHERE id=:id",
+                "UPDATE public.async_jobs SET status='running', started_at=COALESCE(started_at, pg_catalog.now()), updated_at=pg_catalog.now() WHERE id=:id",
                 completed.id,
             )
             await _assert_private_update_denied(

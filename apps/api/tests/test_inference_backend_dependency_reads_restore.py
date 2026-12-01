@@ -1,6 +1,7 @@
 """Restore nonempty Learning and Jobs dependency reads from an owned dump."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import asyncio
 import os
@@ -497,6 +498,7 @@ async def _seed_database(engine) -> dict:
             payload={},
             result={},
             error_message="missing registry payload",
+            started_at=datetime.now(timezone.utc),
         )
         db.add_all(
             [
@@ -667,7 +669,7 @@ async def test_dependency_functions_survive_nonempty_owned_dump_restore(
                     world["target_deployment_id"],
                 )
                 await mutation.execute(
-                    "UPDATE public.async_jobs SET status='cancelled' WHERE id=$1::uuid",
+                    "UPDATE public.async_jobs SET status='cancelled', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=$1::uuid",
                     world["target_job_ids"][0],
                 )
                 await mutation.execute(

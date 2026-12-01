@@ -641,6 +641,7 @@ async def test_deletion_intent_blocks_resurrection_and_purge_io_holds_no_domain_
             await db.get(Attempt, world.attempt.id),
         )
         run.status = attempt.status = "failed"
+        run.completed_at = attempt.completed_at = service.now()
         await db.flush()
         await evaluation_data.request_deletion(db, run, at=service.now())
         await db.refresh(run)

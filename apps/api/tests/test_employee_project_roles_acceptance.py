@@ -1,5 +1,7 @@
 """Coordinator-owned HTTP acceptance for one employee across three projects."""
 
+from datetime import datetime, timezone
+
 import uuid
 
 import pytest
@@ -265,6 +267,7 @@ async def test_notification_delivery_uses_actual_job_project_after_revocation(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(job)
     await db_session.flush()

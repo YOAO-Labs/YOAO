@@ -163,6 +163,7 @@ async def test_readiness_counts_real_tasks_valid_recipients_and_all_jobs(
             kind="create_tasks",
             status="running",
             created_at=old,
+            started_at=datetime.now(timezone.utc),
         )
     )
     for _ in range(51):
@@ -172,6 +173,7 @@ async def test_readiness_counts_real_tasks_valid_recipients_and_all_jobs(
                 user_id=admin.id,
                 kind="create_tasks",
                 status="completed",
+                completed_at=datetime.now(timezone.utc),
             )
         )
     await db_session.flush()

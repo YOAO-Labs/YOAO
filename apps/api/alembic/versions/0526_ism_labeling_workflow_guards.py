@@ -310,13 +310,16 @@ def downgrade() -> None:
     _execute(_PREV_TASK_ROWS_VIEW)
 
     upgraded_statements = _statements("0526_ism_labeling_workflow_guards.sql")
-    for stmt in upgraded_statements[1:5]:
-        _execute(
-            stmt.replace(
-                "task.thumbnail_output_id, task.original_id, task.submission_kind, task.review_outcome",
-                "task.thumbnail_output_id, task.original_id",
+    for stmt in upgraded_statements:
+        if stmt.lstrip().startswith(
+            "CREATE OR REPLACE FUNCTION yoao_labeling_v1.lock_"
+        ):
+            _execute(
+                stmt.replace(
+                    "task.thumbnail_output_id, task.original_id, task.submission_kind, task.review_outcome",
+                    "task.thumbnail_output_id, task.original_id",
+                )
             )
-        )
     for key in objects:
         _restore_acl(*key, acls[key])
 

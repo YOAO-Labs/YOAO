@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -176,6 +177,7 @@ async def test_running_legacy_bulk_image_job_is_drained(monkeypatch, scene_mode)
         payload={"execution_scope": "bulk"},
         completed_at=None,
         error_message=None,
+        started_at=datetime.now(timezone.utc),
     )
 
     class Session:

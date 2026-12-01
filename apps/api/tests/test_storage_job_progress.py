@@ -88,7 +88,7 @@ async def test_current_caller_and_locked_database_are_both_required(db_session, 
         await db_session.execute(
             update(AsyncJob)
             .where(AsyncJob.id == job.id)
-            .values(status="cancelled")
+            .values(status="cancelled", completed_at=datetime.now(timezone.utc))
             .execution_options(synchronize_session=False)
         )
     elif mutate == "caller_task":

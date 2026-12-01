@@ -448,7 +448,7 @@ async def test_detach_deleted_dataset_attribution_preserves_batch_identity_and_c
                 dataset_id=dataset.id,
                 display_id=f"SG-B-{uuid.uuid4().hex[:8]}",
                 name="Retained target batch",
-                status="completed",
+                status="approved",
                 total_tasks=9,
                 completed_tasks=6,
                 review_tasks=3,
@@ -517,7 +517,7 @@ async def test_detach_deleted_dataset_attribution_preserves_batch_identity_and_c
         by_id[target_batch_id]["approved_tasks"],
         by_id[target_batch_id]["rejected_tasks"],
         by_id[target_batch_id]["status"],
-    ) == (9, 6, 3, 2, 1, "completed")
+    ) == (9, 6, 3, 2, 1, "approved")
     assert by_id[other_batch_id]["dataset_id"] == other_dataset.id
 
 

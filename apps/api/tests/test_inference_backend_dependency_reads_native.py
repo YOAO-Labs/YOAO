@@ -1,6 +1,7 @@
 """Owned PostgreSQL acceptance for fixed ML backend deletion dependency reads."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import os
 from tests.contract_schemas import load_contract_schema
@@ -74,6 +75,12 @@ def _job(*, actor, world, registry_id: uuid.UUID, kind: str, status: str, suffix
         payload={"ml_backend_id": str(registry_id)},
         result={},
         error_message=suffix,
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
 
 
@@ -204,6 +211,7 @@ async def test_backend_dependency_reads_match_old_queries_and_rollback_with_call
                         payload={},
                         result={},
                         error_message="missing registry payload",
+                        started_at=datetime.now(timezone.utc),
                     ),
                 )
             )

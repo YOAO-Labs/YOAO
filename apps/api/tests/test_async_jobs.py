@@ -83,7 +83,10 @@ class TestAsyncJobService:
             .where(AsyncJob.id == job.id)
             .values(
                 status=status,
-                completed_at=settled_at,
+                started_at=settled_at if status == "running" else None,
+                completed_at=settled_at
+                if status in ("completed", "cancelled", "failed")
+                else None,
                 error_message="worker outcome",
                 result={"retained": True},
             )
@@ -104,7 +107,7 @@ class TestAsyncJobService:
             assert job.error_message == "x" * 4000
         else:
             assert job.status == status
-            assert job.completed_at == settled_at
+            assert job.completed_at == (None if status == "running" else settled_at)
             assert job.error_message == "worker outcome"
 
     async def test_mark_complete_does_not_overwrite_failed(self, db_session, annotator):

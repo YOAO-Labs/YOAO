@@ -1,5 +1,7 @@
 """Controlled source artifacts, immutable bindings, releases and frozen jobs."""
 
+from datetime import datetime, timezone
+
 import copy
 import uuid
 from types import SimpleNamespace
@@ -74,6 +76,7 @@ async def seed_source(db, owner, *, project=None):
             "base_model": {"id": "yolo11n"},
         },
         config_digest="1" * 64,
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(run)
     await db.flush()
@@ -98,6 +101,7 @@ async def seed_source(db, owner, *, project=None):
                 "size_bytes": 10,
             },
         },
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(attempt)
     await db.flush()
@@ -155,6 +159,7 @@ async def next_successful_attempt(db, run, previous):
         ordinal=previous.ordinal + 1,
         status="succeeded",
         artifacts=copy.deepcopy(previous.artifacts),
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(attempt)
     await db.flush()
@@ -413,6 +418,7 @@ async def test_registration_rejects_foreign_failed_and_unmapped_sources(
         )
         assert bad.status_code == 422
     attempt.status = "failed"
+    attempt.completed_at = datetime.now(timezone.utc)
     await db_session.flush()
     failed = await httpx_client.post(endpoint, headers=headers(token), json=body)
     assert failed.status_code == 409
