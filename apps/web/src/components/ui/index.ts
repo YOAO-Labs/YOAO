@@ -10,3 +10,9 @@ export { StatCard } from "./StatCard";
 export { ToastRack, useToastStore } from "./Toast";
 export { Icon } from "./Icon";
 export type { IconName } from "./Icon";
+export { SelectionBar, SelectionCheckbox } from "./SelectionBar";
+export type {
+  SelectionBarPlacement,
+  SelectionBarProps,
+  SelectionCheckboxProps,
+} from "./SelectionBar";
