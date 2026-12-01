@@ -152,7 +152,7 @@ describe("AdminProjectsDashboard", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "数据管理" }));
     expect(location).toHaveTextContent(/^\/projects\/p1\/data-manager\?section=overview$/);
 
-    fireEvent.click(screen.getByRole("button", { name: "打开" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开 Demo项目 工作台" }));
     expect(location).toHaveTextContent(/^\/workbench\/p1$/);
   });
 

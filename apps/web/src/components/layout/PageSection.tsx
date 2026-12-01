@@ -21,7 +21,7 @@ export function PageSection({
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={cn("min-w-0", className)}>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 id={headingId} className="text-md font-semibold">

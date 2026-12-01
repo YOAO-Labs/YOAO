@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
@@ -179,14 +180,18 @@ function AdminProjectRow({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-end gap-1">
-          <Button
-            type="button"
-            size="sm"
-            className="border-border text-foreground"
-            onClick={() => onOpen(p)}
-          >
-            打开 <Icon name="chevRight" size={14} className="text-muted-foreground" />
-          </Button>
+          <Tooltip name="打开工作台" side="top">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="size-8 px-0 text-muted-foreground hover:text-foreground has-[>svg]:px-0"
+              aria-label={`打开 ${p.name} 工作台`}
+              onClick={() => onOpen(p)}
+            >
+              <Icon name="target" size={14} />
+            </Button>
+          </Tooltip>
           <ProjectActionsMenu project={p} canManage onSettings={() => onSettings(p)} />
         </div>
       </td>
