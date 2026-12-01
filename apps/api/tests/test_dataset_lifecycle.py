@@ -353,10 +353,13 @@ async def test_new_dependency_requires_a_fresh_review(
             )
         )
     elif relation in {"scan", "registration"}:
+        now = datetime.now(timezone.utc)
         scan = DatasetScanRun(
             source_id=retained.id,
             snapshot={},
             status="pending" if relation == "scan" else "completed",
+            complete=relation == "registration",
+            completed_at=now if relation == "registration" else None,
         )
         db.add(scan)
         await db.flush()

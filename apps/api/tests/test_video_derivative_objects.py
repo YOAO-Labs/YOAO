@@ -118,7 +118,7 @@ async def owned(test_engine, monkeypatch):
                     update(Output)
                     .where(
                         Output.id.in_(identifiers),
-                        Output.state.in_(("building", "ready")),
+                        Output.state.in_(("pending", "building", "ready")),
                     )
                     .values(state="retiring")
                 )
@@ -160,6 +160,7 @@ async def _ready(db, owned, kind="metadata", *, old=False):
     row = await _new(
         db, owned, kind, metadata_output_id=uuid.uuid4() if kind != "metadata" else None
     )
+    row.state = "building"
     row.lease_token = uuid.uuid4()
     row.lease_expires_at = objects.utcnow() + timedelta(minutes=15)
     await db.flush()
@@ -243,7 +244,7 @@ async def test_allocation_is_metadata_only_and_never_commits_caller(owned, monke
             original_ref={"x": 1},
             auth_ref={"x": 2},
         )
-        assert row.state == "building" and row.lease_token is None
+        assert row.state == "pending" and row.lease_token is None
         assert owned.provider.calls == []
         async with owned.factory() as observer:
             assert await observer.get(Output, row.id) is None

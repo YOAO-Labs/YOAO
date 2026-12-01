@@ -44,7 +44,7 @@ def _values(**changes):
         "auth_ref": {"schema": 1, "mode": "system"},
         "metadata_output_id": None if kind == "metadata" else uuid.uuid4(),
         "storage_ref": _storage_ref(identifier),
-        "state": "building",
+        "state": "pending",
         **changes,
     }
 
@@ -57,6 +57,7 @@ async def _new(db, **changes):
 
 
 async def _claim(db, row):
+    row.state = "building"
     row.lease_token = uuid.uuid4()
     row.lease_expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
     await db.flush()
@@ -374,10 +375,12 @@ async def test_error_can_be_recorded_while_building_and_retiring_only(db_session
     assert row.error_code == "late-error"
 
 
-@pytest.mark.parametrize("state", ["building", "ready", "retiring"])
+@pytest.mark.parametrize("state", ["pending", "building", "ready", "retiring"])
 async def test_unsettled_physical_responsibility_cannot_be_deleted(db_session, state):
     row = await _new(db_session)
-    if state == "ready":
+    if state == "building":
+        await _claim(db_session, row)
+    elif state == "ready":
         await _ready(db_session, row)
     elif state == "retiring":
         row.state = "retiring"

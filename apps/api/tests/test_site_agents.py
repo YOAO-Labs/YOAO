@@ -510,6 +510,19 @@ async def test_rotation_waits_for_remote_responsibility_but_revoke_is_unconditio
     )
     db_session.add(location)
     await db_session.flush()
+    command_kwargs: dict = {}
+    if command_state in {"leased", "received", "unsettled", "applied"}:
+        command_kwargs["lease_session_id"] = uuid.uuid4()
+    if command_state in {"received", "applied"}:
+        command_kwargs["result"] = {"ok": True}
+        command_kwargs["result_digest"] = "b" * 64
+        command_kwargs["closed"] = True
+    elif command_state == "unsettled":
+        command_kwargs["result"] = {"ok": False}
+        command_kwargs["result_digest"] = "b" * 64
+        command_kwargs["closed"] = False
+    elif command_state == "rejected":
+        command_kwargs["error_code"] = "agent_result_rejected"
     command = SiteAgentCommand(
         id=uuid.uuid4(),
         agent_id=agent_id,
@@ -520,6 +533,7 @@ async def test_rotation_waits_for_remote_responsibility_but_revoke_is_unconditio
         state=command_state,
         priority=0,
         expires_at=await svc.now(db_session) + timedelta(seconds=60),
+        **command_kwargs,
     )
     db_session.add(command)
     await db_session.flush()

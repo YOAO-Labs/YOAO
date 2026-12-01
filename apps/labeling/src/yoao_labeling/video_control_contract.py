@@ -164,6 +164,20 @@ class VideoTrackerJobRecord(_Closed):
     error_message: StrictStr | None
     created_at: AwareDatetime
     updated_at: AwareDatetime | None
+    execution_state: Literal[
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+    ] = "queued"
+    review_state: Literal[
+        "none",
+        "pending_review",
+        "partially_reviewed",
+        "accepted",
+        "discarded",
+    ] = "none"
 
 
 class VideoAnnotationRecord(_Closed):

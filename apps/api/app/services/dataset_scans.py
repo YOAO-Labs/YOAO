@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import hashlib
 import uuid
 
@@ -742,3 +743,52 @@ async def fail_attempt(
                 )
     except HTTPException:
         pass
+
+
+SCAN_DISPATCH_TTL_SECONDS = 300
+
+
+def _scan_expired(run, stamp) -> str | None:
+    if run.status == "running":
+        if run.lease_expires_at is not None and run.lease_expires_at <= stamp:
+            return "scan_lease_expired"
+        return None
+    if run.status == "pending":
+        deadline = run.lease_expires_at or (
+            run.created_at + timedelta(seconds=SCAN_DISPATCH_TTL_SECONDS)
+            if run.created_at is not None
+            else None
+        )
+        if deadline is not None and deadline <= stamp:
+            return "scan_dispatch_expired"
+    return None
+
+
+async def recover_expired_scan(db, run_id) -> bool:
+    """Settle one expired active scan run so uq_dataset_source_active_scan cannot wedge."""
+    try:
+        _, _, run, job = await run_context(db, run_id)
+    except HTTPException:
+        return False
+    if run.status not in ACTIVE:
+        return False
+    stamp = await now(db)
+    code = _scan_expired(run, stamp)
+    if code is None:
+        return False
+    try:
+        await finish(db, run, job, "failed", code)
+    except LostScanLease:
+        return False
+    return True
+
+
+async def recover_expired_scans(db, *, limit: int = 100) -> int:
+    """Reap active dataset scans whose worker lease or dispatch window has expired."""
+    stamp = await now(db)
+    candidates = await data.expired_scan_ids(db, stamp, limit=limit)
+    recovered = 0
+    for run_id in candidates:
+        if await recover_expired_scan(db, run_id):
+            recovered += 1
+    return recovered

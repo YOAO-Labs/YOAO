@@ -361,3 +361,14 @@ async def verify_file(db, actor_id, entry, receipt):
     if written:
         set_committed_value(entry, "verified_content", receipt)
     return written
+
+
+async def expired_scan_ids(db, stamp, *, limit=100):
+    return list(
+        await db.scalars(
+            text(
+                "SELECT * FROM yoao_assets_v1.due_expired_dataset_scans(:stamp, :limit)"
+            ),
+            {"stamp": stamp, "limit": limit},
+        )
+    )

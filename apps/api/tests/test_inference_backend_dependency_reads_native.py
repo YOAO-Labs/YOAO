@@ -137,6 +137,7 @@ async def test_backend_dependency_reads_match_old_queries_and_rollback_with_call
                 model_version_id=world.model.id,
                 registry_id=other_backend.id,
                 status="ready",
+                receipt={"model_version_id": str(world.model.id)},
             )
             db.add(other_deployment)
             await db.flush()

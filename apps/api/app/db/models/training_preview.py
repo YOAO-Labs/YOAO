@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -41,6 +42,15 @@ class TrainingPreview(Base):
             "status IN ('queued','running','cancelling','lost','succeeded','failed','cancelled','expired')",
             name="ck_training_preview_status",
         ),
+        CheckConstraint(
+            "(status IN ('queued','running','cancelling','lost') AND completed_at IS NULL) OR "
+            "(status IN ('succeeded','failed','cancelled','expired') AND completed_at IS NOT NULL)",
+            name="ck_training_preview_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'succeeded' OR error_message IS NULL",
+            name="ck_training_preview_succeeded_clean",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -75,6 +85,7 @@ class TrainingPreview(Base):
     boot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     claim_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     lease_digest: Mapped[str | None] = mapped_column(String(64))
+    lease_fence_epoch: Mapped[int | None] = mapped_column(BigInteger)
     finish_digest: Mapped[str | None] = mapped_column(String(64))
     runtime: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     upload_inventory: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -94,6 +105,12 @@ class TrainingPreview(Base):
 
 class TrainingPreviewResourceLease(Base):
     __tablename__ = "training_preview_resource_leases"
+    __table_args__ = (
+        CheckConstraint(
+            "fence_epoch >= 0",
+            name="ck_training_preview_resource_lease_fence_epoch",
+        ),
+    )
 
     resource_id: Mapped[str] = mapped_column(String(200), primary_key=True)
     preview_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -104,4 +121,7 @@ class TrainingPreviewResourceLease(Base):
     executor_id: Mapped[str | None] = mapped_column(String(100))
     boot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     runtime: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    fence_epoch: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

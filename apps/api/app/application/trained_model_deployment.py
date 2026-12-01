@@ -32,6 +32,13 @@ async def deploy_model(
     deployment = await learning.lock_deployment(db, project.id, version.id, registry_id)
     if deployment and deployment.status in {"draining", "retired"}:
         raise HTTPException(status_code=409, detail="该部署已停止创建新引用")
+    if (
+        deployment
+        and deployment.status == "checking"
+        and deployment.check_expires_at is not None
+        and deployment.check_expires_at > learning.now()
+    ):
+        raise HTTPException(status_code=409, detail="该部署正在检查中，请稍后重试")
     if deployment and deployment.status == "ready":
         try:
             receipt = await backend_io.live_receipt(db, registry_id, str(version.id))

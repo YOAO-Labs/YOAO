@@ -25,7 +25,12 @@ class OriginalCacheEntry(Base):
     __tablename__ = "original_cache_entries"
     __table_args__ = (
         CheckConstraint(
-            "state IN ('uploading','ready','deleting')", name="ck_original_cache_state"
+            "state IN ('uploading','ready','deleting','quarantined')",
+            name="ck_original_cache_state",
+        ),
+        CheckConstraint(
+            "state <> 'quarantined' OR error_code IS NOT NULL",
+            name="ck_original_cache_quarantined_error",
         ),
         CheckConstraint(
             "storage_ref IS NULL OR ("

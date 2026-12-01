@@ -14,6 +14,7 @@ import uuid
 from yoao_site_agent_contract import digest, validate_command, validate_result
 import redis.asyncio as aioredis
 from sqlalchemy import inspect, select, text
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import settings
 from app.db.models.site_agent_command import SiteAgentCommand as Command
@@ -126,6 +127,17 @@ _ABANDON = (
     )
     .execution_options(populate_existing=True)
 )
+_REQUEUE_RELAY = (
+    select(Command)
+    .from_statement(
+        text(
+            "SELECT * FROM yoao_assets_storage_v1.requeue_agent_relay(:id,:expected_epoch)"
+        )
+    )
+    .execution_options(populate_existing=True)
+)
+
+MAX_RELAY_EPOCHS = 3
 
 
 def now():
@@ -143,7 +155,9 @@ def redis_client():
     )
 
 
-def relay_key(command_id):
+def relay_key(command_id, relay_epoch=0):
+    if relay_epoch:
+        return f"yoao:site-agent:relay:{command_id}:{relay_epoch}"
     return f"yoao:site-agent:relay:{command_id}"
 
 
@@ -373,7 +387,7 @@ async def receive_chunk(
         raise failure("agent_chunk_offset_invalid")
     client = redis_client()
     try:
-        key = relay_key(row.id)
+        key = relay_key(row.id, getattr(row, "relay_epoch", 0))
         existing = await client.hget(key, str(offset))
         if existing is not None and existing != data:
             raise failure("agent_chunk_replay_conflict")
@@ -383,7 +397,7 @@ async def receive_chunk(
         raise failure("agent_relay_unavailable", 503) from None
     finally:
         await client.aclose()
-    if not await db.scalar(
+    received_bytes = await db.scalar(
         _CHUNK,
         {
             **_proof(credential),
@@ -393,12 +407,15 @@ async def receive_chunk(
             "size": len(data),
             "checksum": checksum,
         },
-    ):
+    )
+    if received_bytes is None:
         raise failure("agent_chunk_not_expected")
+    received_bytes = int(received_bytes)
+    set_committed_value(row, "received_bytes", received_bytes)
     return {
         "command_id": str(row.id),
         "command_digest": row.command_digest,
-        "offset": row.received_bytes,
+        "offset": received_bytes,
         "sha256": checksum,
     }
 
@@ -620,35 +637,79 @@ class RelayStage:
         self.file.close()
 
 
-async def read_stage(row):
-    expected = row.result["result"]
-    body = tempfile.TemporaryFile(mode="w+b")
+async def requeue_missing_relay(db, row):
+    """Roll a received read command back to leased with a higher relay_epoch for retransmission."""
+    expected_epoch = int(getattr(row, "relay_epoch", 0) or 0)
+    if (
+        row.state != "received"
+        or row.expires_at <= now()
+        or expected_epoch >= MAX_RELAY_EPOCHS
+    ):
+        return None
+    updated = await db.scalar(
+        _REQUEUE_RELAY,
+        {"id": row.id, "expected_epoch": expected_epoch},
+    )
+    if updated is None:
+        return None
     client = redis_client()
     try:
-        checksum, size = hashlib.sha256(), 0
-        for offset, receipt in sorted(
-            row.chunks.items(), key=lambda entry: int(entry[0])
-        ):
-            data = await client.hget(relay_key(row.id), offset)
-            if (
-                int(offset) != size
-                or data is None
-                or len(data) != receipt["size"]
-                or hashlib.sha256(data).hexdigest() != receipt["sha256"]
-            ):
-                raise failure("agent_relay_incomplete", 503)
-            body.write(data)
-            checksum.update(data)
-            size += len(data)
-        if size != expected["size_bytes"] or checksum.hexdigest() != expected["sha256"]:
-            raise failure("content_mismatch")
-        body.seek(0)
-        return RelayStage(body, checksum.hexdigest(), size, expected["observation"])
-    except BaseException:
-        body.close()
-        raise
+        await client.delete(relay_key(row.id, expected_epoch))
+    except aioredis.RedisError:
+        pass
     finally:
         await client.aclose()
+    return updated
+
+
+async def read_stage(row, *, db=None):
+    current = row
+    while True:
+        expected = current.result["result"]
+        body = tempfile.TemporaryFile(mode="w+b")
+        client = redis_client()
+        missing_relay = False
+        try:
+            checksum, size = hashlib.sha256(), 0
+            key = relay_key(current.id, getattr(current, "relay_epoch", 0))
+            for offset, receipt in sorted(
+                current.chunks.items(), key=lambda entry: int(entry[0])
+            ):
+                data = await client.hget(key, offset)
+                if (
+                    int(offset) != size
+                    or data is None
+                    or len(data) != receipt["size"]
+                    or hashlib.sha256(data).hexdigest() != receipt["sha256"]
+                ):
+                    missing_relay = True
+                    break
+                body.write(data)
+                checksum.update(data)
+                size += len(data)
+            if not missing_relay:
+                if (
+                    size != expected["size_bytes"]
+                    or checksum.hexdigest() != expected["sha256"]
+                ):
+                    raise failure("content_mismatch")
+                body.seek(0)
+                return RelayStage(
+                    body, checksum.hexdigest(), size, expected["observation"]
+                )
+        except BaseException:
+            body.close()
+            raise
+        finally:
+            await client.aclose()
+        body.close()
+        if db is not None and current.expires_at > now():
+            requeued = await requeue_missing_relay(db, current)
+            if requeued is not None:
+                await db.commit()
+                current = await wait(db, current.id)
+                continue
+        raise failure("agent_relay_incomplete", 503)
 
 
 async def acknowledge(db, row, *, accepted, code=None):
@@ -690,7 +751,9 @@ async def cleanup_terminal(db):
     client = redis_client()
     try:
         for row in rows:
-            await client.delete(relay_key(row.id))
+            await client.delete(
+                *(relay_key(row.id, epoch) for epoch in range(MAX_RELAY_EPOCHS + 1))
+            )
             await db.scalar(_RELEASE, {"id": row.id, "digest": row.result_digest})
     except aioredis.RedisError:
         raise failure("agent_relay_unavailable", 503) from None

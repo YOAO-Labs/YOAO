@@ -46,6 +46,7 @@ class PreviewFacts:
     put_expires_at: datetime | None
     expires_at: datetime
     created_at: datetime
+    lease_fence_epoch: int | None = None
 
 
 @dataclass(slots=True)
@@ -56,6 +57,7 @@ class CpuLeaseFacts:
     boot_id: UUID | None
     runtime: dict
     last_seen_at: datetime | None
+    fence_epoch: int = 0
 
 
 def _check(changed):
@@ -303,3 +305,54 @@ async def delete_expired(db, preview_id, ref, at) -> bool:
         ref=ref,
         at=at,
     )
+
+
+async def recover_preview(db, preview_id, body, status, at, error) -> None:
+    _check(
+        await _scalar(
+            db,
+            "training_recover_preview",
+            preview=preview_id,
+            **_proof(body),
+            exited=body.process_exited,
+            status=status,
+            at=at,
+            error=error,
+            recovery_boot=body.recovery_boot_id,
+            exclusive=body.exclusive_resource_confirmed,
+        )
+    )
+
+
+async def force_release_lease(
+    db,
+    *,
+    resource_id: str,
+    expected_preview_id: UUID | None,
+    expected_fence_epoch: int | None,
+    at: datetime,
+    error: str,
+) -> dict | None:
+    from sqlalchemy import text
+
+    row = (
+        (
+            await db.execute(
+                text(
+                    "SELECT * FROM yoao_learning_v1.training_force_release_preview_lease("
+                    ":resource_id, CAST(:expected_preview_id AS uuid), "
+                    "CAST(:expected_fence_epoch AS bigint), :at, :error)"
+                ),
+                {
+                    "resource_id": resource_id,
+                    "expected_preview_id": expected_preview_id,
+                    "expected_fence_epoch": expected_fence_epoch,
+                    "at": at,
+                    "error": error,
+                },
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    return dict(row) if row is not None else None

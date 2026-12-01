@@ -417,8 +417,17 @@ async def retire_deployment(db, project_id, version_id, deployment_id, *, termin
             raise HTTPException(status_code=409, detail="须先停止创建新引用")
     elif deployment.status == "draining":
         return deployment
-    elif deployment.status != "ready":
-        raise HTTPException(status_code=409, detail="只有就绪部署可停止创建新引用")
+    elif not (
+        deployment.status == "ready"
+        or (
+            deployment.status == "checking"
+            and deployment.check_expires_at is not None
+            and deployment.check_expires_at <= now()
+        )
+    ):
+        raise HTTPException(
+            status_code=409, detail="只有就绪或检查超时的部署可停止创建新引用"
+        )
     outcome = await data.advance_deployment_retirement(
         db, project_id, deployment, terminal=terminal
     )
@@ -443,7 +452,9 @@ async def begin_deployment_check(db, version, registry_id):
         db, version.project_id, version.id, registry_id, check_id
     )
     if deployment is None:
-        raise HTTPException(status_code=409, detail="该部署已停止创建新引用")
+        raise HTTPException(
+            status_code=409, detail="该部署正在检查中或已停止创建新引用"
+        )
     return deployment, check_id
 
 
@@ -545,16 +556,22 @@ def check_trial_runtime(version, deployment, receipt):
 
 def check_install_runtime(version, deployment, receipt):
     runtime = receipt.get("inference_runtime")
-    pinned = (deployment.trial or {}).get("inference_runtime")
+    effective_trial = (
+        deployment.trial or getattr(deployment, "last_ready_trial", None) or {}
+    )
+    effective_receipt = (
+        deployment.receipt or getattr(deployment, "last_ready_receipt", None) or {}
+    )
+    pinned = effective_trial.get("inference_runtime")
     if (
         runtime is None
-        and not deployment.receipt
+        and not effective_receipt
         and expected_receipt(version).get("artifact_format") is not None
     ):
         raise HTTPException(status_code=409, detail="安装回执缺少推理运行时身份")
     if pinned is not None and runtime != pinned:
         raise PinnedRuntimeConflict("已固定运行时不可原地更改，请使用新部署")
-    if deployment.receipt and pinned is None and runtime is not None:
+    if effective_receipt and pinned is None and runtime is not None:
         qualification = (
             runtime.get("qualification") if isinstance(runtime, Mapping) else None
         )

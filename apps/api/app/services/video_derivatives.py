@@ -354,10 +354,12 @@ async def _current_attempt(db, item_id, source, kind, spec):
     ):
         if current.state == "ready":
             return current, False
+        if current.state == "pending":
+            return current, True
         if current.state == "building" and (
-            current.lease_token is None or current.lease_expires_at > now()
+            current.lease_expires_at is not None and current.lease_expires_at > now()
         ):
-            return current, current.lease_token is None
+            return current, False
     return None
 
 
@@ -424,10 +426,12 @@ async def prepare(db, item_id, authority, kind, *, spec=None, force=False):
     ):
         if current.state == "ready":
             return current, False
+        if current.state == "pending":
+            return current, True
         if current.state == "building" and (
-            current.lease_token is None or current.lease_expires_at > now()
+            current.lease_expires_at is not None and current.lease_expires_at > now()
         ):
-            return current, current.lease_token is None
+            return current, False
     output = await objects.allocate(
         db,
         dataset_item_id=item.id,

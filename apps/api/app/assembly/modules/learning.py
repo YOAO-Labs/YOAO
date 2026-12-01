@@ -79,6 +79,11 @@ MANIFEST = BuiltinModuleManifest(
             attr="admin_router",
             tags=("admin-training",),
         ),
+        RouterMount(
+            module_path="app.api.v1.training_previews",
+            attr="admin_router",
+            tags=("admin-training",),
+        ),
     ),
     celery_includes=(
         "app.workers.training_dataset",

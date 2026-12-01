@@ -368,6 +368,7 @@ async def test_active_runs_survive_job_retention_and_schedules_use_enabled_state
 ):
     db = db_session
     where, elsewhere = await location(db), await location(db)
+    now = datetime.now(timezone.utc)
     for index, (target, status) in enumerate(
         [
             (where, "pending"),
@@ -378,25 +379,55 @@ async def test_active_runs_survive_job_retention_and_schedules_use_enabled_state
     ):
         retained = await source(db, target)
         job = AsyncJob(
-            kind="dataset_scan", status="failed" if index < 2 else "running", payload={}
+            kind="dataset_scan",
+            status="failed" if index < 2 else "running",
+            payload={},
+            started_at=now if index >= 2 else None,
+            completed_at=now if index < 2 else None,
+            error_message="failed" if index < 2 else None,
         )
         db.add(job)
         await db.flush()
+        scan_extra: dict = {}
+        if status == "running":
+            scan_extra.update(
+                lease_token=uuid.uuid4(),
+                lease_expires_at=now + timedelta(minutes=5),
+            )
+        elif status == "completed":
+            scan_extra.update(complete=True, completed_at=now)
         scan = DatasetScanRun(
-            source_id=retained.id, async_job_id=job.id, snapshot={}, status=status
+            source_id=retained.id,
+            async_job_id=job.id,
+            snapshot={},
+            status=status,
+            **scan_extra,
         )
         db.add(scan)
         await db.flush()
         completed_scan = DatasetScanRun(
-            source_id=retained.id, snapshot={}, status="completed", complete=True
+            source_id=retained.id,
+            snapshot={},
+            status="completed",
+            complete=True,
+            completed_at=now,
         )
         db.add(completed_scan)
         await db.flush()
+        reg_extra: dict = {}
+        if status == "running":
+            reg_extra.update(
+                lease_token=uuid.uuid4(),
+                lease_expires_at=now + timedelta(minutes=5),
+            )
+        elif status == "completed":
+            reg_extra.update(completed_at=now)
         registration = DatasetRegistrationRun(
             scan_run_id=completed_scan.id,
             source_id=retained.id,
             snapshot={},
             status=status,
+            **reg_extra,
         )
         db.add(registration)
         db.add(
@@ -405,6 +436,7 @@ async def test_active_runs_survive_job_retention_and_schedules_use_enabled_state
                 actor_id=super_admin[0].id,
                 enabled=index != 2,
                 state="blocked" if index == 0 else "idle",
+                last_error="blocked_by_change" if index == 0 else None,
             )
         )
         if index == 1:

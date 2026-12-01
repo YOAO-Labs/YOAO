@@ -2952,6 +2952,7 @@ async def accept_tracker_job(
     rows = staged.get("results") or []
     reviewable = job.status in (
         VideoTrackerJobStatus.PENDING_REVIEW.value,
+        VideoTrackerJobStatus.PARTIALLY_REVIEWED.value,
         VideoTrackerJobStatus.CANCELLED.value,
     )
     if not reviewable or not rows:
@@ -3000,6 +3001,16 @@ async def accept_tracker_job(
         ):
             raise TrackerJobStateConflict("video segment lease changed before accept")
     seed_sources = _review_source_map_ids(job, staged)
+    existing_review_state = dict((job.prompt or {}).get("review_state") or {})
+    existing_instance_annotations = dict(
+        existing_review_state.get("instance_annotations") or {}
+    )
+    for instance_id, raw_ann_id in existing_instance_annotations.items():
+        if instance_id not in seed_sources and raw_ann_id:
+            try:
+                seed_sources[str(instance_id)] = uuid.UUID(str(raw_ann_id))
+            except (ValueError, TypeError):
+                pass
     source_ids = set(seed_sources.values())
     locked_sources = await _assert_source_versions_unchanged(
         db, job, source_ids, actor_id=actor_id
@@ -3059,10 +3070,35 @@ async def accept_tracker_job(
         effective_actor,
         nowait=True,
     )
-    touched = [str(src.id) for src in source_map.values()] + [
-        str(created_annotation.id) for created_annotation in created
+    existing_touched = [
+        str(value) for value in (job.prompt or {}).get("touched_annotation_ids") or []
     ]
-    job.prompt = {**(job.prompt or {}), "touched_annotation_ids": touched}
+    touched = sorted(
+        {
+            *existing_touched,
+            *(str(src.id) for src in source_map.values()),
+            *(str(created_annotation.id) for created_annotation in created),
+        }
+    )
+    updated_prompt = {**(job.prompt or {}), "touched_annotation_ids": touched}
+    if existing_review_state:
+        decisions = dict(existing_review_state.get("decisions") or {})
+        next_rev = int(job.revision or 1) + 1
+        for row_item in rows:
+            cand_key = row_item.get("candidate_key")
+            if isinstance(cand_key, str):
+                decisions[cand_key] = {
+                    "decision": "accept",
+                    "instance_id": _tracker_instance_key(row_item),
+                    "frame_index": int(row_item["frame_index"]),
+                    "geometry_digest": row_item.get("geometry_digest"),
+                    "revision": next_rev,
+                }
+        updated_prompt["review_state"] = {
+            **existing_review_state,
+            "decisions": decisions,
+        }
+    job.prompt = updated_prompt
     job.status = VideoTrackerJobStatus.ACCEPTED.value
     job.staged_result = None
     expected_revision = int(job.revision or 1)
@@ -3108,6 +3144,7 @@ async def discard_tracker_job(
     staged_rows = (job.staged_result or {}).get("results") or []
     reviewable = job.status in (
         VideoTrackerJobStatus.PENDING_REVIEW.value,
+        VideoTrackerJobStatus.PARTIALLY_REVIEWED.value,
         VideoTrackerJobStatus.CANCELLED.value,
     )
     if not reviewable or not staged_rows:
@@ -3121,6 +3158,24 @@ async def discard_tracker_job(
         raise TrackerJobStateConflict("task no longer exists", reason="task_changed")
     expected_status = job.status
     expected_revision = int(job.revision or 1)
+    existing_review_state = dict((job.prompt or {}).get("review_state") or {})
+    if existing_review_state:
+        decisions = dict(existing_review_state.get("decisions") or {})
+        next_rev = expected_revision + 1
+        for row_item in staged_rows:
+            cand_key = row_item.get("candidate_key")
+            if isinstance(cand_key, str):
+                decisions[cand_key] = {
+                    "decision": "discard",
+                    "instance_id": _tracker_instance_key(row_item),
+                    "frame_index": int(row_item["frame_index"]),
+                    "geometry_digest": row_item.get("geometry_digest"),
+                    "revision": next_rev,
+                }
+        job.prompt = {
+            **(job.prompt or {}),
+            "review_state": {**existing_review_state, "decisions": decisions},
+        }
     job.status = VideoTrackerJobStatus.DISCARDED.value
     job.staged_result = None
     job = await _persist_human_video_review(
@@ -3206,10 +3261,18 @@ async def _mark_failed(
     publisher: TrackerEventPublisher,
     *,
     gpu_arbiter_error: dict | None = None,
+    async_job_id: uuid.UUID | None = None,
 ) -> VideoTrackerJob | None:
     message = redact_text(str(message))[:2000]
     await db.rollback()
-    receipt = await commit_tracker_outcome(db, job_id, "failed", error_message=message)
+    receipt = await commit_tracker_outcome(
+        db,
+        job_id,
+        "failed",
+        error_message=message,
+        async_job_id=async_job_id,
+        gpu_arbiter_error=gpu_arbiter_error,
+    )
     job = await _read_worker_job(db, job_id)
     if job is None:
         return None
@@ -3230,6 +3293,7 @@ async def run_tracker_job(
     failure_recorder: Callable[[dict], None] | None = None,
     tracker_input_ready=None,
     celery_task_id: str | None = None,
+    async_job_id: uuid.UUID | None = None,
     on_started: Callable[[AsyncSession, VideoTrackerJob], Awaitable[None]]
     | None = None,
 ) -> VideoTrackerJob | None:
@@ -3254,7 +3318,11 @@ async def run_tracker_job(
                         if not await recover_tracker_execution(db, job_id):
                             return await _get_worker_job(db, job_id)
                     await commit_tracker_outcome(
-                        db, job_id, "cancelled", recover_cancelled=True
+                        db,
+                        job_id,
+                        "cancelled",
+                        recover_cancelled=True,
+                        async_job_id=async_job_id,
                     )
                     job = await _refresh_worker_job(db, job)
                 await retire_terminal_tracker_execution(db, job_id)
@@ -3271,6 +3339,7 @@ async def run_tracker_job(
                     failure_recorder=failure_recorder,
                     tracker_input_ready=tracker_input_ready,
                     celery_task_id=celery_task_id,
+                    async_job_id=async_job_id,
                     on_started=on_started,
                 )
             except TrackerExecutionDeferred:
@@ -3315,6 +3384,7 @@ async def _run_tracker_job_claimed(
     failure_recorder: Callable[[dict], None] | None = None,
     tracker_input_ready=None,
     celery_task_id: str | None = None,
+    async_job_id: uuid.UUID | None = None,
     on_started: Callable[[AsyncSession, VideoTrackerJob], Awaitable[None]]
     | None = None,
 ) -> VideoTrackerJob | None:
@@ -3386,7 +3456,9 @@ async def _run_tracker_job_claimed(
     except TrackerInputDeferred:
         raise
     except TrackerFailure as exc:
-        return await _mark_failed(db, job_id, exc.code, publisher)
+        return await _mark_failed(
+            db, job_id, exc.code, publisher, async_job_id=async_job_id
+        )
 
     job = await _load_job_for_update(db, job_id)
     if job is None:
@@ -3975,6 +4047,7 @@ async def _run_tracker_job_claimed(
                 source_version=tracker_input_source_version
                 if not is_correction and results
                 else None,
+                async_job_id=async_job_id,
             )
             await _refresh_worker_job(db, job)
             await publisher(job.event_channel, _event(job, "job_cancelled"))
@@ -4340,6 +4413,7 @@ async def _run_tracker_job_claimed(
             "completed",
             status=tracker_input_status,
             source_version=tracker_input_source_version,
+            async_job_id=async_job_id,
         )
         job = await _refresh_worker_job(db, job)
         cancelled = receipt.outcome == "cancelled"
@@ -4374,6 +4448,7 @@ async def _run_tracker_job_claimed(
             message,
             publisher,
             gpu_arbiter_error=gpu_arbiter_error,
+            async_job_id=async_job_id,
         )
         return failed_job
     finally:

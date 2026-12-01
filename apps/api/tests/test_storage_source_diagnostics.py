@@ -303,12 +303,15 @@ async def test_active_old_runs_and_last_complete_survive_new_failure_and_job_ret
         snapshot=original.snapshot,
         status="failed",
         created_at=now + timedelta(hours=1),
+        completed_at=now + timedelta(hours=1),
         error_code="private-path-do-not-expose",
     )
     active_scan = DatasetScanRun(
         source_id=source.id,
         snapshot=original.snapshot,
         status="running",
+        lease_token=uuid.uuid4(),
+        lease_expires_at=now + timedelta(minutes=5),
         created_at=now - timedelta(days=1),
     )
     db.add_all([failed_scan, active_scan])
@@ -318,6 +321,8 @@ async def test_active_old_runs_and_last_complete_survive_new_failure_and_job_ret
         scan_run_id=original.id,
         source_id=source.id,
         status="running",
+        lease_token=uuid.uuid4(),
+        lease_expires_at=now + timedelta(minutes=5),
         snapshot=snapshot,
         created_at=now - timedelta(days=1),
         comparison_complete=False,
@@ -328,6 +333,7 @@ async def test_active_old_runs_and_last_complete_survive_new_failure_and_job_ret
         status="failed",
         snapshot=snapshot,
         created_at=now + timedelta(hours=1),
+        completed_at=now + timedelta(hours=1),
     )
     successful = DatasetRegistrationRun(
         scan_run_id=active_scan.id,

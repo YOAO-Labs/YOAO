@@ -294,6 +294,8 @@ CORE_READ_COLUMNS = {
         "error_message",
         "created_at",
         "updated_at",
+        "execution_state",
+        "review_state",
     ),
 }
 

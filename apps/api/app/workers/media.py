@@ -1,7 +1,7 @@
 import asyncio
 import builtins
 import io
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import sys
 import uuid
 from pathlib import Path
@@ -273,6 +273,7 @@ async def _backfill_media(
     purpose: str = "thumbnail",
     accepted_before: datetime | None = None,
     video_delegations=None,
+    on_item_processed=None,
 ) -> None:
     """Run one durable backfill pass over Assets' public item projection.
 
@@ -352,6 +353,11 @@ async def _backfill_media(
             await _generate_video_metadata(
                 item_id, delegation=(video_delegations or {}).get(item_id)
             )
+        if on_item_processed is not None:
+            await on_item_processed()
+
+
+MEDIA_BACKFILL_LEASE_SECONDS = 300
 
 
 async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
@@ -369,6 +375,7 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
     SessionLocal = async_sessionmaker(
         engine, class_=AsyncSession, expire_on_commit=False
     )
+    lease_token = str(uuid.uuid4())
     try:
         async with SessionLocal() as db:
             job = await async_job_svc.get_job(db, job_id)
@@ -400,14 +407,44 @@ async def _run_media_backfill_job(job_id: uuid.UUID) -> None:
                     )
                     await db.commit()
                 return
+            now_dt = datetime.now(timezone.utc)
             await async_job_svc.mark_running(db, job_id)
+            await async_job_svc.update_payload(
+                db,
+                job_id,
+                {
+                    "lease_token": lease_token,
+                    "heartbeat_at": now_dt.isoformat(),
+                    "lease_expires_at": (
+                        now_dt + timedelta(seconds=MEDIA_BACKFILL_LEASE_SECONDS)
+                    ).isoformat(),
+                },
+            )
             await db.commit()
+
+        async def _renew_lease() -> None:
+            stamp = datetime.now(timezone.utc)
+            async with SessionLocal() as renew_db:
+                await async_job_svc.update_payload(
+                    renew_db,
+                    job_id,
+                    {
+                        "lease_token": lease_token,
+                        "heartbeat_at": stamp.isoformat(),
+                        "lease_expires_at": (
+                            stamp + timedelta(seconds=MEDIA_BACKFILL_LEASE_SECONDS)
+                        ).isoformat(),
+                    },
+                )
+                await renew_db.commit()
+
         try:
             await _backfill_media(
                 dataset_id,
                 purpose=purpose,
                 accepted_before=accepted_before,
                 video_delegations=video_delegations,
+                on_item_processed=_renew_lease,
             )
         except BaseException as exc:
             if not isinstance(exc, Exception) or storage_access.failure_unsettled(exc):
@@ -774,3 +811,101 @@ def generate_video_derivatives(self, output_ids: list[str]) -> None:
             request_soft_limit(self.request),
         )
     )
+
+
+async def reap_expired_media_leases_in_session(
+    db, *, now_at: datetime | None = None, limit: int = 100
+) -> dict[str, int]:
+    """Reap expired image pyramid, video derivative, and media_backfill leases."""
+    from types import SimpleNamespace
+    from app.services import jobs_lifecycle_data as async_job_svc
+    from app.services.async_job_notify import notify_job_terminal
+    from app.services.video_asset_retry_jobs import sync_output
+
+    stamp = now_at or datetime.now(timezone.utc)
+    reaped_pyramids = int(
+        await db.scalar(
+            text(
+                "SELECT yoao_assets_v1.reap_expired_image_pyramid_generations(:at, :limit)"
+            ),
+            {"at": stamp, "limit": limit},
+        )
+        or 0
+    )
+
+    video_ids = list(
+        await db.scalars(
+            text(
+                "SELECT * FROM yoao_assets_v1.legacy_video_abandoned_attempts(:at, :limit)"
+            ),
+            {"at": stamp, "limit": limit},
+        )
+    )
+    reaped_videos = 0
+    for output_id in video_ids:
+        row = (
+            (
+                await db.execute(
+                    text(
+                        "SELECT * FROM yoao_assets_v1.legacy_video_expire_attempt(:output, :at)"
+                    ),
+                    {"output": output_id, "at": stamp},
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is not None:
+            reaped_videos += 1
+            await sync_output(db, SimpleNamespace(**row))
+
+    backfill_job_ids = list(
+        await db.scalars(
+            text(
+                "SELECT * FROM yoao_jobs_v1.expired_media_backfill_job_ids(:at, :limit)"
+            ),
+            {"at": stamp, "limit": limit},
+        )
+    )
+    reaped_backfills = 0
+    for job_id in backfill_job_ids:
+        await async_job_svc.mark_failed(
+            db, job_id, error="media_backfill_lease_expired"
+        )
+        await notify_job_terminal(db, job_id=job_id)
+        reaped_backfills += 1
+
+    return {
+        "image_pyramids": reaped_pyramids,
+        "video_derivatives": reaped_videos,
+        "media_backfills": reaped_backfills,
+    }
+
+
+async def _reap_expired_media_leases(*, limit: int = 100) -> dict[str, int]:
+    from sqlalchemy.ext.asyncio import (
+        AsyncSession,
+        async_sessionmaker,
+        create_async_engine,
+    )
+
+    engine = create_async_engine(settings.database_url, echo=False)
+    SessionLocal = async_sessionmaker(
+        engine, class_=AsyncSession, expire_on_commit=False
+    )
+    try:
+        async with SessionLocal() as db:
+            counts = await reap_expired_media_leases_in_session(db, limit=limit)
+            await db.commit()
+            return counts
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(
+    name="app.workers.media.reap_expired_media_leases",
+    queue="cleanup",
+    max_retries=0,
+)
+def reap_expired_media_leases() -> dict[str, int]:
+    return asyncio.run(_reap_expired_media_leases())

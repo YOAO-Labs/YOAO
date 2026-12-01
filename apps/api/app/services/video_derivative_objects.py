@@ -404,7 +404,7 @@ async def allocate(
         original_ref=deepcopy(original_ref),
         auth_ref=deepcopy(auth_ref),
         metadata_output_id=metadata_output_id,
-        state="building",
+        state="pending",
         lease_token=None,
         lease_expires_at=None,
         inventory=None,
@@ -435,7 +435,7 @@ async def claim(db, output, ttl_seconds=900):
         reject("video_derivative_lease_invalid")
     physical.resolve(output)
     if (
-        output.state != "building"
+        output.state != "pending"
         or output.lease_token is not None
         or output.lease_expires_at is not None
     ):
@@ -452,6 +452,7 @@ async def claim(db, output, ttl_seconds=900):
     ).one_or_none()
     if claimed is None:
         return None
+    output.state = "building"
     output.lease_token = token
     output.lease_expires_at, output.updated_at = claimed
     from app.services.video_asset_retry_jobs import sync_output
