@@ -132,12 +132,7 @@ jobs:
             packages+=(docker-compose-v2)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
-            if [ -f /etc/apt/apt-mirrors.txt ]; then
-              printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-            fi
-            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+            scripts/ci-install-apt.sh "${packages[@]}"
           fi
           ffmpeg -version
           ffprobe -version
@@ -193,7 +188,7 @@ jobs:
       - name: Install Playwright browser
         working-directory: apps/web
         run: |
-          pnpm exec playwright install --with-deps "${PLAYWRIGHT_CHROMIUM_CHANNEL:-chromium}"
+          "$GITHUB_WORKSPACE/scripts/ci-install-apt.sh" --playwright "${PLAYWRIGHT_CHROMIUM_CHANNEL:-chromium}"
           if [ "$PLAYWRIGHT_CHROMIUM_CHANNEL" = chrome ]; then
             google-chrome --version
             if [[ "${{ matrix.suite }}" == default-* || "${{ matrix.suite }}" == layout-short ]]; then

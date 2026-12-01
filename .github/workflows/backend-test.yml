@@ -70,12 +70,7 @@ jobs:
             packages+=(postgresql-client-16)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
-            if [ -f /etc/apt/apt-mirrors.txt ]; then
-              printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-            fi
-            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+            scripts/ci-install-apt.sh "${packages[@]}"
           fi
           echo "$pg_bin" >> "$GITHUB_PATH"
           ffmpeg -version
