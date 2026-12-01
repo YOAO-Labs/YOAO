@@ -1,0 +1,29 @@
+name: Test MinIO preparation
+
+on:
+  workflow_call:
+
+jobs:
+  prepare:
+    name: Test MinIO image archive
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: image-cache
+        with:
+          path: ${{ runner.temp }}/test-minio-image
+          key: test-minio-linux-amd64-${{ hashFiles('scripts/ci_minio_image.py') }}
+      - name: Fetch and archive the pinned MinIO image
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/test-minio-image"
+      - name: Verify the archive's source manifests
+        run: python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/test-minio-image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-minio-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-minio-image/
+          if-no-files-found: error
+          retention-days: 1

@@ -7,22 +7,24 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Pull and start MinIO
+    - uses: actions/download-artifact@v4
+      with:
+        name: test-minio-image-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/test-minio-image
+    - name: Verify, load and start MinIO
       shell: bash
       env:
         MINIO_PROJECT: ${{ inputs.project-name }}
+        YOAO_TEST_MINIO_ARCHIVE: ${{ runner.temp }}/test-minio-image
       run: |
+        image_id=$(python3 scripts/ci_minio_image.py verify "$YOAO_TEST_MINIO_ARCHIVE")
+        docker load --input "$YOAO_TEST_MINIO_ARCHIVE/image.tar"
+        test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_id")" = "$image_id linux/amd64"
+        export YOAO_TEST_MINIO_IMAGE_ID="$image_id"
         minio=(docker compose --project-name "$MINIO_PROJECT" --file .github/e2e-minio.yml)
-        for attempt in 1 2; do
-          for registry in icr.io registry.bluemix.net; do
-            export YOAO_TEST_MINIO_REGISTRY="$registry"
-            if "${minio[@]}" pull minio; then break 2; fi
-          done
-          if [ "$attempt" -eq 2 ]; then exit 1; fi
-          sleep 5
-        done
         if ! "${minio[@]}" up --detach --pull never --wait --wait-timeout 30 minio; then
           "${minio[@]}" logs minio
           exit 1
         fi
-        echo "YOAO_TEST_MINIO_REGISTRY=$YOAO_TEST_MINIO_REGISTRY" >> "$GITHUB_ENV"
+        echo "YOAO_TEST_MINIO_ARCHIVE=$YOAO_TEST_MINIO_ARCHIVE" >> "$GITHUB_ENV"
+        echo "YOAO_TEST_MINIO_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
