@@ -2,7 +2,7 @@ name: E2E extended
 
 on:
   schedule:
-    - cron: "0 19 * * *"
+    - cron: "17 20 * * *"
   workflow_dispatch:
     inputs:
       scope:

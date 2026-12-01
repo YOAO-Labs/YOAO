@@ -127,7 +127,7 @@ image_bench 'image-bench rejects fixture mismatches$' mismatch
 CI 调度规则由根目录 `scripts/plan-e2e-suites.mjs` 维护：
 
 - 只改已识别的独立 Vitest／pytest 用例时跳过浏览器，不跳过应用 CI。登录页改动跑核心 smoke；有明确归属的产品改动加跑对应功能用例，不能只跑登录冒烟。视频、Mask、点云按各自运行条件选片。共享依赖、测试夹具、空差异和未映射路径保留全量。
-- 主分支和 `E2E extended` 夜间运行（北京时间 03:00）使用全量选集。手动选择 `extended` 仅执行布局压力集；`full` 执行全量选集。
+- 主分支和 `E2E extended` 定时运行使用全量选集。每天 UTC 20:17（台北时间次日 04:17）计划触发一轮。手动运行默认选择 `extended`，仅执行布局压力集；选择 `full` 执行全量选集。
 - PR 路径读取失败会使计划 job 失败；`Frontend E2E` 汇总同时要求计划和所有已选套件成功，不会把漏跑当作通过。
 - 全量矩阵包含 32 个套件任务及 33 份必需报告；额外报告来自 `mask-native` 内的独立 `mask-worker`。默认 Chromium 分片中的条件跳过必须在专项逐项执行：视频写入由视频专项覆盖，原生 AI、工具栏及异步阶段由各自的专项覆盖。数量以当前 `--list` 和执行报告为准。
 - `e2e-selection-report` 分开记录建议选集 `gates.planned`、本次实际选集 `gates.effective` 和回退 `gates.rollback`。仓库变量 `E2E_SELECTION_MODE=legacy` 启用原固定门禁；它不等于当前的全量计划。独立 Chromium 时间轴检查随视频、布局和全量路径运行。
