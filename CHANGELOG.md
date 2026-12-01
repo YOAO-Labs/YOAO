@@ -100,6 +100,7 @@
 
 ### Fixed
 
+- 标注保存后立即送审时，若任务列表正在读取该图片的缩略图，提交会短暂等待读取结束，避免偶发的 `409 task_busy`。
 - 修复受管 GPU 模型服务空闲驱逐在驱逐窗口内后端认证凭据轮换（ABA）后仍提交驱逐的问题：前向 SQL 迁移 `bo0521` 在 `yoao_inference_gpu_v1._registry_doc` 与 `gpu_authority_step` 中恢复 `auth_revision` 围栏比对（同步在推理侧驱逐收据解析中携带 `auth_revision`），使认证变更后排空与终态判定均按 `registry_claim_changed` 失败关闭，不再误驱逐已切换凭据的实例。
 - 修复图片任务只读接口（`GET /api/v1/tasks/{task_id}`、任务列表及金字塔切片授权读取）在后台缩略图／金字塔处理或并发 Mask 保存窗口内偶发返回 `409 source_busy`／`content_busy` 的问题：前向 SQL 迁移 `bo0520` 将 `yoao_assets_v1.claim_image_media` 与 `_image_owner_source_share`／`_image_labeling_task_share` 的来源读锁收口为共享锁（`FOR SHARE`），并为 `begin_image_original_actor`、`observe_image_source` 及 `image_pyramid_originals` 的任务／数据项共享锁增加有界 1 秒 `lock_timeout` 等待与等待后来源快照复核，同时完整保留写路径冲突、来源漂移（`source_changed`／`content_binding_changed`）、长期持锁（`source_busy`／`content_busy`）及权限可见性校验。
 - 视频帧和分片生成期间，如果标注写入或 Mask 转换短暂锁住任务或数据项，工作线程会在限定时间内重新核对访问权限和原件，避免把仍然有效的生成任务误判为失败。

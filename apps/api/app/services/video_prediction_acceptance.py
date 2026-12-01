@@ -25,9 +25,9 @@ from app.services import video_prediction_references as references
 from app.services.content_snapshot import ContentError
 from app.services.dataset_content import key_authority
 from app.services.labeling_core_read_relations import (
-    VideoTaskDecisionBusy,
+    TaskDecisionBusy,
     annotation_row,
-    lock_task_for_video_decision,
+    lock_task_for_decision,
     prediction_meta_row,
     prediction_row,
 )
@@ -465,8 +465,8 @@ def _without_version(binding):
 
 async def _lock_decision_task(db, task_id, project_id):
     try:
-        return await lock_task_for_video_decision(db, task_id, project_id=project_id)
-    except VideoTaskDecisionBusy as exc:
+        return await lock_task_for_decision(db, task_id, project_id=project_id)
+    except TaskDecisionBusy as exc:
         raise ContentError("prediction_video_acceptance_busy") from exc
 
 

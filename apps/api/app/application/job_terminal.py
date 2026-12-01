@@ -93,18 +93,30 @@ async def apply_signal_terminal(
     if interruption is not None:
         await interruption(db, job, cancelled=cancelled)
         return True
+    if isinstance(db, AsyncSession):
+        locked = await db.scalar(
+            job_lock_statement(job.id, mode="update", populate_existing=True)
+        )
+        if locked is None:
+            return False
+        job = locked
+    if job.status in {
+        AsyncJobStatus.COMPLETED.value,
+        AsyncJobStatus.FAILED.value,
+        AsyncJobStatus.CANCELLED.value,
+    }:
+        return False
     if cancelled:
         await jobs.mark_cancelled(db, job.id)
     else:
+        payload = job.payload or {}
         if job.kind == "prediction_retry" and isinstance(
-            (job.payload or {}).get("prediction_retry_request_digest"), str
+            payload.get("prediction_retry_request_digest"), str
         ):
             return False
-        if job.status in {
-            AsyncJobStatus.COMPLETED.value,
-            AsyncJobStatus.FAILED.value,
-            AsyncJobStatus.CANCELLED.value,
-        }:
+        if job.kind == "batch_predict" and isinstance(
+            payload.get("preannotation_request_digest"), str
+        ):
             return False
         await jobs.mark_failed(db, job.id, error=error or "")
     await reconcile_domain_terminal(db, job, cancelled=cancelled, error=error)

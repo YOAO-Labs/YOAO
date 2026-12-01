@@ -192,11 +192,11 @@ async def lock_task_source_facts_for_core_read(
     return result.one_or_none()
 
 
-class VideoTaskDecisionBusy(RuntimeError):
+class TaskDecisionBusy(RuntimeError):
     pass
 
 
-async def lock_task_for_video_decision(
+async def lock_task_for_decision(
     db: AsyncSession, task_id: uuid.UUID, *, project_id: uuid.UUID
 ) -> Task | None:
     connection = await db.connection()
@@ -206,7 +206,7 @@ async def lock_task_for_video_decision(
             {"key": f"yoao:labeling:video-task-decision:{task_id}"},
         )
         if not reserved:
-            raise VideoTaskDecisionBusy
+            raise TaskDecisionBusy
         shared = await lock_task_for_core_read(
             db, task_id, project_id=project_id, lock_mode="share", nowait=True
         )
@@ -510,7 +510,7 @@ async def lock_video_segment_for_core_read(
 
 __all__ = [
     "BatchTaskSubmissionBusy",
-    "VideoTaskDecisionBusy",
+    "TaskDecisionBusy",
     "alias_core_row",
     "annotation_row",
     "annotation_draft_rows",
@@ -526,7 +526,7 @@ __all__ = [
     "lock_active_annotation_rows_for_share",
     "lock_feedback_task_rows_for_share",
     "lock_task_for_core_read",
-    "lock_task_for_video_decision",
+    "lock_task_for_decision",
     "lock_task_dataset_item_links_for_core_read",
     "lock_task_rows_for_core_read",
     "lock_task_rows_for_core_read_share",

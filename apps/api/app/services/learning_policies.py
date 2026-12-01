@@ -321,38 +321,46 @@ async def _reconcile(db, policy, trigger):
     )
     run = await training_run_data.get_trigger_run(db, trigger.id)
     if run:
+        stale_policy = not policy.enabled or trigger.policy_revision != policy.revision
         if run.status in runs.ACTIVE:
             trigger.status = "queued" if run.status == "queued" else "running"
-            policy.state, policy.message = (
-                "active",
-                "自动实验进行中，之后的变化会在下一轮检查",
-            )
+            if not stale_policy:
+                policy.state, policy.message = (
+                    "active",
+                    "自动实验进行中，之后的变化会在下一轮检查",
+                )
             return
         if run.status == "succeeded":
-            baseline = semantic_partitions(dataset.manifest)
-            if not await data.advance_baseline(db, policy, trigger, dataset, baseline):
-                raise HTTPException(status_code=409, detail="自动实验的基线来源已变化")
-            policy.baseline, policy.baseline_dataset_id = baseline, dataset.id
-            policy.blocked_train_digest = None
-            snapshot = {
-                **dataset.snapshot,
-                "selection": {
-                    **dataset.snapshot.get("selection", {}),
-                    "parent_id": str(dataset.id),
-                },
-            }
-            policy.last_snapshot_digest = content_digest(snapshot)
+            if not stale_policy:
+                baseline = semantic_partitions(dataset.manifest)
+                if not await data.advance_baseline(
+                    db, policy, trigger, dataset, baseline
+                ):
+                    raise HTTPException(
+                        status_code=409, detail="自动实验的基线来源已变化"
+                    )
+                policy.baseline, policy.baseline_dataset_id = baseline, dataset.id
+                policy.blocked_train_digest = None
+                snapshot = {
+                    **dataset.snapshot,
+                    "selection": {
+                        **dataset.snapshot.get("selection", {}),
+                        "parent_id": str(dataset.id),
+                    },
+                }
+                policy.last_snapshot_digest = content_digest(snapshot)
             terminal_trigger(trigger, "succeeded", "训练完成；模型仍需人工注册和发布")
         else:
-            if trigger.policy_revision == policy.revision:
+            if not stale_policy:
                 policy.blocked_train_digest = trigger.train_digest
             terminal_trigger(
                 trigger,
                 run.status,
                 run.error_message or "自动训练未完成，变化尚未计入成功基线",
             )
-        policy.state, policy.message = trigger.status, trigger.message
-        policy.next_check_at = runs.now()
+        if not stale_policy:
+            policy.state, policy.message = trigger.status, trigger.message
+            policy.next_check_at = runs.now()
         return
     if not policy.enabled or trigger.policy_revision != policy.revision:
         policy.last_checked_at = runs.now()

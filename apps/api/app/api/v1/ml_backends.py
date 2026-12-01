@@ -95,10 +95,10 @@ from app.observability.metrics import (
 )
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_core_read_relations import (
-    VideoTaskDecisionBusy,
+    TaskDecisionBusy,
     get_core_row,
     lock_task_for_core_read,
-    lock_task_for_video_decision,
+    lock_task_for_decision,
     task_row,
 )
 
@@ -167,10 +167,10 @@ async def _reacquire_write_boundary(
             )
         else:
             task_access.assert_annotation_write_allowed(task, access)
-            task = await lock_task_for_video_decision(
+            task = await lock_task_for_decision(
                 db, task_id, project_id=video_decision_project_id
             )
-    except VideoTaskDecisionBusy as exc:
+    except TaskDecisionBusy as exc:
         raise HTTPException(409, detail={"reason": "task_busy"}) from exc
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) in {"55P03", "40P01", "40001"}:
