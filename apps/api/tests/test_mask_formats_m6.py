@@ -574,3 +574,65 @@ async def test_import_execute_rejects_plan_without_executable_items(
 
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["reason"] == "format_plan_has_no_executable_items"
+
+
+@pytest.mark.asyncio
+async def test_cancel_uses_locked_format_import_state_when_job_read_was_stale_pending(
+    db_session, super_admin
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.application.job_cancellation import SqlJobCancellation
+    from app.db.models.async_job import AsyncJob, AsyncJobStatus
+
+    user, _token = super_admin
+    project, _task, _payload = await _seed_aap_import(db_session, owner_id=user.id)
+    job = AsyncJob(
+        kind="mask_format_import",
+        user_id=user.id,
+        project_id=project.id,
+        status=AsyncJobStatus.PENDING.value,
+        payload={},
+        result={},
+    )
+    db_session.add(job)
+    await db_session.flush()
+    mask_import = MaskFormatImport(
+        project_id=project.id,
+        requested_by_id=user.id,
+        async_job_id=job.id,
+        format_id="native_json",
+        adapter_version="1.0.0",
+        manifest_version="2.0",
+        staged_object_key=f"staged/{uuid.uuid4()}.json",
+        staged_sha256="c" * 64,
+        mapping_json={},
+        options_json={},
+        mapping_digest="c" * 64,
+        options_digest="c" * 64,
+        plan_json={},
+        plan_digest="c" * 64,
+        token_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+        receipt_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        status="running",
+        result_json={},
+    )
+    db_session.add(mask_import)
+    await db_session.flush()
+
+    revoked: list[str] = []
+    cancellation = SqlJobCancellation(
+        db_session,
+        execution_control=SimpleNamespace(request_cancel=revoked.append),
+    )
+    outcome = await cancellation.cancel(
+        job_id=job.id, actor_id=user.id, api_key_id=None
+    )
+
+    await db_session.flush()
+    await db_session.refresh(job)
+    await db_session.refresh(mask_import)
+    assert outcome == "cancel_requested"
+    assert job.status != AsyncJobStatus.CANCELLED.value
+    assert (job.payload or {}).get("cancel_requested") is True
+    assert mask_import.status == "running"

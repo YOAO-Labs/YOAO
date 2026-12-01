@@ -991,9 +991,7 @@ async def reconcile_job_terminal(db: AsyncSession, terminal: JobTerminal) -> Non
     )
 
 
-async def request_job_cancel(
-    db: AsyncSession, job_id: uuid.UUID, *, pending: bool
-) -> str:
+async def request_job_cancel(db: AsyncSession, job_id: uuid.UUID) -> str:
     batch_data = await _transfer(
         db,
         LockMaskFormatImport(
@@ -1004,26 +1002,35 @@ async def request_job_cancel(
             async_job_id=job_id,
         ),
     )
-    if pending:
+    mask_import = batch_data.mask_import
+    if mask_import is None:
         await async_job_svc.mark_cancelled(
             db, job_id, result={"reason": "cancelled_by_user"}
         )
-        if (
-            batch_data.mask_import is not None
-            and batch_data.mask_import.status == "pending"
-        ):
-            await _transfer(
-                db,
-                CancelPendingMaskFormatImport(
-                    schema=ANNOTATION_TRANSFER_PROTOCOL,
-                    operation="cancel_pending_mask_format_import",
-                    async_job_id=job_id,
-                ),
-            )
         await notify_job_terminal(db, job_id=job_id)
         return "cancelled"
-    await async_job_svc.request_cancel(db, job_id)
-    return "cancel_requested"
+    if mask_import.status == "pending":
+        await _transfer(
+            db,
+            CancelPendingMaskFormatImport(
+                schema=ANNOTATION_TRANSFER_PROTOCOL,
+                operation="cancel_pending_mask_format_import",
+                async_job_id=job_id,
+            ),
+        )
+        await async_job_svc.mark_cancelled(
+            db, job_id, result={"reason": "cancelled_by_user"}
+        )
+        await notify_job_terminal(db, job_id=job_id)
+        return "cancelled"
+    if mask_import.status in {"running", "rolling_back"}:
+        await async_job_svc.request_cancel(db, job_id)
+        return "cancel_requested"
+    raise MaskFormatError(
+        "format_import_terminal",
+        f"cannot cancel terminal mask format import (status={mask_import.status})",
+        status_code=409,
+    )
 
 
 async def record_import_dispatch_task(

@@ -73,9 +73,11 @@ async def test_an_inactive_super_admin_can_finish_handoff_with_one_active_succes
     assert result.json()["user"]["is_active"] is False
 
 
-async def test_accepted_request_survives_administrative_suspend_and_reactivate(
+async def test_administrative_suspend_clears_pending_deactivation_before_reactivate(
     httpx_client, db_session, super_admin, annotator
 ):
+    from sqlalchemy import text
+
     _, admin_token = super_admin
     target, token = annotator
     accepted = await httpx_client.post(
@@ -102,6 +104,20 @@ async def test_accepted_request_survives_administrative_suspend_and_reactivate(
             target.deactivation_requested_at,
             target.deactivation_scheduled_at,
             target.deactivation_reason,
-        ) == original
+        ) == (None, None, None)
+    states = (
+        (
+            await db_session.execute(
+                text(
+                    "SELECT state FROM public.identity_deactivation_requests "
+                    "WHERE user_id = :uid"
+                ),
+                {"uid": target.id},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert states and set(states) == {"cancelled"}
     assert target.is_active
     assert await db_session.get(User, target.id) is target

@@ -753,3 +753,74 @@ async def test_concurrent_coordinators_and_fenced_finish_do_not_require_study_lo
                         )
                     )
                 await db.commit()
+
+
+@pytest.mark.parametrize("terminal_status", ["completed", "budget_exhausted"])
+async def test_cancel_terminal_study_preserves_status_and_completed_at(
+    db_session, super_admin, httpx_client, terminal_status
+):
+    owner, token = super_admin
+    _, _, study, path, headers, _, _ = await setup(
+        db_session, httpx_client, owner, token
+    )
+    claim = native_claim()
+    first_assignment = await runs.claim(
+        db_session, claim, training_authority=bind_training_authority(db_session)
+    )
+    if terminal_status == "budget_exhausted":
+        await finish(
+            db_session,
+            claim,
+            first_assignment,
+            state="exact",
+            seconds=10.0,
+            deadline=True,
+        )
+        await studies.coordinate(
+            db_session, study.id, training_authority=bind_training_authority(db_session)
+        )
+    else:
+        await finish(db_session, claim, first_assignment, state="exact", seconds=1.0)
+        await studies.coordinate(
+            db_session, study.id, training_authority=bind_training_authority(db_session)
+        )
+        second_assignment = await runs.claim(
+            db_session, claim, training_authority=bind_training_authority(db_session)
+        )
+        assert second_assignment is not None
+        await finish(db_session, claim, second_assignment, state="exact", seconds=1.0)
+        await studies.coordinate(
+            db_session, study.id, training_authority=bind_training_authority(db_session)
+        )
+    await db_session.refresh(study)
+    assert study.status == terminal_status
+    assert study.completed_at is not None
+    original_completed_at = study.completed_at
+    original_message = study.message
+
+    response = await httpx_client.post(path + f"/{study.id}/cancel", headers=headers)
+    assert response.status_code == 200, response.text
+    await db_session.refresh(study)
+    assert study.status == terminal_status
+    assert study.completed_at == original_completed_at
+    assert study.message == original_message
+
+
+async def test_blocked_study_is_excluded_from_due_studies(
+    db_session, super_admin, httpx_client
+):
+    from app.services import learning_selection_data as selection_data
+
+    owner, token = super_admin
+    _, _, study, _, _, _, _ = await setup(db_session, httpx_client, owner, token)
+    claim = native_claim()
+    assignment = await runs.claim(
+        db_session, claim, training_authority=bind_training_authority(db_session)
+    )
+    await finish(db_session, claim, assignment, state="unknown", seconds=None)
+    await studies.coordinate(
+        db_session, study.id, training_authority=bind_training_authority(db_session)
+    )
+    await db_session.refresh(study)
+    assert study.status == "blocked"
+    assert study.id not in await selection_data.due_studies(db_session)

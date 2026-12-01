@@ -30,6 +30,7 @@ from app.services.training_dataset_bridge import content_digest
 from app.services.training_authority_contract import TrainingAuthorityPort
 
 log = logging.getLogger(__name__)
+_TERMINAL_STUDY_STATUSES = frozenset({"completed", "budget_exhausted", "cancelled"})
 
 
 async def freeze_plan(db, project_id, body):
@@ -263,6 +264,8 @@ async def cancel(
     await claims.project_lock(db, project_id)
     await lock_project_manager(db, user.id, project_id)
     study = await load(db, project_id, study_id, lock=True)
+    if study.status in _TERMINAL_STUDY_STATUSES:
+        return study
     study.scheduling = False
     study.status = "cancelling"
     study.message = "已停止后续试验；活动进程按普通训练取消协议退出"
@@ -319,7 +322,7 @@ async def coordinate(db, study_id, *, training_authority: TrainingAuthorityPort)
             study.message = "后续组合保持停止；当前子实验由管理员手动续训"
         return await _persist_study(db, study)
     if not study.scheduling:
-        if study.status in {"completed", "budget_exhausted"}:
+        if study.status in _TERMINAL_STUDY_STATUSES:
             return await _persist_study(db, study)
         study.status, study.completed_at = "cancelled", runs.now()
         return await _persist_study(db, study)

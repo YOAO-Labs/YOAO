@@ -321,14 +321,17 @@ class SqlJobCancellation(JobCancellationPort):
                 await notify_job_terminal(db, job_id=job.id)
                 return "cancelled"
 
-            pending = job.status == AsyncJobStatus.PENDING.value
             if job.kind == "mask_repair":
-                return await mask_repair.request_job_cancel(db, job.id, pending=pending)
+                return await mask_repair.request_job_cancel(db, job.id)
             if job.kind == "mask_format_import":
-                return await mask_formats.request_job_cancel(
-                    db, job.id, pending=pending
-                )
+                try:
+                    return await mask_formats.request_job_cancel(db, job.id)
+                except mask_formats.MaskFormatError as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code, detail=exc.message
+                    ) from exc
 
+            pending = job.status == AsyncJobStatus.PENDING.value
             if job.kind in {"batch_predict", "point_cloud_cross_frame"}:
                 if job.kind == "batch_predict" or not pending:
                     await jobs.request_cancel(db, job.id)
