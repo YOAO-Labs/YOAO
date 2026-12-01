@@ -509,7 +509,8 @@ async def test_filtering_seed_cleanup_removes_manifest_rows_only(
         source_project_id=keep_project.id,
     )
     keep_job = AsyncJob(
-        kind="export",
+        kind="audit_archive",
+        project_id=keep_project.id,
         user_id=UUID(manifest["users"]["admin"]),
         status="completed",
         progress_pct=100,

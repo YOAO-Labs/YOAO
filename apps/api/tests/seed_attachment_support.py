@@ -4,6 +4,7 @@ The object provider is explicitly controlled; these helpers do not establish
 restricted-role permissions or exercise real S3.
 """
 
+from contextlib import contextmanager
 import hashlib
 import io
 from types import SimpleNamespace
@@ -12,6 +13,8 @@ import uuid
 from botocore.exceptions import ClientError
 
 from app.db.models.comment_attachment_upload import CommentAttachmentUpload as Upload
+from app.services import comment_attachment_storage, guide_asset_storage
+from tests._owned_s3 import _Owned, patch_owned_client
 
 
 class Objects:
@@ -94,10 +97,41 @@ class Objects:
         }
 
 
+class _FakeArtifactTarget:
+    def __init__(self, real_target, client):
+        self._real_target = real_target
+        self._client = client
+
+    @property
+    def is_registered(self):
+        return False
+
+    def __getattr__(self, name):
+        return getattr(self._real_target, name)
+
+    @contextmanager
+    def client(self, *, read_timeout=None, single_attempt=False, owned=False):
+        yield _Owned(self._client, self._client.meta.config)
+
+
+def patch_fake_artifact_io(monkeypatch, objects):
+    patch_owned_client(monkeypatch, objects.client)
+    for module in (guide_asset_storage, comment_attachment_storage):
+        original_io_target = module.io_target
+
+        async def wrapped(db, record, _orig=original_io_target):
+            target = await _orig(db, record)
+            if not getattr(target, "is_registered", False):
+                return target
+            return _FakeArtifactTarget(target, objects.client)
+
+        monkeypatch.setattr(module, "io_target", wrapped)
+
+
 async def build(ctx):
     name = "sa" + uuid.uuid4().hex[:8]
     run = ctx.suite.new_run(name)
-    response = await ctx.suite.owner.post(
+    response = await ctx.owner_http.post(
         "/api/v1/__test/seed/owned", json=run.payload()
     )
     assert response.status_code == 200, response.text

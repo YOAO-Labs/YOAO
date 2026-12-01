@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -24,6 +25,9 @@ from tests.test_gpu_arbiter_proof_recovery import (
 import json
 
 from sqlalchemy.exc import DBAPIError
+
+
+pytestmark = pytest.mark.asyncio
 
 
 async def _step(factory, action, arguments):

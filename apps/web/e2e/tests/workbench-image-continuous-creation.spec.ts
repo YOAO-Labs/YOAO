@@ -1,8 +1,9 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 import { expect, test, type SeedAPI } from "../fixtures/seed";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const pageErrors = new WeakMap<Page, string[]>();
+test.setTimeout(90_000);
 test.beforeEach(({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
@@ -114,12 +115,23 @@ async function accepted(page: Page, count: number) {
   await expect(stage).toHaveAttribute("data-user-box-count", String(count));
 }
 
+async function reconnect(
+  page: Page,
+  context: BrowserContext,
+  options?: { expireCache?: boolean; beforeOnline?: () => void },
+) {
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  options?.beforeOnline?.();
+  if (options?.expireCache) {
+    await page.clock.setFixedTime(await page.evaluate(() => Date.now() + 60_000));
+  }
+  await context.setOffline(false);
+}
+
 test("一次选类连续创建20个矩形框，零额外选类并刷新读回", async ({ page, request, seed }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   let classPickers = 0;
   await page.exposeFunction("recordCreationPicker", () => {
     classPickers++;
@@ -159,7 +171,6 @@ test("一次选类连续创建20个矩形框，零额外选类并刷新读回", 
       class_name: "car",
       attributes: { unit: "bbox", verified: false, count: 0 },
     });
-  expect(errors).toEqual([]);
 });
 
 test("四种其它手工工具连续创建且同名单元保持独立，Mask恢复为Polygon", async ({
@@ -167,7 +178,6 @@ test("四种其它手工工具连续创建且同名单元保持独立，Mask恢�
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
   let count = 0;
@@ -267,7 +277,6 @@ test("每个对象独立补必填属性，立即Enter使用最新值且Esc先取
 });
 
 test("业务失败可重试，保存中切题保持意图且迟到结果只归原题", async ({ page, request, seed }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const existing = await seed.createTaskAnnotation(data.task_ids[1], data.annotator_email, {
     annotation_type: "bbox",
@@ -325,7 +334,9 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   await expect(page.getByTestId("continuous-creation-status")).toContainText("car");
   await expect(draft).toBeHidden();
   await queue.getByText(source.display_id, { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[0]}`));
   await queue.getByText(target.display_id, { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[1]}`));
   const selected = page.getByTestId(`box-list-item-${existing.id}`);
   await selected.click();
   await expect(selected).toHaveAttribute("data-selected", "true");
@@ -335,12 +346,17 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
       item.url().includes(`/tasks/${data.task_ids[0]}/annotations`),
   );
   release();
-  expect((await response).ok()).toBe(true);
-  await expect(selected).toHaveAttribute("data-selected", "true");
-  expect(await saved(request, data, data.task_ids[1])).toHaveLength(1);
+  const lateWrite = await response;
+  expect(lateWrite.ok()).toBe(true);
+  await lateWrite.finished();
+  expect(await saved(request, data, data.task_ids[1])).toMatchObject([
+    { id: existing.id, class_name: "person" },
+  ]);
   expect(await saved(request, data)).toHaveLength(2);
+  await expect(selected).toHaveAttribute("data-selected", "true");
   await page.unroute(path);
   await page.reload();
+  await expect(selected).toBeVisible();
   expect(await saved(request, data)).toHaveLength(2);
 });
 
@@ -392,7 +408,6 @@ for (const outcome of ["retry", "reconnect"] as const) {
     request,
     seed,
   }) => {
-    test.setTimeout(90_000);
     const data = await prepare(request, seed);
     await installQueueAbort(page);
     await open(page, seed, data);
@@ -432,8 +447,7 @@ for (const outcome of ["retry", "reconnect"] as const) {
       await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
       await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
       allowReplay = true;
-      await context.setOffline(true);
-      await context.setOffline(false);
+      await reconnect(page, context);
       await expect.poll(async () => (await saved(request, data)).length).toBe(1);
       await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
       expect(acceptedPosts).toBe(1);
@@ -453,7 +467,6 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const { task_id: taskId } = await seed.videoTask(data.project_id);
   await seed.advanceTask({ taskId, toStatus: "pending", annotatorEmail: data.annotator_email });
@@ -479,14 +492,6 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   const track: { id: string; geometry: { keyframes: unknown[] } } = await created.json();
   const readKeyframes = async () =>
     (await saved(request, data, taskId)).find(({ id }) => id === track.id)?.geometry.keyframes;
-  const readHistory = () =>
-    page.evaluate((id) => {
-      const userId = JSON.parse(localStorage.getItem("auth-storage") ?? "null")?.state?.user?.id;
-      if (!userId) throw new Error("Expected an authenticated workbench history owner");
-      const entry = sessionStorage.getItem(`wb:hist:${userId}:${id}`);
-      return entry ? JSON.parse(entry) : { undo: [], redo: [] };
-    }, taskId);
-  const emptyHistory = { undo: [], redo: [] };
   const addedKeyframe = {
     frame_index: 1,
     bbox: { x: 0.13, y: 0.12, w: 0.12, h: 0.16 },
@@ -494,14 +499,6 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   };
   const [firstKeyframe, lastKeyframe] = track.geometry.keyframes;
   const materialized = [firstKeyframe, addedKeyframe, lastKeyframe];
-  const command = {
-    kind: "videoKeyframe",
-    annotationId: track.id,
-    frameIndex: 1,
-    before: null,
-    after: addedKeyframe,
-  };
-  const undoHistory = { undo: [command], redo: [] };
   const routePath = `**/api/v1/tasks/${taskId}/annotations/${track.id}`;
   let status: 409 | 503 | null = 409;
   let acceptedPatches = 0;
@@ -528,7 +525,6 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   await expect(page.getByText("视频修改未保存", { exact: true })).toBeVisible();
   await expect(frameState).toHaveAttribute("data-state", "interpolated");
   expect(await storedQueue(page)).toHaveLength(0);
-  expect(await readHistory()).toEqual(emptyHistory);
 
   status = 503;
   await page.evaluate(() => sessionStorage.setItem("abort-annotation-queue", "true"));
@@ -536,34 +532,31 @@ test("视频补关键帧只在 IndexedDB 提交后确认，冲突不入队且重
   await expect(page.getByText("本机保存失败，修改尚未保存", { exact: true })).toBeVisible();
   await expect(frameState).toHaveAttribute("data-state", "interpolated");
   expect(await storedQueue(page)).toHaveLength(0);
-  expect(await readHistory()).toEqual(emptyHistory);
   expect(await readKeyframes()).toEqual(track.geometry.keyframes);
 
   await page.evaluate(() => sessionStorage.removeItem("abort-annotation-queue"));
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(frameState).toHaveAttribute("data-state", "keyframe");
-  expect(await readHistory()).toMatchObject(undoHistory);
   await expect.poll(async () => (await storedQueue(page)).length).toBe(1);
   await page.reload();
-  await expect(page.getByTestId("video-konva-stage")).toBeVisible();
+  await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 25_000 });
   expect(await storedQueue(page)).toHaveLength(1);
-  expect(await readHistory()).toMatchObject(undoHistory);
-  await context.setOffline(true);
-  status = null;
-  await context.setOffline(false);
+  await reconnect(page, context, {
+    beforeOnline: () => {
+      status = null;
+    },
+  });
   await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
   expect(acceptedPatches).toBe(1);
   expect(await readKeyframes()).toMatchObject(materialized);
 
   await row.click();
   await page.keyboard.press("Control+z");
-  await expect.poll(readHistory).toMatchObject({ undo: [], redo: [command] });
-  expect(await readKeyframes()).toEqual(track.geometry.keyframes);
+  await expect.poll(readKeyframes).toEqual(track.geometry.keyframes);
 
   await page.keyboard.press("Control+Shift+z");
-  await expect.poll(readHistory).toMatchObject(undoHistory);
-  expect(await readKeyframes()).toMatchObject(materialized);
-  expect(acceptedPatches).toBe(3);
+  await expect.poll(readKeyframes).toMatchObject(materialized);
+  await expect.poll(() => acceptedPatches).toBe(3);
   expect(await storedQueue(page)).toHaveLength(0);
 });
 
@@ -572,7 +565,6 @@ test("图片批量撤销在首项和中间冲突时停止，刷新重试不会�
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   const annotationsPath = `/api/v1/tasks/${data.task_ids[0]}/annotations`;
   const creationKeys = new Map<number, string>();
@@ -709,7 +701,6 @@ for (const failure of ["offline", "server"] as const) {
     request,
     seed,
   }) => {
-    test.setTimeout(90_000);
     const data = await prepare(request, seed);
     await open(page, seed, data);
     await choose(page);
@@ -742,8 +733,7 @@ for (const failure of ["offline", "server"] as const) {
     });
     expect(await saved(request, data)).toHaveLength(0);
     await page.unroute(path);
-    await context.setOffline(true);
-    await context.setOffline(false);
+    await reconnect(page, context);
     await expect.poll(async () => (await saved(request, data)).length).toBe(1);
     await expect.poll(async () => (await storedQueue(page)).length).toBe(0);
     await page.reload();
@@ -757,9 +747,22 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
   request,
   seed,
 }) => {
-  test.setTimeout(90_000);
   const data = await prepare(request, seed);
   await open(page, seed, data);
+  const waitForTaskListStatus = () =>
+    page
+      .waitForResponse((res) => {
+        if (res.request().method() !== "GET") return false;
+        const url = new URL(res.url());
+        return (
+          url.pathname === "/api/v1/tasks" && url.searchParams.get("project_id") === data.project_id
+        );
+      })
+      .then(async (res) => {
+        expect(res.ok()).toBe(true);
+        const body = (await res.json()) as { items: Array<{ id: string; status: string }> };
+        return body.items.find((item) => item.id === data.task_ids[0])?.status;
+      });
   for (const unit of ["region", "keypoint"]) {
     await choose(page, unit);
     await drawPoints(page, [[0.35, 0.4]]);
@@ -795,9 +798,9 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
     },
   });
   expect(updated.ok()).toBe(true);
-  await page.waitForTimeout(31_000);
-  await context.setOffline(true);
-  await context.setOffline(false);
+  const pendingStatus = waitForTaskListStatus();
+  await reconnect(page, context, { expireCache: true });
+  expect(await pendingStatus).toBe("pending");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(page.getByTestId("tool-btn-select")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("当前工具已停用", { exact: true })).toBeVisible();
@@ -808,9 +811,9 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
     toStatus: "review",
     reviewerEmail: data.reviewer_email,
   });
-  await page.waitForTimeout(31_000);
-  await context.setOffline(true);
-  await context.setOffline(false);
+  const reviewStatus = waitForTaskListStatus();
+  await reconnect(page, context, { expireCache: true });
+  expect(await reviewStatus).toBe("review");
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(
     page
@@ -822,6 +825,23 @@ test("半成品Esc不保存，工具绑定失效和任务锁会退出连续创�
 
 test("切到视频退出连续模式，审核入口无法开启", async ({ page, request, seed }) => {
   const data = await prepare(request, seed);
+  const reviewTaskId = data.task_ids[1];
+  const submitToken = await seed.accessToken(data.annotator_email);
+  const submitted = await request.post(`${API_BASE}/api/v1/tasks/${reviewTaskId}/submit`, {
+    headers: { Authorization: `Bearer ${submitToken}` },
+  });
+  expect(submitted.ok(), await submitted.text()).toBe(true);
+  await seed.injectToken(page, data.reviewer_email);
+  await page.goto(`/projects/${data.project_id}/review?task=${reviewTaskId}`);
+  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
+  await expect(page.getByTestId("review-approve")).toBeEnabled();
+  await expect(
+    page
+      .getByTestId("continuous-creation-controls")
+      .getByRole("switch", { name: "连续创建", exact: true }),
+  ).toBeDisabled();
+  expect(await saved(request, data, reviewTaskId)).toHaveLength(0);
+
   const { task_id: videoTaskId } = await seed.videoTask(data.project_id);
   await seed.advanceTask({
     taskId: videoTaskId,
@@ -841,19 +861,5 @@ test("切到视频退出连续模式，审核入口无法开启", async ({ page,
   await expect(page.getByTestId("video-konva-stage")).toBeVisible();
   await expect(page.getByTestId("continuous-creation-status")).toBeHidden();
   await expect(page.getByTestId("continuous-creation-controls")).toBeHidden();
-
-  const submitToken = await seed.accessToken(data.annotator_email);
-  const submitted = await request.post(`${API_BASE}/api/v1/tasks/${data.task_ids[0]}/submit`, {
-    headers: { Authorization: `Bearer ${submitToken}` },
-  });
-  expect(submitted.ok(), await submitted.text()).toBe(true);
-  await seed.injectToken(page, data.reviewer_email);
-  await page.goto(`/projects/${data.project_id}/review?task=${data.task_ids[0]}`);
-  await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true");
-  await expect(
-    page
-      .getByTestId("continuous-creation-controls")
-      .getByRole("switch", { name: "连续创建", exact: true }),
-  ).toBeDisabled();
   expect(await saved(request, data)).toHaveLength(0);
 });

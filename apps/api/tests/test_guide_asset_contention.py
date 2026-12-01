@@ -13,7 +13,16 @@ from app.core.security import decode_access_token
 from app.db.models.guide_asset_upload import GuideAssetUpload
 from app.db.models.project import Project
 from app.services import comment_attachment_authority as authority
+from tests.identity_e2e_support import (
+    committed_owner as committed_owner,
+    e2e_consumer as e2e_consumer,
+    fenced_http as fenced_http,
+    fixture_and_fenced_http as fixture_and_fenced_http,
+    owner_fault_http as owner_fault_http,
+)
 from tests.test_seed_guide_assets import build, context as context
+
+pytestmark = pytest.mark.asyncio
 
 
 async def post_image(ctx, world):
@@ -76,10 +85,9 @@ async def test_short_contention_waits_then_rechecks_the_original_credential(
                 await ctx.db.rollback()
                 assert await ctx.db.scalar(select(GuideAssetUpload.id)) is None
             else:
-                row = await ctx.db.get(
-                    GuideAssetUpload,
-                    uuid.UUID(response.json()["key"].rsplit("/", 1)[1]),
-                )
+                upload_id = uuid.UUID(response.json()["key"].rsplit("/", 1)[1])
+                ctx.guide_ids.add(upload_id)
+                row = await ctx.db.get(GuideAssetUpload, upload_id)
                 assert (
                     row.state == "ready"
                     and len(ctx.objects.data) == len(before_objects) + 1

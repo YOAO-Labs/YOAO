@@ -88,7 +88,9 @@ def metadata(monkeypatch):
             raise HTTPException(403, {"code": "api_key_authority_revoked"})
         return state.actor, state.key
 
-    async def pin(_db, kind, identifier, *, lock=False):
+    async def pin(
+        _db, kind, identifier, *, lock=False, wait_for_task=False, wait_for_item=False
+    ):
         assert kind == "task" and identifier == state.source.relation.task_id
         return state.source
 
@@ -194,7 +196,7 @@ async def test_http_proof_scope_visibility_and_exact_original_are_captured(metad
     assert authority.original["sha256"] == metadata.source.sha256
     assert metadata.captured.await_count == metadata.visible.await_count == 1
     assert metadata.visible.await_args.args[1:] == (authority.task_id, metadata.actor)
-    assert metadata.visible.await_args.kwargs == {"lock": True}
+    assert metadata.visible.await_args.kwargs == {"lock": True, "wait_for_task": True}
     ref = service.authorization(authority)
     assert ref["original"] == service.receipt(metadata.source)
     assert ref["task_id"] == str(authority.task_id)
@@ -427,6 +429,11 @@ class Permit:
 
 @pytest.fixture
 def media_setup(monkeypatch):
+    from app.services import fixture_original_read
+
+    monkeypatch.setattr(
+        fixture_original_read, "is_fixture", AsyncMock(return_value=False)
+    )
     monkeypatch.setattr(
         service.original_sources, "read_options", AsyncMock(return_value={})
     )
@@ -451,7 +458,9 @@ def media_setup(monkeypatch):
     async def acquire(_db, location_id, purpose, *, expected_revision):
         assert location_id == state.source.location_id
         assert expected_revision == state.source.maintenance_revision
-        assert purpose == "image_pyramid_original"
+        assert purpose == service.original_sources.media_permit_purpose(
+            state.source, "image"
+        )
         return state.permit
 
     def create_client(**options):

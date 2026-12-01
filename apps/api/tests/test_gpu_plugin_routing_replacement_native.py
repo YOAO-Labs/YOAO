@@ -21,6 +21,9 @@ from tests.test_gpu_plugin_terminal_endpoint_native import _owner_connection
 from tests.test_inference_routing_native import _step as _routing_step
 
 
+pytestmark = pytest.mark.asyncio
+
+
 _AUTH = "SELECT yoao_inference_topology_v1.authorize_plugin_routing_replacement($1,$2,$3,$4,$5,$6)"
 _COMMAND = "SELECT yoao_inference_topology_v1.command_plugin_installation($1,$2,$3,$4)"
 

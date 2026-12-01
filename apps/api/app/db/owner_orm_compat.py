@@ -81,7 +81,8 @@ def _assert_installed_contract():
     ):
         raise RuntimeError(
             f"Unsupported SQLAlchemy owner ORM contract ({__version__}); "
-            "qualify the Jobs refresh/fetch and Notifications evaluate/rollback gates"
+            "qualify the Jobs refresh/fetch, Notifications evaluate/rollback, "
+            "and Workspace/Inference missing-identity gates"
         )
 
 

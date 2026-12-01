@@ -166,7 +166,9 @@ def _task_binding(source):
     return _digest(asdict(source.relation)) if source.relation is not None else None
 
 
-async def pin(db, kind, identifier, *, lock=False):
+async def pin(
+    db, kind, identifier, *, lock=False, wait_for_task=False, wait_for_item=False
+):
     """Resolve authoritative managed images, including canonical primary links."""
     if (
         not isinstance(kind, str)
@@ -176,11 +178,13 @@ async def pin(db, kind, identifier, *, lock=False):
         _reject("original_input_unrecorded", 409)
     if kind == "task":
         relation = await original_sources.resolve_task_relation(
-            db, identifier, lock=lock
+            db, identifier, lock=lock, wait_for_task=wait_for_task
         )
         if await owns_media(db, relation.item_id):
             _reject("directory_cache_not_supported", 409)
-        source = await original_sources.resolve_task(db, identifier, lock=lock)
+        source = await original_sources.resolve_task(
+            db, identifier, lock=lock, wait_for_item=wait_for_item
+        )
     else:
         if await owns_media(db, identifier):
             _reject("directory_cache_not_supported", 409)
@@ -236,8 +240,14 @@ async def check(db, authority, *, lock=False):
             )
             if key != authority.key:
                 raise HTTPException(403, {"code": "api_key_authority_revoked"})
-            await access.visible_task(db, authority.owner_id, actor, lock=lock)
-        source = await pin(db, authority.owner_kind, authority.owner_id, lock=lock)
+            await access.visible_task(
+                db, authority.owner_id, actor, lock=lock, wait_for_task=lock
+            )
+        pin_kwargs = {"lock": lock}
+        if lock and authority.owner_kind == "task":
+            pin_kwargs["wait_for_task"] = True
+            pin_kwargs["wait_for_item"] = True
+        source = await pin(db, authority.owner_kind, authority.owner_id, **pin_kwargs)
         if (
             receipt(source) != validate_receipt(json.loads(authority.expected))
             or _task_binding(source) != authority.task_binding
@@ -257,8 +267,12 @@ async def authorize(db, task_id, actor, request):
         fresh_actor, key = await access.actor_and_key(
             db, actor.id, proof.key_id, "annotations:read", proof
         )
-        await access.visible_task(db, task_id, fresh_actor, lock=True)
-        source = await pin(db, "task", task_id, lock=True)
+        await access.visible_task(
+            db, task_id, fresh_actor, lock=True, wait_for_task=True
+        )
+        source = await pin(
+            db, "task", task_id, lock=True, wait_for_task=True, wait_for_item=True
+        )
     authority = Authority(
         "http",
         "task",

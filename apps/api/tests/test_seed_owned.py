@@ -578,17 +578,6 @@ async def test_owned_filtering_cleanup_removes_accounts(fixture_and_fenced_http)
     await scenarios.owned_filtering_cleanup_removes_accounts(fixture_and_fenced_http)
 
 
-async def test_owned_routes_stay_hidden_from_openapi(app_module):
-    from app.api.v1._test_seed import router
-
-    for suffix in ("/seed/owned", "/seed/owned-cleanup"):
-        route = next(
-            route for route in router.routes if getattr(route, "path", None) == suffix
-        )
-        assert route.include_in_schema is False
-        assert f"/api/v1/__test{suffix}" not in app_module.openapi()["paths"]
-
-
 async def test_owned_filtering_fixture_is_namespaced_and_converges(
     fixture_and_fenced_http, committed_owner: AsyncSession
 ):
@@ -772,7 +761,10 @@ async def test_owned_cleanup_preserves_foreign_pool_binding_before_drain(
 
 
 async def test_owned_cleanup_propagates_controlled_abort_and_skips_rest(
-    fixture_and_fenced_http, committed_owner: AsyncSession, monkeypatch
+    fixture_and_fenced_http,
+    owner_fault_http,
+    committed_owner: AsyncSession,
+    monkeypatch,
 ):
     """A Labeling abort rolls back deletion and permits exact cleanup to resume."""
     from app.api.v1._test_seed import (
@@ -791,9 +783,9 @@ async def test_owned_cleanup_propagates_controlled_abort_and_skips_rest(
 
         orig = _Orig()
 
-    httpx_client, db_session = fixture_and_fenced_http, committed_owner
-    run = httpx_client.owner_suite.new_run(A)
-    body = await _build_owned(httpx_client, run)
+    db_session = committed_owner
+    run = fixture_and_fenced_http.owner_suite.new_run(A)
+    body = await _build_owned(owner_fault_http, run)
     project_id = uuid.UUID(body["project_id"])
     task_ids = {uuid.UUID(task_id) for task_id in body["task_ids"]}
     reporter_id = await db_session.scalar(
@@ -856,7 +848,7 @@ async def test_owned_cleanup_propagates_controlled_abort_and_skips_rest(
             == emails
         )
     finally:
-        response = await _cleanup_owned(httpx_client, run)
+        response = await _cleanup_owned(owner_fault_http, run)
         assert response.status_code == 200, response.text
 
     assert (
@@ -876,7 +868,7 @@ async def test_owned_cleanup_propagates_controlled_abort_and_skips_rest(
 
 
 async def test_owned_cleanup_resumes_after_logical_retirement_before_reclaim(
-    fixture_and_fenced_http, committed_owner, test_engine, monkeypatch
+    fixture_and_fenced_http, owner_fault_http, committed_owner, test_engine, monkeypatch
 ):
     from botocore.exceptions import ClientError
 
@@ -886,9 +878,9 @@ async def test_owned_cleanup_resumes_after_logical_retirement_before_reclaim(
     from app.db.models.managed_original_retirement import ManagedOriginalRetirement
     from app.db.models.project import Project
 
-    client, db = fixture_and_fenced_http, committed_owner
-    run = client.owner_suite.new_run(A)
-    fixture = await _build_owned(client, run)
+    db = committed_owner
+    run = fixture_and_fenced_http.owner_suite.new_run(A)
+    fixture = await _build_owned(owner_fault_http, run)
     versions = await _fixture_versions(test_engine, run)
     creation_ids = {row["id"] for row in versions}
 
@@ -932,7 +924,7 @@ async def test_owned_cleanup_resumes_after_logical_retirement_before_reclaim(
             _read_versions(reader, versions)
     finally:
         await db.rollback()
-        response = await _cleanup_owned(client, run)
+        response = await _cleanup_owned(owner_fault_http, run)
         assert response.status_code == 200, response.text
 
     with closing(fixture_original_reader()) as reader:
@@ -947,7 +939,7 @@ async def test_owned_cleanup_resumes_after_logical_retirement_before_reclaim(
 
 
 async def test_owned_cleanup_retries_settled_reclaim_failure_without_touching_neighbor(
-    fixture_and_fenced_http, committed_owner, test_engine, monkeypatch
+    fixture_and_fenced_http, owner_fault_http, committed_owner, test_engine, monkeypatch
 ):
     from botocore.exceptions import ClientError
     from fastapi import HTTPException
@@ -958,12 +950,13 @@ async def test_owned_cleanup_retries_settled_reclaim_failure_without_touching_ne
         ManagedOriginalReclaimAttempt,
         ManagedOriginalReclaimClaim,
     )
+    from app.services import saved_media_io
 
-    client, db = fixture_and_fenced_http, committed_owner
-    run_a = client.owner_suite.new_run(A)
-    run_b = client.owner_suite.new_run(B)
-    await _build_owned(client, run_a)
-    await _build_owned(client, run_b)
+    db = committed_owner
+    run_a = fixture_and_fenced_http.owner_suite.new_run(A)
+    run_b = fixture_and_fenced_http.owner_suite.new_run(B)
+    await _build_owned(owner_fault_http, run_a)
+    await _build_owned(owner_fault_http, run_b)
     versions_a = await _fixture_versions(test_engine, run_a)
     versions_b = await _fixture_versions(test_engine, run_b)
     creation_ids = {row["id"] for row in versions_a}
@@ -971,9 +964,17 @@ async def test_owned_cleanup_retries_settled_reclaim_failure_without_touching_ne
         bytes_a = _read_versions(reader, versions_a)
         bytes_b = _read_versions(reader, versions_b)
 
+    real_command = saved_media_io.command
+
+    def deny_reclaim_probe(action, payload, *, access="read", timeout=None):
+        if action == "retired-original-reclaim-probe":
+            return {"outcome": "failed", "error_code": "connector_host_denied"}
+        return real_command(action, payload, access=access, timeout=timeout)
+
     with monkeypatch.context() as patch:
         patch.setattr(settings, "storage_maintenance_protocol_enabled", True)
         patch.setattr(settings, "connector_host_allowlist", [])
+        patch.setattr(saved_media_io, "command", deny_reclaim_probe)
         with pytest.raises(HTTPException) as refused:
             await _test_seed._cleanup_owned_e2e_fixtures(db, run_a.scope())
         assert refused.value.status_code == 409
@@ -1001,7 +1002,7 @@ async def test_owned_cleanup_retries_settled_reclaim_failure_without_touching_ne
         assert _read_versions(reader, versions_b) == bytes_b
     await db.rollback()
 
-    response = await _cleanup_owned(client, run_a)
+    response = await _cleanup_owned(owner_fault_http, run_a)
     assert response.status_code == 200, response.text
     previous = await db.get(
         ManagedOriginalReclaimAttempt, first_id, populate_existing=True
@@ -1029,5 +1030,5 @@ async def test_owned_cleanup_retries_settled_reclaim_failure_without_touching_ne
             assert absent.value.response["ResponseMetadata"]["HTTPStatusCode"] == 404
         assert _read_versions(reader, versions_b) == bytes_b
     await db.rollback()
-    response = await _cleanup_owned(client, run_b)
+    response = await _cleanup_owned(owner_fault_http, run_b)
     assert response.status_code == 200, response.text

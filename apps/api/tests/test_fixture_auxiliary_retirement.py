@@ -9,6 +9,7 @@ import uuid
 from botocore.exceptions import ClientError
 from PIL import Image
 import pytest
+
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
@@ -27,11 +28,15 @@ from tests.identity_e2e_support import (
     e2e_consumer as e2e_consumer,
     fenced_http as fenced_http,
     fixture_and_fenced_http as fixture_and_fenced_http,
+    owner_fault_http as owner_fault_http,
 )
 from tests.seed_owned_scenarios import A, B, _build_owned, _cleanup_owned
 from tests.seed_owner_support import _read_versions, fixture_original_reader
 from tests.test_auxiliary_originals import map_source, raw_source
 from tests.test_dataset_source_deletion import _wait_for_lock_wait
+
+
+pytestmark = pytest.mark.asyncio
 
 
 async def _assert_untrusted_session_denied(test_engine, consumer, command, params):
@@ -158,7 +163,12 @@ async def _assert_root_precedes_source_lock(test_engine, root_id, command, param
 
 @pytest.mark.asyncio
 async def test_fixture_auxiliary_retirement_rolls_back_and_reclaims_only_its_run(
-    fixture_and_fenced_http, committed_owner, e2e_consumer, test_engine, monkeypatch
+    fixture_and_fenced_http,
+    owner_fault_http,
+    committed_owner,
+    e2e_consumer,
+    test_engine,
+    monkeypatch,
 ):
     from app.services import managed_original_creation
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -178,7 +188,7 @@ async def test_fixture_auxiliary_retirement_rolls_back_and_reclaims_only_its_run
     datasets = []
     try:
         for run in runs:
-            fixture = await _build_owned(client, run)
+            fixture = await _build_owned(owner_fault_http, run)
             dataset_id = await db.scalar(
                 select(DatasetItem.dataset_id)
                 .join(Task, Task.dataset_item_id == DatasetItem.id)
@@ -388,7 +398,7 @@ async def test_fixture_auxiliary_retirement_rolls_back_and_reclaims_only_its_run
         with closing(fixture_original_reader()) as reader:
             assert _read_versions(reader, versions[0]) == own_bytes
         await db.rollback()
-        response = await _cleanup_owned(client, runs[0])
+        response = await _cleanup_owned(owner_fault_http, runs[0])
         assert response.status_code == 200, response.text
         assert (
             set(
@@ -426,5 +436,5 @@ async def test_fixture_auxiliary_retirement_rolls_back_and_reclaims_only_its_run
     finally:
         await db.rollback()
         for run in runs:
-            response = await _cleanup_owned(client, run)
+            response = await _cleanup_owned(owner_fault_http, run)
             assert response.status_code == 200, response.text

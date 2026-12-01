@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -17,13 +18,17 @@ from app.db.models.project import Project
 from app.db.models.project_guide_asset import ProjectGuideAsset as Reference
 from app.db.models.storage_maintenance import StorageOperation
 from app.db.models.user import User
+from app.services import annotations_storage
 from app.services import comment_attachment_storage, comment_attachment_uploads
 from app.services import guide_asset_references as references
 from app.services import guide_asset_storage as storage, guide_asset_uploads as uploads
 from app.services import storage as storage_module, storage_access
 from app.application.project_deletion import delete_project
-from tests._owned_s3 import patch_owned_client
-from tests.seed_attachment_support import Objects, build as build_comments
+from tests.seed_attachment_support import (
+    Objects,
+    build as build_comments,
+    patch_fake_artifact_io,
+)
 from tests.identity_e2e_support import (
     committed_owner as committed_owner,
     e2e_consumer as e2e_consumer,
@@ -32,6 +37,9 @@ from tests.identity_e2e_support import (
     owner_fault_http as owner_fault_http,
 )
 from tests.seed_attachment_support import upload as upload_comment
+
+
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
@@ -46,9 +54,10 @@ async def context(
     """Use real originals and exact fake guide/attachment owner operations."""
     db = committed_owner
     objects = Objects(storage_module.storage_service)
-    patch_owned_client(monkeypatch, objects.client)
+    patch_fake_artifact_io(monkeypatch, objects)
     for module in (
         storage_module,
+        annotations_storage,
         storage,
         uploads,
         comment_attachment_storage,
@@ -222,7 +231,14 @@ async def test_last_ref_cleanup_retires_keeps_owner_defers_bytes_and_gc_can_fini
         ctx.operations.add(permit.id)
     try:
         result = await clean(ctx, world)
-        assert result.status_code == 200, result.text
+        if open_read:
+            assert result.status_code == 409, result.text
+            assert result.json()["detail"] == {
+                "code": "fixture_original_reclaim_blocked",
+                "blockers": ["operations"],
+            }
+        else:
+            assert result.status_code == 200, result.text
         assert await ctx.db.get(Project, uuid.UUID(world["project_id"])) is None
         row = await current(ctx, receipt)
         assert row.state == "retired" and row.retired_at is not None
@@ -236,16 +252,23 @@ async def test_last_ref_cleanup_retires_keeps_owner_defers_bytes_and_gc_can_fini
         )
         assert ctx.objects.data[owner.bucket, owner.object_key] == raw
         assert (owner.bucket, owner.object_key) not in ctx.objects.deleted
-        result = await clean(ctx, world)
-        assert result.status_code == 200, result.text
-        assert (await current(ctx, receipt)).retired_at == retired_at
         if open_read:
             result = await uploads.cleanup(ctx.db, identifiers=[receipt.id])
             assert result == {"objects": 0, "retired": 0, "retained": 1, "failed": 0}
             assert ctx.objects.data[owner.bucket, owner.object_key] == raw
+        else:
+            result = await clean(ctx, world)
+            assert result.status_code == 200, result.text
+            assert (await current(ctx, receipt)).retired_at == retired_at
     finally:
         if permit is not None:
             await permit.__aexit__(None, None, None)
+    if open_read:
+        result = await clean(ctx, world)
+        assert result.status_code == 200, result.text
+        assert (await current(ctx, receipt)).retired_at == retired_at
+        assert ctx.objects.data[owner.bucket, owner.object_key] == raw
+        assert (owner.bucket, owner.object_key) not in ctx.objects.deleted
     result = await uploads.cleanup(ctx.db, identifiers=[receipt.id])
     assert result == {"objects": 1, "retired": 0, "retained": 0, "failed": 0}
     assert await current(ctx, receipt) is None
@@ -442,11 +465,14 @@ async def test_late_pending_final_recheck_rolls_back_guide_unlink_and_keeps_fixt
 
 
 async def test_missing_origin_pending_is_retained_without_guessing_namespace(context):
+    from tests.factory import create_project
+
     ctx = context
     world = await build(ctx)
-    receipt = await pending(ctx, world)
-    project = await ctx.db.get(Project, receipt.project_id)
-    await delete_project(ctx.db, project.id, actor_id=project.owner_id)
+    extra = await create_project(ctx.db, owner_id=uuid.UUID(world["actor_id"]))
+    await ctx.db.commit()
+    receipt = await pending(ctx, {**world, "project_id": str(extra.id)})
+    await delete_project(ctx.db, extra.id, actor_id=extra.owner_id)
     await ctx.db.commit()
     assert await ctx.db.get(Project, receipt.project_id) is None
     result = await clean(ctx, world)

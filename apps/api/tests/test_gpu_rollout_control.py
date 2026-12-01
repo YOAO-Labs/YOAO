@@ -34,6 +34,8 @@ from yoao_inference.gpu.settings import GPUArbiterMode
 
 _RESOURCE = "node-rollout-control/GPU-a"
 
+pytestmark = pytest.mark.asyncio
+
 
 @pytest.fixture
 async def gpu_authority_data() -> AsyncIterator[GPUAuthorityPoolData]:

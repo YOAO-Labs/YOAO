@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+
 from sqlalchemy import text
 
 from app.db.models.ml_backend_registry import MLBackendRegistry
@@ -24,6 +25,9 @@ from tests.test_inference_routing_native import (
     _identity_hash,
     _step as _routing_step,
 )
+
+
+pytestmark = pytest.mark.asyncio
 
 
 @asynccontextmanager

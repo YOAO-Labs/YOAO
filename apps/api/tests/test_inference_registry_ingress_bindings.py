@@ -23,7 +23,7 @@ from app.db.models.ml_backend_registry import MLBackendRegistry
 from app.services import ml_backend_env_sync as env
 from tests.inference_registry_ingress_helpers import ingress_provider, select_binding
 from tests.labeling_class_query_helpers import assert_owned_test_database
-from tests.test_inference_registry_ingress_legacy import _server
+from tests.inference_registry_ingress_legacy_helpers import _server
 from tests.test_inference_registry_ingress_native import _connect, _cleanup_registries
 
 pytestmark = [
