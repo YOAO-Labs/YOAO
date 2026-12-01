@@ -6803,6 +6803,9 @@ ALTER FUNCTION yoao_learning_v1.training_list_gpu_leases() OWNER TO :"learning_o
 ALTER FUNCTION yoao_learning_v1.training_force_release_lease(
     text,uuid,bigint,timestamptz,text,jsonb
 ) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_dataset_stalled_dispatches(
+    timestamptz,integer
+) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
 
 GRANT SELECT (lease_token, lease_expires_at, heartbeat_at),

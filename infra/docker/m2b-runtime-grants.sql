@@ -1758,7 +1758,8 @@ GRANT EXECUTE ON FUNCTION
     yoao_learning_v1.qualify_trainer_plugin(jsonb),
     yoao_learning_v1.transition_trainer_plugin(jsonb),
     yoao_learning_v1.training_list_gpu_leases(),
-    yoao_learning_v1.training_force_release_lease(text,uuid,bigint,timestamptz,text,jsonb)
+    yoao_learning_v1.training_force_release_lease(text,uuid,bigint,timestamptz,text,jsonb),
+    yoao_learning_v1.training_dataset_stalled_dispatches(timestamptz,integer)
     TO :"application_role";
 
 GRANT USAGE ON SCHEMA yoao_assets_v1 TO :"application_role";
