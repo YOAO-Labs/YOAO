@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SelectionBar } from "@/components/ui/SelectionBar";
 import type { Annotation, AnnotationResponse } from "@/types";
 import { filterBoxesByFrame, firstTrackFrame, type FrameFilter } from "./annotationFrameScope";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
@@ -291,21 +292,6 @@ export function AIInspectorPanel({
         </div>
       )}
 
-      {multiCount > 0 && (
-        <div className="flex items-center justify-between border-b border-border bg-selected px-3.5 py-1.5 text-xs text-foreground">
-          <span>
-            已选 <b>{multiCount}</b> 个 user 框
-          </span>
-          <button
-            data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
-            onClick={onSelectVideoObject ? () => onSelectVideoObject(null) : onClearSelection}
-            className="cursor-pointer appearance-none rounded-[3px] border border-border bg-transparent px-1.5 py-px text-2xs text-muted-foreground"
-          >
-            清除
-          </button>
-        </div>
-      )}
-
       <BoxesList
         aiBoxes={aiBoxes}
         predictionSourceFilter={predictionSourceFilter}
@@ -314,6 +300,7 @@ export function AIInspectorPanel({
         rasterMaskStatusById={rasterMaskStatusById}
         onRetryRasterMask={onRetryRasterMask}
         selSet={selSet}
+        hasSelectionBar={multiCount > 0}
         dimmedAiIds={dimmedAiIds}
         imageWidth={imageWidth}
         imageHeight={imageHeight}
@@ -465,6 +452,27 @@ export function AIInspectorPanel({
           </div>
         </div>
       )}
+      <SelectionBar
+        placement="dock"
+        compact
+        count={multiCount}
+        label={
+          <>
+            已选 <b className="font-semibold tabular-nums">{multiCount}</b> 个 user 框
+          </>
+        }
+        ariaLabel="多选标注状态"
+      >
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
+          onClick={onSelectVideoObject ? () => onSelectVideoObject(null) : onClearSelection}
+        >
+          清除
+        </Button>
+      </SelectionBar>
     </div>
   );
 }
@@ -1131,6 +1139,7 @@ interface BoxesListProps {
   rasterMaskStatusById?: ReadonlyMap<string, RasterMaskRecordStatus>;
   onRetryRasterMask?: (id: string) => void;
   selSet: Set<string>;
+  hasSelectionBar?: boolean;
   dimmedAiIds?: Set<string>;
   imageWidth: number | null;
   imageHeight: number | null;
@@ -1166,6 +1175,7 @@ function BoxesList({
   rasterMaskStatusById,
   onRetryRasterMask,
   selSet,
+  hasSelectionBar = false,
   dimmedAiIds,
   imageWidth,
   imageHeight,
@@ -1383,7 +1393,10 @@ function BoxesList({
           共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象
         </span>
       </div>
-      <div ref={parentRef} className="flex-1 overflow-y-auto px-2 py-1">
+      <div
+        ref={parentRef}
+        className={cn("flex-1 overflow-y-auto px-2 py-1", hasSelectionBar && "pb-12")}
+      >
         <div
           className="relative h-[var(--ai-inspector-list-height)]"
           ref={(node) => {

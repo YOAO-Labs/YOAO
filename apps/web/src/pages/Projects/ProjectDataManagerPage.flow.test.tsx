@@ -503,17 +503,15 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
     renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
     expect(await screen.findByText("T-bubble-1")).toBeInTheDocument();
 
-    const actions = within(screen.getByRole("group", { name: "任务批量操作" }));
-    const clear = actions.getByRole("button", { name: "清除任务选择" });
-    const exportTasks = await actions.findByRole("button", { name: "导出" });
-    expect(actions.getByText("可勾选任务进行批量操作")).toBeVisible();
-    expect(clear).toBeDisabled();
-    expect(exportTasks).toBeDisabled();
+    expect(screen.queryByRole("group", { name: "任务批量操作" })).toBeNull();
 
     const checkbox = screen.getByRole("checkbox", { name: "选择任务 T-bubble-1" });
     fireEvent.click(checkbox);
 
-    expect(await actions.findByText("已选择 1 / 200 个任务")).toBeVisible();
+    const actions = within(screen.getByRole("group", { name: "任务批量操作" }));
+    const clear = actions.getByRole("button", { name: "清除任务选择" });
+    const exportTasks = await actions.findByRole("button", { name: "导出" });
+    expect(actions.getByText("已选择 1 / 200 个任务")).toBeVisible();
     expect(actions.getAllByText(/已选(?:择)? 1(?: \/ 200)? 个任务/)).toHaveLength(1);
     expect(clear).toBeEnabled();
     expect(exportTasks).toBeEnabled();
@@ -521,8 +519,6 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
     expect(actions.getByRole("button", { name: "运行预标" })).toBeDisabled();
 
     fireEvent.click(clear);
-    expect(await actions.findByText("可勾选任务进行批量操作")).toBeVisible();
-    expect(clear).toBeDisabled();
-    expect(exportTasks).toBeDisabled();
+    expect(screen.queryByRole("group", { name: "任务批量操作" })).toBeNull();
   });
 });
