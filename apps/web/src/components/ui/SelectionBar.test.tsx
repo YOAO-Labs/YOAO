@@ -28,7 +28,7 @@ describe("<SelectionBar />", () => {
         label="已选 3 项"
         hint="跨 2 页"
         onClear={vi.fn()}
-        clearButtonProps={{ title: "取消当前多选" }}
+        clearButtonProps={{ title: "取消当前多选", "data-clear-marker": "yes" }}
       >
         <button type="button">批量删除</button>
       </SelectionBar>,
@@ -41,6 +41,7 @@ describe("<SelectionBar />", () => {
     expect(screen.getByRole("button", { name: "批量删除" })).toBeInTheDocument();
     const clearButton = screen.getByRole("button", { name: "清除选择" });
     expect(clearButton).toHaveAttribute("title", "取消当前多选");
+    expect(clearButton).toHaveAttribute("data-clear-marker", "yes");
   });
 
   it("omits clear button when onClear is absent and supports custom role and clear labels", () => {

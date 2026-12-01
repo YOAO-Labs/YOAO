@@ -56,6 +56,13 @@ export const SelectionCheckbox = forwardRef<HTMLInputElement, SelectionCheckboxP
 
 export type SelectionBarPlacement = "dock" | "floating";
 
+export type SelectionBarClearButtonProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "type" | "onClick" | "children" | "disabled" | "aria-label"
+> & {
+  [key: `data-${string}`]: string | undefined;
+};
+
 export interface SelectionBarProps {
   count: number;
   label: ReactNode;
@@ -64,10 +71,7 @@ export interface SelectionBarProps {
   clearLabel?: string;
   clearAriaLabel?: string;
   clearDisabled?: boolean;
-  clearButtonProps?: Omit<
-    ButtonHTMLAttributes<HTMLButtonElement>,
-    "type" | "onClick" | "children" | "disabled" | "aria-label"
-  >;
+  clearButtonProps?: SelectionBarClearButtonProps;
   placement?: SelectionBarPlacement;
   compact?: boolean;
   role?: "region" | "toolbar" | "group";
@@ -139,7 +143,7 @@ export function SelectionBar({
         </div>
         {hasActions ? (
           <>
-            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+            <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:block" />
             <div className="flex flex-wrap items-center gap-1.5">{children}</div>
           </>
         ) : null}

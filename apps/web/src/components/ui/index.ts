@@ -12,6 +12,7 @@ export { Icon } from "./Icon";
 export type { IconName } from "./Icon";
 export { SelectionBar, SelectionCheckbox } from "./SelectionBar";
 export type {
+  SelectionBarClearButtonProps,
   SelectionBarPlacement,
   SelectionBarProps,
   SelectionCheckboxProps,
