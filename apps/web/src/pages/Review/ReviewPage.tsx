@@ -666,7 +666,7 @@ export function ReviewPage() {
           ) : tasks.length === 0 ? (
             <>
               <div className={`${listStyles.viewport} p-15 text-center text-muted-foreground`}>
-                <Icon name="check" size={40} className="mx-auto mb-3 opacity-30" />
+                <Icon name={NAV.review.icon} size={40} className="mx-auto mb-3 opacity-30" />
                 <div className="text-sm">
                   {selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
                 </div>

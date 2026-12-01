@@ -499,7 +499,7 @@ export function AnnotatePage() {
               />
             ) : visibleBatches.length === 0 ? (
               <div className={styles.emptyState}>
-                <Icon name="inbox" size={40} className={styles.emptyIcon} />
+                <Icon name={NAV.annotate.icon} size={40} className={styles.emptyIcon} />
                 <div className={styles.emptyTitle}>
                   {rejectedOnly ? "没有待重做任务" : "暂无分派批次"}
                 </div>
@@ -520,7 +520,7 @@ export function AnnotatePage() {
           ) : tasks.length === 0 ? (
             <>
               <div className={`${styles.emptyState} ${listStyles.viewport}`}>
-                <Icon name="inbox" size={40} className={styles.emptyIcon} />
+                <Icon name={NAV.annotate.icon} size={40} className={styles.emptyIcon} />
                 <div className={styles.emptyTitle}>
                   {rejectedOnly ? "该批次没有待重做任务" : "该批次暂无任务"}
                 </div>

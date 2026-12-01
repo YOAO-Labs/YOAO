@@ -17,9 +17,10 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
-import { FilterGroup, FilterToggle, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -83,18 +84,19 @@ export function platformRoleBadgeVariant(role: string): BadgeVariant {
 }
 const PERIOD_OPTS = [
   { v: "today", label: "今日" },
-  { v: "7d", label: "最近 7 天" },
-  { v: "1m", label: "最近 30 天" },
-];
+  { v: "7d", label: "近 7 天" },
+  { v: "1m", label: "近 30 天" },
+] satisfies FilterOption<PeoplePeriod>[];
 const SORT_OPTS = [
-  { v: "throughput", label: "产能↓" },
-  { v: "quality", label: "质量↓" },
-  { v: "activity", label: "活跃↓" },
-  { v: "weekly_compare", label: "周环比↓" },
-];
+  { v: "throughput", label: "产能" },
+  { v: "quality", label: "质量" },
+  { v: "activity", label: "活跃" },
+  { v: "weekly_compare", label: "周环比" },
+] satisfies FilterOption<PeopleSort>[];
 
-const FIELD_CLASS =
-  "appearance-none rounded-md border border-border bg-card px-2.5 py-1.5 text-sm text-foreground";
+type FilterOption<Value extends string> = { v: Value; label: string };
+
+const FILTER_LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
 const SECTION_TITLE_CLASS = "border-b border-border px-3.5 py-2.5 text-xs font-semibold";
 const SECTION_TITLE_META_CLASS = "ml-2 text-xs font-normal text-muted-foreground";
 const DISTRIBUTION_ROW_CLASS = "flex justify-between px-3.5 py-1.5 text-sm";
@@ -102,6 +104,7 @@ const DISTRIBUTION_LINK_CLASS = `${DISTRIBUTION_ROW_CLASS} w-full cursor-pointer
 
 export function AdminPeoplePage() {
   const navigate = useNavigate();
+  const toolbarId = useId();
   const authOwnerId = useAuthStore((state) => state.user?.id);
   const urlState = useUrlFilterState({
     codec: adminPeopleUrlCodec,
@@ -220,72 +223,94 @@ export function AdminPeoplePage() {
               <Icon name="download" size={13} />
               {exporting ? "导出中…" : "导出 CSV"}
             </Button>
-            <Button variant="ghost" onClick={() => navigate("/dashboard")}>
-              <Icon name="chevron-left" size={13} />
-              返回总览
-            </Button>
           </>
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <FilterGroup label="角色" compact>
-          {ROLE_OPTS.map((option) => (
-            <FilterToggle
-              key={option.v}
-              active={role === option.v}
-              onClick={() => patch({ role: option.v }, { replace: false })}
+      <FilterGroup
+        label="绩效筛选"
+        hideLabel
+        className="@container mb-4 block shrink-0 border-b border-border pb-4"
+      >
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3 @min-[22rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] @min-[39rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.25fr)] @min-[55rem]:grid-cols-[max-content_max-content_minmax(11rem,1fr)_8rem_minmax(11rem,1fr)] @min-[55rem]:gap-x-4">
+          <PeopleFilterOptions
+            label="角色"
+            options={ROLE_OPTS}
+            value={role}
+            onChange={(role) => patch({ role }, { replace: false })}
+          />
+          <PeopleFilterOptions
+            label="统计时间"
+            options={PERIOD_OPTS}
+            value={period}
+            onChange={(period) => patch({ period }, { replace: false })}
+          />
+          <div className="min-w-0">
+            <label htmlFor={`${toolbarId}-project`} className={FILTER_LABEL_CLASS}>
+              项目范围
+            </label>
+            <FilterSelect
+              id={`${toolbarId}-project`}
+              className="h-9 w-full truncate px-2.5"
+              value={project}
+              onChange={(e) => patch({ project: e.currentTarget.value }, { replace: false })}
             >
-              {option.label}
-            </FilterToggle>
-          ))}
-        </FilterGroup>
-        <FilterGroup label="时间" compact>
-          {PERIOD_OPTS.map((option) => (
-            <FilterToggle
-              key={option.v}
-              active={period === option.v}
-              onClick={() => patch({ period: option.v as PeoplePeriod }, { replace: false })}
+              {!isProjectAdmin && <option value="">全部项目</option>}
+              {projectOpts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </FilterSelect>
+          </div>
+          <div className="min-w-0">
+            <label htmlFor={`${toolbarId}-sort`} className={FILTER_LABEL_CLASS}>
+              排序（降序）
+            </label>
+            <FilterSelect
+              id={`${toolbarId}-sort`}
+              className="h-9 w-full px-2.5"
+              value={sort}
+              onChange={(e) => {
+                const next = SORT_OPTS.find(({ v }) => v === e.currentTarget.value);
+                if (next) patch({ sort: next.v }, { replace: false });
+              }}
             >
-              {option.label}
-            </FilterToggle>
-          ))}
-        </FilterGroup>
-        <SortOptions
-          label="排序"
-          opts={SORT_OPTS}
-          value={sort}
-          onChange={(v: string) => patch({ sort: v as PeopleSort }, { replace: false })}
-        />
-        <FilterGroup label="项目" compact>
-          <FilterSelect
-            className="max-w-[200px]"
-            value={project}
-            onChange={(e) => patch({ project: e.target.value }, { replace: false })}
-            aria-label="项目范围"
-          >
-            {!isProjectAdmin && <option value="">全部项目（全局）</option>}
-            {projectOpts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </FilterSelect>
-        </FilterGroup>
-        <input
-          type="search"
-          placeholder="姓名 / 邮箱"
-          value={queryDraft}
-          onChange={(e) => {
-            syncingQueryDraft.current = false;
-            setQueryDraft(e.target.value);
-          }}
-          onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-            if (e.key === "Enter") patch({ q: e.currentTarget.value.trim() }, { replace: true });
-          }}
-          className={`${FIELD_CLASS} ml-auto min-w-[200px]`}
-        />
-      </div>
+              {SORT_OPTS.map(({ v, label }) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </FilterSelect>
+          </div>
+          <div className="col-span-full min-w-0 @min-[39rem]:col-span-2 @min-[55rem]:col-span-1">
+            <label htmlFor={`${toolbarId}-search`} className={FILTER_LABEL_CLASS}>
+              搜索成员
+            </label>
+            <div className="relative">
+              <Icon
+                name="search"
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <input
+                id={`${toolbarId}-search`}
+                type="search"
+                placeholder="姓名 / 邮箱"
+                value={queryDraft}
+                onChange={(e) => {
+                  syncingQueryDraft.current = false;
+                  setQueryDraft(e.target.value);
+                }}
+                onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                  if (e.key === "Enter")
+                    patch({ q: e.currentTarget.value.trim() }, { replace: true });
+                }}
+                className="h-9 w-full rounded-md border border-input bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground"
+              />
+            </div>
+          </div>
+        </div>
+      </FilterGroup>
 
       <div className={listStyles.viewport}>
         {isLoading ? (
@@ -327,35 +352,39 @@ export function AdminPeoplePage() {
   );
 }
 
-function SortOptions({
+function PeopleFilterOptions<Value extends string>({
   label,
-  opts,
+  options,
   value,
   onChange,
 }: {
   label: string;
-  opts: Array<{ v: string; label: string }>;
+  options: FilterOption<Value>[];
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: Value) => void;
 }) {
+  const labelId = useId();
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
+    <div className="col-span-full min-w-0 @min-[22rem]:col-span-1">
+      <span id={labelId} className={FILTER_LABEL_CLASS}>
+        {label}
+      </span>
       <SegmentedControl
-        aria-label={label}
+        aria-labelledby={labelId}
         value={value}
         onValueChange={(next) => {
-          if (next) onChange(next);
+          const option = options.find(({ v }) => v === next);
+          if (option) onChange(option.v);
         }}
-        className="flex gap-0.5"
+        className="flex h-9 min-w-0 gap-0.5 rounded-md bg-muted p-0.5"
       >
-        {opts.map((o) => (
+        {options.map(({ v, label }) => (
           <SegmentedControlItem
-            key={o.v}
-            value={o.v}
-            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
+            key={v}
+            value={v}
+            className="flex-1 cursor-pointer whitespace-nowrap rounded-sm px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-checked:bg-selected data-checked:text-foreground data-checked:shadow-[inset_0_-2px_var(--sc-foreground)]"
           >
-            {o.label}
+            {label}
           </SegmentedControlItem>
         ))}
       </SegmentedControl>

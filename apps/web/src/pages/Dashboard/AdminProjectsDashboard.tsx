@@ -175,18 +175,19 @@ function AdminProjectRow({
         <div className="text-xs text-muted-foreground">更新 {updated}</div>
       </td>
       <td
-        className={`${TD_CLASS} whitespace-nowrap pr-4 text-right`}
+        className={`${TD_CLASS} w-px whitespace-nowrap pr-4 text-right`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex justify-end gap-1">
-          <Button size="sm" variant="ghost" onClick={() => onSettings(p)}>
-            <Icon name="settings" size={12} />
-            设置
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            type="button"
+            size="sm"
+            className="border-border text-foreground"
+            onClick={() => onOpen(p)}
+          >
+            打开 <Icon name="chevRight" size={14} className="text-muted-foreground" />
           </Button>
-          <Button size="sm" onClick={() => onOpen(p)}>
-            打开 <Icon name="chevRight" size={11} />
-          </Button>
-          <ProjectActionsMenu project={p} canManage />
+          <ProjectActionsMenu project={p} canManage onSettings={() => onSettings(p)} />
         </div>
       </td>
     </tr>
@@ -364,7 +365,7 @@ export function AdminProjectsDashboard() {
           </>
         }
       />
-      <section aria-labelledby="all-projects-title" className={listStyles.pane}>
+      <section aria-label="项目列表" className={listStyles.pane}>
         <div className={`${listStyles.viewport} lg:flex lg:flex-col`}>
           <StatStrip>
             <StatCard
@@ -406,22 +407,17 @@ export function AdminProjectsDashboard() {
           </StatStrip>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
-            <div className="flex items-center gap-3 max-[900px]:flex-wrap">
-              <h3 id="all-projects-title" className="text-sm font-semibold">
-                全部项目
-              </h3>
-              <FilterGroup label="状态" hideLabel>
-                {FILTERS.map((option) => (
-                  <FilterToggle
-                    key={option}
-                    active={filter === option}
-                    onClick={() => updateFilterTab(option)}
-                  >
-                    {option}
-                  </FilterToggle>
-                ))}
-              </FilterGroup>
-            </div>
+            <FilterGroup label="状态" hideLabel>
+              {FILTERS.map((option) => (
+                <FilterToggle
+                  key={option}
+                  active={filter === option}
+                  onClick={() => updateFilterTab(option)}
+                >
+                  {option}
+                </FilterToggle>
+              ))}
+            </FilterGroup>
             <div className="flex max-w-full flex-wrap gap-2">
               <SearchInput
                 placeholder="搜索项目..."

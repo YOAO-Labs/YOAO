@@ -61,7 +61,6 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
   if (batches.length === 0) {
     return (
       <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-        <Icon name="check" size={32} className="mb-2 opacity-25" />
         <div>暂无可审核批次</div>
       </div>
     );

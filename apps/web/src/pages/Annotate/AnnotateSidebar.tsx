@@ -78,7 +78,6 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
   if (batches.length === 0) {
     return (
       <div className={styles.emptyState}>
-        <Icon name="inbox" size={32} className={styles.emptyIcon} />
         <div>暂无分派批次</div>
         <div className={styles.emptyHint}>请联系项目管理员将你加入批次</div>
       </div>

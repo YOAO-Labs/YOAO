@@ -24,9 +24,11 @@ const ExportModal = lazy(() =>
 export function ProjectActionsMenu({
   project,
   canManage,
+  onSettings,
 }: {
   project: ProjectResponse;
   canManage: boolean;
+  onSettings?: () => void;
 }) {
   const navigate = useNavigate();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -39,6 +41,11 @@ export function ProjectActionsMenu({
   const [formatRegistryState, setFormatRegistryState] = useState<
     "idle" | "loading" | "available" | "unavailable"
   >("idle");
+
+  const settingsAction = canManage ? onSettings : undefined;
+  const openDataManager = () => {
+    navigate(`/projects/${project.id}/data-manager?section=overview`);
+  };
 
   const loadImportCapability = async () => {
     if (!canManage || formatRegistryState !== "idle") return;
@@ -67,21 +74,29 @@ export function ProjectActionsMenu({
 
   return (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={(event) => {
-          event.stopPropagation();
-          navigate(`/projects/${project.id}/data-manager?section=overview`);
-        }}
-      >
-        <Icon name="dataManager" size={12} />
-        数据管理
-      </Button>
+      {!settingsAction && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={(event) => {
+            event.stopPropagation();
+            openDataManager();
+          }}
+        >
+          <Icon name="dataManager" size={12} />
+          数据管理
+        </Button>
+      )}
       <Button
         ref={triggerRef}
         id={triggerId}
         size="sm"
+        variant={settingsAction ? "ghost" : undefined}
+        className={
+          settingsAction
+            ? "size-8 px-0 text-muted-foreground has-[>svg]:px-0 aria-expanded:bg-accent aria-expanded:text-accent-foreground"
+            : undefined
+        }
         title="更多操作"
         aria-label={`${project.name}的更多操作`}
         aria-haspopup="menu"
@@ -117,6 +132,8 @@ export function ProjectActionsMenu({
             projectId={project.id}
             canManage={canManage}
             canImportAnnotations={formatRegistryState === "available"}
+            onSettings={settingsAction}
+            onDataManager={openDataManager}
             onExport={() => setExportOpen(true)}
             onImport={setImportTarget}
             onPurge={() => setPurgeOpen(true)}
