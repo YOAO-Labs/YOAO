@@ -46,6 +46,7 @@ async def legacy_run(db_session, super_admin, retained, training_config, monkeyp
         config=config,
         config_digest=content_digest(config),
         status="succeeded",
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(run)
     await db_session.flush()
@@ -69,6 +70,11 @@ async def legacy_run(db_session, super_admin, retained, training_config, monkeyp
             status=source["status"],
             upload_inventory=source["upload_inventory"],
             artifacts=artifacts,
+            completed_at=(
+                datetime.now(timezone.utc)
+                if (source["status"]) in ("succeeded", "failed", "cancelled")
+                else None
+            ),
         )
         db_session.add(attempt)
         await db_session.flush()
@@ -175,10 +181,11 @@ async def test_missing_changed_active_or_busy_never_pins(
         store.objects[next(iter(store.objects))] += b"changed"
     elif change == "run-active":
         run.status = "lost"
+        run.completed_at = None
     elif change == "attempt-active":
-        (
-            await db_session.get(TrainingAttempt, run.current_attempt_id)
-        ).status = "uploading"
+        attempt = await db_session.get(TrainingAttempt, run.current_attempt_id)
+        attempt.status = "uploading"
+        attempt.completed_at = None
     elif change == "lease":
         await db_session.merge(
             TrainingResourceLease(

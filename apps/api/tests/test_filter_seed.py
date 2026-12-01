@@ -1,6 +1,7 @@
 """Guarded fixture contract for the unified-filtering acceptance matrix."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from uuid import UUID, uuid4
 
@@ -516,6 +517,7 @@ async def test_filtering_seed_cleanup_removes_manifest_rows_only(
         progress_pct=100,
         payload={"fixture": "unrelated"},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     keep_audit = AuditLog(
         actor_id=UUID(manifest["users"]["admin"]),

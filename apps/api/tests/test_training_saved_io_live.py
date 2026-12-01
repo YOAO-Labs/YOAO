@@ -1,5 +1,7 @@
 """Real Source HTTP, restricted PostgreSQL LOGIN and disposable attached MinIO."""
 
+from datetime import datetime, timezone
+
 import asyncio
 from contextlib import asynccontextmanager
 from hashlib import sha256
@@ -248,6 +250,7 @@ async def test_training_attached_archive_publication_and_retirement(
                     kind="training_dataset",
                     status="running",
                     payload={"training_dataset_id": str(version_id)},
+                    started_at=datetime.now(timezone.utc),
                 )
             )
             await db_seed.flush()
@@ -462,6 +465,7 @@ async def test_training_attached_executor_put_and_finish(
                     kind="training_run",
                     status="running",
                     payload={"training_run_id": str(run_id)},
+                    started_at=datetime.now(timezone.utc),
                 )
             )
             await db_seed.flush()

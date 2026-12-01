@@ -211,12 +211,14 @@ async def test_delete_batch_predict_jobs_rolls_back_and_retains_applied_receipt(
                 kind="batch_predict",
                 status="running",
                 payload={"batch_id": str(uuid.uuid4())},
+                started_at=datetime.now(timezone.utc),
             ),
             AsyncJob(
                 id=other_kind_job_id,
                 kind="video_tracker",
                 status="running",
                 payload={"batch_id": str(batch_id)},
+                started_at=datetime.now(timezone.utc),
             ),
         ]
     )

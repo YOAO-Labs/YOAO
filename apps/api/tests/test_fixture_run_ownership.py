@@ -289,9 +289,11 @@ async def test_fixture_jobs_block_cleanup_and_late_admission(
 
     insert = text(
         "INSERT INTO public.async_jobs "
-        "(id, kind, project_id, user_id, status, progress_pct, payload, result) "
-        "VALUES (:id, 'create_tasks', :project, :actor, :status, 0, "
-        "CAST(:payload AS jsonb), CAST('{}' AS jsonb))"
+        "(id, kind, project_id, user_id, status, started_at, completed_at, progress_pct, payload, result) "
+        "VALUES (:id, 'create_tasks', :project, :actor, CAST(:status AS varchar), "
+        "CASE WHEN CAST(:status AS text) = 'running' THEN clock_timestamp() ELSE NULL END, "
+        "CASE WHEN CAST(:status AS text) IN ('completed', 'failed', 'cancelled') THEN clock_timestamp() ELSE NULL END, "
+        "0, CAST(:payload AS jsonb), CAST('{}' AS jsonb))"
     )
 
     def job_values(index, job_id, job_status):
@@ -745,8 +747,8 @@ async def test_presentation_cleanup_keeps_real_retry_predecessor_and_neighbor(
         await db_session.flush()
         await db_session.execute(
             text(
-                "INSERT INTO public.async_jobs (id,kind,project_id,user_id,status,progress_pct,payload,result) "
-                "VALUES (:job,'batch_predict',:project,:actor,'failed',100,'{}'::jsonb,"
+                "INSERT INTO public.async_jobs (id,kind,project_id,user_id,status,completed_at,progress_pct,payload,result) "
+                "VALUES (:job,'batch_predict',:project,:actor,'failed',clock_timestamp(),100,'{}'::jsonb,"
                 "pg_catalog.jsonb_build_object('failed_prediction_ids',"
                 "pg_catalog.jsonb_build_array(CAST(CAST(:failure AS uuid) AS text))))"
             ),
@@ -1096,7 +1098,9 @@ async def test_dataset_job_scope_blocks_unknown_and_retains_only_owned_work(
         },
     )
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:id"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:id"
+        ),
         {"id": reclaim_job},
     )
     await db_session.execute(
@@ -1401,7 +1405,9 @@ async def test_batch_predict_scope_retirement_releases_exact_datasets(
     assert blocked.value.detail["code"] == "fixture_dataset_job_unsettled"
 
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:id"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:id"
+        ),
         {"id": job},
     )
     await db_session.execute(

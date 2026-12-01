@@ -191,9 +191,25 @@ class TestTaskLockFlow:
         self, httpx_client, db_session, annotator
     ):
         ann_user, ann_token = annotator
-        _, task = await _seed_project_and_task(
+        project, task = await _seed_project_and_task(
             db_session, owner_id=ann_user.id, assignee_id=ann_user.id
         )
+        sibling_task = Task(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            display_id=f"T-T-SIB-{uuid.uuid4().hex[:6]}",
+            file_name="sibling.jpg",
+            file_path="/tmp/sibling.jpg",
+            file_type="image",
+            tags=[],
+            status="pending",
+            assignee_id=ann_user.id,
+            batch_id=task.batch_id,
+        )
+        db_session.add(sibling_task)
+        batch = await db_session.get(TaskBatch, task.batch_id)
+        batch.total_tasks = 2
+        await db_session.flush()
         ann = await _create_annotation(db_session, task, ann_user.id)
         tid, aid = str(task.id), str(ann.id)
 

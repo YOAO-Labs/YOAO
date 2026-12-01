@@ -70,6 +70,12 @@ def _job(
         payload=payload,
         result={},
         created_at=created_at,
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
 
 

@@ -1,6 +1,7 @@
 """Pure guards for the cross-frame Jobs queue adapter boundary."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from types import ModuleType
 import sys
@@ -91,7 +92,19 @@ async def test_dispatch_predeclares_execution_id_and_preserves_existing_binding(
 @pytest.mark.asyncio
 async def test_unknown_dispatch_result_does_not_overwrite_a_claimed_job(monkeypatch):
     job = AsyncJob(
-        id=uuid.uuid4(), celery_task_id=None, status=AsyncJobStatus.PENDING.value
+        id=uuid.uuid4(),
+        celery_task_id=None,
+        status=AsyncJobStatus.PENDING.value,
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db = _FakeSession(job)
     requests = []
@@ -140,7 +153,19 @@ async def test_unknown_dispatch_result_does_not_overwrite_a_claimed_job(monkeypa
 @pytest.mark.asyncio
 async def test_dispatch_failure_notifies_only_after_pending_transition(monkeypatch):
     job = AsyncJob(
-        id=uuid.uuid4(), celery_task_id=None, status=AsyncJobStatus.PENDING.value
+        id=uuid.uuid4(),
+        celery_task_id=None,
+        status=AsyncJobStatus.PENDING.value,
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db = _FakeSession(job)
     notified = []
@@ -186,7 +211,17 @@ async def test_dispatch_failure_notifies_only_after_pending_transition(monkeypat
 async def test_worker_rejects_terminal_job_before_running_or_domain_work(
     monkeypatch, status
 ):
-    job = AsyncJob(id=uuid.uuid4(), kind=JOB_KIND, status=status)
+    job = AsyncJob(
+        id=uuid.uuid4(),
+        kind=JOB_KIND,
+        status=status,
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
+    )
     db = _FakeSession(job)
     marked_running = []
 

@@ -274,7 +274,7 @@ async def test_project_all_selection_uses_bulk_eligibility_before_frozen_counts(
         ("assigned", "draft"),
         ("reviewer", "draft"),
         ("locked", "active"),
-        ("review", "review"),
+        ("review", "reviewing"),
     ):
         excluded = await create_batch(db_session, project_id=project.id, status=status)
         if kind == "assigned":

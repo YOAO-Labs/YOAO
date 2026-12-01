@@ -491,7 +491,9 @@ async def test_video_worker_leases_stage_replay_takeover_and_exact_frame_publica
     )
     assert sealed["status"] == "sealed"
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": job_id},
     )
     assert (
@@ -615,7 +617,9 @@ async def test_video_worker_claim_stops_cancelled_job_and_source_aba(db_session)
         db_session
     )
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='cancelled' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='cancelled', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": job_id},
     )
     await db_session.execute(

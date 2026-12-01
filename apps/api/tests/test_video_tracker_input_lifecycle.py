@@ -572,7 +572,9 @@ async def test_manifest_and_tracker_claimers_progress_only_their_owner_lane(
     assert tracker_claim.claim.input.input_id == captured.input_id
 
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='failed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='failed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": manifest_job_id},
     )
     tracker_job.status = VideoTrackerJobStatus.FAILED.value

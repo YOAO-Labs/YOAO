@@ -174,7 +174,7 @@ async def test_file_url_checks_assigned_task_visibility_before_retirement(
         role="annotator",
         assigned_by=owner.id,
     )
-    task = await create_task(db_session, project_id=project.id, status="active")
+    task = await create_task(db_session, project_id=project.id, status="pending")
     task.assignee_id = assigned.id
     await db_session.flush()
 

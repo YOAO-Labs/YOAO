@@ -819,7 +819,7 @@ async def test_cancel_probe_reads_database_instead_of_stale_identity_map(
     await db_session.execute(
         update(AsyncJob)
         .where(AsyncJob.id == job.id)
-        .values(status="cancelled")
+        .values(status="cancelled", completed_at=datetime.now(timezone.utc))
         .execution_options(synchronize_session=False)
     )
     assert job.status == "running"

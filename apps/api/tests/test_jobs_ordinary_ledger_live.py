@@ -149,7 +149,7 @@ async def test_jobs_private_reads_and_directory_scope(test_engine, selector, rol
                         {"job": current},
                     ),
                     (
-                        "UPDATE public.async_jobs SET status='failed' WHERE id=:job",
+                        "UPDATE public.async_jobs SET status='failed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job",
                         {"job": current},
                     ),
                     (

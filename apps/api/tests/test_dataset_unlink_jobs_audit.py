@@ -83,6 +83,12 @@ def _creation_job(
             association_id,
         ),
         result={"retained": str(job_id)},
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
 
 

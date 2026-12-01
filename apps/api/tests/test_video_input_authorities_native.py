@@ -1,6 +1,7 @@
 """Native authority regressions for video-input Task and durable Job facts."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import json
 import uuid
@@ -398,6 +399,12 @@ async def _seed_video_job(
             celery_task_id=celery_task_id or str(job_id),
             payload=payload if payload is not None else _job_payload(job_id, selection),
             result={},
+            started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+            completed_at=(
+                datetime.now(timezone.utc)
+                if (status) in ("completed", "failed", "cancelled")
+                else None
+            ),
         )
     )
     await db.flush()
@@ -628,7 +635,7 @@ async def test_video_job_requires_strict_frozen_frame_selection_and_active_row(
     cancelled_payload = _job_payload(job_id, selection, cancel_requested=True)
     await db_session.execute(
         text(
-            "UPDATE public.async_jobs SET status='cancelled',payload=CAST(:payload AS jsonb) WHERE id=:id"
+            "UPDATE public.async_jobs SET status='cancelled',completed_at=COALESCE(completed_at,clock_timestamp()),payload=CAST(:payload AS jsonb) WHERE id=:id"
         ),
         {"payload": json.dumps(cancelled_payload), "id": job_id},
     )

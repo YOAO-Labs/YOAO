@@ -1,5 +1,7 @@
 """Retained source qualification, frozen reuse and independent checkpoint resume."""
 
+from datetime import datetime, timezone
+
 import asyncio
 import hashlib
 import io
@@ -93,6 +95,7 @@ async def seed(db, owner, objects, classes=None, *, use_policy_parent=False):
         status="succeeded",
         config=config,
         config_digest=content_digest(config),
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(run)
     await db.flush()
@@ -109,6 +112,7 @@ async def seed(db, owner, objects, classes=None, *, use_policy_parent=False):
             "image_digest": config["image_digest"],
             "frameworks": {"ultralytics": "8.4.177"},
         },
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(attempt)
     await db.flush()
@@ -436,6 +440,7 @@ async def test_recipe_clone_policy_keep_exact_pin_and_source_deletion_precedes_s
     created = await create(httpx_client, token, project, payload)
     run = await db_session.get(TrainingRun, uuid.UUID(created["id"]))
     run.status = "succeeded"
+    run.completed_at = datetime.now(timezone.utc)
     recipe_path = f"/api/v1/projects/{project.id}/training-recipes"
     recipe_body = {
         "request_id": str(uuid.uuid4()),

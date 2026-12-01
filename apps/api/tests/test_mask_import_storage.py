@@ -370,6 +370,7 @@ async def test_preflight_pins_upload_or_explicit_legacy_and_resume_retains_it(
         batch.options_digest,
     )
     batch.status = "failed"
+    batch.completed_at = datetime.now(timezone.utc)
     await db_session.flush()
     await service.resume_import(
         db_session, batch_id=batch.id, project_id=project.id, user_id=user.id

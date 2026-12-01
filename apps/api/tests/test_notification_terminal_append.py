@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import asyncio
 import json
@@ -52,6 +53,7 @@ async def terminal_world(test_engine):
                 status="completed",
                 payload={},
                 result={},
+                completed_at=datetime.now(timezone.utc),
             )
         )
         await db.commit()

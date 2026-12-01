@@ -135,6 +135,7 @@ DECLARE
     v_set_cancel_requested_at boolean := false;
     v_cancel_requested_at timestamp with time zone;
     v_preserve_cancel jsonb;
+    v_target_status text;
 BEGIN
     IF p_job_id IS NULL
        OR NOT yoao_jobs_v1._jobs_lifecycle_has_keys(
@@ -989,6 +990,30 @@ BEGIN
         );
     END IF;
 
+    IF v_patch ? 'status' THEN
+        v_target_status := v_patch ->> 'status';
+        IF v_target_status = 'running' THEN
+            IF NOT ('started_at' = ANY(v_changed_fields)) AND v_current.started_at IS NULL THEN
+                v_changed_fields := pg_catalog.array_append(v_changed_fields, 'started_at');
+                v_patch := v_patch || pg_catalog.jsonb_build_object('started_at', pg_catalog.now());
+            END IF;
+            IF NOT ('completed_at' = ANY(v_changed_fields)) AND v_current.completed_at IS NOT NULL THEN
+                v_changed_fields := pg_catalog.array_append(v_changed_fields, 'completed_at');
+                v_patch := v_patch || '{"completed_at": null}'::jsonb;
+            END IF;
+        ELSIF v_target_status IN ('completed', 'failed', 'cancelled') THEN
+            IF NOT ('completed_at' = ANY(v_changed_fields)) AND v_current.completed_at IS NULL THEN
+                v_changed_fields := pg_catalog.array_append(v_changed_fields, 'completed_at');
+                v_patch := v_patch || pg_catalog.jsonb_build_object('completed_at', pg_catalog.now());
+            END IF;
+        ELSIF v_target_status = 'pending' THEN
+            IF NOT ('completed_at' = ANY(v_changed_fields)) AND v_current.completed_at IS NOT NULL THEN
+                v_changed_fields := pg_catalog.array_append(v_changed_fields, 'completed_at');
+                v_patch := v_patch || '{"completed_at": null}'::jsonb;
+            END IF;
+        END IF;
+    END IF;
+
     FOREACH v_field IN ARRAY v_changed_fields LOOP
         IF v_field = 'updated_at' THEN
             v_expression := '$3';
@@ -1576,5 +1601,32 @@ BEGIN
 EXCEPTION
     WHEN invalid_text_representation OR invalid_datetime_format OR datetime_field_overflow OR numeric_value_out_of_range THEN
         RAISE EXCEPTION 'Invalid Mask repair request value' USING ERRCODE = '22023';
+END;
+$function$;
+-- aap-statement-break
+CREATE OR REPLACE FUNCTION yoao_fixture_v1.guard_presentation_job_update()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+DECLARE v_proof yoao_fixture_v1.fixture_presentation_jobs%ROWTYPE;
+BEGIN
+    SELECT proof.* INTO v_proof FROM yoao_fixture_v1.fixture_presentation_jobs AS proof
+    WHERE proof.job_id = OLD.id;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    IF v_proof.state = 'admitted' AND OLD.status = 'pending'
+       AND OLD.celery_task_id IS NULL AND OLD.started_at IS NULL
+       AND NEW.celery_task_id IS NULL AND NEW.started_at IS NULL
+       AND NEW.completed_at IS NOT NULL
+       AND (pg_catalog.to_jsonb(NEW) - ARRAY['status','progress_pct','result','error_message','completed_at','updated_at'])
+           IS NOT DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['status','progress_pct','result','error_message','completed_at','updated_at'])
+       AND ((v_proof.kind = 'batch_predict' AND NEW.status = 'completed'
+             AND NEW.progress_pct = 100 AND NEW.result = '{"success_count":2}'::jsonb AND NEW.error_message IS NULL)
+         OR (v_proof.kind = 'export' AND NEW.status = 'failed'
+             AND NEW.progress_pct = 40 AND NEW.error_message = 'fixture failure' AND NEW.result = '{}'::jsonb)) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'fixture_presentation_job_immutable';
 END;
 $function$;

@@ -244,6 +244,7 @@ async def test_legacy_terminal_dedupe_select_preserves_autoflush_modes(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(auto_job)
     await db_session.flush()
@@ -261,6 +262,7 @@ async def test_legacy_terminal_dedupe_select_preserves_autoflush_modes(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(no_autoflush_job)
     await db_session.flush()

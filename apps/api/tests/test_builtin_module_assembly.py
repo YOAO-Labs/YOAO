@@ -423,7 +423,9 @@ def test_beat_schedule_applies_dynamic_intervals_and_split_selectors() -> None:
         notification_channel_sweep_interval_seconds=17,
     )
     schedule = build_beat_schedule(base)
-    assert len(schedule) == 41
+    assert len(schedule) == 43
+    assert "reap-expired-migration-copy-attempts" in schedule
+    assert "reap-expired-migration-inventories" in schedule
     assert (
         schedule["relay-notification-channel-deliveries"]["schedule"].total_seconds()
         == 17

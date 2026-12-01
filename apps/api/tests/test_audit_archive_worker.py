@@ -1,5 +1,7 @@
 """Durable archive job state, redelivery and cancellation boundaries."""
 
+from datetime import datetime, timezone
+
 import asyncio
 from contextlib import asynccontextmanager
 from copy import deepcopy
@@ -229,6 +231,7 @@ async def test_audit_cancel_keeps_published_months(
             celery_task_id=identifier,
             payload={"retain_months": 12},
             result=deepcopy(committed),
+            started_at=datetime.now(timezone.utc),
         )
         db.add(row)
         await db.commit()
@@ -259,6 +262,7 @@ async def test_user_owned_archive_cancel_emits_terminal_notification(
         user_id=super_admin[0].id,
         payload={},
         result=result(),
+        started_at=datetime.now(timezone.utc),
     )
     db_session.add(row)
     await db_session.flush()

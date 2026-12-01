@@ -289,8 +289,11 @@ async def test_saved_verified_source_survives_source_deletion(
     assert (
         await httpx_client.post(path, json=body, headers=headers(token))
     ).status_code == 409
+    from datetime import datetime, timezone
+
     record = await db_session.get(TrainingRun, uuid.UUID(run["id"]))
     record.status = "succeeded"
+    record.completed_at = datetime.now(timezone.utc)
     await db_session.commit()
     recipe, _, _ = await create_recipe(httpx_client, token, project, body)
     await db_session.execute(delete(TrainingRun).where(TrainingRun.id == record.id))

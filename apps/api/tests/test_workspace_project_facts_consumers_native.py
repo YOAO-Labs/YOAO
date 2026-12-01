@@ -1,6 +1,7 @@
 """Restricted-consumer coverage for native Project facts and ORM callers."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import asyncio
 import json
@@ -116,6 +117,7 @@ async def _seed_ready_run(db, *, project_id, creator_id, name: str) -> None:
             status="succeeded",
             config={"framework": "ultralytics", "parameters": {"epochs": 2}},
             config_digest="d" * 64,
+            completed_at=datetime.now(timezone.utc),
         )
     )
 

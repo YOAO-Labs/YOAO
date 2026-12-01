@@ -359,7 +359,9 @@ async def test_input_lease_finish_source_fence_and_task_workflow_version(db_sess
     assert read_work["source"]["source_snapshot"] == source["source_snapshot"]
 
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job_id"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job_id"
+        ),
         {"job_id": job_id},
     )
 
@@ -413,7 +415,9 @@ async def test_annotation_input_pins_survive_parent_clones_and_drive_gc(db_sessi
     ready = await _finish(db_session, claim)
     assert ready["status"] == "ready"
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job_id"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job_id"
+        ),
         {"job_id": job_id},
     )
 
@@ -749,7 +753,9 @@ async def test_independent_connections_cannot_claim_one_input_twice(
     finally:
         async with test_engine.begin() as cleanup:
             await cleanup.execute(
-                text("UPDATE public.async_jobs SET status='completed' WHERE id=:id"),
+                text(
+                    "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:id"
+                ),
                 {"id": job_id},
             )
             if first_claim is not None:
@@ -835,7 +841,9 @@ async def test_input_pin_copy_serializes_with_retirement_sweep(
                 },
             )
             await setup.execute(
-                text("UPDATE public.async_jobs SET status='completed' WHERE id=:id"),
+                text(
+                    "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:id"
+                ),
                 {"id": job_id},
             )
             await setup.execute(

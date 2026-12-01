@@ -202,6 +202,7 @@ def _batch_predict_terminal_job(job_id, *, user_id, project_id):
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
 
 

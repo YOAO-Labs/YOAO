@@ -159,7 +159,11 @@ async def test_configuration_clone_checkpoint_resume_and_legacy_gaps(
     owner, token = project_admin
     project, run, first, _ = await seed(db_session, owner)
     second = TrainingAttempt(
-        run_id=run.id, ordinal=2, status="succeeded", resume_from_id=first.id
+        run_id=run.id,
+        ordinal=2,
+        status="succeeded",
+        resume_from_id=first.id,
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(second)
     await db_session.flush()

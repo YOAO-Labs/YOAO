@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import hashlib
 import io
@@ -580,7 +581,7 @@ async def test_import_execute_rejects_plan_without_executable_items(
 async def test_cancel_uses_locked_format_import_state_when_job_read_was_stale_pending(
     db_session, super_admin
 ) -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import timedelta
 
     from app.application.job_cancellation import SqlJobCancellation
     from app.db.models.async_job import AsyncJob, AsyncJobStatus
@@ -594,6 +595,16 @@ async def test_cancel_uses_locked_format_import_state_when_job_read_was_stale_pe
         status=AsyncJobStatus.PENDING.value,
         payload={},
         result={},
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
