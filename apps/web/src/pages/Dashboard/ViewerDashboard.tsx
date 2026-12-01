@@ -7,7 +7,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
@@ -15,7 +15,8 @@ import { useProjects, useProjectStats } from "@/hooks/useProjects";
 import type { ProjectResponse } from "@/api/projects";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 
 const FILTERS = ["全部", "进行中", "待审核", "已完成"] as const;
 const FILTER_STATUS_MAP: Record<string, string | undefined> = {
@@ -59,13 +60,10 @@ export function ViewerDashboard() {
   const pagination = useListPagination(projects, `${filter}\0${query}`);
 
   return (
-    <PageContainer>
-      <div className="mb-5">
-        <h1 className="mb-1 text-xl font-semibold">项目概览</h1>
-        <p className="text-sm text-muted-foreground">查看项目进度与数据质量</p>
-      </div>
+    <Page>
+      <PageHeader title={NAV.projects.label} description="查看项目进度与数据质量" />
 
-      <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+      <StatStrip>
         <StatCard
           icon="layers"
           label="数据总量"
@@ -82,7 +80,7 @@ export function ViewerDashboard() {
           label="待审核"
           value={(stats?.pending_review ?? 0).toLocaleString()}
         />
-      </div>
+      </StatStrip>
 
       <Card>
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
@@ -188,6 +186,6 @@ export function ViewerDashboard() {
           onPageSizeChange={pagination.setPageSize}
         />
       </Card>
-    </PageContainer>
+    </Page>
   );
 }

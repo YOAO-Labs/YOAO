@@ -9,7 +9,7 @@ import {
   type EvaluationAggregate,
   type EvaluationComparison,
 } from "@/api/sampleEvaluations";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
@@ -240,7 +240,7 @@ function EvaluationContent({
     },
   });
   return (
-    <PageContainer className={!evaluationId && !state.error ? listStyles.page : undefined}>
+    <Page layout={!evaluationId && !state.error ? "fill" : "flow"}>
       {params.get("returnTo") && (
         <Link
           className="mb-3 inline-flex items-center gap-2 self-start text-xs text-muted-foreground hover:text-foreground"
@@ -719,7 +719,7 @@ function EvaluationContent({
           )}
         </>
       )}
-    </PageContainer>
+    </Page>
   );
 }
 

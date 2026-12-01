@@ -4,6 +4,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -143,99 +145,102 @@ export function ProjectTemplatesPage() {
   const isSuperAdmin = me?.role === "super_admin";
 
   return (
-    <div className={`${styles.page} ${listStyles.page}`}>
-      <div className={styles.header}>
-        <div>
-          <h2 className={styles.title}>项目模板库</h2>
-          <p className={styles.titleHint}>
-            模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。
-          </p>
-        </div>
-        <div className={styles.toolbar}>
-          <Button onClick={openNew} data-testid="template-new-btn">
-            <Icon name="plus" size={12} /> 新建模板
-          </Button>
-          <Button variant="ghost" onClick={() => setFromProjectOpen(true)}>
-            <Icon name="copy" size={12} /> 从已有项目导出
-          </Button>
-        </div>
-      </div>
-
-      <div className={styles.toolbar}>
-        <SegmentedControl
-          aria-label="模板范围"
-          className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-muted p-1"
-          value={currentUrl.scope}
-          onValueChange={(scope) => {
-            if (scope !== null) urlState.patch({ scope }, { replace: false });
-          }}
-        >
-          {TEMPLATE_SCOPE_VALUES.map((scope) => (
-            <SegmentedControlItem
-              key={scope}
-              value={scope}
-              className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
-            >
-              {SCOPE_LABELS[scope]}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-        <div className={styles.grow} />
-        <SearchInput
-          value={search}
-          onChange={updateSearch}
-          placeholder="搜索模板名称…"
-          width={220}
-        />
-      </div>
-
-      <div className={listStyles.viewport}>
-        {list.isLoading ? (
-          <div className={styles.empty}>加载中…</div>
-        ) : templates.length === 0 ? (
-          <div className={styles.empty}>
-            暂无模板
-            {currentUrl.scope === "private" ? "，点击「新建模板」开始" : ""}
-          </div>
-        ) : (
-          <div className={styles.grid}>
-            {pagination.items.map((t) => (
-              <TemplateCard
-                key={t.id}
-                template={t}
-                canEdit={isSuperAdmin || t.created_by === me?.id}
-                onApply={() => handleApply(t)}
-                onDuplicate={() => handleDuplicate(t)}
-                onEdit={() => handleEdit(t)}
-                onDelete={() => handleDelete(t)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-
-      <ListPagination
-        label="项目模板"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.projectTemplates.label}
+        description="模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。"
+        actions={
+          <>
+            <Button onClick={openNew} data-testid="template-new-btn">
+              <Icon name="plus" size={12} /> 新建模板
+            </Button>
+            <Button variant="ghost" onClick={() => setFromProjectOpen(true)}>
+              <Icon name="copy" size={12} /> 从已有项目导出
+            </Button>
+          </>
+        }
       />
-
-      <TemplateEditModal open={editOpen} onClose={() => setEditOpen(false)} initial={editTarget} />
-
-      <CreateFromProjectDialog open={fromProjectOpen} onClose={() => setFromProjectOpen(false)} />
-
-      <Suspense fallback={null}>
-        {applyTemplateId ? (
-          <CreateProjectWizard
-            open
-            onClose={() => setApplyTemplateId(null)}
-            templateId={applyTemplateId}
+      <div className={listStyles.pane}>
+        <div className={styles.toolbar}>
+          <SegmentedControl
+            aria-label="模板范围"
+            className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-muted p-1"
+            value={currentUrl.scope}
+            onValueChange={(scope) => {
+              if (scope !== null) urlState.patch({ scope }, { replace: false });
+            }}
+          >
+            {TEMPLATE_SCOPE_VALUES.map((scope) => (
+              <SegmentedControlItem
+                key={scope}
+                value={scope}
+                className="cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
+              >
+                {SCOPE_LABELS[scope]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <div className={styles.grow} />
+          <SearchInput
+            value={search}
+            onChange={updateSearch}
+            placeholder="搜索模板名称…"
+            width={220}
           />
-        ) : null}
-      </Suspense>
-    </div>
+        </div>
+
+        <div className={listStyles.viewport}>
+          {list.isLoading ? (
+            <div className={styles.empty}>加载中…</div>
+          ) : templates.length === 0 ? (
+            <div className={styles.empty}>
+              暂无模板
+              {currentUrl.scope === "private" ? "，点击「新建模板」开始" : ""}
+            </div>
+          ) : (
+            <div className={styles.grid}>
+              {pagination.items.map((t) => (
+                <TemplateCard
+                  key={t.id}
+                  template={t}
+                  canEdit={isSuperAdmin || t.created_by === me?.id}
+                  onApply={() => handleApply(t)}
+                  onDuplicate={() => handleDuplicate(t)}
+                  onEdit={() => handleEdit(t)}
+                  onDelete={() => handleDelete(t)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        <ListPagination
+          label="项目模板"
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={pagination.total}
+          onPageChange={pagination.setPage}
+          onPageSizeChange={pagination.setPageSize}
+        />
+
+        <TemplateEditModal
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          initial={editTarget}
+        />
+
+        <CreateFromProjectDialog open={fromProjectOpen} onClose={() => setFromProjectOpen(false)} />
+
+        <Suspense fallback={null}>
+          {applyTemplateId ? (
+            <CreateProjectWizard
+              open
+              onClose={() => setApplyTemplateId(null)}
+              templateId={applyTemplateId}
+            />
+          ) : null}
+        </Suspense>
+      </div>
+    </Page>
   );
 }

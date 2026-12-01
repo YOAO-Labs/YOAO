@@ -11,7 +11,8 @@ import { useRetryVideoAsset, useVideoAssetFailures } from "@/hooks/useStorage";
 import { useToastStore } from "@/components/ui/Toast";
 import { useQueryClient } from "@tanstack/react-query";
 import type { VideoAssetFailureItem, VideoAssetKind } from "@/api/storage";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { StorageLocationsConsole } from "@/components/connections/StorageLocationsConsole";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -242,22 +243,20 @@ function StoragePageOwner() {
     }
   };
   return (
-    <PageContainer>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">存储管理</h1>
-          <p className="text-sm text-muted-foreground">
-            维护存储位置与平台用途，查看节点能力和关联来源。
-          </p>
-        </div>
-        <Button onClick={handleRefresh}>
-          <Icon name="refresh" size={13} />
-          刷新状态
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title={NAV.storage.label}
+        description="维护存储位置与平台用途，查看节点能力和关联来源。"
+        actions={
+          <Button onClick={handleRefresh}>
+            <Icon name="refresh" size={13} />
+            刷新状态
+          </Button>
+        }
+      />
       <StorageLocationsConsole />
       <StorageUsagePanel />
       <VideoAssetFailuresPanel />
-    </PageContainer>
+    </Page>
   );
 }

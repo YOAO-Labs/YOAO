@@ -1,12 +1,10 @@
-.page {
+.split {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  padding: 20px 24px;
-  max-width: 1480px;
-  height: 100%;
-  box-sizing: border-box;
+  min-height: 0;
+  flex: 1;
 }
 
 .sidebarShell {
@@ -54,10 +52,9 @@
 }
 
 @media (max-width: 900px) {
-  .page {
+  .split {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(min-content, 1fr);
-    padding: 16px;
   }
 
   .sidebarShell {
@@ -65,7 +62,7 @@
   }
 }
 
-.header {
+.batchHeader {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -95,14 +92,14 @@
   color: var(--sc-foreground);
 }
 
-.title {
-  font-size: 24px;
-  line-height: 32px;
+.batchTitle {
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
   margin: 0;
 }
 
-.subtitle {
+.batchSubtitle {
   font-size: 13px;
   color: var(--sc-muted-foreground);
   margin: 4px 0 0;

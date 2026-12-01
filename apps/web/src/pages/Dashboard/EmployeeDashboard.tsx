@@ -3,10 +3,12 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs } from "@ui-sdk/react/tabs";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
+import { NAV } from "@/components/shell/navigation";
 import { useProjects } from "@/hooks/useProjects";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import type { ProjectResponse } from "@/api/projects";
@@ -31,78 +33,54 @@ export function EmployeeDashboard() {
 
   if (projectsQuery.isSuccess && projects.length === 0) {
     return (
-      <PageContainer>
+      <Page>
+        <PageHeader title={NAV.projects.label} description="查看分配的标注与质检任务" />
         <div className="rounded-lg border border-border bg-card px-6 py-15 text-center">
           <Icon name="folder" size={36} className="mx-auto mb-3 opacity-25" />
-          <h1 className="text-lg font-semibold">等待分配项目</h1>
+          <h2 className="text-lg font-semibold">等待分配项目</h2>
           <p className="mt-2 text-sm text-muted-foreground">
             你还没有加入任何项目，请联系项目负责人将你添加为标注员或质检员。
           </p>
         </div>
-      </PageContainer>
+      </Page>
     );
   }
 
   return (
-    <div>
-      <div className="sticky top-0 z-local-1 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-7 py-3">
-        <Tabs value={tab} onValueChange={(next) => setTab(next as WorkTab)} activation="manual">
-          <TabsList className="flex items-center gap-1.5" aria-label="工作模式">
-            <TabsTab
-              value="annotate"
-              render={(props) => (
-                <Button
-                  {...props}
-                  variant={tab === "annotate" ? "primary" : "default"}
-                  size="sm"
-                  data-testid="employee-tab-annotate"
-                >
-                  <Icon name="target" size={12} />
-                  标注工作
-                </Button>
-              )}
-            />
-            <TabsTab
-              value="review"
-              render={(props) => (
-                <Button
-                  {...props}
-                  variant={tab === "review" ? "primary" : "default"}
-                  size="sm"
-                  data-testid="employee-tab-review"
-                >
-                  <Icon name="check" size={12} />
-                  质检工作
-                </Button>
-              )}
-            />
-            {viewerProjects.length > 0 && (
-              <TabsTab
-                value="browse"
-                render={(props) => (
-                  <Button
-                    {...props}
-                    variant={tab === "browse" ? "primary" : "default"}
-                    size="sm"
-                    data-testid="employee-tab-browse"
-                  >
-                    <Icon name="folder" size={12} />
-                    浏览项目
-                  </Button>
-                )}
-              />
-            )}
-          </TabsList>
-        </Tabs>
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => navigate("/annotate", { state: location.state })}>
-            标注列表
-          </Button>
-          <Button size="sm" onClick={() => navigate("/review")}>
-            审核列表
-          </Button>
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title={NAV.projects.label}
+        description="查看分配的标注与质检任务"
+        actions={
+          <>
+            <Button onClick={() => navigate("/annotate", { state: location.state })}>
+              标注列表
+            </Button>
+            <Button onClick={() => navigate("/review")}>审核列表</Button>
+          </>
+        }
+      />
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (next !== null) setTab(next as WorkTab);
+        }}
+        activation="manual"
+      >
+        <PageTabsList aria-label="工作模式">
+          <PageTab value="annotate" icon="target" data-testid="employee-tab-annotate">
+            标注工作
+          </PageTab>
+          <PageTab value="review" icon="check" data-testid="employee-tab-review">
+            质检工作
+          </PageTab>
+          {viewerProjects.length > 0 && (
+            <PageTab value="browse" icon="folder" data-testid="employee-tab-browse">
+              浏览项目
+            </PageTab>
+          )}
+        </PageTabsList>
+      </Tabs>
       {tab === "annotate" ? (
         <AnnotatorDashboard />
       ) : tab === "review" ? (
@@ -110,7 +88,7 @@ export function EmployeeDashboard() {
       ) : (
         <ViewerProjectsTab projects={viewerProjects} />
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -119,46 +97,44 @@ function ViewerProjectsTab({ projects }: { projects: ProjectResponse[] }) {
   const navigate = useNavigate();
   const location = useLocation();
   return (
-    <PageContainer>
-      <div className="flex flex-col gap-3">
-        <p className="m-0 text-sm text-muted-foreground">
-          你在这些项目中拥有只读访问权限，可浏览项目数据。
-        </p>
-        <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {pagination.items.map((project) => (
-            <li
-              key={project.id}
-              className={`flex items-center justify-between gap-3 rounded-lg border border-border bg-card ${listStyles.row}`}
-              data-testid="viewer-project-card"
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-sm text-muted-foreground">
+        你在这些项目中拥有只读访问权限，可浏览项目数据。
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {pagination.items.map((project) => (
+          <li
+            key={project.id}
+            className={`flex items-center justify-between gap-3 rounded-lg border border-border bg-card ${listStyles.row}`}
+            data-testid="viewer-project-card"
+          >
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{project.name}</div>
+              <div className="truncate text-xs text-muted-foreground">观察者 · 只读访问</div>
+            </div>
+            <Button
+              size="sm"
+              onClick={() =>
+                navigate(
+                  buildProjectEntryUrl(project.id, "viewer", {
+                    returnTo: currentWorkbenchReturnTo(location),
+                  }),
+                )
+              }
             >
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{project.name}</div>
-                <div className="truncate text-xs text-muted-foreground">观察者 · 只读访问</div>
-              </div>
-              <Button
-                size="sm"
-                onClick={() =>
-                  navigate(
-                    buildProjectEntryUrl(project.id, "viewer", {
-                      returnTo: currentWorkbenchReturnTo(location),
-                    }),
-                  )
-                }
-              >
-                打开
-              </Button>
-            </li>
-          ))}
-        </ul>
-        <ListPagination
-          label="只读项目"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
-      </div>
-    </PageContainer>
+              打开
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ListPagination
+        label="只读项目"
+        page={pagination.page}
+        pageSize={pagination.pageSize}
+        total={pagination.total}
+        onPageChange={pagination.setPage}
+        onPageSizeChange={pagination.setPageSize}
+      />
+    </div>
   );
 }

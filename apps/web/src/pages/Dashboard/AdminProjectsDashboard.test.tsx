@@ -86,7 +86,7 @@ describe("AdminProjectsDashboard", () => {
 
   it("renders a super-admin project management surface", () => {
     renderUI();
-    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "项目管理" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "全部项目" })).toBeInTheDocument();
     expect(screen.queryByText("我的项目")).not.toBeInTheDocument();
   });

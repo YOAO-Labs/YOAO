@@ -14,8 +14,7 @@ import { Icon } from "@/components/ui/Icon";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useFailedPredictions } from "@/hooks/useFailedPredictions";
 import { useAdminStats } from "@/hooks/useDashboard";
-import type { PageKey } from "@/types";
-import type { IconName } from "@/components/ui/Icon";
+import { NAV, navSectionsForRole, type NavDestination } from "./navigation";
 
 const NAV_ITEM_CLASS =
   "relative flex min-h-8 flex-wrap items-center gap-2.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm font-medium text-secondary-foreground no-underline cursor-pointer select-none transition-colors duration-200 hover:bg-accent hover:text-foreground";
@@ -31,96 +30,6 @@ interface SidebarProps {
   drawer?: boolean;
 }
 
-interface NavItem {
-  key: PageKey;
-  path: string;
-  icon: IconName;
-  label: string;
-  badge?: string;
-}
-
-const sectionsForRole = (isSuperAdmin: boolean): { label: string; items: NavItem[] }[] => [
-  {
-    label: "工作区",
-    items: [
-      ...(isSuperAdmin
-        ? [
-            {
-              key: "dashboard" as PageKey,
-              path: "/overview",
-              icon: "dashboard" as IconName,
-              label: "平台概览",
-            },
-            {
-              key: "dashboard" as PageKey,
-              path: "/dashboard",
-              icon: "folderKanban" as IconName,
-              label: "项目管理",
-            },
-          ]
-        : [
-            {
-              key: "dashboard" as PageKey,
-              path: "/dashboard",
-              icon: "dashboard" as IconName,
-              label: "项目总览",
-            },
-          ]),
-      { key: "annotate", path: "/annotate", icon: "target", label: "标注工作" },
-      { key: "review", path: "/review", icon: "clipboardCheck", label: "质检审核" },
-    ],
-  },
-  {
-    label: "智能",
-    items: [
-      { key: "ai-pre", path: "/ai-pre", icon: "sparkles", label: "AI 预标注" },
-      { key: "model-market", path: "/model-market", icon: "bot", label: "模型市场" },
-      { key: "training", path: "/training", icon: "listStart", label: "训练队列" },
-    ],
-  },
-  {
-    label: "管理",
-    items: [
-      { key: "datasets", path: "/datasets", icon: "layers", label: "数据集" },
-      { key: "storage", path: "/storage", icon: "db", label: "存储管理" },
-      { key: "project-templates", path: "/project-templates", icon: "book", label: "项目模板" },
-      { key: "users", path: "/users", icon: "userRoundCog", label: "用户与权限" },
-      { key: "audit", path: "/audit", icon: "shield", label: "审计日志" },
-      {
-        key: "admin-people" as PageKey,
-        path: "/admin/people",
-        icon: "chartPerformance" as IconName,
-        label: "标注员绩效",
-      },
-      ...(isSuperAdmin
-        ? [
-            {
-              key: "admin-analytics" as PageKey,
-              path: "/admin/analytics",
-              icon: "chartAnalytics" as IconName,
-              label: "离线分析",
-            },
-          ]
-        : []),
-      ...(isSuperAdmin
-        ? [
-            {
-              key: "admin-health" as PageKey,
-              path: "/admin/health",
-              icon: "activity" as IconName,
-              label: "系统健康",
-            },
-          ]
-        : []),
-      ...(isSuperAdmin
-        ? [{ key: "bugs" as PageKey, path: "/bugs", icon: "bug" as IconName, label: "BUG反馈" }]
-        : []),
-      { key: "my-performance", path: "/me/performance", icon: "gauge", label: "我的绩效" },
-      { key: "settings", path: "/settings", icon: "settings", label: "设置" },
-    ],
-  },
-];
-
 export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
   const { width, collapsed: savedCollapsed, setLayout } = useSidebarLayout();
   const collapsed = !drawer && savedCollapsed;
@@ -134,21 +43,20 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
   const failedTotal = failedQuery.data?.total ?? 0;
   const adminStatsQ = useAdminStats(role === "super_admin");
   const preAnnotatedTotal = adminStatsQ.data?.pre_annotated_batches ?? 0;
-  const navigationLabel = (item: NavItem) => {
-    if (item.key === "review" && reviewCount > 0) {
+  const navigationLabel = (item: NavDestination) => {
+    if (item.page === "review" && reviewCount > 0) {
       return `${item.label} · ${reviewCount} 待审核`;
     }
-    if (item.key === "ai-pre") {
+    if (item.page === "ai-pre") {
       return `${item.label} · ${preAnnotatedTotal} 待接管 · ${failedTotal} 失败`;
     }
     return item.label;
   };
 
-  const sections = sectionsForRole(role === "super_admin");
-  const visibleSections = sections
+  const visibleSections = navSectionsForRole(role === "super_admin")
     .map((sec) => ({
-      ...sec,
-      items: sec.items.filter((item) => canAccessPage(item.key)),
+      label: sec.label,
+      items: sec.items.map((id) => NAV[id]).filter((item) => canAccessPage(item.page)),
     }))
     .filter((sec) => sec.items.length > 0);
 
@@ -221,20 +129,17 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
                   {item.label}
                 </span>
                 {collapsed &&
-                  ((item.key === "review" && reviewCount > 0) ||
-                    (item.key === "ai-pre" && (preAnnotatedTotal > 0 || failedTotal > 0))) && (
+                  ((item.page === "review" && reviewCount > 0) ||
+                    (item.page === "ai-pre" && (preAnnotatedTotal > 0 || failedTotal > 0))) && (
                     <span className="absolute right-1 top-1 size-1.5 rounded-full bg-status-caution" />
                   )}
-                {!collapsed && item.key === "review" && reviewCount > 0 && (
+                {!collapsed && item.page === "review" && reviewCount > 0 && (
                   <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                     {reviewCount}
                   </span>
                 )}
-                {!collapsed && item.badge && (
-                  <span className={clsx(BADGE_BASE, BADGE_AI, "ml-auto")}>{item.badge}</span>
-                )}
                 {!collapsed &&
-                  item.key === "ai-pre" &&
+                  item.page === "ai-pre" &&
                   (preAnnotatedTotal > 0 || failedTotal > 0) && (
                     <span className="ml-auto inline-flex gap-1">
                       {preAnnotatedTotal > 0 && (

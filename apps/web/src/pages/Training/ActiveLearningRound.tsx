@@ -17,7 +17,7 @@ import {
   type MaskPrediction,
 } from "@/api/activeLearning";
 import { useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
@@ -313,7 +313,7 @@ export function RoundContent({
     );
   const locked = decide.isPending || !!pendingDecision;
   return (
-    <PageContainer>
+    <Page>
       <Link
         className="inline-flex items-center gap-2 text-xs text-muted-foreground"
         to={`/projects/${projectId}/learning/active-learning`}
@@ -862,7 +862,7 @@ export function RoundContent({
           {storageError}
         </p>
       )}
-    </PageContainer>
+    </Page>
   );
 }
 function recordedMinutes(milliseconds: number | null) {

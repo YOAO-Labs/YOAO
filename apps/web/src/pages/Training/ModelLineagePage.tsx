@@ -12,7 +12,7 @@ import {
   type NodeKind,
   type ModelDecisionCreate,
 } from "@/api/modelLineage";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -187,10 +187,10 @@ export function ModelLineagePage() {
   }
   if (!Object.prototype.hasOwnProperty.call(kindNames, kind))
     return (
-      <PageContainer>
+      <Page>
         <p role="alert">无法识别这条记录的类型</p>
         <Link to={`/projects/${id}/learning?tab=models`}>返回模型</Link>
-      </PageContainer>
+      </Page>
     );
   return (
     <LineageContent
@@ -361,7 +361,7 @@ function LineageContent({
   );
   const node = query.data?.node;
   const detailUrl = node ? existingDetail(projectId, node) : undefined;
-  const Container = embedded ? "div" : PageContainer;
+  const Container = embedded ? "div" : Page;
   return (
     <Container>
       {!embedded && (

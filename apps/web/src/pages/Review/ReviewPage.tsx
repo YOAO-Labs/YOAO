@@ -1,3 +1,5 @@
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPageState } from "@/hooks/useListPageState";
@@ -495,255 +497,259 @@ export function ReviewPage() {
   const showOverview = !hasQueueSelection && sidebarBatches.length > 0;
 
   return (
-    <div className="mx-auto box-border grid h-full max-w-[1480px] grid-cols-[300px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-4 px-6 py-5 text-foreground max-[900px]:grid-cols-1 max-[900px]:grid-rows-[auto_minmax(min-content,1fr)] max-[900px]:p-4">
-      <aside className="self-stretch overflow-auto rounded-md border border-border bg-card max-[900px]:max-h-[25dvh]">
-        <div className="px-3.5 py-3">
-          <div className="text-sm font-semibold">项目 · 批次</div>
-          <div className="mt-0.5 text-xs text-muted-foreground">按项目分组的待审核批次</div>
-        </div>
-        {reviewerStatsLoading ? (
-          <div className="p-6 text-center text-xs text-muted-foreground">加载中...</div>
-        ) : reviewerStatsInitialPaused ? (
-          <QueryPausedState resource="审核批次" compact />
-        ) : reviewerStatsInitialError ? (
-          <QueryErrorState
-            resource="审核批次"
-            error={reviewerStatsQuery.error}
-            onRetry={() => void reviewerStatsQuery.refetch()}
-            compact
-          />
-        ) : (
-          <ReviewSidebar
-            batches={sidebarBatches}
-            selectedBatchId={selectedBatchId}
-            onSelect={handleSelectBatch}
-          />
-        )}
-      </aside>
-
-      <section className={`${listStyles.pane} overflow-auto`}>
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            {hasQueueSelection && (
-              <button
-                type="button"
-                className="mb-1.5 inline-flex cursor-pointer appearance-none items-center gap-1 border-none bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
-                onClick={backToOverview}
-              >
-                <Icon name="chevLeft" size={12} />
-                返回全部批次
-              </button>
-            )}
-            <h1 className="m-0 text-xl font-semibold">
-              {selectedBatch ? selectedBatch.batch_name : "质检审核"}
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {selectedBatch ? (
-                <>
-                  <span className="mono text-foreground">{selectedBatch.batch_display_id}</span>
-                  <span> · {selectedBatch.project_name}</span>
-                  <span>
-                    {" "}
-                    · 共 {selectedBatch.total_tasks} 任务 · {selectedBatch.review_tasks} 待审 ·{" "}
-                    {selectedBatch.completed_tasks} 已通过
-                  </span>
-                </>
-              ) : (
-                <>选择一个批次开始审核；点击行可在右侧画布预览，多选支持批量通过 / 退回</>
-              )}
-            </p>
-            {assigneeFilter && (
-              <FilterGroup compact label="指派范围" hideLabel className="mt-2">
-                <ActiveFilterChip label="仅看指派标注员" onRemove={clearAssigneeFilter} />
-              </FilterGroup>
-            )}
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.review.label}
+        description="选择一个批次开始审核；点击行可在右侧画布预览，多选支持批量通过 / 退回"
+      />
+      <div className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-4 max-[900px]:grid-cols-1 max-[900px]:grid-rows-[auto_minmax(min-content,1fr)]">
+        <aside className="self-stretch overflow-auto rounded-md border border-border bg-card max-[900px]:max-h-[25dvh]">
+          <div className="px-3.5 py-3">
+            <div className="text-sm font-semibold">项目 · 批次</div>
+            <div className="mt-0.5 text-xs text-muted-foreground">按项目分组的待审核批次</div>
           </div>
-          {selectedBatchId && (
-            <div className="flex shrink-0 gap-1.5">
-              <Button
-                size="sm"
-                onClick={() => tasks[0] && openTask(tasks[0].id)}
-                disabled={tasks.length === 0}
-              >
-                <Icon name="target" size={11} />
-                打开画布
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() => void handleBatchReject()}
-                disabled={rejectBatchMut.isPending}
-              >
-                <Icon name="x" size={11} />
-                整批退回
-              </Button>
+          {reviewerStatsLoading ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">加载中...</div>
+          ) : reviewerStatsInitialPaused ? (
+            <QueryPausedState resource="审核批次" compact />
+          ) : reviewerStatsInitialError ? (
+            <QueryErrorState
+              resource="审核批次"
+              error={reviewerStatsQuery.error}
+              onRetry={() => void reviewerStatsQuery.refetch()}
+              compact
+            />
+          ) : (
+            <ReviewSidebar
+              batches={sidebarBatches}
+              selectedBatchId={selectedBatchId}
+              onSelect={handleSelectBatch}
+            />
+          )}
+        </aside>
+
+        <section className={`${listStyles.pane} overflow-auto`}>
+          {(hasQueueSelection || selectedBatchId) && (
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                {hasQueueSelection && (
+                  <button
+                    type="button"
+                    className="mb-1.5 inline-flex cursor-pointer appearance-none items-center gap-1 border-none bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={backToOverview}
+                  >
+                    <Icon name="chevLeft" size={12} />
+                    返回全部批次
+                  </button>
+                )}
+                {selectedBatch && (
+                  <>
+                    <h2 className="m-0 text-md font-semibold">{selectedBatch.batch_name}</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      <span className="mono text-foreground">{selectedBatch.batch_display_id}</span>
+                      <span> · {selectedBatch.project_name}</span>
+                      <span>
+                        {" "}
+                        · 共 {selectedBatch.total_tasks} 任务 · {selectedBatch.review_tasks} 待审 ·{" "}
+                        {selectedBatch.completed_tasks} 已通过
+                      </span>
+                    </p>
+                  </>
+                )}
+                {assigneeFilter && (
+                  <FilterGroup compact label="指派范围" hideLabel className="mt-2">
+                    <ActiveFilterChip label="仅看指派标注员" onRemove={clearAssigneeFilter} />
+                  </FilterGroup>
+                )}
+              </div>
+              {selectedBatchId && (
+                <div className="flex shrink-0 gap-1.5">
+                  <Button
+                    size="sm"
+                    onClick={() => tasks[0] && openTask(tasks[0].id)}
+                    disabled={tasks.length === 0}
+                  >
+                    <Icon name="target" size={11} />
+                    打开画布
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => void handleBatchReject()}
+                    disabled={rejectBatchMut.isPending}
+                  >
+                    <Icon name="x" size={11} />
+                    整批退回
+                  </Button>
+                </div>
+              )}
             </div>
           )}
-        </div>
 
-        {reviewerStatsRefreshPaused && <QueryPausedNotice resource="审核批次" />}
+          {reviewerStatsRefreshPaused && <QueryPausedNotice resource="审核批次" />}
 
-        {reviewerStatsQuery.isError && hasReviewerStats && (
-          <RefreshNotice
-            resource="审核批次"
-            error={reviewerStatsQuery.error}
-            onRetry={() => void reviewerStatsQuery.refetch()}
-          />
-        )}
-
-        {reviewerStatsInitialError ? (
-          <QueryErrorState
-            resource="审核批次"
-            error={reviewerStatsQuery.error}
-            onRetry={() => void reviewerStatsQuery.refetch()}
-          />
-        ) : reviewerStatsInitialPaused ? (
-          <QueryPausedState resource="审核批次" />
-        ) : reviewerStatsLoading ? (
-          <div className="p-10 text-center text-muted-foreground">加载中...</div>
-        ) : taskListRefreshPaused ? (
-          <QueryPausedNotice resource={loadMoreRequested ? "更多任务" : "任务列表"} />
-        ) : taskListQuery.isError && hasTaskData ? (
-          <RefreshNotice
-            resource="任务列表"
-            error={taskListQuery.error}
-            onRetry={() => void taskListQuery.refetch()}
-          />
-        ) : null}
-
-        {selectedBatch && (
-          <div className="mb-3 rounded-md border border-border bg-card px-3 py-2.5">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">批次进度</span>
-              <Badge variant="warning" dot>
-                审核中
-              </Badge>
-            </div>
-            {[
-              { label: "待审", pct: reviewPct, count: pendingReview, bar: "bg-amber-500" },
-              { label: "通过", pct: approvedPct, count: approvedDone, bar: "bg-emerald-500" },
-            ].map((r) => (
-              <div
-                key={r.label}
-                className="mt-1 flex items-center gap-2.5 text-xs text-muted-foreground"
-              >
-                <span className="flex-[0_0_48px]">{r.label}</span>
-                <div className="h-[5px] flex-1 overflow-hidden rounded-sm bg-muted">
-                  <ProgressFill pct={r.pct} barClass={r.bar} />
-                </div>
-                <span className="mono flex-[0_0_100px] text-right text-muted-foreground">
-                  {r.count}/{selectedBatch.total_tasks} · {r.pct}%
-                </span>
-              </div>
-            ))}
-            {unsubmitted > 0 && (
-              <div className="mt-1.5 text-xs text-muted-foreground">
-                仍有 {unsubmitted} 个任务尚未提交质检
-              </div>
-            )}
-          </div>
-        )}
-
-        {reviewerStatsInitialError ||
-        reviewerStatsInitialPaused ||
-        reviewerStatsLoading ? null : showOverview ? (
-          <ReviewBatchCardGrid batches={sidebarBatches} onSelect={handleSelectBatch} />
-        ) : isLoading ? (
-          <div className="p-10 text-center text-muted-foreground">加载中...</div>
-        ) : taskListInitialPaused ? (
-          <QueryPausedState resource="待审核任务" />
-        ) : taskListQuery.isError && !hasTaskData ? (
-          <QueryErrorState
-            resource="待审核任务"
-            error={taskListQuery.error}
-            onRetry={() => void taskListQuery.refetch()}
-          />
-        ) : tasks.length === 0 ? (
-          <>
-            <div className={`${listStyles.viewport} p-15 text-center text-muted-foreground`}>
-              <Icon name="check" size={40} className="mx-auto mb-3 opacity-30" />
-              <div className="text-sm">
-                {selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
-              </div>
-            </div>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={0}
-              hasNext={pagination.hasNext}
-              onPageChange={pagination.onPageChange}
-              onPageSizeChange={pagination.setPageSize}
+          {reviewerStatsQuery.isError && hasReviewerStats && (
+            <RefreshNotice
+              resource="审核批次"
+              error={reviewerStatsQuery.error}
+              onRetry={() => void reviewerStatsQuery.refetch()}
             />
-          </>
-        ) : (
-          <>
-            <div
-              className={`mb-3 flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-muted-foreground ${
-                checkedIds.size > 0 ? "bg-selected" : "bg-card"
-              }`}
-            >
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={tasks.length > 0 && tasks.every((task) => checkedIds.has(task.id))}
-                  onChange={toggleAll}
-                  className="cursor-pointer accent-primary"
-                />
-                <span>
-                  {checkedIds.size > 0
-                    ? `已选 ${checkedIds.size} 个任务`
-                    : `共 ${total} 个待审核任务`}
-                </span>
-              </label>
-              {checkedIds.size > 0 && (
-                <div className="flex gap-1.5">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() =>
-                      runBatchApprove(queueScopeKeyRef.current, checkedIdsKeyRef.current)
-                    }
-                  >
-                    <Icon name="check" size={11} />
-                    批量通过 ({checkedIds.size})
-                  </Button>
-                  <Button variant="danger" size="sm" onClick={() => void handleTasksReject()}>
-                    <Icon name="x" size={11} />
-                    批量退回 ({checkedIds.size})
-                  </Button>
+          )}
+
+          {reviewerStatsInitialError ? (
+            <QueryErrorState
+              resource="审核批次"
+              error={reviewerStatsQuery.error}
+              onRetry={() => void reviewerStatsQuery.refetch()}
+            />
+          ) : reviewerStatsInitialPaused ? (
+            <QueryPausedState resource="审核批次" />
+          ) : reviewerStatsLoading ? (
+            <div className="p-10 text-center text-muted-foreground">加载中...</div>
+          ) : taskListRefreshPaused ? (
+            <QueryPausedNotice resource={loadMoreRequested ? "更多任务" : "任务列表"} />
+          ) : taskListQuery.isError && hasTaskData ? (
+            <RefreshNotice
+              resource="任务列表"
+              error={taskListQuery.error}
+              onRetry={() => void taskListQuery.refetch()}
+            />
+          ) : null}
+
+          {selectedBatch && (
+            <div className="mb-3 rounded-md border border-border bg-card px-3 py-2.5">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">批次进度</span>
+                <Badge variant="warning" dot>
+                  审核中
+                </Badge>
+              </div>
+              {[
+                { label: "待审", pct: reviewPct, count: pendingReview, bar: "bg-amber-500" },
+                { label: "通过", pct: approvedPct, count: approvedDone, bar: "bg-emerald-500" },
+              ].map((r) => (
+                <div
+                  key={r.label}
+                  className="mt-1 flex items-center gap-2.5 text-xs text-muted-foreground"
+                >
+                  <span className="flex-[0_0_48px]">{r.label}</span>
+                  <div className="h-[5px] flex-1 overflow-hidden rounded-sm bg-muted">
+                    <ProgressFill pct={r.pct} barClass={r.bar} />
+                  </div>
+                  <span className="mono flex-[0_0_100px] text-right text-muted-foreground">
+                    {r.count}/{selectedBatch.total_tasks} · {r.pct}%
+                  </span>
+                </div>
+              ))}
+              {unsubmitted > 0 && (
+                <div className="mt-1.5 text-xs text-muted-foreground">
+                  仍有 {unsubmitted} 个任务尚未提交质检
                 </div>
               )}
             </div>
-            <div className={listStyles.viewport}>
-              {tasks.map((t) => (
-                <TaskRow
-                  key={t.id}
-                  task={t}
-                  checked={checkedIds.has(t.id)}
-                  onToggle={() => toggleChecked(t.id)}
-                  onOpen={() => openTask(t.id)}
-                />
-              ))}
-            </div>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={tasks.length}
-              hasNext={pagination.hasNext}
-              loading={taskListQuery.isFetchingNextPage || isLoading}
-              onPageChange={(page) => {
-                setLoadMoreRequested(page > pagination.page);
-                void pagination.onPageChange(page);
-              }}
-              onPageSizeChange={pagination.setPageSize}
+          )}
+
+          {reviewerStatsInitialError ||
+          reviewerStatsInitialPaused ||
+          reviewerStatsLoading ? null : showOverview ? (
+            <ReviewBatchCardGrid batches={sidebarBatches} onSelect={handleSelectBatch} />
+          ) : isLoading ? (
+            <div className="p-10 text-center text-muted-foreground">加载中...</div>
+          ) : taskListInitialPaused ? (
+            <QueryPausedState resource="待审核任务" />
+          ) : taskListQuery.isError && !hasTaskData ? (
+            <QueryErrorState
+              resource="待审核任务"
+              error={taskListQuery.error}
+              onRetry={() => void taskListQuery.refetch()}
             />
-          </>
-        )}
-      </section>
-    </div>
+          ) : tasks.length === 0 ? (
+            <>
+              <div className={`${listStyles.viewport} p-15 text-center text-muted-foreground`}>
+                <Icon name="check" size={40} className="mx-auto mb-3 opacity-30" />
+                <div className="text-sm">
+                  {selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
+                </div>
+              </div>
+              <ListPagination
+                label="任务"
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={pagination.total}
+                count={0}
+                hasNext={pagination.hasNext}
+                onPageChange={pagination.onPageChange}
+                onPageSizeChange={pagination.setPageSize}
+              />
+            </>
+          ) : (
+            <>
+              <div
+                className={`mb-3 flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-muted-foreground ${
+                  checkedIds.size > 0 ? "bg-selected" : "bg-card"
+                }`}
+              >
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={tasks.length > 0 && tasks.every((task) => checkedIds.has(task.id))}
+                    onChange={toggleAll}
+                    className="cursor-pointer accent-primary"
+                  />
+                  <span>
+                    {checkedIds.size > 0
+                      ? `已选 ${checkedIds.size} 个任务`
+                      : `共 ${total} 个待审核任务`}
+                  </span>
+                </label>
+                {checkedIds.size > 0 && (
+                  <div className="flex gap-1.5">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() =>
+                        runBatchApprove(queueScopeKeyRef.current, checkedIdsKeyRef.current)
+                      }
+                    >
+                      <Icon name="check" size={11} />
+                      批量通过 ({checkedIds.size})
+                    </Button>
+                    <Button variant="danger" size="sm" onClick={() => void handleTasksReject()}>
+                      <Icon name="x" size={11} />
+                      批量退回 ({checkedIds.size})
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div className={listStyles.viewport}>
+                {tasks.map((t) => (
+                  <TaskRow
+                    key={t.id}
+                    task={t}
+                    checked={checkedIds.has(t.id)}
+                    onToggle={() => toggleChecked(t.id)}
+                    onOpen={() => openTask(t.id)}
+                  />
+                ))}
+              </div>
+              <ListPagination
+                label="任务"
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={pagination.total}
+                count={tasks.length}
+                hasNext={pagination.hasNext}
+                loading={taskListQuery.isFetchingNextPage || isLoading}
+                onPageChange={(page) => {
+                  setLoadMoreRequested(page > pagination.page);
+                  void pagination.onPageChange(page);
+                }}
+                onPageSizeChange={pagination.setPageSize}
+              />
+            </>
+          )}
+        </section>
+      </div>
+    </Page>
   );
 }

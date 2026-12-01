@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Avatar } from "@/components/ui/Avatar";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useToastStore } from "@/components/ui/Toast";
@@ -24,7 +24,8 @@ import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenc
 import type { ProjectResponse } from "@/api/projects";
 import type { UserRole } from "@/types";
 import type { RegistrationDayPoint } from "@/api/dashboard";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 
 const WORKBENCH_DATA_TYPES = new Set(["image", "video", "lidar"]);
 
@@ -80,13 +81,17 @@ export function AdminDashboard() {
 
   if (isError && !stats) {
     return (
-      <PageContainer>
+      <Page>
+        <PageHeader
+          title={NAV.overview.label}
+          description="集中掌握项目进展、团队构成与模型服务用量"
+        />
         <div role="alert" className="rounded-lg border border-border bg-card p-6">
-          <h1 className="text-lg font-semibold">平台概览暂时无法加载</h1>
+          <h2 className="text-lg font-semibold">平台概览暂时无法加载</h2>
           <p className="mb-4 mt-2 text-sm text-muted-foreground">请稍后重试。</p>
           <Button onClick={() => void refetch()}>重新加载</Button>
         </div>
-      </PageContainer>
+      </Page>
     );
   }
 
@@ -97,7 +102,7 @@ export function AdminDashboard() {
   const projectsTotal = stats.total_projects || 1;
 
   return (
-    <PageContainer className="[&_.surface-shadow-sm]:shadow-none">
+    <Page>
       {isError && (
         <div
           role="alert"
@@ -107,72 +112,54 @@ export function AdminDashboard() {
           <Button onClick={() => void refetch()}>重新加载</Button>
         </div>
       )}
-      <div className="mb-6 flex items-center justify-between gap-6 max-[900px]:flex-col max-[900px]:items-start">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">平台概览</h1>
-          <p className="text-sm text-muted-foreground">集中掌握项目进展、团队构成与模型服务用量</p>
-        </div>
-        <div className="flex gap-2 max-[900px]:flex-wrap">
-          <Button onClick={() => setImportOpen(true)}>
-            <Icon name="upload" size={13} />
-            导入数据集
-          </Button>
-          <ImportDatasetWizard
-            open={importOpen}
-            onClose={() => setImportOpen(false)}
-            onUploaded={() => navigate("/datasets")}
-          />
-          <Button variant="primary" onClick={openWizard}>
-            <Icon name="plus" size={13} />
-            新建项目
-          </Button>
-          <CreateProjectWizard
-            open={wizardOpen}
-            onClose={closeWizard}
-            sourceProjectId={wizardSourceProjectId}
-          />
-        </div>
-      </div>
+      <PageHeader
+        title={NAV.overview.label}
+        description="集中掌握项目进展、团队构成与模型服务用量"
+        actions={
+          <>
+            <Button onClick={() => setImportOpen(true)}>
+              <Icon name="upload" size={13} />
+              导入数据集
+            </Button>
+            <ImportDatasetWizard
+              open={importOpen}
+              onClose={() => setImportOpen(false)}
+              onUploaded={() => navigate("/datasets")}
+            />
+            <Button variant="primary" onClick={openWizard}>
+              <Icon name="plus" size={13} />
+              新建项目
+            </Button>
+            <CreateProjectWizard
+              open={wizardOpen}
+              onClose={closeWizard}
+              sourceProjectId={wizardSourceProjectId}
+            />
+          </>
+        }
+      />
 
-      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[
-          {
-            icon: "users" as const,
-            label: "用户总数",
-            value: stats.total_users,
-            hint: `${stats.active_users} 在线`,
-          },
-          {
-            icon: "layers" as const,
-            label: "项目总数",
-            value: stats.total_projects,
-            hint: `${stats.projects_in_progress} 进行中`,
-          },
-          {
-            icon: "target" as const,
-            label: "任务总量",
-            value: stats.total_tasks,
-            hint: "全平台任务",
-          },
-          {
-            icon: "check" as const,
-            label: "标注总量",
-            value: stats.total_annotations,
-            hint: "累计标注成果",
-          },
-        ].map((metric) => (
-          <div key={metric.label} className="min-w-0 p-5">
-            <div className="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>{metric.label}</span>
-              <Icon name={metric.icon} size={15} />
-            </div>
-            <div className="text-3xl font-semibold tracking-tight tabular-nums">
-              {metric.value.toLocaleString()}
-            </div>
-            <div className="mt-2 text-xs text-muted-foreground">{metric.hint}</div>
-          </div>
-        ))}
-      </div>
+      <StatStrip className="mb-3">
+        <StatCard
+          icon="users"
+          label="用户总数"
+          value={stats.total_users}
+          hint={`${stats.active_users} 在线`}
+        />
+        <StatCard
+          icon="layers"
+          label="项目总数"
+          value={stats.total_projects}
+          hint={`${stats.projects_in_progress} 进行中`}
+        />
+        <StatCard icon="target" label="任务总量" value={stats.total_tasks} hint="全平台任务" />
+        <StatCard
+          icon="check"
+          label="标注总量"
+          value={stats.total_annotations}
+          hint="累计标注成果"
+        />
+      </StatStrip>
 
       <div className="grid gap-2 pb-5 sm:grid-cols-2">
         <button
@@ -471,7 +458,7 @@ export function AdminDashboard() {
           </div>
         </div>
       </div>
-    </PageContainer>
+    </Page>
   );
 }
 

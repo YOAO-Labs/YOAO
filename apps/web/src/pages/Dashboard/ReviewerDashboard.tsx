@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SectionDivider } from "@/components/ui/SectionDivider";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -18,7 +18,6 @@ import { ApiError } from "@/api/client";
 import type { ReviewTaskItem, RecentReviewItem } from "@/api/dashboard";
 import { buildReviewWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { promptRejectReason } from "@/pages/Review/rejectReasonDialog";
-import { PageContainer } from "@/components/layout/PageContainer";
 import {
   isInitialQueryPaused,
   isRefreshQueryPaused,
@@ -59,7 +58,7 @@ function QueryErrorState({
 }) {
   return (
     <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
-      <h1 className="text-lg font-semibold">无法加载{resource}</h1>
+      <h2 className="text-lg font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
       </p>
@@ -142,22 +141,16 @@ export function ReviewerDashboard() {
   };
 
   if (statsInitialPaused) {
-    return (
-      <PageContainer>
-        <QueryPausedState resource="审核统计" />
-      </PageContainer>
-    );
+    return <QueryPausedState resource="审核统计" />;
   }
 
   if (statsInitialError) {
     return (
-      <PageContainer>
-        <QueryErrorState
-          resource="审核统计"
-          error={statsQuery.error}
-          onRetry={() => void statsQuery.refetch()}
-        />
-      </PageContainer>
+      <QueryErrorState
+        resource="审核统计"
+        error={statsQuery.error}
+        onRetry={() => void statsQuery.refetch()}
+      />
     );
   }
 
@@ -166,7 +159,7 @@ export function ReviewerDashboard() {
   }
 
   return (
-    <PageContainer>
+    <>
       {statsRefreshPaused && <QueryPausedNotice resource="审核统计" />}
       {statsQuery.isError && hasStatsData && (
         <RefreshNotice
@@ -175,12 +168,9 @@ export function ReviewerDashboard() {
           onRetry={() => void statsQuery.refetch()}
         />
       )}
-      <div className="mb-5 flex items-end justify-between max-md:flex-col max-md:items-start max-md:gap-2.5">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">质检工作台</h1>
-          <p className="m-0 text-sm text-muted-foreground">审核标注质量，确保数据准确性</p>
-        </div>
-        <Button variant="primary" onClick={() => navigate("/review")}>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <p className="m-0 text-sm text-muted-foreground">审核标注质量，确保数据准确性</p>
+        <Button variant="primary" size="sm" onClick={() => navigate("/review")}>
           <Icon name="check" size={13} />
           进入审核页面
         </Button>
@@ -242,7 +232,7 @@ export function ReviewerDashboard() {
       )}
 
       <SectionDivider label="产能" hint="待审 / 今日 / 单题耗时" />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
+      <StatStrip>
         <StatCard icon="flag" label="待审队列" value={stats.pending_review_count} />
         <StatCard
           icon="check"
@@ -264,10 +254,10 @@ export function ReviewerDashboard() {
           hint="中位"
         />
         <StatCard icon="layers" label="累计审核" value={stats.total_reviewed} />
-      </div>
+      </StatStrip>
 
       <SectionDivider label="质量" hint="通过率 / 二次返修率" />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+      <StatStrip className="lg:grid-cols-3">
         <StatCard icon="activity" label="24h 通过率" value={`${stats.approval_rate_24h}%`} />
         <StatCard icon="activity" label="历史通过率" value={`${stats.approval_rate}%`} />
         <StatCard
@@ -278,7 +268,7 @@ export function ReviewerDashboard() {
           }
           hint="approve 后被 reopen"
         />
-      </div>
+      </StatStrip>
 
       <div className="h-4" />
 
@@ -442,7 +432,7 @@ export function ReviewerDashboard() {
           )}
         </Card>
       </div>
-    </PageContainer>
+    </>
   );
 }
 

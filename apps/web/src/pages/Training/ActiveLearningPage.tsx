@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Plus } from "lucide-react";
 import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { listStyles } from "@/components/ui/listStyles";
@@ -86,7 +86,7 @@ function RoundList({
       query.state.data?.items.some((item) => runningStates.has(item.status)) ? 5000 : false,
   });
   return (
-    <PageContainer className={listStyles.page}>
+    <Page layout="fill">
       <Link
         className="inline-flex items-center gap-2 self-start text-xs text-muted-foreground"
         to={`/projects/${projectId}/learning?tab=models`}
@@ -181,6 +181,6 @@ function RoundList({
           setPage(0);
         }}
       />
-    </PageContainer>
+    </Page>
   );
 }

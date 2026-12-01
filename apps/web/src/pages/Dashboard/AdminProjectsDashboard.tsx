@@ -6,7 +6,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
@@ -29,7 +29,8 @@ import {
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
 import { statSeriesHint, statSparkValues, statTrendFromSeries } from "@/utils/projectStatsSeries";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { useDashboardQuerySync } from "./useDashboardQuerySync";
 
@@ -336,39 +337,36 @@ export function AdminProjectsDashboard() {
   };
 
   return (
-    <PageContainer className={listStyles.page}>
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.projectsAdmin.label}
+        description="管理平台全部项目、负责人、批次分派与导出入口"
+        actions={
+          <>
+            <Button onClick={() => setImportOpen(true)}>
+              <Icon name="upload" size={13} />
+              导入数据集
+            </Button>
+            <ImportDatasetWizard
+              open={importOpen}
+              onClose={() => setImportOpen(false)}
+              onUploaded={() => navigate("/datasets")}
+            />
+            <Button variant="primary" onClick={openWizard} data-testid="new-project-btn">
+              <Icon name="plus" size={13} />
+              新建项目
+            </Button>
+            <CreateProjectWizard
+              open={wizardOpen}
+              onClose={closeWizard}
+              sourceProjectId={wizardSourceProjectId}
+            />
+          </>
+        }
+      />
       <section aria-labelledby="all-projects-title" className={listStyles.pane}>
         <div className={`${listStyles.viewport} lg:flex lg:flex-col`}>
-          <div className="mb-5 flex items-end justify-between gap-6 max-[900px]:flex-col max-[900px]:items-start">
-            <div>
-              <h1 className="mb-1 text-xl font-semibold">Dashboard</h1>
-              <p className="text-sm text-muted-foreground">
-                管理平台全部项目、负责人、批次分派与导出入口
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button onClick={() => setImportOpen(true)}>
-                <Icon name="upload" size={13} />
-                导入数据集
-              </Button>
-              <ImportDatasetWizard
-                open={importOpen}
-                onClose={() => setImportOpen(false)}
-                onUploaded={() => navigate("/datasets")}
-              />
-              <Button variant="primary" onClick={openWizard} data-testid="new-project-btn">
-                <Icon name="plus" size={13} />
-                新建项目
-              </Button>
-              <CreateProjectWizard
-                open={wizardOpen}
-                onClose={closeWizard}
-                sourceProjectId={wizardSourceProjectId}
-              />
-            </div>
-          </div>
-
-          <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatStrip>
             <StatCard
               icon="layers"
               label="任务总量"
@@ -405,7 +403,7 @@ export function AdminProjectsDashboard() {
               sparkColor="var(--sc-caution)"
               hint={statSeriesHint(stats?.pending_review_series)}
             />
-          </div>
+          </StatStrip>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
             <div className="flex items-center gap-3 max-[900px]:flex-wrap">
@@ -538,6 +536,6 @@ export function AdminProjectsDashboard() {
           />
         )}
       </section>
-    </PageContainer>
+    </Page>
   );
 }

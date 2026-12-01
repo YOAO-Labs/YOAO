@@ -8,7 +8,8 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
 import { CreateReferenceDatasetModal } from "@/components/datasets/CreateReferenceDatasetModal";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -91,32 +92,30 @@ function DatasetsList() {
   const rows = result.data?.items ?? [];
   const cell = "border-b border-border px-4 py-3 text-left text-sm";
   return (
-    <PageContainer className={listStyles.page}>
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">数据集</h1>
-          <p className="mt-1 text-sm text-muted-foreground">浏览样本、管理来源与项目使用</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {canManage && (
-            <Button
-              onClick={() => {
-                createdReference.current = null;
-                setReferenceOpen(true);
-              }}
-            >
-              <FolderInput className="mr-1.5 size-3.5" />
-              接入服务器目录
-            </Button>
-          )}
-          {canManage && (
-            <Button variant="primary" onClick={() => setImportOpen(true)}>
-              <Plus className="mr-1.5 size-3.5" />
-              新建数据集
-            </Button>
-          )}
-        </div>
-      </header>
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.datasets.label}
+        description="浏览样本、管理来源与项目使用"
+        actions={
+          canManage && (
+            <>
+              <Button
+                onClick={() => {
+                  createdReference.current = null;
+                  setReferenceOpen(true);
+                }}
+              >
+                <FolderInput className="mr-1.5 size-3.5" />
+                接入服务器目录
+              </Button>
+              <Button variant="primary" onClick={() => setImportOpen(true)}>
+                <Plus className="mr-1.5 size-3.5" />
+                新建数据集
+              </Button>
+            </>
+          )
+        }
+      />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>共 {result.data?.total ?? "—"} 个数据集</span>
         {canManage && (
@@ -311,6 +310,6 @@ function DatasetsList() {
           if (currentOwner()) void client.invalidateQueries({ queryKey: ["datasets"] });
         }}
       />
-    </PageContainer>
+    </Page>
   );
 }

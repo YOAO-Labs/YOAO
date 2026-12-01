@@ -7,7 +7,7 @@ import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/reac
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -144,7 +144,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
       return next;
     });
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={`/projects/${projectId}/learning?tab=training`}
         className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -322,6 +322,6 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           <TrainingComparisonResults experiments={experiments} state={state} onChange={update} />
         </>
       )}
-    </PageContainer>
+    </Page>
   );
 }

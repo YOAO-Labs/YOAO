@@ -1,3 +1,5 @@
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
@@ -309,43 +311,43 @@ export function AuditPage() {
   };
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div>
-          <h1 className={styles.title}>审计日志</h1>
-          <p className={styles.description}>
-            所有写操作（POST/PATCH/PUT/DELETE）由中间件捕获；关键业务事件携带结构化 detail。
-          </p>
-          {!!issues.length && (
+    <Page>
+      <PageHeader
+        title={NAV.audit.label}
+        description="查看团队成员与系统关键业务操作的历史记录。"
+        notice={
+          !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
               URL 审计筛选无法完整恢复，已使用安全默认值。
             </div>
-          )}
-        </div>
-        <div className={styles.actions}>
-          <label className={styles.autoRefresh}>
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-              className={styles.checkbox}
-            />
-            30s 自动刷新
-          </label>
-          <Button onClick={() => handleExport("csv")} disabled={exporting}>
-            <Icon name="download" size={12} />
-            CSV
-          </Button>
-          <Button onClick={() => handleExport("json")} disabled={exporting}>
-            <Icon name="download" size={12} />
-            JSON
-          </Button>
-          <Button onClick={() => refetch()}>
-            <Icon name="refresh" size={12} />
-            刷新
-          </Button>
-        </div>
-      </header>
+          )
+        }
+        actions={
+          <>
+            <label className={styles.autoRefresh}>
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                className={styles.checkbox}
+              />
+              30s 自动刷新
+            </label>
+            <Button onClick={() => handleExport("csv")} disabled={exporting}>
+              <Icon name="download" size={12} />
+              CSV
+            </Button>
+            <Button onClick={() => handleExport("json")} disabled={exporting}>
+              <Icon name="download" size={12} />
+              JSON
+            </Button>
+            <Button onClick={() => refetch()}>
+              <Icon name="refresh" size={12} />
+              刷新
+            </Button>
+          </>
+        }
+      />
 
       <Card>
         <div className={styles.filters}>
@@ -746,7 +748,7 @@ export function AuditPage() {
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 }
 

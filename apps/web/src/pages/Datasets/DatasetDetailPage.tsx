@@ -50,7 +50,7 @@ import {
   readOriginal as downloadOriginalBytes,
 } from "@/api/originals";
 import { parseReference } from "@/utils/referenceContent";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
@@ -187,7 +187,7 @@ function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
   if (result.data && !result.error)
     return <DatasetDetailContent ds={result.data} backLink={backLink} />;
   return (
-    <PageContainer>
+    <Page>
       {backLink}
       {result.isLoading && (
         <p role="status" className="p-6 text-sm text-muted-foreground">
@@ -195,7 +195,7 @@ function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
         </p>
       )}
       {result.error && <ErrorState error={result.error} retry={() => void result.refetch()} />}
-    </PageContainer>
+    </Page>
   );
 }
 function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink: ReactNode }) {
@@ -368,7 +368,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
   return (
     <Tabs
       value={state.tab}
-      render={<PageContainer />}
+      render={<Page />}
       className={state.tab === "data" || state.tab === "versions" ? listStyles.page : undefined}
       activation="manual"
       onValueChange={(tab) => {

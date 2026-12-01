@@ -8,7 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { Sparkline } from "@/components/ui/Sparkline";
 import { Histogram } from "@/components/ui/Histogram";
 import { SectionDivider } from "@/components/ui/SectionDivider";
@@ -21,7 +21,6 @@ import { StartChecklistCard } from "./StartChecklistCard";
 import { WorkPriorityCard } from "./WorkPriorityCard";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
-import { PageContainer } from "@/components/layout/PageContainer";
 import {
   isInitialQueryPaused,
   isRefreshQueryPaused,
@@ -29,8 +28,6 @@ import {
   QueryPausedState,
 } from "@/pages/shared/QueryState";
 
-const STATS_GRID_FOUR = "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3";
-const STATS_GRID_THREE = "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3";
 const CARD_TITLE = "m-0 text-sm font-semibold";
 const CARD_HEADER_PLAIN = "border-b border-border px-4 py-3.5";
 const TABLE_CLASS =
@@ -72,7 +69,7 @@ function QueryErrorState({
 }) {
   return (
     <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
-      <h1 className="text-lg font-semibold">无法加载{resource}</h1>
+      <h2 className="text-lg font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
       </p>
@@ -152,22 +149,16 @@ export function AnnotatorDashboard() {
   );
 
   if (statsInitialPaused) {
-    return (
-      <PageContainer>
-        <QueryPausedState resource="标注统计" />
-      </PageContainer>
-    );
+    return <QueryPausedState resource="标注统计" />;
   }
 
   if (statsInitialError) {
     return (
-      <PageContainer>
-        <QueryErrorState
-          resource="标注统计"
-          error={statsQuery.error}
-          onRetry={() => void statsQuery.refetch()}
-        />
-      </PageContainer>
+      <QueryErrorState
+        resource="标注统计"
+        error={statsQuery.error}
+        onRetry={() => void statsQuery.refetch()}
+      />
     );
   }
 
@@ -181,7 +172,7 @@ export function AnnotatorDashboard() {
   const trendPct = stats.weekly_compare_pct ?? undefined;
 
   return (
-    <PageContainer>
+    <>
       {statsRefreshPaused && <QueryPausedNotice resource="标注统计" />}
       {statsQuery.isError && hasStatsData && (
         <RefreshNotice
@@ -190,12 +181,9 @@ export function AnnotatorDashboard() {
           onRetry={() => void statsQuery.refetch()}
         />
       )}
-      <div className="mb-3 flex items-end justify-between">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">标注工作台</h1>
-          <p className="m-0 text-sm text-muted-foreground">查看任务进度，高效完成标注工作</p>
-        </div>
-        <Button variant="primary" onClick={() => navigate("/annotate")}>
+      <div className="mb-3 flex items-center justify-between">
+        <p className="m-0 text-sm text-muted-foreground">查看任务进度，高效完成标注工作</p>
+        <Button variant="primary" size="sm" onClick={() => navigate("/annotate")}>
           <Icon name="target" size={13} />
           进入标注页面
         </Button>
@@ -226,7 +214,7 @@ export function AnnotatorDashboard() {
       )}
 
       <SectionDivider label="产能" hint="完成数 / 单题耗时" />
-      <div className={STATS_GRID_FOUR}>
+      <StatStrip>
         <StatCard icon="flag" label="待标任务" value={stats.assigned_tasks} />
         <StatCard icon="check" label="今日完成" value={stats.today_completed} />
         <StatCard
@@ -243,10 +231,10 @@ export function AnnotatorDashboard() {
           value={formatMs(stats.median_duration_ms)}
           hint="中位 / 30 天"
         />
-      </div>
+      </StatStrip>
 
       <SectionDivider label="质量" hint="原创比例 / 退回率 / 重审次数" />
-      <div className={STATS_GRID_THREE}>
+      <StatStrip className="lg:grid-cols-3">
         <StatCard icon="sparkles" label="原创比例" value={`${stats.personal_accuracy}%`} />
         <StatCard
           icon="alert-triangle"
@@ -260,10 +248,10 @@ export function AnnotatorDashboard() {
           value={stats.reopened_avg == null ? "—" : stats.reopened_avg.toFixed(2)}
           hint="人均"
         />
-      </div>
+      </StatStrip>
 
       <SectionDivider label="投入" hint="活跃时长 / 连续天数" />
-      <div className={STATS_GRID_THREE}>
+      <StatStrip className="lg:grid-cols-3">
         <StatCard
           icon="clock"
           label="今日活跃时长"
@@ -277,7 +265,7 @@ export function AnnotatorDashboard() {
           hint="任务事件"
         />
         <StatCard icon="layers" label="累计标注" value={stats.total_completed} />
-      </div>
+      </StatStrip>
 
       <div className="mt-4">
         <Card>
@@ -468,6 +456,6 @@ export function AnnotatorDashboard() {
           />
         </Card>
       </div>
-    </PageContainer>
+    </>
   );
 }

@@ -1,3 +1,5 @@
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 
@@ -100,30 +102,28 @@ export function AnalyticsPage() {
   }, [heatmapQ.data]);
 
   return (
-    <div className="flex flex-col gap-4 px-6 py-5 text-foreground max-md:p-4">
-      <div className="flex items-center justify-between max-md:flex-col max-md:items-start max-md:gap-2.5">
-        <div>
-          <h1 className="text-xl font-semibold">离线分析（DuckDB）</h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            数据由 Celery beat 每日 02:30 UTC 增量同步；面板查询为固定 SQL，禁用任意 SQL 输入。
-          </p>
-        </div>
-        <FilterGroup label="时间范围" hideLabel compact>
-          <FilterSelect
-            aria-label="时间范围"
-            compact
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            data-testid="analytics-range-select"
-          >
-            {RANGE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </FilterSelect>
-        </FilterGroup>
-      </div>
+    <Page>
+      <PageHeader
+        title={NAV.adminAnalytics.label}
+        description="查看团队标注吞吐、退回原因与耗时分布的历史趋势。"
+        actions={
+          <FilterGroup label="时间范围" hideLabel compact>
+            <FilterSelect
+              aria-label="时间范围"
+              compact
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              data-testid="analytics-range-select"
+            >
+              {RANGE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </FilterSelect>
+          </FilterGroup>
+        }
+      />
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-4">
         <div className={CARD_CLASS} data-testid="panel-throughput">
@@ -247,7 +247,7 @@ export function AnalyticsPage() {
           )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }
 

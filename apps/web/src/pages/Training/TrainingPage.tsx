@@ -12,11 +12,13 @@ import {
   Server,
 } from "lucide-react";
 import { trainingHubApi, type QueueState } from "@/api/trainingHub";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
+import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { TrainingWarehouseCards } from "./TrainingWarehouseCards";
 import { TrainingQueuePanel } from "./TrainingQueuePanel";
 import { TrainingError, TrainingLoading } from "./TrainingFeedback";
@@ -84,74 +86,65 @@ export function TrainingPage() {
     }
   }, [projects.data, projectPage, projectPageSize]);
   return (
-    <PageContainer className={tab === "queue" ? listStyles.page : undefined}>
-      <header className="mb-5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">训练队列</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            选择项目开始实验，跟进共享 GPU 上的训练。
-          </p>
-        </div>
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-          <Server aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <div className="space-y-1">
-            <p className="text-2xs text-muted-foreground">共享训练资源</p>
-            <Badge
-              dot
-              className="bg-transparent px-0 py-0"
-              variant={
-                catalog.isError
-                  ? "danger"
-                  : catalog.data?.enabled && catalog.data.online
+    <Page layout={tab === "queue" ? "fill" : "flow"}>
+      <PageHeader
+        title={NAV.training.label}
+        description="选择项目开始实验，跟进共享 GPU 上的训练。"
+        meta={
+          <Badge
+            dot
+            className="bg-transparent px-0 py-0"
+            variant={
+              catalog.isError
+                ? "danger"
+                : catalog.data?.enabled && catalog.data.online
+                  ? catalog.data.busy
+                    ? "warning"
+                    : "success"
+                  : "default"
+            }
+          >
+            <Server aria-hidden="true" className="size-3.5" />
+            {catalog.isLoading
+              ? "正在连接执行器…"
+              : catalog.isError
+                ? "执行器状态读取失败"
+                : !catalog.data?.enabled
+                  ? "训练未启用"
+                  : catalog.data.online
                     ? catalog.data.busy
-                      ? "warning"
-                      : "success"
-                    : "default"
-              }
-            >
-              {catalog.isLoading
-                ? "正在连接执行器…"
-                : catalog.isError
-                  ? "执行器状态读取失败"
-                  : !catalog.data?.enabled
-                    ? "训练未启用"
-                    : catalog.data.online
-                      ? catalog.data.busy
-                        ? "共享 GPU 正忙"
-                        : "共享 GPU 空闲"
-                      : "执行器离线"}
-            </Badge>
-          </div>
-        </div>
-      </header>
+                      ? "共享 GPU 正忙"
+                      : "共享 GPU 空闲"
+                    : "执行器离线"}
+          </Badge>
+        }
+      />
       <Tabs
         className={tab === "queue" ? listStyles.pane : undefined}
         value={tab}
-        activationMode="manual"
-        onValueChange={(value) => patch({ tab: value })}
+        activation="manual"
+        onValueChange={(value) => {
+          if (value !== null) patch({ tab: value });
+        }}
       >
-        <TabsList
-          variant="line"
-          aria-label="训练队列视图"
-          className="mb-5 w-full justify-start gap-4 overflow-x-auto border-b border-border pb-2"
-        >
-          <TabsTrigger value="start" className="flex-none">
-            <FlaskConical className="size-4" />
+        <PageTabsList aria-label="训练队列视图">
+          <PageTab value="start">
+            <FlaskConical className="size-3.5" />
             开始训练
-          </TabsTrigger>
-          <TabsTrigger value="queue" className="flex-none">
-            <ListStart className="size-4" />
+          </PageTab>
+          <PageTab value="queue">
+            <ListStart className="size-3.5" />
             队列与历史
-          </TabsTrigger>
-          <TabsTrigger value="warehouses" className="flex-none">
-            <Boxes className="size-4" />
+          </PageTab>
+          <PageTab value="warehouses">
+            <Boxes className="size-3.5" />
             训练仓库
-          </TabsTrigger>
-        </TabsList>
+          </PageTab>
+        </PageTabsList>
         {catalog.error && (
           <TrainingError message={catalog.error.message} onRetry={() => void catalog.refetch()} />
         )}
-        <TabsContent value="start">
+        <TabsPanel value="start">
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <section aria-labelledby="training-projects">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -318,7 +311,7 @@ export function TrainingPage() {
               className="overflow-hidden rounded-xl border border-border bg-card"
             >
               <div className="border-b border-border px-4 py-4">
-                <h2 id="available-warehouses" className="text-sm font-semibold">
+                <h2 id="available-warehouses" className="text-md font-semibold">
                   可用训练仓库
                 </h2>
                 <button
@@ -342,8 +335,8 @@ export function TrainingPage() {
               </p>
             </aside>
           </div>
-        </TabsContent>
-        <TabsContent value="queue" className={listStyles.pane}>
+        </TabsPanel>
+        <TabsPanel value="queue" className={listStyles.pane}>
           <TrainingQueuePanel
             query={queue}
             state={state}
@@ -368,8 +361,8 @@ export function TrainingPage() {
               />
             }
           />
-        </TabsContent>
-        <TabsContent value="warehouses" className="space-y-5">
+        </TabsPanel>
+        <TabsPanel value="warehouses" className="space-y-5">
           <div>
             <h2 className="text-md font-semibold">训练仓库与容器环境</h2>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -425,8 +418,8 @@ export function TrainingPage() {
               尚无可用训练仓库，请联系管理员配置。
             </p>
           )}
-        </TabsContent>
+        </TabsPanel>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs } from "@ui-sdk/react/tabs";
 import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -43,7 +43,9 @@ import {
   type WorkbenchSettingValue,
 } from "@/pages/Workbench/state/workbenchSettingsFields";
 import type { UserRole } from "@/types";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
+import { NAV } from "@/components/shell/navigation";
 import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
 import { SystemSettingsSection } from "./SystemSettingsSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
@@ -87,62 +89,27 @@ export function SettingsPage() {
     sections.find((item) => item.key === searchParams.get("section"))?.key ?? "profile";
 
   return (
-    <PageContainer className={section === "apikeys" ? listStyles.page : undefined}>
-      <header className="mb-4">
-        <h1 className="mb-1 text-xl font-semibold">设置</h1>
-        <p className="text-sm text-muted-foreground">管理你的账号信息与平台配置</p>
-      </header>
+    <Page layout={section === "apikeys" ? "fill" : "flow"}>
+      <PageHeader title={NAV.settings.label} description="管理你的账号信息与平台配置" />
 
-      <div
-        className={clsx(
-          "grid grid-cols-[200px_minmax(0,1fr)] gap-4 max-[760px]:grid-cols-1",
-          section === "apikeys" &&
-            "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-[760px]:grid-rows-[auto_minmax(0,1fr)]",
-        )}
+      <Tabs
+        className={clsx(section === "apikeys" && listStyles.pane)}
+        activation="manual"
+        value={section}
+        onValueChange={(next) => {
+          if (!next || next === section) return;
+          const params = new URLSearchParams(searchParams);
+          params.set("section", next);
+          setSearchParams(params, { replace: true });
+        }}
       >
-        <nav aria-label="设置导航">
-          <Card>
-            <Tabs
-              orientation="vertical"
-              activation="manual"
-              value={section}
-              onValueChange={(next) => {
-                if (!next || next === section) return;
-                const params = new URLSearchParams(searchParams);
-                params.set("section", next);
-                setSearchParams(params, { replace: true });
-              }}
-            >
-              <TabsList
-                aria-label="设置分类"
-                className={clsx(
-                  "flex flex-col p-1.5",
-                  section === "apikeys" && "max-[760px]:flex-row max-[760px]:overflow-x-auto",
-                )}
-              >
-                {sections.map((s) => {
-                  const active = section === s.key;
-                  return (
-                    <TabsTab
-                      key={s.key}
-                      value={s.key}
-                      className={clsx(
-                        "flex w-full cursor-pointer appearance-none items-center gap-2 rounded-md border-0 px-3 py-2.5 text-left text-sm font-medium max-[760px]:whitespace-nowrap",
-                        active
-                          ? "bg-selected font-semibold text-foreground shadow-[inset_2px_0_var(--sc-foreground)]"
-                          : "bg-transparent text-secondary-foreground hover:bg-accent",
-                      )}
-                    >
-                      <Icon name={s.icon} size={13} />
-                      {s.label}
-                    </TabsTab>
-                  );
-                })}
-              </TabsList>
-            </Tabs>
-          </Card>
-        </nav>
-
+        <PageTabsList aria-label="设置分类">
+          {sections.map((s) => (
+            <PageTab key={s.key} value={s.key} icon={s.icon}>
+              {s.label}
+            </PageTab>
+          ))}
+        </PageTabsList>
         <div className={clsx("min-w-0", section === "apikeys" && listStyles.pane)}>
           {section === "profile" && <ProfileSection />}
           {section === "workbench" && <WorkbenchPreferencesSection />}
@@ -157,8 +124,8 @@ export function SettingsPage() {
             </div>
           )}
         </div>
-      </div>
-    </PageContainer>
+      </Tabs>
+    </Page>
   );
 }
 

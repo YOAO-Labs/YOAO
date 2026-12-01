@@ -22,7 +22,7 @@ import { AnnotationGuideSection } from "./sections/AnnotationGuideSection";
 import { ProjectReadinessSection } from "./sections/ProjectReadinessSection";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 
@@ -107,7 +107,7 @@ export function ProjectSettingsPage() {
   const listSection = section === "batches" || section === "members" || section === "datasets";
 
   return (
-    <PageContainer className={listSection ? listStyles.page : undefined}>
+    <Page layout={listSection ? "fill" : "flow"}>
       <div className="mb-4">
         <button
           type="button"
@@ -230,6 +230,6 @@ export function ProjectSettingsPage() {
           {section === "danger" && <DangerSection project={project} />}
         </TabsPanel>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

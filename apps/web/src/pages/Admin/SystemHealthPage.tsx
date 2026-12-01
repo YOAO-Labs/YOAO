@@ -1,3 +1,5 @@
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -5,6 +7,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useQuery } from "@tanstack/react-query";
 import { adminSystemHealthApi, type SystemHealthStatus } from "@/api/adminSystemHealth";
 import { Icon } from "@/components/ui/Icon";
+import { Badge } from "@/components/ui/Badge";
 
 const STATUS_LABEL: Record<SystemHealthStatus, string> = {
   ok: "正常",
@@ -16,6 +19,12 @@ const STATUS_CLASS: Record<SystemHealthStatus, string> = {
   ok: "border-emerald-500/30 bg-status-positive-soft text-status-positive",
   degraded: "border-amber-500/30 bg-status-caution-soft text-status-caution",
   down: "border-rose-500/30 bg-status-danger-soft text-status-danger",
+};
+
+const STATUS_VARIANT: Record<SystemHealthStatus, "success" | "warning" | "danger"> = {
+  ok: "success",
+  degraded: "warning",
+  down: "danger",
 };
 
 const PILL_BASE = "inline-flex items-center rounded-sm border px-1.5 py-0.5 text-xs font-semibold";
@@ -45,24 +54,20 @@ export function SystemHealthPage() {
   const workers = useListPagination(data?.celery.workers ?? []);
 
   return (
-    <div className="flex flex-col gap-4 px-6 py-5 text-foreground">
-      <div className="flex items-center justify-between gap-4 max-md:flex-col max-md:items-start">
-        <div>
-          <h1 className="text-xl font-semibold">系统健康</h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            PostgreSQL、Redis、MinIO 与 Celery worker 的实时探测结果。
-          </p>
-        </div>
-        {data && (
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold ${STATUS_CLASS[data.status]}`}
-          >
-            <Icon name="activity" size={14} />
-            <span>{STATUS_LABEL[data.status]}</span>
-            <span className="font-medium text-muted-foreground">v{data.version}</span>
-          </div>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        title={NAV.adminHealth.label}
+        description="PostgreSQL、Redis、MinIO 与 Celery worker 的实时探测结果。"
+        meta={
+          data && (
+            <Badge variant={STATUS_VARIANT[data.status]} className="gap-1.5">
+              <Icon name="activity" size={12} />
+              <span>{STATUS_LABEL[data.status]}</span>
+              <span className="font-medium text-muted-foreground">v{data.version}</span>
+            </Badge>
+          )
+        }
+      />
 
       {healthQ.isLoading && (
         <div className="p-5 text-center text-xs text-muted-foreground">加载中…</div>
@@ -100,7 +105,7 @@ export function SystemHealthPage() {
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-4 max-md:grid-cols-1">
             <section className="overflow-hidden rounded-md border border-border bg-card">
               <div className="flex items-center justify-between gap-2.5 border-b border-border px-3.5 py-3">
-                <h2 className="text-sm font-semibold">Celery 队列</h2>
+                <h2 className="text-md font-semibold">Celery 队列</h2>
                 <span className="text-xs text-muted-foreground">
                   {data.celery.queues.length} 个队列
                 </span>
@@ -145,7 +150,7 @@ export function SystemHealthPage() {
 
             <section className="overflow-hidden rounded-md border border-border bg-card">
               <div className="flex items-center justify-between gap-2.5 border-b border-border px-3.5 py-3">
-                <h2 className="text-sm font-semibold">Celery Workers</h2>
+                <h2 className="text-md font-semibold">Celery Workers</h2>
                 <span className="text-xs text-muted-foreground">
                   active {data.celery.active_count}
                 </span>
@@ -194,6 +199,6 @@ export function SystemHealthPage() {
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }

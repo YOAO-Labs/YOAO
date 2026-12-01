@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { asyncJobsApi } from "@/api/asyncJobs";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useAuthStore } from "@/stores/authStore";
 import { randomId } from "@/utils/id";
@@ -100,7 +100,7 @@ function TrainingDatasetContent({
     },
   });
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={back}
         className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
@@ -135,6 +135,6 @@ function TrainingDatasetContent({
           onClose={() => navigate(back)}
         />
       )}
-    </PageContainer>
+    </Page>
   );
 }

@@ -47,7 +47,8 @@ import { dashboardApi, type AdminPersonItem } from "@/api/dashboard";
 import { tasksApi } from "@/api/tasks";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import {
@@ -197,33 +198,35 @@ export function AdminPeoplePage() {
   const pagination = useListPagination(items, JSON.stringify(peopleParams));
 
   return (
-    <PageContainer className={listStyles.page}>
-      <div className="mb-4 flex items-end justify-between">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">成员绩效</h1>
-          <p className="text-sm text-muted-foreground">全员效率卡片网格 · 点击卡片查看详情</p>
-          {!!issues.length && (
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.adminPeople.label}
+        description="全员效率卡片网格 · 点击卡片查看详情"
+        notice={
+          !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
               URL 绩效筛选无法完整恢复，已使用安全默认值。
             </div>
-          )}
-        </div>
-        <div className="flex gap-2">
-          {project && (
-            <Button onClick={() => navigate(`/projects/${project}/data-manager?section=members`)}>
-              项目成员看板
+          )
+        }
+        actions={
+          <>
+            {project && (
+              <Button onClick={() => navigate(`/projects/${project}/data-manager?section=members`)}>
+                项目成员看板
+              </Button>
+            )}
+            <Button variant="ghost" onClick={handleExport} disabled={exporting}>
+              <Icon name="download" size={13} />
+              {exporting ? "导出中…" : "导出 CSV"}
             </Button>
-          )}
-          <Button variant="ghost" onClick={handleExport} disabled={exporting}>
-            <Icon name="download" size={13} />
-            {exporting ? "导出中…" : "导出 CSV"}
-          </Button>
-          <Button variant="ghost" onClick={() => navigate("/dashboard")}>
-            <Icon name="chevron-left" size={13} />
-            返回总览
-          </Button>
-        </div>
-      </div>
+            <Button variant="ghost" onClick={() => navigate("/dashboard")}>
+              <Icon name="chevron-left" size={13} />
+              返回总览
+            </Button>
+          </>
+        }
+      />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <FilterGroup label="角色" compact>
@@ -320,7 +323,7 @@ export function AdminPeoplePage() {
           onClose={() => setActiveUserId(null)}
         />
       )}
-    </PageContainer>
+    </Page>
   );
 }
 
@@ -350,7 +353,7 @@ function SortOptions({
           <SegmentedControlItem
             key={o.v}
             value={o.v}
-            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-2.5 py-1 text-xs font-normal text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)]"
+            className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground data-checked:bg-selected data-checked:font-semibold data-checked:shadow-[inset_0_-2px_var(--sc-foreground)] data-checked:text-foreground"
           >
             {o.label}
           </SegmentedControlItem>

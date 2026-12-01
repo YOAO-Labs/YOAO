@@ -314,13 +314,13 @@ describe("AdminPeoplePage", () => {
     await waitFor(() => expect(screen.queryByText("4 周趋势")).not.toBeInTheDocument());
   });
 
-  it("页面标题「成员绩效」始终可见", () => {
+  it("页面标题「标注员绩效」始终可见", () => {
     mockUseAdminPeople.mockReturnValue({
       data: { items: [], total: 0, period: "7d" },
       isLoading: false,
     });
     renderUI();
-    expect(screen.getByText("成员绩效")).toBeInTheDocument();
+    expect(screen.getByText("标注员绩效")).toBeInTheDocument();
   });
 
   it("点击「导出 CSV」调用 exportPeople（带当前筛选）", async () => {

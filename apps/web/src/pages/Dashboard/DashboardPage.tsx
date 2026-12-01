@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
@@ -36,7 +36,8 @@ import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
 import { statSeriesHint, statSparkValues, statTrendFromSeries } from "@/utils/projectStatsSeries";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { useDashboardQuerySync } from "./useDashboardQuerySync";
 
@@ -360,43 +361,40 @@ export function DashboardPage() {
 
   return (
     <>
-      <PageContainer className={listStyles.page}>
+      <Page layout="fill">
+        <PageHeader
+          title={NAV.projects.label}
+          description="管理你的标注项目,跟踪进度与 AI 辅助效率"
+          actions={
+            <>
+              <Can permission="dataset.create">
+                <Button onClick={() => setImportOpen(true)}>
+                  <Icon name="upload" size={13} />
+                  导入数据集
+                </Button>
+                <ImportDatasetWizard
+                  open={importOpen}
+                  onClose={() => setImportOpen(false)}
+                  onUploaded={() => navigate("/datasets")}
+                />
+              </Can>
+              <Can permission="project.create">
+                <Button variant="primary" onClick={openWizard}>
+                  <Icon name="plus" size={13} />
+                  新建项目
+                </Button>
+                <CreateProjectWizard
+                  open={wizardOpen}
+                  onClose={closeWizard}
+                  sourceProjectId={wizardSourceProjectId}
+                />
+              </Can>
+            </>
+          }
+        />
         <section aria-labelledby="my-projects-title" className={listStyles.pane}>
           <div className={`${listStyles.viewport} lg:flex lg:flex-col`}>
-            <div className="mb-5 flex items-end justify-between gap-6 max-[900px]:flex-col max-[900px]:items-start">
-              <div>
-                <h1 className="mb-1 text-xl font-semibold">项目总览</h1>
-                <p className="text-sm text-muted-foreground">
-                  管理你的标注项目,跟踪进度与 AI 辅助效率
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Can permission="dataset.create">
-                  <Button onClick={() => setImportOpen(true)}>
-                    <Icon name="upload" size={13} />
-                    导入数据集
-                  </Button>
-                  <ImportDatasetWizard
-                    open={importOpen}
-                    onClose={() => setImportOpen(false)}
-                    onUploaded={() => navigate("/datasets")}
-                  />
-                </Can>
-                <Can permission="project.create">
-                  <Button variant="primary" onClick={openWizard}>
-                    <Icon name="plus" size={13} />
-                    新建项目
-                  </Button>
-                  <CreateProjectWizard
-                    open={wizardOpen}
-                    onClose={closeWizard}
-                    sourceProjectId={wizardSourceProjectId}
-                  />
-                </Can>
-              </div>
-            </div>
-
-            <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatStrip>
               <StatCard
                 icon="layers"
                 label="任务总量"
@@ -433,7 +431,7 @@ export function DashboardPage() {
                 sparkColor="var(--sc-caution)"
                 hint={statSeriesHint(stats?.pending_review_series)}
               />
-            </div>
+            </StatStrip>
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
               <div className="flex items-center gap-3 max-[900px]:flex-wrap">
@@ -567,9 +565,7 @@ export function DashboardPage() {
             />
           )}
         </section>
-      </PageContainer>
-      <PageContainer className="pt-0 max-[900px]:pt-0">
-        <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3 max-[900px]:grid-cols-1">
+        <div className="mt-4 shrink-0 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3 max-[900px]:grid-cols-1">
           <Card>
             <div className="flex items-center justify-between px-4 pt-3.5">
               <h3 className="text-sm font-semibold">AI 预标注</h3>
@@ -625,7 +621,7 @@ export function DashboardPage() {
             )}
           </Card>
         </div>
-      </PageContainer>
+      </Page>
     </>
   );
 }

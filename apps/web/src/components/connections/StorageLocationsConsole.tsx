@@ -2,7 +2,8 @@ import { storageAccessDenied } from "./storageQueryState";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs } from "@ui-sdk/react/tabs";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
 import type { StorageLocationOut } from "@/api/generated/types.gen";
@@ -177,42 +178,12 @@ function ConsoleOwner() {
         activation="manual"
         className="mb-4"
       >
-        <TabsList aria-label="存储管理视图" className="flex flex-wrap gap-2">
-          <TabsTab
-            value="locations"
-            render={(props) => (
-              <Button {...props} variant={tab === "locations" ? "primary" : "default"}>
-                存储位置
-              </Button>
-            )}
-          />
-          <TabsTab
-            value="bindings"
-            render={(props) => (
-              <Button {...props} variant={tab === "bindings" ? "primary" : "default"}>
-                用途映射
-              </Button>
-            )}
-          />
-          <TabsTab
-            value="migration"
-            render={(props) => (
-              <Button {...props} variant={tab === "migration" ? "primary" : "default"}>
-                迁移准备
-              </Button>
-            )}
-          />
-          {role === "super_admin" && (
-            <TabsTab
-              value="agents"
-              render={(props) => (
-                <Button {...props} variant={tab === "agents" ? "primary" : "default"}>
-                  站点与 Agent
-                </Button>
-              )}
-            />
-          )}
-        </TabsList>
+        <PageTabsList aria-label="存储管理视图">
+          <PageTab value="locations">存储位置</PageTab>
+          <PageTab value="bindings">用途映射</PageTab>
+          <PageTab value="migration">迁移准备</PageTab>
+          {role === "super_admin" && <PageTab value="agents">站点与 Agent</PageTab>}
+        </PageTabsList>
       </Tabs>
       {tab === "agents" ? (
         <SiteAgentsPanel />
@@ -221,7 +192,7 @@ function ConsoleOwner() {
       ) : tab === "bindings" ? (
         <Card>
           <div className="p-4">
-            <h2 className="mb-1 text-sm font-semibold">平台用途映射</h2>
+            <h2 className="mb-1 text-md font-semibold">平台用途映射</h2>
             <p className="mb-3 text-xs text-muted-foreground">
               用途与物理桶独立计列；已配置表示用途映射有效，不代表位置在线或迁移完成。
             </p>
@@ -375,7 +346,7 @@ function ConsoleOwner() {
           <Card>
             <div className="p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">存储位置</h2>
+                <h2 className="text-md font-semibold">存储位置</h2>
                 <span className="text-xs text-muted-foreground">
                   {locationData?.total ?? "…"} 个
                 </span>

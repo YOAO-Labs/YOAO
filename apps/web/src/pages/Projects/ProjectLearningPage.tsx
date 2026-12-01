@@ -23,7 +23,7 @@ import {
 } from "@/api/trainingDatasets";
 import { useProject } from "@/hooks/useProjects";
 import { useProjectDatasets } from "@/hooks/useDatasets";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -1018,7 +1018,7 @@ function ProjectLearningContent({
   }, [params, browseTask, activateTask]);
 
   return (
-    <PageContainer>
+    <Page>
       {params.get("returnTo") && (
         <Link
           className="mb-4 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
@@ -1949,6 +1949,6 @@ function ProjectLearningContent({
           )}
         </TabsContent>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

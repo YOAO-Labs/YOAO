@@ -1,6 +1,8 @@
 import { useListPagination } from "@/hooks/useListPagination";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
@@ -239,8 +241,8 @@ export function BugsPage() {
   };
 
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>Bug 反馈管理</h1>
+    <Page layout="fill">
+      <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
 
       <FilterGroup label="筛选" hideLabel className={styles.filters}>
         <FilterSelect
@@ -497,6 +499,6 @@ export function BugsPage() {
           </div>
         )}
       </div>
-    </div>
+    </Page>
   );
 }
