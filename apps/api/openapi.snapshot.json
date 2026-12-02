@@ -34089,7 +34089,8 @@
               2,
               3,
               4,
-              5
+              5,
+              6
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -71938,7 +71939,7 @@
                 }
               ]
             },
-            "maxItems": 10,
+            "maxItems": 11,
             "minItems": 1,
             "title": "Data",
             "type": "array"
@@ -71988,7 +71989,8 @@
               2,
               3,
               4,
-              5
+              5,
+              6
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -72015,6 +72017,7 @@
                 "class-palette",
                 "inspector",
                 "discussion",
+                "history",
                 "ai-task",
                 "video-tracker",
                 "tri-view",
@@ -72022,7 +72025,7 @@
               ],
               "type": "string"
             },
-            "maxItems": 8,
+            "maxItems": 9,
             "minItems": 1,
             "title": "Anchors",
             "type": "array"
@@ -72050,6 +72053,7 @@
               "class-palette",
               "inspector",
               "discussion",
+              "history",
               "ai-task",
               "video-tracker",
               "tri-view",
@@ -72163,6 +72167,7 @@
                   "class-palette",
                   "inspector",
                   "discussion",
+                  "history",
                   "ai-task",
                   "video-tracker",
                   "tri-view",
@@ -72215,6 +72220,7 @@
                 "class-palette",
                 "inspector",
                 "discussion",
+                "history",
                 "ai-task",
                 "video-tracker",
                 "tri-view",
@@ -72222,7 +72228,7 @@
               ],
               "type": "string"
             },
-            "maxItems": 9,
+            "maxItems": 10,
             "title": "Views",
             "type": "array"
           }
@@ -72253,7 +72259,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceFloatingGroup"
             },
-            "maxItems": 9,
+            "maxItems": 10,
             "title": "Floatinggroups",
             "type": "array"
           },
@@ -72264,7 +72270,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspacePanel"
             },
-            "maxProperties": 9,
+            "maxProperties": 10,
             "minProperties": 5,
             "propertyNames": {
               "enum": [
@@ -72273,6 +72279,7 @@
                 "class-palette",
                 "inspector",
                 "discussion",
+                "history",
                 "ai-task",
                 "video-tracker",
                 "tri-view",
@@ -72337,7 +72344,7 @@
         "properties": {
           "location": {
             "items": {
-              "maximum": 9.0,
+              "maximum": 10.0,
               "minimum": 0.0,
               "type": "integer"
             },
@@ -72367,6 +72374,7 @@
               "class-palette",
               "inspector",
               "discussion",
+              "history",
               "ai-task",
               "video-tracker",
               "tri-view",
@@ -72454,7 +72462,7 @@
             "type": "string"
           },
           "index": {
-            "maximum": 8.0,
+            "maximum": 9.0,
             "minimum": 0.0,
             "title": "Index",
             "type": "integer"
@@ -72502,7 +72510,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspaceReturn"
             },
-            "maxProperties": 8,
+            "maxProperties": 9,
             "propertyNames": {
               "enum": [
                 "canvas",
@@ -72510,6 +72518,7 @@
                 "class-palette",
                 "inspector",
                 "discussion",
+                "history",
                 "ai-task",
                 "video-tracker",
                 "tri-view",

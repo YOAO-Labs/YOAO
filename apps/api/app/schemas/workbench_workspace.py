@@ -2,6 +2,7 @@
 
 from yoao_identity.workbench_workspace import (
     CORE_PANELS,
+    HISTORY_PANELS,
     MAX_NAMED_PRESETS,
     MAX_PRESET_NAME_LENGTH,
     MAX_SNAPSHOT_BYTES,
@@ -32,6 +33,7 @@ from yoao_identity.workbench_workspace import (
 __all__ = [
     "CORE_PANELS",
     "GroupId",
+    "HISTORY_PANELS",
     "MAX_NAMED_PRESETS",
     "MAX_PRESET_NAME_LENGTH",
     "MAX_SNAPSHOT_BYTES",

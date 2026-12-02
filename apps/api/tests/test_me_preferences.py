@@ -1148,6 +1148,8 @@ def test_migration_0106_upgrade_idempotent():
 
 def _workspace_envelope(version=1):
     panels = ["canvas", "task-queue", "class-palette", "inspector", "discussion"]
+    if version >= 6:
+        panels += ["history"]
     if version >= 3:
         panels += ["ai-task", "video-tracker"]
     if version >= 5:
@@ -1256,6 +1258,87 @@ def test_workspace_schema_five_camera_modes_and_bounded_dock_returns():
         UserPreferences.model_validate(_workspace_patch(envelope, "annotate:3d"))
 
 
+def test_workspace_schema_six_history_panel_and_limits():
+    envelope = _workspace_envelope(6)
+    UserPreferences.model_validate(_workspace_patch(envelope, "annotate:image"))
+
+    peripheral_panels = [
+        "task-queue",
+        "class-palette",
+        "inspector",
+        "discussion",
+        "history",
+        "ai-task",
+        "video-tracker",
+        "tri-view",
+        "camera-view",
+    ]
+    all_panels = ["canvas", *peripheral_panels]
+    expanded = copy.deepcopy(envelope)
+    snapshot = expanded["snapshot"]
+    snapshot["cameraPresentation"] = "docked"
+    snapshot["layout"]["grid"]["root"]["data"] = [
+        *(
+            {"type": "leaf", "data": {"id": f"group-{index}", "views": [panel]}}
+            for index, panel in enumerate(peripheral_panels)
+        ),
+        {
+            "type": "leaf",
+            "visible": False,
+            "size": 0,
+            "data": {"id": "parking", "views": [], "hideHeader": True},
+        },
+        {"type": "leaf", "data": {"id": "canvas", "views": ["canvas"]}},
+    ]
+    snapshot["layout"]["grid"]["maximizedNode"] = {"location": [10]}
+    snapshot["returns"] = {
+        panel: {
+            "group": "right",
+            "index": index + 1,
+            **(
+                {
+                    "dock": {
+                        "reference": "canvas",
+                        "anchors": [other for other in all_panels if other != panel],
+                        "direction": "right",
+                        "width": 320,
+                        "height": 700,
+                    }
+                }
+                if panel == "history"
+                else {}
+            ),
+        }
+        for index, panel in enumerate(peripheral_panels)
+    }
+    UserPreferences.model_validate(_workspace_patch(expanded, "annotate:3d"))
+
+    with pytest.raises(ValidationError, match="3D panels require parking"):
+        UserPreferences.model_validate(_workspace_patch(expanded, "annotate:image"))
+
+    v5_with_history = copy.deepcopy(envelope)
+    v5_with_history["schemaVersion"] = 5
+    with pytest.raises(ValidationError, match="panel set does not match schemaVersion"):
+        UserPreferences.model_validate(_workspace_patch(v5_with_history))
+
+    v6_missing_history = _workspace_envelope(5)
+    v6_missing_history["schemaVersion"] = 6
+    with pytest.raises(ValidationError, match="panel set does not match schemaVersion"):
+        UserPreferences.model_validate(_workspace_patch(v6_missing_history))
+
+    v6_history_visibility = copy.deepcopy(envelope)
+    v6_history_visibility["snapshot"]["visibilityIntent"]["history"] = "shown"
+    with pytest.raises(ValidationError):
+        UserPreferences.model_validate(_workspace_patch(v6_history_visibility))
+
+    v6_missing_camera_presentation = copy.deepcopy(envelope)
+    del v6_missing_camera_presentation["snapshot"]["cameraPresentation"]
+    with pytest.raises(ValidationError, match="requires camera presentation"):
+        UserPreferences.model_validate(
+            _workspace_patch(v6_missing_camera_presentation, "annotate:3d")
+        )
+
+
 @pytest.mark.parametrize("branch", [False, True])
 async def test_workspace_collapsed_side_round_trip(httpx_client, annotator, branch):
     _, token = annotator
@@ -1290,7 +1373,7 @@ async def test_workspace_collapsed_side_round_trip(httpx_client, annotator, bran
         UserPreferences.model_validate(_workspace_patch(envelope))
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 async def test_workspace_round_trip_versions_and_context_atomic_replace(
     httpx_client, annotator, version
 ):
@@ -1340,7 +1423,7 @@ async def test_workspace_round_trip_versions_and_context_atomic_replace(
     )
 
 
-@pytest.mark.parametrize("current,older", [(3, 1), (4, 3), (5, 4)])
+@pytest.mark.parametrize("current,older", [(3, 1), (4, 3), (5, 4), (6, 5)])
 async def test_workspace_schema_downgrade_rejects_entire_patch(
     httpx_client, annotator, current, older
 ):

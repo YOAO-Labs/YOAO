@@ -13,10 +13,16 @@ from yoao_identity.preferences import (
 )
 
 
-def _workspace_envelope():
+def _workspace_envelope(version: int = 1):
     panels = ["canvas", "task-queue", "class-palette", "inspector", "discussion"]
-    return {
-        "schemaVersion": 1,
+    if version >= 6:
+        panels += ["history"]
+    if version >= 3:
+        panels += ["ai-task", "video-tracker"]
+    if version >= 5:
+        panels += ["tri-view", "camera-view"]
+    envelope = {
+        "schemaVersion": version,
         "snapshot": {
             "layout": {
                 "grid": {
@@ -50,6 +56,23 @@ def _workspace_envelope():
             "returns": {},
         },
     }
+    if version >= 5:
+        snapshot = envelope["snapshot"]
+        snapshot["cameraPresentation"] = "floating"
+        snapshot["visibilityIntent"] = dict.fromkeys(
+            ["ai-task", "video-tracker", "tri-view", "camera-view"], "hidden"
+        )
+        root = snapshot["layout"]["grid"]["root"]
+        root["data"][1]["data"]["views"] = panels[1:-2]
+        root["data"].append(
+            {
+                "type": "leaf",
+                "visible": False,
+                "size": 0,
+                "data": {"id": "parking", "views": panels[-2:], "hideHeader": True},
+            }
+        )
+    return envelope
 
 
 def _workspace_patch(context: str, envelope: dict) -> dict:
@@ -208,6 +231,38 @@ def test_workspace_schema_downgrade_is_a_policy_conflict():
     with pytest.raises(PreferencePolicyError) as caught:
         patch_preferences(existing, _workspace_patch("annotate:image", older))
 
+    assert caught.value.status_code == 409
+    assert caught.value.detail == "layout_schema_downgrade"
+
+
+def test_workspace_schema_six_history_panel_and_downgrade():
+    envelope_v6 = _workspace_envelope(6)
+    merged, response = patch_preferences(
+        {}, _workspace_patch("annotate:image", envelope_v6)
+    )
+    assert (
+        merged["workbench"]["layout"]["workspace"]["contexts"]["annotate:image"]
+        == envelope_v6
+    )
+    assert (
+        response["workbench"]["layout"]["workspace"]["contexts"]["annotate:image"]
+        == envelope_v6
+    )
+
+    v5_with_history = copy.deepcopy(envelope_v6)
+    v5_with_history["schemaVersion"] = 5
+    with pytest.raises(PreferenceValidationError):
+        patch_preferences({}, _workspace_patch("annotate:image", v5_with_history))
+
+    v6_missing_history = _workspace_envelope(5)
+    v6_missing_history["schemaVersion"] = 6
+    with pytest.raises(PreferenceValidationError):
+        patch_preferences({}, _workspace_patch("annotate:image", v6_missing_history))
+
+    with pytest.raises(PreferencePolicyError) as caught:
+        patch_preferences(
+            merged, _workspace_patch("annotate:image", _workspace_envelope(5))
+        )
     assert caught.value.status_code == 409
     assert caught.value.detail == "layout_schema_downgrade"
 
