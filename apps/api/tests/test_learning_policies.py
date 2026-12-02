@@ -853,3 +853,93 @@ async def test_contract_upgrade_does_not_retry_same_failed_training_content(
     assert retried is None and skipped.status == "skipped"
     assert "失败" in skipped.message or "相同候选" in skipped.message
     assert old_data.manifest == saved_manifest and old.train_digest == saved_digest
+
+
+async def test_disable_policy_inflight_completion_preserves_disabled_state_and_baseline(
+    db_session, super_admin, httpx_client, frozen_source
+):
+    from app.services import learning_selection_data as selection_data
+
+    owner, token = super_admin
+    _, _, policy, path, _ = await setup_policy(db_session, httpx_client, owner, token)
+    trigger, data, run = await build_candidate(db_session, policy)
+    assert run is not None
+    assignment = await runs.claim(
+        db_session,
+        policy_executor(),
+        training_authority=bind_training_authority(db_session),
+    )
+    assert assignment["run_id"] == str(run.id)
+
+    disable_resp = await httpx_client.post(
+        path + "/disable?expected_revision=1",
+        headers={"Authorization": "Bearer " + token},
+    )
+    assert disable_resp.status_code == 200, disable_resp.text
+    await db_session.refresh(policy)
+    assert not policy.enabled and policy.state == "disabled" and policy.revision == 2
+
+    run.status = "succeeded"
+    await db_session.flush()
+    assert not await selection_data.advance_baseline(
+        db_session, policy, trigger, data, semantic_partitions(data.manifest)
+    )
+
+    await check_policy_with_db_reader(db_session, policy.id, force=True)
+    await db_session.flush()
+    await db_session.refresh(policy)
+    await db_session.refresh(trigger)
+    assert trigger.status == "succeeded"
+    assert trigger.completed_at is not None
+    assert not policy.enabled
+    assert policy.state == "disabled"
+    assert policy.baseline == {}
+    assert policy.baseline_dataset_id is None
+
+
+async def test_suspended_policy_allows_deleting_terminal_run_without_409(
+    db_session, super_admin, httpx_client, frozen_source, monkeypatch
+):
+    from app.application import training_control
+    from app.services import training_storage_cleanup
+
+    owner, token = super_admin
+    project, _, policy, _, _ = await setup_policy(
+        db_session, httpx_client, owner, token
+    )
+    trigger, _, run = await build_candidate(db_session, policy)
+    assert run is not None
+    run.status = "training"
+    await db_session.flush()
+
+    owner.is_active = False
+    await db_session.flush()
+    await check_policy_with_db_reader(db_session, policy.id, force=True)
+    await db_session.flush()
+    assert not policy.enabled and policy.state == "suspended"
+    assert trigger.status == "running"
+
+    run.status = "failed"
+    owner.is_active = True
+    await db_session.flush()
+
+    async def fake_stage_deletion(_db, _run, _prefix):
+        return uuid.uuid4()
+
+    async def fake_purge(_db, _intent_id):
+        return None
+
+    monkeypatch.setattr(training_storage_cleanup, "stage_deletion", fake_stage_deletion)
+    monkeypatch.setattr(training_storage_cleanup, "purge_committed", fake_purge)
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+
+    await training_control.delete_run(db_session, project.id, run.id, owner.id)
+    await db_session.refresh(trigger)
+    await db_session.refresh(policy)
+    assert trigger.status == "failed"
+    assert trigger.completed_at is not None
+    assert policy.state == "suspended"
+    assert (
+        await db_session.scalar(select(TrainingRun.id).where(TrainingRun.id == run.id))
+        is None
+    )

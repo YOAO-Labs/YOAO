@@ -9,8 +9,9 @@ from yoao_identity.login_counter import RedisLoginCounter
 
 
 class FakeRedis:
-    def __init__(self, value=None, *, error=None):
+    def __init__(self, value=None, *, ttl=-2, error=None):
         self.value = value
+        self.ttl = ttl
         self.error = error
         self.calls = []
         self.closed = False
@@ -21,20 +22,21 @@ class FakeRedis:
             raise self.error
         return self.value
 
-    async def incr(self, key):
-        self.calls.append(("incr", key))
+    async def eval(self, script, numkeys, key, window_seconds):
+        self.calls.append(("eval", numkeys, key, window_seconds))
         if self.error:
             raise self.error
+        assert numkeys == 1
+        assert "INCR" in script and "TTL" in script and "EXPIRE" in script
         self.value = int(self.value or 0) + 1
+        if self.value == 1 or self.ttl < 0:
+            self.ttl = int(window_seconds)
         return self.value
-
-    async def expire(self, key, seconds):
-        self.calls.append(("expire", key, seconds))
-        return True
 
     async def delete(self, key):
         self.calls.append(("delete", key))
         self.value = None
+        self.ttl = -2
         return 1
 
     async def aclose(self):
@@ -69,9 +71,8 @@ async def test_counter_keeps_shared_key_ttl_and_reset_behavior(monkeypatch):
 
     assert client.calls == [
         ("get", "login_failed:192.0.2.5"),
-        ("incr", "login_failed:192.0.2.5"),
-        ("expire", "login_failed:192.0.2.5", 90),
-        ("incr", "login_failed:192.0.2.5"),
+        ("eval", 1, "login_failed:192.0.2.5", 90),
+        ("eval", 1, "login_failed:192.0.2.5", 90),
         ("delete", "login_failed:192.0.2.5"),
     ]
     assert from_url_calls[0][1] == {
@@ -79,6 +80,18 @@ async def test_counter_keeps_shared_key_ttl_and_reset_behavior(monkeypatch):
         "socket_connect_timeout": 2,
         "socket_timeout": 2,
     }
+    assert client.closed
+
+
+@pytest.mark.asyncio
+async def test_increment_repairs_orphaned_key_without_ttl_atomically(monkeypatch):
+    client = FakeRedis(value=4, ttl=-1)
+    install_fake_redis(monkeypatch, client, [])
+    counter = RedisLoginCounter("redis://:private@redis/0", window_seconds=120)
+
+    assert await counter.increment("192.0.2.9") == 5
+    assert client.ttl == 120
+    assert client.calls == [("eval", 1, "login_failed:192.0.2.9", 120)]
     assert client.closed
 
 

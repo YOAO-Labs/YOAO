@@ -79,6 +79,7 @@ class _SignalWorld:
         project_id: uuid.UUID | None = None,
         status: str = AsyncJobStatus.RUNNING.value,
         celery_task_id: str | None = None,
+        payload: dict | None = None,
         result: dict | None = None,
     ) -> tuple[uuid.UUID, str]:
         task_id = celery_task_id or f"celery-{uuid.uuid4()}"
@@ -88,7 +89,7 @@ class _SignalWorld:
                 user_id=user_id,
                 project_id=project_id,
                 status=status,
-                payload={},
+                payload=payload or {},
                 result=result or {},
                 celery_task_id=task_id,
             )
@@ -443,3 +444,41 @@ async def test_signal_handlers_ignore_missing_task_id(signal_world):
     async with signal_world.maker() as db:
         after = await db.scalar(select(func.count()).select_from(Notification))
     assert after == before
+
+
+async def test_mark_cancelled_never_overwrites_terminal_job_or_renotifies(signal_world):
+    user_id = await signal_world.user()
+    job_id, task_id = await signal_world.job(
+        kind="batch_predict",
+        user_id=user_id,
+        status=AsyncJobStatus.COMPLETED.value,
+        result={"success_count": 3},
+    )
+
+    await signals._mark_cancelled(task_id)
+
+    job = await signal_world.scalar_job(job_id)
+    assert job.status == AsyncJobStatus.COMPLETED.value
+    assert job.result == {"success_count": 3}
+    assert await signal_world.notification_types(user_id) == []
+
+
+async def test_mark_failed_exempts_preannotation_request_digest_batch_predict(
+    signal_world,
+):
+    user_id = await signal_world.user()
+    project_id = await signal_world.project(user_id)
+    job_id, task_id = await signal_world.job(
+        kind="batch_predict",
+        user_id=user_id,
+        project_id=project_id,
+        status=AsyncJobStatus.RUNNING.value,
+        payload={"preannotation_request_digest": "d" * 64},
+    )
+
+    await signals._mark_failed(task_id, "RuntimeError: transient")
+
+    job = await signal_world.scalar_job(job_id)
+    assert job.status == AsyncJobStatus.RUNNING.value
+    assert job.error_message is None
+    assert await signal_world.notification_types(user_id) == []

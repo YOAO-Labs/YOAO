@@ -14,10 +14,12 @@ from app.db.models.task_batch import TaskBatch
 from app.services import task_access
 from app.services.labeling_core_read_relations import (
     BatchTaskSubmissionBusy,
+    TaskDecisionBusy,
     execute_core_read,
     lock_batch_for_task_submission,
     lock_batch_rows_for_core_read,
     lock_task_for_core_read,
+    lock_task_for_decision,
     task_row,
 )
 from yoao_workspace_contract.access import ProjectAccess
@@ -67,6 +69,8 @@ async def lock_core_nowait(db: AsyncSession, operation, *, reason: str):
     try:
         with db.no_autoflush:
             return await operation()
+    except (BatchTaskSubmissionBusy, TaskDecisionBusy) as exc:
+        raise TaskWorkflowError(409, {"reason": reason}) from exc
     except DBAPIError as exc:
         orig = exc.orig
         sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
@@ -115,7 +119,7 @@ async def lock_current_task_target(
     actor_id: uuid.UUID,
     expected_access: ProjectAccess,
     wait_for_rows: bool = False,
-    drain_batch_readers: bool = False,
+    drain_readers: bool = False,
 ) -> tuple[Task, IdentityActorFacts, Project, ProjectAccess]:
     """Revalidate authority, then lock a task's captured batch and fresh row."""
     with db.no_autoflush:
@@ -149,17 +153,14 @@ async def lock_current_task_target(
             await db.execute(_SET_LOCK_TIMEOUT, {"timeout": _ROW_LOCK_TIMEOUT})
     if target_batch_id is None:
         batch_present = True
-    elif drain_batch_readers:
-        try:
-            batch = await lock_core_nowait(
-                db,
-                lambda: lock_batch_for_task_submission(
-                    db, target_batch_id, project_id=project_id
-                ),
-                reason="batch_busy",
-            )
-        except BatchTaskSubmissionBusy as exc:
-            raise TaskWorkflowError(409, {"reason": "batch_busy"}) from exc
+    elif drain_readers:
+        batch = await lock_core_nowait(
+            db,
+            lambda: lock_batch_for_task_submission(
+                db, target_batch_id, project_id=project_id
+            ),
+            reason="batch_busy",
+        )
         batch_present = batch is not None
     else:
         batch_present = bool(
@@ -176,8 +177,16 @@ async def lock_current_task_target(
                 reason="batch_busy",
             )
         )
-    task = (
-        await lock_core_nowait(
+    if not batch_present:
+        task = None
+    elif drain_readers:
+        task = await lock_core_nowait(
+            db,
+            lambda: lock_task_for_decision(db, task_id, project_id=project_id),
+            reason="task_busy",
+        )
+    else:
+        task = await lock_core_nowait(
             db,
             lambda: lock_task_for_core_read(
                 db,
@@ -189,9 +198,6 @@ async def lock_current_task_target(
             ),
             reason="task_busy",
         )
-        if batch_present
-        else None
-    )
     if previous_timeout is not None:
         await db.execute(_SET_LOCK_TIMEOUT, {"timeout": previous_timeout})
     if not batch_present:

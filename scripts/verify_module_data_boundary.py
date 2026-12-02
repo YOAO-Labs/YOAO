@@ -648,9 +648,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_identity_sessions_v1.execute_session_command(jsonb)",
             "yoao_identity_accounts_v1.mark_inactive_accounts_offline(timestamptz)",
             "yoao_identity_recovery_v1.apply_recovery_command(jsonb)",
-            "yoao_identity_deactivation_v1.process_due_deactivations(jsonb)",
             "yoao_identity_directory_v1.execute_directory_command(jsonb)",
-            "yoao_identity_suspensions_v1.execute_suspension_command(jsonb)",
             "yoao_identity_deletions_v1.execute_deletion_command(jsonb)",
             "yoao_identity_offboarding_v1.apply_offboarding_command(jsonb)",
             "yoao_identity_fixture_v1.mark_manual_inactive(uuid,timestamptz,uuid)",
@@ -1296,6 +1294,15 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_assets_v1.begin_image_original_actor(uuid,uuid,uuid,text,text)",
             "yoao_assets_v1.observe_image_source(uuid,uuid,uuid,text,jsonb)",
             "yoao_assets_v1.claim_image_media(uuid,uuid,integer,text[])",
+        )
+    },
+    **{
+        signature: "0522_ism_phase0_sql_guards.sql"
+        for signature in (
+            "yoao_learning_v1.selection_advance_baseline(uuid,integer,uuid,uuid,jsonb)",
+            "yoao_learning_v1.selection_due_studies()",
+            "yoao_identity_deactivation_v1.process_due_deactivations(jsonb)",
+            "yoao_identity_suspensions_v1.execute_suspension_command(jsonb)",
         )
     },
 }
@@ -1965,6 +1972,7 @@ CURRENT_NAMESPACE_SQL = (
     "0519_sql_bug_and_lifecycle_fixes.sql",
     "0520_image_read_lock_contention.sql",
     "0521_gpu_eviction_auth_revision.sql",
+    "0522_ism_phase0_sql_guards.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

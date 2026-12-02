@@ -133,6 +133,17 @@ async def delete_run(
     if run.auto_trigger_id:
         trigger = await selection.get_trigger(db, run.auto_trigger_id)
         if trigger.status in {"building", "queued", "running"}:
+            policy = await selection.policy_by_id(db, trigger.policy_id, lock=True)
+            if policy is not None and (
+                not policy.enabled
+                or policy.state == "suspended"
+                or trigger.policy_revision != policy.revision
+            ):
+                active_trigger = await selection.lock_active_trigger(db, policy.id)
+                if active_trigger is not None and active_trigger.id == trigger.id:
+                    await learning_policies.reconcile(db, policy, active_trigger)
+                    trigger = active_trigger
+        if trigger.status in {"building", "queued", "running"}:
             raise HTTPException(
                 status_code=409, detail="请先检查自动策略以同步实验终态，再删除实验"
             )

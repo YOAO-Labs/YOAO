@@ -25,17 +25,19 @@
 
 ## PR 检查
 
-`CI scope` 比较 PR 基线与实际测试的合并提交。选中 `CI affected` 时，摘要列出本次要跑的检查。纯文档不启动应用；训练列表与占比图跑对应的组件用例和 Web 类型检查；审计月报纯计算只运行 `tests/test_audit_summary.py`，不启动数据库。改公共接口、共享夹具、依赖、CI 规则或未登记的代码会回退到完整检查。平台仓库不构建已迁出的文档站。
+目标为 `dev` 或 `ci/**` 的 PR 在合并提交上运行全量 CI。推送到 `dev` 也运行全量。同一 PR 或 `dev` 有新推送时，GitHub 会取消旧运行。`CI / Plan` 列出 E2E 选集。`CI / Verdict` 汇总各项检查并核对 E2E 回执。重跑请选择 **Re-run all jobs**。
 
-`ci/**` 集成分支上的普通 PR 只跑受影响检查。向 `dev` 提交时，先看独立的快速结果，完整 CI 在对照期仍运行。合并队列始终在候选 SHA 上跑完整 CI。仅在实测失败会阻止合并、成功的完整候选可以合并后，维护者才可设置仓库变量 `CI_AFFECTED_ONLY=true`。若 `dev` 的有效规则无法确认强制队列与 GitHub Actions 的 `CI verdict`，仍保留完整 CI。重跑请选择 **Re-run all jobs**，不把旧 attempt 的通过结果当作本次证据。
+`CI` 每天 UTC 20:17（北京时间次日 04:17）在默认分支运行全量。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。当前 `tier=pr` 也执行全量。
 
-普通 PR 的十分钟从 GitHub 收到更新算到 `CI verdict` 完成，包含排队和安装。单次 `CI affected` 通过只证明该提交选中的检查；完整门禁和正式达标样本分开计时。
+`CI / Pytest 1` 至 `Pytest 4` 共用经过清单校验的 runtime wheel，各自在测试库执行 `alembic upgrade head`。`CI / API schema` 单独验证从空库和旧版升级的迁移路径。需要独立数据库的托管资源用例从封存至 `0267` 的迁移模板建库，后续迁移和写入在各自的库内完成。
 
-完整 CI 的四个 API 分片共用经清单校验的 runtime wheel。各片分别运行 `alembic upgrade head`；从空库和旧版升级的迁移验收只在第 0 片运行一次。需要独立数据库的托管资源用例复用封存至 `0267` 的迁移模板，后续迁移和数据写入仍在各自的数据库里完成。
+CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版的 Ubuntu 签名源。APT 必须完整更新索引后才能安装软件包。主归档获取失败时，从 MIT 的 Ubuntu HTTPS 镜像重新获取索引并重试一次。
 
-CI 和定时 E2E 各自在准备作业中取得固定摘要的 MinIO 镜像。首次准备通过 IBM 全球 Registry 拉取 `linux/amd64` 镜像，同时保存原始镜像索引和平台清单；后续可复用 Actions 缓存。每次运行将归档分发给后端和 E2E 作业。各 runner 根据索引摘要验证平台清单和 Docker 镜像 ID，离线启动并等待健康检查。
+需要 Chrome 的 E2E 使用 runner 自带的 Google Chrome Stable，并安装 Playwright 所需的系统库和 FFmpeg。runner 缺少该浏览器时由 Playwright 安装。运行日志会记录实际 Chrome 版本。
 
-分片依据完整 CI 的四份 JUnit 报告调度最慢的模块，其余按模块路径哈希分配。复现第 3 片时，在隔离测试环境的 `apps/api` 中运行 `uv run pytest -q --shard-index 3 --shard-count 4 --shard-plan tests/ci-shard-plan.json --ignore=tests/test_gpu_membership_activation.py`。GPU 成员激活用例由并行的 `Backend GPU membership activation` 负责。它在独立数据库中使用专用进程角色，运行整个文件并上传 JUnit 报告。工作树与维护用例也单独并行。pytest 和 Vitest 默认不采集覆盖率。
+`CI / MinIO` 准备固定摘要的 `linux/amd64` 镜像，供同一次运行的后端和 E2E 作业共用。首次从 IBM 全球 Registry 下载并保存镜像索引和平台清单，后续运行可复用 Actions 缓存。各 runner 离线启动前会核验平台清单和镜像 ID。
+
+分片依据完整 CI 的四份 JUnit 报告分配最慢的测试模块，其余按模块路径哈希分配。复现时，在隔离测试环境的 `apps/api` 中使用对应 Pytest 作业的命令，包括全部 `--ignore` 参数。界面分片编号从 1 开始，pytest 的 `--shard-index` 从 0 开始。GPU 成员激活用例由 `CI / GPU arbiter` 在独立数据库和专用进程角色下运行，并上传 JUnit 报告。pytest 和 Vitest 默认不采集覆盖率。
 
 ## 按主题查阅
 

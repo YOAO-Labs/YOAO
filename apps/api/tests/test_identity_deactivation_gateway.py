@@ -340,20 +340,40 @@ async def test_due_worker_stops_when_only_last_administrator_is_blocked(monkeypa
     async def session():
         yield object()
 
-    class Operator:
+    class SinglePageOperator:
+        calls = 0
+
         def __init__(self, *args):
-            self.calls = 0
+            pass
 
         async def process_due_deactivations(self, request):
-            self.calls += 1
-            assert self.calls == 1
+            type(self).calls += 1
+            return SimpleNamespace(
+                processed=0, blocked_last_super_admin=1, has_more=False
+            )
+
+    monkeypatch.setattr(deactivation, "task_session", session)
+    monkeypatch.setattr(
+        deactivation, "IdentityDeactivationDueCommands", SinglePageOperator
+    )
+    assert await deactivation._process_async() == {"processed": 0}
+    assert SinglePageOperator.calls == 1
+
+    class StuckOperator:
+        calls = 0
+
+        def __init__(self, *args):
+            pass
+
+        async def process_due_deactivations(self, request):
+            type(self).calls += 1
             return SimpleNamespace(
                 processed=0, blocked_last_super_admin=1, has_more=True
             )
 
-    monkeypatch.setattr(deactivation, "task_session", session)
-    monkeypatch.setattr(deactivation, "IdentityDeactivationDueCommands", Operator)
+    monkeypatch.setattr(deactivation, "IdentityDeactivationDueCommands", StuckOperator)
     assert await deactivation._process_async() == {"processed": 0}
+    assert StuckOperator.calls == deactivation._MAX_ZERO_PROGRESS_PAGES
 
 
 @pytest.mark.parametrize("fault", [None, "operation", "count"])
