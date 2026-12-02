@@ -259,7 +259,13 @@ async def seed(
     asset_dir: Path | None = None,
     video: Path | None = None,
     offline: bool = False,
+    users_only: bool = False,
 ) -> None:
+    if users_only:
+        async with Session() as db:
+            await _ensure_seed_accounts(db)
+        await engine.dispose()
+        return
     if profile == "online-training":
         await _seed_online_training_profile(
             cache_dir=cache_dir, asset_dir=asset_dir, offline=offline
@@ -504,6 +510,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--asset-dir", type=Path)
     parser.add_argument("--video", type=Path, help="demo profile 的本地视频素材路径")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument(
+        "--users-only",
+        action="store_true",
+        help="仅幂等创建固定测试账号（admin/pm/qa/anno/viewer，密码 123456）",
+    )
     args = parser.parse_args()
     if args.video is not None and args.profile != "demo":
         parser.error("--video requires --profile demo")
@@ -519,6 +530,7 @@ async def main() -> None:
         asset_dir=args.asset_dir,
         video=args.video,
         offline=args.offline,
+        users_only=args.users_only,
     )
     print("=== seed done  ===\n")
     print("测试账号一览 (密码统一: 123456):")

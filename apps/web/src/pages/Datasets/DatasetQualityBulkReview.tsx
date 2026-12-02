@@ -17,13 +17,14 @@ import {
 } from "@/hooks/useDatasetQualityReview";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { SelectionBar } from "@/components/ui/SelectionBar";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 
 const input =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const decisions: Record<string, string> = {
   open: "待复核",
   confirmed: "已确认",
@@ -212,6 +213,15 @@ export function DatasetQualityBulkReview({
       if (current()) setPending(false);
     }
   }
+  function openBulkReviewModal(triggerElement: HTMLElement) {
+    trigger.current = triggerElement;
+    setScope(selectedIds.length ? "selected" : "filtered");
+    setDecision("confirmed");
+    setNote("");
+    setPreview(null);
+    setError(null);
+    setForm({ ids: [...selectedIds], query: { ...query } });
+  }
   const active = ["pending", "running"].includes(run.status);
   const expired = !!preview && new Date(preview.expires_at).getTime() <= clock;
   const batch = detail.data;
@@ -222,28 +232,30 @@ export function DatasetQualityBulkReview({
           size="sm"
           variant="default"
           disabled={active || pending}
-          onClick={(e) => {
-            trigger.current = e.currentTarget;
-            setScope(selectedIds.length ? "selected" : "filtered");
-            setDecision("confirmed");
-            setNote("");
-            setPreview(null);
-            setError(null);
-            setForm({ ids: [...selectedIds], query: { ...query } });
-          }}
+          onClick={(e) => openBulkReviewModal(e.currentTarget)}
         >
           批量复核
         </Button>
-        <p className="text-xs text-muted-foreground">
-          已选 {selectedIds.length} 项 · 最多勾选 200 项，也可复核全部筛选结果
-        </p>
-        {!!selectedIds.length && (
-          <Button size="sm" variant="ghost" onClick={clearSelection}>
-            清空勾选
-          </Button>
-        )}
+        <p className="text-xs text-muted-foreground">最多勾选 200 项，也可复核全部筛选结果</p>
         {active && <p className="text-xs text-muted-foreground">检测停止后可生成批量预览。</p>}
       </div>
+      <SelectionBar
+        placement="floating"
+        count={selectedIds.length}
+        label={`已选 ${selectedIds.length} / 200 项`}
+        ariaLabel="质量结果批量操作"
+        onClear={clearSelection}
+        clearLabel="清空勾选"
+      >
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={active || pending}
+          onClick={(e) => openBulkReviewModal(e.currentTarget)}
+        >
+          批量复核已选
+        </Button>
+      </SelectionBar>
       {!!history.error && <Failure error={history.error} />}
       {!!(error && !form && !batchId) && <Failure error={error} />}
       {!!history.data?.total && (
@@ -443,8 +455,8 @@ export function DatasetQualityBulkReview({
                   预览已过期，请重新生成。
                 </p>
               )}
-              <details className="rounded-md border border-border">
-                <summary className="cursor-pointer px-3 py-2 text-sm">查看固定名单</summary>
+              <details>
+                <summary className="cursor-pointer py-2 text-sm">查看固定名单</summary>
                 {!!previewMembers.error && <Failure error={previewMembers.error} />}
                 {previewMembers.isLoading && (
                   <p role="status" className="px-3 py-2 text-xs text-muted-foreground">

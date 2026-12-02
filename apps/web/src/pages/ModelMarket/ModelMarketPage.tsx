@@ -3,9 +3,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
-import { Icon } from "@/components/ui/Icon";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { listStyles } from "@/components/ui/listStyles";
+import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
+import { NAV } from "@/components/shell/navigation";
 
 import {
   MARKET_TAB_DEFAULTS,
@@ -48,6 +50,7 @@ export function ModelMarketPage() {
     defaults: MARKET_TAB_DEFAULTS,
   });
   const activeTab: MarketTab = !isSuperAdmin && state.tab === "runtime" ? "models" : state.tab;
+  const listTab = activeTab === "models" || activeTab === "protocol";
   const rawTab = params.get("tab");
   useEffect(() => {
     if (rawTab === "catalog") setParams(migrateLegacyCatalogUrl(params), { replace: true });
@@ -66,13 +69,11 @@ export function ModelMarketPage() {
   }, [rawTab, activeTab, patch]);
 
   return (
-    <PageContainer>
-      <div className="mb-3">
-        <h1 className="mb-1 text-xl font-semibold">模型市场</h1>
-        <p className="text-sm text-muted-foreground">
-          查找模型、了解协议能力，或管理模型服务与运行状态。
-        </p>
-      </div>
+    <Page layout={listTab ? "fill" : "flow"}>
+      <PageHeader
+        title={NAV.modelMarket.label}
+        description="查找模型、了解协议能力，或管理模型服务与运行状态。"
+      />
 
       {migrationNotice && (
         <p role="status" className="mb-3 text-xs text-muted-foreground">
@@ -80,35 +81,33 @@ export function ModelMarketPage() {
         </p>
       )}
       <Tabs
+        className={listTab ? listStyles.pane : undefined}
         value={activeTab}
-        activationMode="manual"
-        onValueChange={(value) => patch({ tab: value as MarketTab }, { replace: false })}
+        activation="manual"
+        onValueChange={(value) => {
+          if (value !== null) patch({ tab: value as MarketTab }, { replace: false });
+        }}
       >
-        <TabsList
-          variant="line"
-          aria-label="模型市场视图"
-          className="mb-3 gap-4 max-md:mb-3 max-md:w-full max-md:gap-2 max-md:overflow-x-auto max-md:pb-1.5"
-        >
+        <PageTabsList aria-label="模型市场视图">
           {TABS.filter((tab) => isSuperAdmin || tab.key !== "runtime").map((tab) => (
-            <TabsTrigger key={tab.key} value={tab.key} className="max-md:flex-none">
-              <Icon name={tab.icon} size={13} />
+            <PageTab key={tab.key} value={tab.key} icon={tab.icon}>
               {tab.label}
-            </TabsTrigger>
+            </PageTab>
           ))}
-        </TabsList>
-        <TabsContent value="models">
+        </PageTabsList>
+        <TabsPanel value="models" className={listStyles.pane}>
           <ModelDirectoryPanel />
-        </TabsContent>
-        <TabsContent value="protocol">
+        </TabsPanel>
+        <TabsPanel value="protocol" className={listStyles.pane}>
           <ProtocolCatalogPanel />
-        </TabsContent>
-        <TabsContent value="runtime">
+        </TabsPanel>
+        <TabsPanel value="runtime">
           <RuntimeObservePanel />
-        </TabsContent>
-        <TabsContent value="registry">
+        </TabsPanel>
+        <TabsPanel value="registry">
           <RegisteredBackendsTab />
-        </TabsContent>
+        </TabsPanel>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

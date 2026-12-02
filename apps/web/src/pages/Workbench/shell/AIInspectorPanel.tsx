@@ -1,12 +1,15 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { FilterGroup } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SelectionBar } from "@/components/ui/SelectionBar";
+import { InspectorDockHostContext } from "./inspectorDockHost";
 import type { Annotation, AnnotationResponse } from "@/types";
 import { filterBoxesByFrame, firstTrackFrame, type FrameFilter } from "./annotationFrameScope";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
@@ -27,9 +30,14 @@ import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
 import { displayClassName } from "../stage/colors";
 import { AttributeForm, getMissingRequired } from "./AttributeForm";
-import { PreannotateConfigForm } from "@/pages/AIPreAnnotate/components/PreannotateConfigForm";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
 import { type PreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
+
+const LazyPreannotateConfigForm = lazy(() =>
+  import("@/pages/AIPreAnnotate/components/PreannotateConfigForm").then((m) => ({
+    default: m.PreannotateConfigForm,
+  })),
+);
 import {
   AI_PANEL_HEADER_CLASS,
   AI_PANEL_ICON_CLASS,
@@ -247,7 +255,7 @@ export function AIInspectorPanel({
           {onDetach && (
             <button
               type="button"
-              className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-brand hover:text-brand"
+              className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
               onClick={onDetach}
               aria-label="分离为浮窗"
               title="分离为浮窗"
@@ -285,21 +293,6 @@ export function AIInspectorPanel({
         </div>
       )}
 
-      {multiCount > 0 && (
-        <div className="flex items-center justify-between border-b border-border bg-brand/10 px-3.5 py-1.5 text-xs text-brand">
-          <span>
-            已选 <b>{multiCount}</b> 个 user 框
-          </span>
-          <button
-            data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
-            onClick={onSelectVideoObject ? () => onSelectVideoObject(null) : onClearSelection}
-            className="cursor-pointer appearance-none rounded-[3px] border border-border bg-transparent px-1.5 py-px text-2xs text-muted-foreground"
-          >
-            清除
-          </button>
-        </div>
-      )}
-
       <BoxesList
         aiBoxes={aiBoxes}
         predictionSourceFilter={predictionSourceFilter}
@@ -308,6 +301,25 @@ export function AIInspectorPanel({
         rasterMaskStatusById={rasterMaskStatusById}
         onRetryRasterMask={onRetryRasterMask}
         selSet={selSet}
+        selectionBar={
+          <SelectionBar
+            placement="dock"
+            compact
+            count={multiCount}
+            label={
+              <>
+                已选 <b className="font-semibold tabular-nums">{multiCount}</b> 个 user 框
+              </>
+            }
+            ariaLabel="多选标注状态"
+            onClear={onSelectVideoObject ? () => onSelectVideoObject(null) : onClearSelection}
+            clearLabel="清除"
+            clearButtonProps={
+              onSelectVideoObject ? { "data-workbench-video-tool-command": "" } : undefined
+            }
+          />
+        }
+        hasSelectionBar={multiCount > 0}
         dimmedAiIds={dimmedAiIds}
         imageWidth={imageWidth}
         imageHeight={imageHeight}
@@ -614,7 +626,7 @@ export function AIPredictionPopover({
     <div
       data-testid="ai-prediction-popover"
       data-workbench-ai-toolbar
-      className={cn(AI_PANEL_SURFACE_CLASS, "flex h-full min-h-0 flex-col rounded-none border-0")}
+      className={AI_PANEL_SURFACE_CLASS}
     >
       <div className={AI_PANEL_HEADER_CLASS}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -625,7 +637,7 @@ export function AIPredictionPopover({
             <b className="whitespace-nowrap text-sm">{aiPanelTitle}</b>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge variant={phase === "error" ? "danger" : "ai"} className="gap-1 text-2xs">
+            <Badge variant={phase === "error" ? "danger" : "ai"} className="gap-1">
               {running && <Icon name="loader2" size={10} />}
               {phaseLabels[phase]}
             </Badge>
@@ -867,14 +879,16 @@ export function AIPredictionPopover({
                 这里的改动用于下一轮，不会改变上方本次请求或重试输入。
               </p>
             )}
-            <PreannotateConfigForm
-              cfg={cfg}
-              backends={backends}
-              selectedBackendId={selectedBackendId}
-              onSelectBackend={onSelectBackend}
-              projectMlBackendId={projectMlBackendId}
-              backendSelectorLabel={phase === "idle" ? "本次后端" : "下一轮后端"}
-            />
+            <Suspense fallback={null}>
+              <LazyPreannotateConfigForm
+                cfg={cfg}
+                backends={backends}
+                selectedBackendId={selectedBackendId}
+                onSelectBackend={onSelectBackend}
+                projectMlBackendId={projectMlBackendId}
+                backendSelectorLabel={phase === "idle" ? "本次后端" : "下一轮后端"}
+              />
+            </Suspense>
             {phase !== "idle" && (
               <Button
                 type="button"
@@ -947,7 +961,7 @@ export function AIPredictionPopover({
                 );
                 onSetConfThreshold(Number(next.toFixed(2)));
               }}
-              className="my-0.5 w-full cursor-pointer accent-brand"
+              className="my-0.5 w-full cursor-pointer accent-primary"
               aria-label="置信度阈值"
               data-testid="ai-threshold-display"
             />
@@ -1053,25 +1067,20 @@ function FrameFilterTabs({
     { value: "current", label: "当前帧" },
   ];
   return (
-    <div
+    <SegmentedControl
       aria-label="帧过滤"
-      className="grid grid-cols-2 overflow-hidden rounded-md border border-border bg-background"
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      className="grid w-full grid-cols-2"
     >
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <FilterToggle
-            key={option.value}
-            compact
-            active={active}
-            onClick={() => onChange(option.value)}
-            className="h-6 rounded-none border-0 py-0 text-xs"
-          >
-            {option.label}
-          </FilterToggle>
-        );
-      })}
-    </div>
+      {options.map((option) => (
+        <SegmentedControlItem key={option.value} value={option.value} className="h-6">
+          {option.label}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   );
 }
 
@@ -1107,7 +1116,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
                 checked={checked}
                 disabled={count === 0}
                 onChange={(e) => filter.onToggle(source, e.currentTarget.checked)}
-                className="size-3 accent-brand"
+                className="size-3 accent-primary"
               />
               <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
               <span>{label}</span>
@@ -1128,6 +1137,8 @@ interface BoxesListProps {
   rasterMaskStatusById?: ReadonlyMap<string, RasterMaskRecordStatus>;
   onRetryRasterMask?: (id: string) => void;
   selSet: Set<string>;
+  selectionBar?: React.ReactNode;
+  hasSelectionBar?: boolean;
   dimmedAiIds?: Set<string>;
   imageWidth: number | null;
   imageHeight: number | null;
@@ -1163,6 +1174,8 @@ function BoxesList({
   rasterMaskStatusById,
   onRetryRasterMask,
   selSet,
+  selectionBar,
+  hasSelectionBar = false,
   dimmedAiIds,
   imageWidth,
   imageHeight,
@@ -1323,220 +1336,233 @@ function BoxesList({
   });
 
   const items = virtualizer.getVirtualItems();
+  const onFetchMoreRef = useRef(onFetchMore);
   useEffect(() => {
-    if (!items.length || !hasMore || isFetchingMore || !onFetchMore) return;
+    onFetchMoreRef.current = onFetchMore;
+  }, [onFetchMore]);
+  const canFetchMore = Boolean(hasMore && !isFetchingMore && onFetchMore);
+  useEffect(() => {
+    if (!items.length || !canFetchMore) return;
     const aiEndIndex = aiBoxes.length;
     const visibleAiNearEnd =
       aiBoxes.length > 0 &&
       items.some(
         (item) => item.index <= aiEndIndex && item.index >= Math.max(1, aiBoxes.length - 4),
       );
-    if (visibleAiNearEnd) onFetchMore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, hasMore, isFetchingMore, aiBoxes.length]);
+    if (visibleAiNearEnd) onFetchMoreRef.current?.();
+  }, [items, canFetchMore, aiBoxes.length]);
+  const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
+
   return (
-    <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
+    <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
       <div
         data-testid="boxes-list-sticky-header"
-        className="sticky top-0 z-base flex shrink-0 items-center justify-between border-b border-border bg-card/95 px-3 py-1.5 backdrop-blur-sm"
+        className="sticky top-0 z-base flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card/95 px-2 py-1.5 backdrop-blur-sm"
       >
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              const aiIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "ai");
-              if (aiIdx >= 0) virtualizer.scrollToIndex(aiIdx, { align: "start" });
-            }}
-            title="跳转到 AI 待审"
-            className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
-              filteredAiBoxes.length > 0
-                ? "border-status-info/30 bg-status-info-soft text-status-info hover:bg-status-info/20"
-                : "border-border bg-muted/40 text-muted-foreground",
-            )}
-          >
-            <Icon name="sparkle" size={10} />
-            <span>待审候选</span>
-            <span className="font-semibold tabular-nums">{filteredAiBoxes.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const userIdx = rows.findIndex(
-                (r) => r.kind === "header" && r.sectionKey === "manual",
-              );
-              if (userIdx >= 0) virtualizer.scrollToIndex(userIdx, { align: "start" });
-            }}
-            title="跳转到人工标注"
-            className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
-              filteredUserBoxes.length > 0
-                ? "border-brand/30 bg-brand/10 text-brand hover:bg-brand/20"
-                : "border-border bg-muted/40 text-muted-foreground",
-            )}
-          >
-            <Icon name="check" size={10} />
-            <span>人工标注</span>
-            <span className="font-semibold tabular-nums">{filteredUserBoxes.length}</span>
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-          <span>共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象</span>
-        </div>
-      </div>
-      <div ref={parentRef} className="flex-1 overflow-y-auto px-2 py-1">
-        <div
-          className="relative h-[var(--ai-inspector-list-height)]"
-          ref={(node) => {
-            node?.style.setProperty(
-              "--ai-inspector-list-height",
-              `${virtualizer.getTotalSize()}px`,
-            );
+        <button
+          type="button"
+          onClick={() => {
+            const aiIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "ai");
+            if (aiIdx >= 0) virtualizer.scrollToIndex(aiIdx, { align: "start" });
           }}
+          title="跳转到 AI 待审"
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            filteredAiBoxes.length > 0
+              ? "border-status-info/30 bg-status-info-soft text-status-info hover:bg-status-info/20"
+              : "border-border bg-muted/40 text-muted-foreground",
+          )}
         >
-          {items.map((vItem) => {
-            const r = rows[vItem.index];
-            if (!r) return null;
-            return (
-              <div
-                key={r.key}
-                data-index={vItem.index}
-                data-workbench-video-tool-command={
-                  onSelectVideoObject && (r.kind === "ai" || r.kind === "user") ? "" : undefined
-                }
-                ref={(node) => {
-                  virtualizer.measureElement(node);
-                  node?.style.setProperty("--ai-inspector-row-y", `${vItem.start}px`);
-                }}
-                className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
-              >
-                {r.kind === "ai" && (
-                  <BoxListItem
-                    b={r.box}
-                    isAi
-                    rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
-                    onRetryRasterMask={
-                      onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
-                    }
-                    selected={selSet.has(r.box.id)}
-                    dimmed={dimmedAiIds?.has(r.box.id) ?? false}
-                    imageWidth={imageWidth}
-                    imageHeight={imageHeight}
-                    onSelect={(e) => selectBox(r.box, e?.shiftKey)}
-                    onAccept={() => onAcceptPrediction(r.box)}
-                    onReject={() => onRejectPrediction?.(r.box)}
-                    onRefine={
-                      onRefinePrediction && r.box.geometry?.type === "polygon"
-                        ? () => onRefinePrediction(r.box)
-                        : undefined
-                    }
-                  />
-                )}
-                {r.kind === "header" &&
-                  (r.onToggle ? (
-                    <button
-                      type="button"
-                      onClick={r.onToggle}
-                      aria-expanded={!r.collapsed}
-                      title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
-                      data-testid={`section-header-${r.sectionKey ?? "unknown"}`}
-                      className={cn(
-                        SECTION_CARD_CLASS,
-                        "flex w-full cursor-pointer appearance-none items-center justify-between gap-2 text-left hover:bg-muted",
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 text-sm font-semibold">
-                        <Icon name={r.collapsed ? "chevRight" : "chevDown"} size={13} />
-                        {r.label}
-                      </span>
-                      <span className="mono text-xs font-medium text-muted-foreground">
-                        {showFrameFilter && frameFilter === "current"
-                          ? `${r.count}/${r.totalCount}`
-                          : r.count}
-                      </span>
-                    </button>
-                  ) : (
-                    <div className={SECTION_CARD_CLASS}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold">{r.label}</span>
+          <Icon name="sparkle" size={10} />
+          <span>待审候选</span>
+          <span className="font-semibold tabular-nums">{filteredAiBoxes.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const userIdx = rows.findIndex((r) => r.kind === "header" && r.sectionKey === "manual");
+            if (userIdx >= 0) virtualizer.scrollToIndex(userIdx, { align: "start" });
+          }}
+          title="跳转到人工标注"
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            filteredUserBoxes.length > 0
+              ? "border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-foreground"
+              : "border-border bg-muted/40 text-muted-foreground",
+          )}
+        >
+          <Icon name="check" size={10} />
+          <span>人工标注</span>
+          <span className="font-semibold tabular-nums">{filteredUserBoxes.length}</span>
+        </button>
+        <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">
+          共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象
+        </span>
+      </div>
+      <InspectorDockHostContext.Provider value={dockSlot}>
+        <div
+          ref={parentRef}
+          className={cn("flex-1 overflow-y-auto px-2 py-1", hasSelectionBar && "pb-16")}
+        >
+          <div
+            className="relative h-[var(--ai-inspector-list-height)]"
+            ref={(node) => {
+              node?.style.setProperty(
+                "--ai-inspector-list-height",
+                `${virtualizer.getTotalSize()}px`,
+              );
+            }}
+          >
+            {items.map((vItem) => {
+              const r = rows[vItem.index];
+              if (!r) return null;
+              return (
+                <div
+                  key={r.key}
+                  data-index={vItem.index}
+                  data-workbench-video-tool-command={
+                    onSelectVideoObject && (r.kind === "ai" || r.kind === "user") ? "" : undefined
+                  }
+                  ref={(node) => {
+                    virtualizer.measureElement(node);
+                    node?.style.setProperty("--ai-inspector-row-y", `${vItem.start}px`);
+                  }}
+                  className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
+                >
+                  {r.kind === "ai" && (
+                    <BoxListItem
+                      b={r.box}
+                      isAi
+                      rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
+                      onRetryRasterMask={
+                        onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
+                      }
+                      selected={selSet.has(r.box.id)}
+                      dimmed={dimmedAiIds?.has(r.box.id) ?? false}
+                      imageWidth={imageWidth}
+                      imageHeight={imageHeight}
+                      onSelect={(e) => selectBox(r.box, e?.shiftKey)}
+                      onAccept={() => onAcceptPrediction(r.box)}
+                      onReject={() => onRejectPrediction?.(r.box)}
+                      onRefine={
+                        onRefinePrediction && r.box.geometry?.type === "polygon"
+                          ? () => onRefinePrediction(r.box)
+                          : undefined
+                      }
+                    />
+                  )}
+                  {r.kind === "header" &&
+                    (r.onToggle ? (
+                      <button
+                        type="button"
+                        onClick={r.onToggle}
+                        aria-expanded={!r.collapsed}
+                        title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
+                        data-testid={`section-header-${r.sectionKey ?? "unknown"}`}
+                        className={cn(
+                          SECTION_CARD_CLASS,
+                          "flex w-full cursor-pointer appearance-none items-center justify-between gap-2 text-left hover:bg-muted",
+                        )}
+                      >
+                        <span className="flex items-center gap-1.5 text-sm font-semibold">
+                          <Icon name={r.collapsed ? "chevRight" : "chevDown"} size={13} />
+                          {r.label}
+                        </span>
                         <span className="mono text-xs font-medium text-muted-foreground">
                           {showFrameFilter && frameFilter === "current"
                             ? `${r.count}/${r.totalCount}`
                             : r.count}
                         </span>
+                      </button>
+                    ) : (
+                      <div className={SECTION_CARD_CLASS}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{r.label}</span>
+                          <span className="mono text-xs font-medium text-muted-foreground">
+                            {showFrameFilter && frameFilter === "current"
+                              ? `${r.count}/${r.totalCount}`
+                              : r.count}
+                          </span>
+                        </div>
                       </div>
+                    ))}
+                  {r.kind === "frameFilter" && (
+                    <FilterGroup label="显示范围" compact className="mb-1.5 grid gap-1">
+                      <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
+                    </FilterGroup>
+                  )}
+                  {r.kind === "sourceFilter" && <PredictionSourceFilterCard filter={r.filter} />}
+                  {r.kind === "videoTracks" && (
+                    <div data-testid="video-track-panel-row">{resolvedVideoTrackPanel}</div>
+                  )}
+                  {r.kind === "user" && (
+                    <div className={r.depth ? "ml-3 border-l-2 border-border pl-2" : undefined}>
+                      <BoxListItem
+                        b={r.box}
+                        rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
+                        onRetryRasterMask={
+                          onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
+                        }
+                        orphan={orphanUserBoxIds?.has(r.box.id) ?? false}
+                        selected={selSet.has(r.box.id)}
+                        imageWidth={imageWidth}
+                        imageHeight={imageHeight}
+                        onSelect={(e) => selectBox(r.box, e?.shiftKey)}
+                        onDelete={
+                          !readOnly && !r.box.is_locked
+                            ? () => onDeleteUserBox(r.box.id)
+                            : undefined
+                        }
+                        onChangeClass={
+                          !readOnly && !r.box.is_locked && onChangeUserBoxClass
+                            ? () => onChangeUserBoxClass(r.box.id)
+                            : undefined
+                        }
+                        onToggleFlag={
+                          onToggleUserBoxFlag
+                            ? (flag) => onToggleUserBoxFlag(r.box.id, flag)
+                            : undefined
+                        }
+                        onRefine={
+                          r.box.geometry?.type === "raster_mask"
+                            ? !readOnly && !r.box.is_locked && onEditRasterMask
+                              ? () => onEditRasterMask(r.box.id)
+                              : undefined
+                            : onRefineUserPolygon && r.box.geometry?.type === "polygon"
+                              ? () => onRefineUserPolygon(r.box.id)
+                              : undefined
+                        }
+                      />
                     </div>
-                  ))}
-                {r.kind === "frameFilter" && (
-                  <FilterGroup
-                    label="显示范围"
-                    compact
-                    className="mb-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5"
-                  >
-                    <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
-                  </FilterGroup>
-                )}
-                {r.kind === "sourceFilter" && <PredictionSourceFilterCard filter={r.filter} />}
-                {r.kind === "videoTracks" && (
-                  <div data-testid="video-track-panel-row">{resolvedVideoTrackPanel}</div>
-                )}
-                {r.kind === "user" && (
-                  <div className={r.depth ? "ml-3 border-l-2 border-border pl-2" : undefined}>
-                    <BoxListItem
-                      b={r.box}
-                      rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
-                      onRetryRasterMask={
-                        onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
-                      }
-                      orphan={orphanUserBoxIds?.has(r.box.id) ?? false}
-                      selected={selSet.has(r.box.id)}
-                      imageWidth={imageWidth}
-                      imageHeight={imageHeight}
-                      onSelect={(e) => selectBox(r.box, e?.shiftKey)}
-                      onDelete={
-                        !readOnly && !r.box.is_locked ? () => onDeleteUserBox(r.box.id) : undefined
-                      }
-                      onChangeClass={
-                        !readOnly && !r.box.is_locked && onChangeUserBoxClass
-                          ? () => onChangeUserBoxClass(r.box.id)
-                          : undefined
-                      }
-                      onToggleFlag={
-                        onToggleUserBoxFlag
-                          ? (flag) => onToggleUserBoxFlag(r.box.id, flag)
-                          : undefined
-                      }
-                      onRefine={
-                        r.box.geometry?.type === "raster_mask"
-                          ? !readOnly && !r.box.is_locked && onEditRasterMask
-                            ? () => onEditRasterMask(r.box.id)
-                            : undefined
-                          : onRefineUserPolygon && r.box.geometry?.type === "polygon"
-                            ? () => onRefineUserPolygon(r.box.id)
-                            : undefined
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {(hasMore || isFetchingMore) && (
-          <div className="px-2 py-1.5 text-center text-xs text-muted-foreground">
-            {isFetchingMore ? (
-              "加载更多预测..."
-            ) : (
-              <button
-                onClick={onFetchMore}
-                className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-xs text-muted-foreground"
-              >
-                加载更多
-              </button>
-            )}
+                  )}
+                </div>
+              );
+            })}
           </div>
+          {(hasMore || isFetchingMore) && (
+            <div className="px-2 py-1.5 text-center text-xs text-muted-foreground">
+              {isFetchingMore ? (
+                "加载更多预测..."
+              ) : (
+                <button
+                  onClick={onFetchMore}
+                  className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-xs text-muted-foreground"
+                >
+                  加载更多
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </InspectorDockHostContext.Provider>
+      <div
+        ref={setDockSlot}
+        className={cn(
+          "pointer-events-none absolute inset-x-2 z-local-overlay flex flex-col items-stretch gap-1.5",
+          hasSelectionBar ? "bottom-12" : "bottom-2",
         )}
-      </div>
+      />
+      {selectionBar}
     </div>
   );
 }

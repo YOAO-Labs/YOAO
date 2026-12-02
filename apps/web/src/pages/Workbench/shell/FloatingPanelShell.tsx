@@ -18,7 +18,7 @@ import {
 } from "./useDragMove";
 
 export const ICON_BUTTON_CLASS =
-  "inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded border border-border bg-card p-0 text-muted-foreground hover:border-brand hover:text-brand";
+  "inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded border border-border bg-card p-0 text-muted-foreground hover:border-strong hover:text-foreground";
 
 export interface FloatingPanelRect extends FloatingPanelPoint, FloatingPanelSize {}
 

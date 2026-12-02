@@ -8,9 +8,9 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  color: #fff;
+  color: var(--sc-primary-foreground);
   cursor: pointer;
-  background: var(--sc-brand);
+  background: var(--sc-primary);
   border: none;
   border-radius: 50%;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
@@ -20,6 +20,7 @@
 }
 
 .button:hover {
+  background: var(--sc-primary-hover);
   transform: scale(1.08);
 }
 

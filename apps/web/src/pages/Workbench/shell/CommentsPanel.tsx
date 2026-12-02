@@ -69,9 +69,6 @@ function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
-const TAB_BUTTON =
-  "cursor-pointer appearance-none border-0 border-b-2 border-transparent bg-transparent px-2 py-1 text-xs font-semibold text-muted-foreground [font:inherit]";
-const TAB_BUTTON_ACTIVE = "border-brand text-foreground";
 const ICON_BUTTON =
   "inline-flex min-h-7 min-w-7 cursor-pointer appearance-none items-center justify-center rounded-[3px] border-0 bg-transparent text-muted-foreground active:scale-[0.96]";
 
@@ -922,7 +919,7 @@ export function CommentsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border px-3 py-2.5">
       {!hideTabs && (
-        <div className="flex shrink-0 items-center gap-1" role="tablist" aria-label="讨论内容">
+        <div className="tab-list gap-1" role="tablist" aria-label="讨论内容">
           <button
             type="button"
             role="tab"
@@ -930,7 +927,7 @@ export function CommentsPanel({
             aria-selected={tab === "comments"}
             aria-controls={commentsPanelId}
             onClick={() => setTab("comments")}
-            className={cn(TAB_BUTTON, tab === "comments" && TAB_BUTTON_ACTIVE)}
+            className="tab-trigger h-7 text-xs"
           >
             评论{total !== undefined && ` (${total})`}
           </button>
@@ -941,7 +938,7 @@ export function CommentsPanel({
             aria-selected={tab === "history"}
             aria-controls={historyPanelId}
             onClick={() => setTab("history")}
-            className={cn(TAB_BUTTON, tab === "history" && TAB_BUTTON_ACTIVE)}
+            className="tab-trigger h-7 text-xs"
           >
             历史
           </button>
@@ -1021,7 +1018,7 @@ export function CommentsPanel({
             <button
               type="button"
               onClick={() => void activeQuery.refetch()}
-              className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-xs text-brand [font:inherit] active:scale-[0.96]"
+              className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-xs text-secondary-foreground [font:inherit] active:scale-[0.96]"
             >
               重试
             </button>
@@ -1083,12 +1080,13 @@ export function CommentsPanel({
                   }}
                   className={cn(
                     "rounded border border-border bg-card p-2",
-                    "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    highlightedComment === itemKey && "border-brand ring-1 ring-brand",
+                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    highlightedComment === itemKey &&
+                      "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
                     isResolved && "bg-muted opacity-70",
                     hoverShapes && "cursor-crosshair",
                     pinnedCommentId === itemKey &&
-                      "border-brand shadow-[inset_2px_0_0_0_var(--sc-brand)]",
+                      "border-strong shadow-[inset_2px_0_0_var(--sc-foreground)]",
                   )}
                 >
                   <div className="mb-1 flex items-start justify-between gap-2">
@@ -1152,7 +1150,7 @@ export function CommentsPanel({
                       data-testid="comment-annotation-chip"
                       onClick={() => onSelectAnnotation?.(rowAnnotationId)}
                       disabled={!onSelectAnnotation || !rowAnnotationAvailable}
-                      className="mb-1 inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded border border-border bg-muted px-1.5 py-px text-2xs text-muted-foreground [font:inherit] hover:border-brand hover:text-foreground disabled:cursor-default"
+                      className="mb-1 inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded border border-border bg-muted px-1.5 py-px text-2xs text-muted-foreground [font:inherit] hover:border-strong hover:text-foreground disabled:cursor-default"
                       title={
                         rowAnnotationAvailable
                           ? "跳转到该评论绑定的标注框"
@@ -1333,7 +1331,7 @@ export function CommentsPanel({
                 aria-label="发送目标"
                 value={activeTargetKey}
                 onChange={(event) => handleSendTargetChange(event.target.value)}
-                className="min-h-7 min-w-0 flex-1 cursor-pointer rounded border border-border bg-background px-1.5 text-xs text-foreground [font:inherit] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+                className="min-h-7 min-w-0 flex-1 cursor-pointer rounded border border-border bg-background px-1.5 text-xs text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 {sendTargetOptions.map((target) => (
                   <option key={discussionTargetKey(target)} value={discussionTargetKey(target)}>

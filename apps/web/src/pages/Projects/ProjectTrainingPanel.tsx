@@ -44,7 +44,7 @@ export function ProjectTrainingPanel({
   visible?: boolean;
   onAttemptSelect?: (id: string, runId: string) => void;
   scope?: string;
-  createButtonRef?: RefObject<HTMLButtonElement>;
+  createButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();

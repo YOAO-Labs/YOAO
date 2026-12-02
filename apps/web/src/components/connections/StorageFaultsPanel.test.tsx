@@ -89,7 +89,7 @@ it("shows retained failure count, scope and responsible role without claiming li
   expect(screen.getByText(/已接收失败观测 3 次/)).toHaveTextContent("保存的观测范围匹配");
   expect(screen.getByText(/处理方：平台管理员/)).toHaveTextContent("未指定个人");
   expect(screen.getByText(/没有记录不代表实时健康/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "未恢复", pressed: true })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "未恢复", checked: true })).toBeInTheDocument();
   expect(api.faults).toHaveBeenCalledWith("location", "active", 0, expect.any(AbortSignal));
 });
 
@@ -103,7 +103,7 @@ it("pages the selected status and resets pagination when the status changes", as
   );
   const recovered = { ...fault, state: "recovered" as const, recovered_at: "2026-10-25T01:02:00Z" };
   api.faults.mockResolvedValue(page([recovered]));
-  fireEvent.click(screen.getByRole("button", { name: "已恢复" }));
+  fireEvent.click(screen.getByRole("radio", { name: "已恢复" }));
   await screen.findByText("恢复观测");
   expect(api.faults).toHaveBeenLastCalledWith("location", "recovered", 0, expect.any(AbortSignal));
   expect(screen.getByText("未恢复 1 · 已恢复 2")).toBeInTheDocument();

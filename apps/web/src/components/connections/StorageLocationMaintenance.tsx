@@ -115,7 +115,7 @@ function MaintenanceOwner({ location }: { location: StorageLocationOut }) {
     >
       <summary className="cursor-pointer px-4 py-3 font-medium">位置访问维护</summary>
       {open && (
-        <div className="min-w-0 space-y-3 border-t border-border p-4">
+        <div className="min-w-0 space-y-3 px-4 pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs leading-relaxed text-muted-foreground">
               关闭新访问后，等待已登记的实际 I/O 收尾，再确认停止。
@@ -403,11 +403,11 @@ function MaintenanceActions({
             <p>
               本次预览未收尾访问：<span className="tabular-nums">{review.open_operations}</span>
             </p>
-            <details className="rounded-md border border-border">
-              <summary className="cursor-pointer p-3 text-xs font-medium">
+            <details>
+              <summary className="cursor-pointer py-2 text-xs font-medium">
                 查看已保存关系的影响盘点
               </summary>
-              <div className="border-t border-border p-3">
+              <div className="py-1">
                 <StorageMaintenanceDetails data={review.impact} />
               </div>
             </details>

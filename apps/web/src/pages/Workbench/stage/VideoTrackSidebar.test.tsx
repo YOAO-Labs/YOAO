@@ -226,7 +226,7 @@ describe("VideoTrackSidebar Mask 多选", () => {
     fireEvent.click(button, { shiftKey: true });
 
     expect(onSelect).toHaveBeenCalledWith("mask-1", { shift: true });
-    expect(button.parentElement?.className).toContain("bg-brand/10");
+    expect(button).toHaveAttribute("aria-pressed", "true");
   });
 });
 

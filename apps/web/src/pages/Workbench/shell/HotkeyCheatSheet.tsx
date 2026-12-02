@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw, Search, X } from "lucide-react";
+
+const LazyHotkeyStageFilter = lazy(() => import("./HotkeyStageFilter"));
 import type { AttributeSchema } from "@/api/projects";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { HighlightText } from "@/components/ui/HighlightText";
@@ -56,7 +58,7 @@ const STAGE_TEXT_CLASS: Record<HotkeyStage, string> = {
   threed: "text-stage-threed",
 };
 const SECTION_TITLE_CLASS =
-  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-xs font-bold uppercase tracking-[0.04em] text-foreground";
+  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-xs font-semibold uppercase tracking-[0.04em] text-foreground";
 
 interface HotkeyCheatSheetProps {
   open: boolean;
@@ -417,7 +419,7 @@ export function HotkeyCheatSheet({
             <span
               key={s}
               data-hotkey-stage={s}
-              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-2xs ${STAGE_CHIP_CLASS[s]}`}
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-xs ${STAGE_CHIP_CLASS[s]}`}
             >
               <span aria-hidden="true" className="size-1 rounded-full bg-current" />
               {HOTKEY_STAGE_LABEL[s]}
@@ -432,12 +434,12 @@ export function HotkeyCheatSheet({
           <span className={PRIMARY_LINE_CLASS}>
             <HighlightText text={h.desc} query={query} />
             {state?.customized && (
-              <span className="rounded-full bg-brand/10 px-1.5 py-px text-2xs font-medium text-brand">
+              <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-medium text-foreground">
                 已自定义
               </span>
             )}
             {disabled && (
-              <span className="rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground">
+              <span className="rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
                 已停用
               </span>
             )}
@@ -451,7 +453,7 @@ export function HotkeyCheatSheet({
             )}
             {state && state.conflictsWith.length > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-2xs text-status-danger"
+                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-xs text-status-danger"
                 title="与其他命令争用同一按键，已暂停执行；请在面板中修正"
               >
                 <AlertTriangle aria-hidden="true" className="size-3" />
@@ -542,7 +544,7 @@ export function HotkeyCheatSheet({
                 <span className={KEYS_LINE_CLASS}>
                   <button
                     type="button"
-                    className="inline-flex flex-wrap items-center justify-end gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex flex-wrap items-center justify-end gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     title={`点击修改主组合（${modKey} 为平台主修饰键）`}
                     onClick={() => startRecording(h.id, 0)}
                     disabled={!editing}
@@ -554,7 +556,7 @@ export function HotkeyCheatSheet({
                   {state.bindings.length > 1 ? (
                     <button
                       type="button"
-                      className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       title="点击修改备用组合"
                       onClick={() => startRecording(h.id, 1)}
                       disabled={!editing}
@@ -641,7 +643,7 @@ export function HotkeyCheatSheet({
     if (digitRows.length === 0 && (!showAttributes || filteredAttr.length === 0)) return null;
     return (
       <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
-        <div className="text-xs font-bold uppercase tracking-[0.04em] text-foreground">
+        <div className="text-xs font-semibold uppercase tracking-[0.04em] text-foreground">
           项目类别与属性
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -795,7 +797,7 @@ export function HotkeyCheatSheet({
                 placeholder="搜索动作 / 按键 / 生效条件…"
                 value={query}
                 onFocus={cancelRecording}
-                className="h-9 w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="h-9 w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 onChange={(event) => {
                   setQuery(event.target.value);
                   if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -806,58 +808,23 @@ export function HotkeyCheatSheet({
                   type="button"
                   aria-label="清空搜索"
                   onClick={() => setQuery("")}
-                  className="absolute right-0 top-0 flex h-9 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  className="absolute right-0 top-0 flex h-9 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <X className="size-3.5" />
                 </button>
               )}
             </div>
-            <div
-              role="radiogroup"
-              aria-label="工作台类型"
-              className="flex rounded-md border border-border p-0.5 text-xs"
-            >
-              {(
-                [
-                  ["current", `当前工作台（${HOTKEY_STAGE_LABEL[currentStage]}）`],
-                  ["all", "全部类型"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-label={
-                    value === "current"
-                      ? `当前工作台（${HOTKEY_STAGE_LABEL[currentStage]}）`
-                      : label
-                  }
-                  aria-checked={stageFilter === value}
-                  onClick={() => setStageFilter(value)}
-                  className={`flex-1 rounded-[4px] px-2 py-1 transition-none ${
-                    stageFilter === value
-                      ? "bg-card font-medium text-foreground shadow-none"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {value === "current" ? (
-                    <>
-                      {"当前工作台（"}
-                      <span className={`font-medium ${STAGE_TEXT_CLASS[currentStage]}`}>
-                        {HOTKEY_STAGE_LABEL[currentStage]}
-                      </span>
-                      {"）"}
-                    </>
-                  ) : (
-                    label
-                  )}
-                </button>
-              ))}
-            </div>
-            <TabsList
-              aria-label="快捷键分类"
-              className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0 md:flex-col md:items-stretch"
-            >
+            {open && (
+              <Suspense fallback={null}>
+                <LazyHotkeyStageFilter
+                  stageFilter={stageFilter}
+                  currentStage={currentStage}
+                  stageTextClass={STAGE_TEXT_CLASS[currentStage]}
+                  onChange={setStageFilter}
+                />
+              </Suspense>
+            )}
+            <TabsList aria-label="快捷键分类" className="w-full gap-1">
               {HOTKEY_CATEGORIES.map((item) => (
                 <TabsTrigger
                   key={item}
@@ -865,7 +832,7 @@ export function HotkeyCheatSheet({
                   onClick={() => {
                     if (q && item === category) setCategory(item);
                   }}
-                  className="h-9 flex-none justify-start px-3 transition-none data-[state=active]:bg-card data-[state=active]:shadow-none"
+                  className="justify-start px-3 transition-none"
                 >
                   {HOTKEY_CATEGORY_LABEL[item]}
                 </TabsTrigger>

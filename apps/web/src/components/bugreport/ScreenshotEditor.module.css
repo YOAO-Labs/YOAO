@@ -43,9 +43,14 @@
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  color: #fff;
-  background: var(--sc-brand);
-  border-color: var(--sc-brand);
+  color: var(--sc-primary-foreground);
+  background: var(--sc-primary);
+  border-color: var(--sc-primary);
+}
+
+.primaryButton:enabled:hover {
+  background: var(--sc-primary-hover);
+  border-color: var(--sc-primary-hover);
 }
 
 .ghostButton {

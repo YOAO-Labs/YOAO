@@ -35,8 +35,8 @@ const stage = (page: Page) => page.getByTestId("workbench-stage");
 const picker = (page: Page) => page.getByTestId("class-picker-popover");
 const mode = (page: Page, name: "角点" | "中心") =>
   page
-    .getByRole("group", { name: "画框起点", exact: true })
-    .getByRole("button", { name, exact: true });
+    .getByRole("radiogroup", { name: "画框起点", exact: true })
+    .getByRole("radio", { name, exact: true });
 const pathOf = (url: string) => new URL(url).pathname;
 const inference = /\/api\/v1\/projects\/[^/]+\/ml-backends\/[^/]+\/interactive-annotating$/;
 async function json<T>(response: APIResponse | Response): Promise<T> {
@@ -238,7 +238,7 @@ async function open(page: Page, fixture: Case) {
   await page.getByRole("button", { name: "标准标注布局", exact: true }).click();
   await expect(stage(page)).toHaveAttribute("data-image-ready", "true", { timeout: 20_000 });
   await page.getByTestId("tool-btn-box").click();
-  await expect(mode(page, "角点")).toHaveAttribute("aria-pressed", "true");
+  await expect(mode(page, "角点")).toHaveAttribute("aria-checked", "true");
 }
 async function bounds(page: Page) {
   return stage(page).evaluate((node) => {
@@ -480,7 +480,7 @@ test.describe("H1 center bbox creation", () => {
     await page.getByTestId("tool-btn-select").click();
     await expect(page.getByTestId("bbox-creation-mode")).toBeHidden();
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "中心")).toHaveAttribute("aria-pressed", "true");
+    await expect(mode(page, "中心")).toHaveAttribute("aria-checked", "true");
     await mode(page, "角点").click();
     const second = await drag(page, [0.7, 0.3], [0.8, 0.4], { alt: true, releaseAlt: true });
     const b = await save(page, fixture);
@@ -492,7 +492,7 @@ test.describe("H1 center bbox creation", () => {
     await mode(page, "中心").click();
     await reloadAndRead(page, request, fixture, [a, b, c]);
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "角点")).toHaveAttribute("aria-pressed", "true");
+    await expect(mode(page, "角点")).toHaveAttribute("aria-checked", "true");
     expect(fixture.writes).toHaveLength(3);
   });
 
@@ -632,7 +632,7 @@ test.describe("H1 candidate modifier compatibility", () => {
     expect(result.annotation.annotation_type).toBe("raster_mask");
     await expect(picker(page)).toBeHidden();
     await page.getByTestId("tool-btn-box").click();
-    await expect(mode(page, "中心")).toHaveAttribute("aria-pressed", "true");
+    await expect(mode(page, "中心")).toHaveAttribute("aria-checked", "true");
     await page.reload();
     await expect(stage(page)).toHaveAttribute("data-image-ready", "true");
     const rle = await json(

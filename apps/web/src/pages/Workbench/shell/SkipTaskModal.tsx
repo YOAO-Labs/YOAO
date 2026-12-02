@@ -49,7 +49,7 @@ export function SkipTaskModal({ open, isSubmitting, onClose, onConfirm }: SkipTa
               value={r}
               checked={reason === r}
               onChange={() => setReason(r)}
-              className="cursor-pointer accent-brand"
+              className="cursor-pointer accent-primary"
             />
             <span>{REASON_LABELS[r]}</span>
           </label>

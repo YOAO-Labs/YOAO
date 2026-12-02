@@ -17,7 +17,7 @@ export function cspNoncePlugin(): Plugin {
         if (!/name=["']csp-nonce["']/.test(out)) {
           out = out.replace(
             /<head>/i,
-            `<head>\n    <meta name="csp-nonce" content="${PLACEHOLDER}" />`,
+            `<head>\n    <meta name="csp-nonce" content="${PLACEHOLDER}" property="csp-nonce" nonce="${PLACEHOLDER}" />`,
           );
         }
         return out;

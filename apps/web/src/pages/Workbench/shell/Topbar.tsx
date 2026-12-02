@@ -182,7 +182,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 min-w-0 w-32 max-w-full rounded border border-border bg-card px-2 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-[1000px]:hidden"
+      className="h-7 min-w-0 w-32 max-w-full rounded border border-border bg-card px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -432,7 +432,6 @@ export function Topbar({
             <>
               {onToggleTracker && (
                 <Button
-                  variant="ai"
                   size="sm"
                   onClick={onToggleTracker}
                   aria-label="追踪"
@@ -446,7 +445,7 @@ export function Topbar({
                         ? "聚焦画布级多目标追踪"
                         : "打开追踪面板，发现或播种多个新目标"
                   }
-                  className="h-7 px-3 disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
+                  className="h-7 px-3 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
                   data-testid="workbench-ai-tracker"
                 >
                   {trackerRunning ? (
@@ -463,7 +462,6 @@ export function Topbar({
               )}
               {onRunAi && (
                 <Button
-                  variant="ai"
                   size="sm"
                   onClick={onRunAi}
                   aria-label={aiLabel}
@@ -477,7 +475,7 @@ export function Topbar({
                         ? `聚焦${aiLabel} AI 面板`
                         : `打开${aiLabel} AI 面板，对${isVideoTask ? "当前帧" : "当前图片"}运行 AI`
                   }
-                  className="h-7 px-3 disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
+                  className="h-7 px-3 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
                   data-testid="workbench-ai-single"
                 >
                   {aiRunning ? (

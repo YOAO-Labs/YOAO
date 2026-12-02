@@ -334,8 +334,10 @@ export function DropdownMenu(props: DropdownMenuProps) {
                 }}
                 className={cn(
                   "flex w-full appearance-none items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-2 text-left text-sm font-normal text-muted-foreground",
-                  (it.active || focused) && "bg-accent",
-                  it.active && "font-semibold text-foreground",
+                  !it.disabled &&
+                    (it.active
+                      ? "bg-selected font-semibold text-foreground"
+                      : focused && "bg-accent"),
                   it.disabled && "cursor-not-allowed text-muted-foreground/60 opacity-60",
                 )}
               >
@@ -346,7 +348,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
                     {it.kbd}
                   </span>
                 )}
-                {it.active && !it.kbd && <Icon name="check" size={12} className="text-brand" />}
+                {it.active && !it.disabled && !it.kbd && (
+                  <Icon name="check" size={12} className="text-foreground" />
+                )}
               </button>
             );
           })}

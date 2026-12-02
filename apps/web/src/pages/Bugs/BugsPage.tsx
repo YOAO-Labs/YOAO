@@ -1,9 +1,12 @@
 import { useListPagination } from "@/hooks/useListPagination";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { bugReportsApi, type BugReportDetail } from "@/api/bug-reports";
 import { useToastStore } from "@/components/ui/Toast";
 import { Icon } from "@/components/ui/Icon";
@@ -238,8 +241,8 @@ export function BugsPage() {
   };
 
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>Bug 反馈管理</h1>
+    <Page layout="fill">
+      <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
 
       <FilterGroup label="筛选" hideLabel className={styles.filters}>
         <FilterSelect
@@ -275,10 +278,10 @@ export function BugsPage() {
       )}
 
       <div className={detailId ? styles.layoutWithDetail : styles.layout}>
-        <div className={`${listStyles.surface} min-w-0 self-start`}>
+        <div className={listStyles.pane}>
           {loading && <div className={styles.emptyState}>加载中...</div>}
           {!loading && items.length === 0 && <div className={styles.emptyState}>暂无反馈</div>}
-          <div className={listStyles.scroll}>
+          <div className={listStyles.viewport}>
             <table className={`${listStyles.table} min-w-[540px]`}>
               <thead>
                 <tr className={styles.headerRow}>
@@ -422,22 +425,20 @@ export function BugsPage() {
               </div>
             )}
 
-            <div className={styles.statusActions}>
+            <SegmentedControl
+              aria-label="问题状态"
+              value={detail.status}
+              onValueChange={(next) => {
+                if (next && next !== detail.status) void updateStatus(detail.id, next);
+              }}
+              className="mb-3.5 flex-wrap"
+            >
               {STATUS_OPTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => updateStatus(detail.id, s)}
-                  disabled={detail.status === s}
-                  className={
-                    detail.status === s
-                      ? `${styles.statusButton} ${styles.statusButtonActive}`
-                      : styles.statusButton
-                  }
-                >
+                <SegmentedControlItem key={s} value={s} className="h-7">
                   {statusLabel[s]}
-                </button>
+                </SegmentedControlItem>
               ))}
-            </div>
+            </SegmentedControl>
 
             <div className={styles.commentsSection}>
               <div className={styles.sectionTitle}>评论 ({detail.comments?.length ?? 0})</div>
@@ -490,6 +491,6 @@ export function BugsPage() {
           </div>
         )}
       </div>
-    </div>
+    </Page>
   );
 }

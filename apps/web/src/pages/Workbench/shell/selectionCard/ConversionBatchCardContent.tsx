@@ -21,7 +21,7 @@ export function ConversionBatchCardContent({
   return (
     <div className={BODY_CLASS}>
       <div className="text-sm text-foreground">
-        已选 <b className="text-brand tabular-nums">{count}</b> 个同类型标注
+        已选 <b className="text-foreground tabular-nums">{count}</b> 个同类型标注
         <div className="mt-1 text-xs text-muted-foreground">来源类型：{sourceType}</div>
       </div>
       <ActionBar label="批量转换操作">

@@ -39,12 +39,24 @@ describe("CreateProjectWizard", () => {
   it("名称边界：空白和一个字符不能继续，两个非空字符可以无来源创建", async () => {
     renderUI();
     expect(screen.getByRole("dialog", { name: "新建项目" })).toBeVisible();
-    const input = screen.getByPlaceholderText(/智能门店货架/);
+    const input = screen.getByRole("textbox", { name: "项目名称" });
     const next = screen.getByRole("button", { name: /下一步/ });
     expect(next).toBeDisabled();
     fireEvent.change(input, { target: { value: " A " } });
     expect(next).toBeDisabled();
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription("名称需 2-60 字符");
     fireEvent.change(input, { target: { value: " AB " } });
+    expect(input).toBeValid();
+    expect(input).not.toHaveAccessibleDescription();
+    expect(next).toBeEnabled();
+    const due = screen.getByLabelText("截止日期（可空）");
+    fireEvent.change(due, { target: { value: "2000-01-01" } });
+    expect(due).toBeInvalid();
+    expect(due).toHaveAccessibleDescription("截止日期不能早于今天");
+    expect(next).toBeDisabled();
+    fireEvent.change(due, { target: { value: "" } });
+    expect(due).toBeValid();
     expect(next).toBeEnabled();
     fireEvent.click(next);
     expect(screen.getByRole("button", { name: /上一步/ })).toBeEnabled();

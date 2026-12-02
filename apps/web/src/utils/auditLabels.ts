@@ -1,5 +1,7 @@
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.login": "登录",
+  "auth.logout": "退出登录",
+  "auth.logout_all": "全部退出登录",
   "user.invite": "邀请用户",
   "user.register": "完成注册",
   "user.role_change": "变更角色",
@@ -10,10 +12,27 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "project.update": "更新项目",
   "project.transfer": "转移项目",
   "project.delete": "删除项目",
+  "project.export": "导出项目",
   "project.member_add": "添加成员",
   "project.member_remove": "移除成员",
+  "project.member_role_change": "变更项目角色",
+  "batch.created": "创建批次",
+  "batch.status_changed": "更新批次状态",
+  "batch.rejected": "退回批次",
+  "batch.reset_to_draft": "重置批次",
+  "batch.deleted": "删除批次",
+  "batch.distribute_even": "均匀分派批次",
+  "batch.assignment_apply": "应用批次分派",
+  "batch.bulk_archive": "批量归档批次",
+  "batch.bulk_delete": "批量删除批次",
+  "batch.bulk_reassign": "批量重派批次",
+  "batch.bulk_activate": "批量激活批次",
+  "batch.export": "导出批次",
   "dataset.create": "创建数据集",
   "dataset.delete": "删除数据集",
+  "dataset.link": "关联数据集",
+  "dataset.unlink": "取消关联数据集",
+  "dataset.import": "导入数据集",
   "storage.fault": "存储访问故障",
   "storage.fault.recovered": "存储访问恢复",
   "dataset_source.protection_update": "更新来源保护责任",
@@ -59,3 +78,25 @@ export const AUDIT_TARGET_TYPES = [
   "bug_report",
   "video_tracker_job",
 ];
+
+export const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
+  user: "用户",
+  project: "项目",
+  project_member: "项目成员",
+  task: "任务",
+  batch: "批次",
+  dataset: "数据集",
+  storage_location: "存储位置",
+  annotation: "标注",
+  invitation: "邀请",
+  system: "系统",
+  ml_backend: "模型服务",
+  ml_service_pool: "服务池",
+  trainer_plugin: "训练插件",
+  bug_report: "Bug 反馈",
+  video_tracker_job: "视频追踪",
+};
+
+export function auditTargetTypeLabel(targetType: string): string {
+  return AUDIT_TARGET_TYPE_LABELS[targetType] ?? targetType;
+}

@@ -11,7 +11,8 @@ import { useRetryVideoAsset, useVideoAssetFailures } from "@/hooks/useStorage";
 import { useToastStore } from "@/components/ui/Toast";
 import { useQueryClient } from "@tanstack/react-query";
 import type { VideoAssetFailureItem, VideoAssetKind } from "@/api/storage";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { StorageLocationsConsole } from "@/components/connections/StorageLocationsConsole";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -23,7 +24,7 @@ const VIDEO_ASSET_LABELS: Record<VideoAssetKind, string> = {
   chunk: "视频分块",
   frame: "帧缓存",
 };
-const CARD_TITLE_CLASS = "m-0 text-sm font-semibold";
+const CARD_TITLE_CLASS = "m-0 text-md font-semibold";
 
 function assetDetail(asset: VideoAssetFailureItem): string {
   if (asset.asset_type === "chunk") return `chunk #${asset.chunk_id ?? "?"}`;
@@ -80,13 +81,13 @@ function VideoAssetFailuresPanel() {
   const tdClass = "px-3 py-2.5 align-middle";
 
   return (
-    <div className="mt-4">
+    <div>
       <Card>
-        <div className="flex justify-between gap-3 border-b border-border px-4 py-3.5">
+        <div className="flex justify-between gap-3 px-4 py-3.5">
           <div>
-            <h3 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
+            <h2 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
               视频资产失败
-            </h3>
+            </h2>
             <p className="mt-[3px] text-xs text-muted-foreground">
               集中查看视频信息、预览、帧时间表、分块和帧缓存的失败记录。
             </p>
@@ -118,7 +119,7 @@ function VideoAssetFailuresPanel() {
         ) : isError && !data ? null : items.length === 0 ? (
           !isError && (
             <div className="px-4 py-8.5 text-center text-sm text-muted-foreground">
-              <Icon name="check" size={26} className="mb-2 opacity-[0.28]" />
+              <Icon name="check" size={26} className="mx-auto mb-2 opacity-[0.28]" />
               <div>当前可见范围暂无视频资产失败记录</div>
             </div>
           )
@@ -242,22 +243,21 @@ function StoragePageOwner() {
     }
   };
   return (
-    <PageContainer>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">存储管理</h1>
-          <p className="text-sm text-muted-foreground">
-            维护存储位置与平台用途，查看节点能力和关联来源。
-          </p>
-        </div>
-        <Button onClick={handleRefresh}>
-          <Icon name="refresh" size={13} />
-          刷新状态
-        </Button>
-      </div>
-      <StorageLocationsConsole />
-      <StorageUsagePanel />
-      <VideoAssetFailuresPanel />
-    </PageContainer>
+    <Page>
+      <PageHeader
+        title={NAV.storage.label}
+        description="维护存储位置与平台用途，查看节点能力和关联来源。"
+        actions={
+          <Button onClick={handleRefresh}>
+            <Icon name="refresh" size={13} />
+            刷新状态
+          </Button>
+        }
+      />
+      <StorageLocationsConsole
+        usagePanel={<StorageUsagePanel />}
+        videoFailuresPanel={<VideoAssetFailuresPanel />}
+      />
+    </Page>
   );
 }

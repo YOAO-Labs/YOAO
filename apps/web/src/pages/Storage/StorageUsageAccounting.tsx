@@ -152,7 +152,7 @@ function AccountingOwner({ accounting, reconciliation, schedule, onAccessDenied 
   }
 
   return (
-    <details className="border-t border-border">
+    <details>
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium">增量账目与周期对账</summary>
       <div className="space-y-4 px-4 pb-4">
         <section aria-label="已确认增量">
@@ -250,7 +250,7 @@ function AccountingOwner({ accounting, reconciliation, schedule, onAccessDenied 
           </p>
         </section>
 
-        <section aria-label="最近对账" className="border-t border-border pt-3">
+        <section aria-label="最近对账">
           <h3 className="text-sm font-semibold">最近对账</h3>
           {reconciliation ? (
             <>
@@ -306,7 +306,7 @@ function AccountingOwner({ accounting, reconciliation, schedule, onAccessDenied 
           </p>
         </section>
 
-        <form noValidate onSubmit={save} className="border-t border-border pt-3">
+        <form noValidate onSubmit={save}>
           <h3 className="text-sm font-semibold">周期计划</h3>
           <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
             {saved?.status === "paused"

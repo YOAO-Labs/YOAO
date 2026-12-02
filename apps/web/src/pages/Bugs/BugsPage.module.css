@@ -1,23 +1,8 @@
-.page {
-  height: 100%;
-  padding: 24px;
-  overflow: auto;
-  scrollbar-gutter: stable;
-}
-
-.title {
-  margin: 0 0 16px;
-  color: var(--sc-foreground);
-  font-size: 18px;
-  font-weight: 700;
-}
-
 .filters,
 .layout,
 .layoutWithDetail,
 .detailHeader,
 .metaRow,
-.statusActions,
 .commentForm,
 .attachmentLink {
   display: flex;
@@ -36,17 +21,19 @@
   border-radius: var(--radius-md);
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .totalText {
   color: var(--sc-muted-foreground);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .layout,
 .layoutWithDetail {
   display: grid;
+  flex: 1;
+  min-height: 0;
   gap: 14px;
 }
 
@@ -79,7 +66,7 @@
 }
 
 .idCell {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -119,7 +106,7 @@
 .reopenPill,
 .reopenPillLarge {
   border: 1px solid oklch(0.85 0.1 45);
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
   background: oklch(0.95 0.04 45);
   color: oklch(0.55 0.18 45);
 }
@@ -127,12 +114,12 @@
 .reopenPill {
   margin-left: 6px;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: var(--text-xs);
 }
 
 .reopenPillLarge {
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .detailPanel {
@@ -142,7 +129,7 @@
   scrollbar-gutter: stable;
   border-radius: var(--radius-md);
   background: var(--sc-muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .detailHeader {
@@ -236,36 +223,12 @@
 }
 
 .resolution {
-  padding: 8px;
-  border-radius: var(--radius-md);
-  background: var(--sc-card);
+  padding-top: 8px;
 }
 
 .mediumText,
 .commentAuthor {
   font-weight: 500;
-}
-
-.statusActions {
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-.statusButton {
-  padding: 3px 10px;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  background: var(--sc-card);
-  color: var(--sc-foreground);
-  cursor: pointer;
-  font-size: 11.5px;
-}
-
-.statusButtonActive {
-  background: var(--sc-brand);
-  color: #fff;
-  cursor: default;
 }
 
 .commentsSection {
@@ -290,9 +253,9 @@
 .rolePill {
   margin-left: 6px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
   background: var(--sc-card);
-  font-size: 10px;
+  font-size: var(--text-xs);
 }
 
 .commentTime {
@@ -313,7 +276,7 @@
   background: var(--sc-card);
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   resize: vertical;
 }
 
@@ -321,13 +284,18 @@
   padding: 6px 12px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
   cursor: pointer;
   font-size: 12px;
   font-weight: 500;
 }
 
+.sendButton:enabled:hover {
+  background: var(--sc-primary-hover);
+}
+
 .sendButtonDisabled {
   cursor: not-allowed;
+  opacity: 0.6;
 }

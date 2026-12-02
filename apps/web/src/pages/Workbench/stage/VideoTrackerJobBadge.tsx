@@ -15,8 +15,8 @@ const STATUS_STYLE: Record<
   },
   running: {
     label: "运行中",
-    className: "text-brand bg-brand/15",
-    cancelClassName: "!text-brand",
+    className: "text-status-positive bg-status-positive-soft",
+    cancelClassName: "!text-status-positive",
   },
   completed: {
     label: "完成",
@@ -40,8 +40,8 @@ const STATUS_STYLE: Record<
   },
   partially_reviewed: {
     label: "部分已审",
-    className: "text-status-warning bg-status-warning-soft",
-    cancelClassName: "!text-status-warning",
+    className: "text-status-caution bg-status-caution-soft",
+    cancelClassName: "!text-status-caution",
   },
   accepted: {
     label: "已接受",

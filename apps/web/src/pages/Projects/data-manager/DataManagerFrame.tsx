@@ -1,4 +1,4 @@
-import type { Ref, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import type { DataManagerSection } from "./dataManagerUrlState";
@@ -18,7 +18,6 @@ export function DataManagerFrame({
   section,
   onSectionChange,
   canViewMembers = false,
-  dataScrollRef,
   children,
 }: {
   projectId: string;
@@ -27,27 +26,17 @@ export function DataManagerFrame({
   section: DataManagerSection;
   onSectionChange: (section: DataManagerSection) => void;
   canViewMembers?: boolean;
-  dataScrollRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
-  const pageScrolling = section === "data";
-
   return (
-    <div
-      ref={pageScrolling ? dataScrollRef : undefined}
-      data-dm-scroll-owner={pageScrolling ? "data" : undefined}
-      className={cn(
-        "mx-auto flex h-full min-h-0 max-w-[1800px] flex-col px-4 pt-2 pb-3 text-foreground md:px-6",
-        pageScrolling ? "overflow-y-auto" : "overflow-hidden",
-      )}
-    >
-      <header className="shrink-0 border-b border-border pb-2">
+    <div className="mx-auto flex h-full min-h-0 max-w-[1800px] flex-col px-4 pt-2 pb-3 text-foreground md:px-6">
+      <header className="shrink-0 pb-2">
         <div className="flex items-start justify-between gap-4 max-md:flex-col">
           <div className="min-w-0">
             <button
               type="button"
-              className="mb-1 inline-flex min-h-7 items-center gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="mb-1 inline-flex min-h-7 items-center gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
               onClick={() =>
                 navigate(canViewMembers ? `/projects/${projectId}/settings` : "/dashboard")
               }
@@ -72,7 +61,7 @@ export function DataManagerFrame({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "min-h-10 rounded-md border border-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:flex-1",
+                    "min-h-10 rounded-md border border-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted max-md:flex-1",
                     active ? "border-border bg-muted text-foreground" : "text-muted-foreground",
                   )}
                   onClick={() => onSectionChange(item.key)}
@@ -92,7 +81,7 @@ export function DataManagerFrame({
           </nav>
         </div>
       </header>
-      <div className={cn("flex flex-col pt-3", !pageScrolling && "min-h-0 flex-1")}>{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col pt-3">{children}</div>
     </div>
   );
 }

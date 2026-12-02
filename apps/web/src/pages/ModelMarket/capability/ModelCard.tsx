@@ -24,10 +24,8 @@ import {
 } from "./labels";
 import { WarmButton } from "./WarmButton";
 
-const TAG_CLASS =
-  "mono rounded-sm bg-muted px-2 py-px text-2xs leading-[1.5] text-muted-foreground";
 const VARIANT_PILL_BASE =
-  "inline-flex items-center rounded-full border px-2 py-px text-2xs leading-[1.6]";
+  "inline-flex items-center rounded-full border px-2 py-px text-xs leading-[1.6]";
 
 export function ModelCard({
   item,
@@ -174,14 +172,14 @@ export function ModelCard({
         <div className="flex flex-col gap-2">
           <Row label="推理框架">
             {infra ? (
-              <span className={TAG_CLASS}>{infraLabel(infra)}</span>
+              <Badge className="font-mono">{infraLabel(infra)}</Badge>
             ) : (
-              <span className={TAG_CLASS}>—</span>
+              <Badge className="font-mono">—</Badge>
             )}
           </Row>
           {m.model_family && (
             <Row label="模型族">
-              <span className="mono rounded-full border border-border px-2 py-px text-2xs text-muted-foreground">
+              <span className="mono rounded-full border border-border px-2 py-px text-xs text-muted-foreground">
                 {m.model_family}
               </span>
             </Row>
@@ -189,45 +187,45 @@ export function ModelCard({
           <Row label="可接受输入">
             {(m.supported_inputs?.length ?? 0) > 0 ? (
               m.supported_inputs!.map((i) => (
-                <span key={i} className={TAG_CLASS}>
+                <Badge key={i} className="font-mono">
                   {inputLabel(i)}
-                </span>
+                </Badge>
               ))
             ) : (
-              <span className={TAG_CLASS}>整图</span>
+              <Badge className="font-mono">整图</Badge>
             )}
           </Row>
 
           <Row label="输出几何">
             {geom.length > 0 ? (
               geom.map((g) => (
-                <span key={g} className={TAG_CLASS}>
+                <Badge key={g} className="font-mono">
                   {g}
-                </span>
+                </Badge>
               ))
             ) : (
-              <span className={TAG_CLASS}>—</span>
+              <Badge className="font-mono">—</Badge>
             )}
           </Row>
 
           <Row label="输出属性">
             {attrs.length > 0 ? (
               attrs.map((a) => (
-                <span key={a} className={TAG_CLASS}>
+                <Badge key={a} className="font-mono">
                   {a}
-                </span>
+                </Badge>
               ))
             ) : (
-              <span className={TAG_CLASS}>—</span>
+              <Badge className="font-mono">—</Badge>
             )}
           </Row>
 
           {resourceEntries.length > 0 && (
             <Row label="资源">
               {resourceEntries.map(([k, v]) => (
-                <span key={k} className={TAG_CLASS}>
+                <Badge key={k} className="font-mono">
                   {k}: {String(v)}
-                </span>
+                </Badge>
               ))}
             </Row>
           )}
@@ -250,7 +248,7 @@ export function ModelCard({
                           key={v.value}
                           className={
                             v.recommended
-                              ? `${VARIANT_PILL_BASE} border-brand/30 bg-brand/10 text-brand`
+                              ? `${VARIANT_PILL_BASE} border-strong bg-secondary font-medium text-secondary-foreground`
                               : `${VARIANT_PILL_BASE} border-border bg-muted text-muted-foreground`
                           }
                           title={v.note ?? undefined}

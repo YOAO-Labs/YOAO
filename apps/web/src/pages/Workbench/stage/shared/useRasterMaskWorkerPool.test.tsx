@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RasterMaskWorkerPool } from "./rasterMaskWorkerPool";
 import { useRasterMaskWorkerPool } from "./useRasterMaskWorkerPool";
+import { useRasterResourceCoordinator } from "./useRasterResourceCoordinator";
 
 describe("useRasterMaskWorkerPool", () => {
   afterEach(() => {
@@ -10,20 +11,23 @@ describe("useRasterMaskWorkerPool", () => {
     vi.unstubAllGlobals();
   });
 
-  it("StrictMode 模拟卸载不会销毁仍在使用的任务级 Worker 池", async () => {
+  it("StrictMode 下标注与审核共用的任务资源可以挂载并在退出后释放", async () => {
     vi.stubGlobal("Worker", class {});
-    const dispose = vi.spyOn(RasterMaskWorkerPool.prototype, "dispose");
-    const view = renderHook(() => useRasterMaskWorkerPool("task-1"), {
-      wrapper: StrictMode,
-    });
+    const view = renderHook(
+      () => {
+        const resources = useRasterResourceCoordinator({ taskId: "task-1" });
+        return useRasterMaskWorkerPool("task-1", resources);
+      },
+      { wrapper: StrictMode },
+    );
 
     await act(async () => Promise.resolve());
-    expect(view.result.current).toBeDefined();
-    expect(dispose).not.toHaveBeenCalled();
+    const pool = view.result.current!;
+    expect(pool.getSnapshot().disposed).toBe(false);
 
     view.unmount();
     await act(async () => Promise.resolve());
-    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(pool.getSnapshot().disposed).toBe(true);
   });
 
   it("切换任务后只销毁旧池，保留新池", async () => {

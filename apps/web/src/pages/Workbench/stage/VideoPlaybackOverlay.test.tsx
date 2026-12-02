@@ -947,22 +947,23 @@ describe("densityBinGradient", () => {
     tracks: VideoTimelineDensityBin["tracks"],
   ): VideoTimelineDensityBin => ({ index: 0, from: 0, to: 1, density, tracks });
 
-  it("fills with accent when bin has density but no track ownership (legacy bbox)", () => {
+  it("uses the selection palette when bin has density but no track ownership (legacy bbox)", () => {
     const gradient = densityBinGradient(bin(3, []));
 
     expect(gradient).toMatch(/^linear-gradient\(to top, /);
-    const stops = gradient.match(/color-mix\([^)]+\)/g) ?? [];
+    const stops = gradient.match(/color-mix\(in oklch, .+? 68%, transparent\)/g) ?? [];
     expect(stops).toHaveLength(2);
-    expect(stops[0]).toContain("var(--sc-brand)");
+    expect(stops[0]).toContain("var(--sc-canvas-selection)");
+    expect(stops[1]).toBe(stops[0]);
     expect(gradient).toContain("0.00%");
     expect(gradient).toContain("100%");
   });
 
-  it("tops up the remainder with accent when tracks cover only part of the density", () => {
+  it("tops up the remainder with the selection palette when tracks cover only part of the density", () => {
     const gradient = densityBinGradient(bin(4, [{ trackId: "t1", count: 2 }]));
 
     expect(gradient).toContain(densityHelpers.color("t1"));
-    expect(gradient).toContain("var(--sc-brand)");
+    expect(gradient).toContain("var(--sc-canvas-selection)");
     expect(gradient).toContain("0.00%");
     expect(gradient).toContain("50.00%");
     expect(gradient).toContain("100%");
@@ -973,7 +974,7 @@ describe("densityBinGradient", () => {
     const gradient = densityBinGradient(bin(2, [{ trackId: "t1", count: 2 }]), overrides);
 
     expect(gradient).toContain("oklch(0.7 0.2 200)");
-    expect(gradient).not.toContain("var(--sc-brand)");
+    expect(gradient).not.toContain("var(--sc-canvas-selection)");
   });
 
   it("stacks tracks in iteration order (stable for same-count tracks)", () => {

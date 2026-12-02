@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
+import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -214,32 +215,40 @@ function Column({
           </button>
         )}
       </div>
-      {members.length === 0 && (
+      {members.length === 0 ? (
         <div className={styles.emptyMembers}>暂无成员，请先在「成员管理」中添加</div>
+      ) : (
+        <Listbox
+          aria-label={`选择${title}`}
+          deselectable
+          value={selectedId}
+          onValueChange={(next) => onSelect(next)}
+        >
+          {members.map((m) => {
+            const checked = selectedId === m.user_id;
+            return (
+              <ListboxItem
+                key={m.id}
+                value={m.user_id}
+                label={`${m.user_name} ${m.user_email}`}
+                className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
+              >
+                <span className={clsx(styles.radioMark, checked && styles.radioMarkChecked)}>
+                  {checked && <span className={styles.radioMarkInner} />}
+                </span>
+                <UserAvatar
+                  size="sm"
+                  user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
+                />
+                <span className={styles.memberText}>
+                  <span className={styles.memberName}>{m.user_name}</span>
+                  <span className={styles.memberEmail}>{m.user_email}</span>
+                </span>
+              </ListboxItem>
+            );
+          })}
+        </Listbox>
       )}
-      {members.map((m) => {
-        const checked = selectedId === m.user_id;
-        return (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onSelect(checked ? null : m.user_id)}
-            className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
-          >
-            <span className={clsx(styles.radioMark, checked && styles.radioMarkChecked)}>
-              {checked && <span className={styles.radioMarkInner} />}
-            </span>
-            <UserAvatar
-              size="sm"
-              user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
-            />
-            <span className={styles.memberText}>
-              <span className={styles.memberName}>{m.user_name}</span>
-              <span className={styles.memberEmail}>{m.user_email}</span>
-            </span>
-          </button>
-        );
-      })}
     </div>
   );
 }

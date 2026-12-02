@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Badge } from "@/components/ui/Badge";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { AttributesMeta, AttributeMetaEntry } from "@/types";
 import { Switch } from "@/components/ui/Switch";
-import { usePopover } from "@/hooks/usePopover";
 import type { DirtyTracker } from "../state/useDirtyTracker";
+
+const LazyAttributeDescriptionPopover = lazy(() => import("./AttributeDescriptionPopover"));
 
 const INPUT_CLASS =
   "appearance-none rounded-[3px] border border-border bg-card px-1.5 py-1 text-xs text-foreground";
@@ -198,27 +198,27 @@ export function AttributeForm({
           {f.label}
           {f.required && <span className="ml-1 text-status-danger">*</span>}
           {attributesMeta?.[f.key]?.origin === "ai" && (
-            <span
+            <Badge
+              variant="ai"
               title={aiChipTitle(attributesMeta[f.key])}
               data-testid={`attr-ai-origin-${f.key}`}
-              className="rounded-[3px] border border-brand/30 bg-brand/10 px-1 py-px text-2xs font-semibold leading-[1.2] text-brand"
             >
               ✦ AI
-            </span>
+            </Badge>
           )}
           {context === "video" && f.mutable === true && (
-            <span
+            <Badge
+              variant="warning"
               title="逐 keyframe 可变（mutable）"
               data-testid={`attr-mutable-badge-${f.key}`}
-              className="rounded-[3px] border border-amber-500/40 bg-status-caution-soft px-1.5 py-px text-2xs font-semibold uppercase leading-[1.2] tracking-[0.3px] text-status-caution"
             >
               逐帧
-            </span>
+            </Badge>
           )}
           {f.description && <DescriptionPopover description={f.description} />}
           {f.hotkey && (f.type === "boolean" || f.type === "select") && (
             <span
-              className="mono rounded-[3px] border border-b-2 border-brand/30 bg-brand/10 px-1.5 py-px text-2xs font-semibold text-brand"
+              className="mono rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-px text-2xs font-semibold text-foreground"
               title={hotkeyBadgeTitle(f.hotkey)}
             >
               ⌨ {f.hotkey}
@@ -303,7 +303,7 @@ export function AttributeForm({
               disabled={readOnly}
               onChange={(e) => setValue(Number(e.target.value))}
               data-attribute-key={f.key}
-              className="flex-1 accent-brand"
+              className="flex-1 accent-primary"
             />
             <span className="mono min-w-[2.5ch] text-right text-xs text-muted-foreground">
               {typeof v === "number" ? v : (f.min ?? 0)}
@@ -342,7 +342,7 @@ export function AttributeForm({
             type="button"
             data-testid="attribute-shortcut-region-heading"
             onClick={() => regionRef.current?.focus()}
-            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-2xs font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-2xs font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             title="点击启用属性快捷键；焦点离开区域自动停用"
           >
             属性快捷键
@@ -365,7 +365,9 @@ export function AttributeForm({
             }}
             className={cn(
               "flex flex-col gap-0.5 rounded-md border px-1 py-0.5 outline-none transition-none",
-              regionActive ? "border-brand/50 ring-2 ring-brand/15" : "border-dashed border-border",
+              regionActive
+                ? "border-strong shadow-[inset_2px_0_0_var(--sc-foreground)]"
+                : "border-dashed border-border",
             )}
           >
             {fieldsList}
@@ -375,7 +377,7 @@ export function AttributeForm({
               data-testid="attribute-shortcut-region-hint"
             >
               {regionActive ? (
-                <span className="text-brand">属性快捷键已启用 · 数字键切换属性，Esc 退出</span>
+                <span className="text-foreground">属性快捷键已启用 · 数字键切换属性，Esc 退出</span>
               ) : (
                 <span className="text-muted-foreground">
                   点击此区域启用后，数字键切换属性；画布数字键仍切换类别
@@ -392,63 +394,30 @@ export function AttributeForm({
 }
 
 function DescriptionPopover({ description }: { description: string }) {
-  const pop = usePopover();
-  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const [engaged, setEngaged] = useState(false);
+
+  const fallbackButton = (
+    <button
+      type="button"
+      onMouseEnter={() => setEngaged(true)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setEngaged(true);
+      }}
+      aria-label={`查看说明：${description.slice(0, 50)}`}
+      className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
+    >
+      i
+    </button>
+  );
+
+  if (!engaged) {
+    return <span className="relative inline-flex">{fallbackButton}</span>;
+  }
 
   return (
-    <span
-      ref={(node) => {
-        containerRef.current = node;
-        pop.anchorRef.current = node;
-      }}
-      onMouseEnter={() => pop.setOpen(true)}
-      onMouseLeave={() => pop.close()}
-      className="relative inline-flex"
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          pop.toggle();
-        }}
-        aria-label={`查看说明：${description.slice(0, 50)}`}
-        className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
-      >
-        i
-      </button>
-      {pop.open && (
-        <div
-          ref={pop.popoverRef as React.MutableRefObject<HTMLDivElement | null>}
-          role="tooltip"
-          className="absolute left-0 top-[calc(100%+4px)] z-workbench-modal min-w-[180px] max-w-[280px] rounded border border-border bg-card px-2.5 py-2 text-xs leading-normal text-foreground shadow-lg [pointer-events:auto]"
-        >
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              a: ({ href, children }) => (
-                <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand">
-                  {children}
-                </a>
-              ),
-              p: ({ children }) => <p className="mb-1.5">{children}</p>,
-              ul: ({ children }) => <ul className="mb-1.5 pl-4">{children}</ul>,
-              ol: ({ children }) => <ol className="mb-1.5 pl-4">{children}</ol>,
-              code: ({ children }) => (
-                <code className="rounded-[3px] border border-border bg-muted px-1 py-px font-mono text-xs text-muted-foreground">
-                  {children}
-                </code>
-              ),
-              strong: ({ children }) => (
-                <strong className="font-semibold text-foreground">{children}</strong>
-              ),
-              em: ({ children }) => <em className="text-muted-foreground">{children}</em>,
-              li: ({ children }) => <li className="mb-0.5">{children}</li>,
-            }}
-          >
-            {description}
-          </ReactMarkdown>
-        </div>
-      )}
-    </span>
+    <Suspense fallback={<span className="relative inline-flex">{fallbackButton}</span>}>
+      <LazyAttributeDescriptionPopover description={description} initialOpen />
+    </Suspense>
   );
 }

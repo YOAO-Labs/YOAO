@@ -206,14 +206,31 @@ describe("UsersPage", () => {
   it("点击「角色」tab → 显示角色卡片", () => {
     installUsersApi();
     renderUsers();
-    const roleTab = screen.getAllByRole("button").find((b) => b.textContent?.includes("角色"));
-    fireEvent.click(roleTab!);
-    expect(screen.getAllByText("超级管理员").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("tab", { name: /^角色/ }));
+    const roles = screen.getByRole("tabpanel", { name: /^角色/ });
+    expect(within(roles).getByText("超级管理员")).toBeVisible();
+  });
+
+  it("成员数更新时保留键盘焦点，不切换当前面板", async () => {
+    const actor = userEvent.setup();
+    const stats = { total: 21, online: 2, weekly_active: 5 };
+    installUsersApi({ total: 21, stats });
+    const { queryClient } = renderUsers("/users?tab=roles");
+    const members = await screen.findByRole("tab", { name: "成员 (21)" });
+    screen.getByRole("tab", { name: /^角色/, selected: true }).focus();
+    await actor.keyboard("{ArrowLeft}");
+    expect(members).toHaveFocus();
+    stats.total = 22;
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByRole("tab", { name: "成员 (22)" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: /^角色/ })).toBeVisible();
+    expect(locationSearch()).toBe("?tab=roles");
   });
 
   it("项目管理员打开带全局范围的邀请记录，只查询、统计和导出自己的邀请", async () => {
     seedAuthUser(createTestUser({ id: ACTOR_ID, role: "project_admin" }));
-    installUsersApi();
+    const actor = userEvent.setup();
+    installUsersApi({ total: 21, pages: 2 });
     const reads: URL[] = [];
     const own = {
       id: "own-invite",
@@ -257,10 +274,23 @@ describe("UsersPage", () => {
         return new HttpResponse(null, { status: 404 });
       }),
     );
-    renderUsers("/users?q=Alice&invite_q=sample&invite_scope=all");
-    await screen.findByText("Alice");
-    fireEvent.click(screen.getByRole("button", { name: "邀请记录" }));
-    expect(await screen.findByText(own.email)).toBeVisible();
+    const search = "?q=Alice&role=employee&page=2&invite_q=sample&invite_scope=all";
+    renderUsers(`/users${search}`);
+    const members = await screen.findByRole("tab", { name: /^成员/, selected: true });
+    const memberPanel = screen.getByRole("tabpanel", { name: /^成员/ });
+    expect(await within(memberPanel).findByText("Alice")).toBeVisible();
+    expect(members).toHaveAttribute("aria-controls", memberPanel.id);
+    members.focus();
+    await actor.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+    const invitations = screen.getByRole("tab", { name: "邀请记录", selected: false });
+    expect(invitations).toHaveFocus();
+    expect(memberPanel).toBeVisible();
+    expect(locationSearch()).toBe(search);
+    expect(reads).toHaveLength(0);
+    await actor.keyboard("{Enter}");
+    const invitePanel = screen.getByRole("tabpanel", { name: "邀请记录" });
+    expect(invitations).toHaveAttribute("aria-controls", invitePanel.id);
+    expect(await within(invitePanel).findByText(own.email)).toBeVisible();
     expect(reads.filter((url) => url.searchParams.get("scope") !== "me").map(String)).toEqual([]);
     expect(screen.queryByText(other.email)).not.toBeInTheDocument();
     expect(await screen.findByText("筛选结果 1")).toBeVisible();
@@ -278,7 +308,11 @@ describe("UsersPage", () => {
       expect(url.searchParams.get("scope"), url.href).toBe("me");
       expect(url.searchParams.get("search"), url.href).toBe("sample");
     }
-    expect(new URLSearchParams(locationSearch()).get("q")).toBe("Alice");
+    await actor.click(screen.getByRole("button", { name: "浏览器后退" }));
+    expect(locationSearch()).toBe(search);
+    expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
+    const restored = screen.getByRole("tabpanel", { name: /^成员/ });
+    expect(within(restored).getByText("Alice")).toBeVisible();
   });
 
   it("点击「导出名单」→ 以当前筛选请求 CSV + toast 成功", async () => {
@@ -351,13 +385,12 @@ describe("UsersPage", () => {
     await screen.findByText("Alice");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: /邀请成员/ }));
-    await screen.findByText(target.display_id, { selector: "option" });
     fireEvent.change(screen.getByPlaceholderText("newuser@your-org.com"), {
       target: { value: " Tom+Review@Example.ORG " },
     });
-    fireEvent.change(screen.getByPlaceholderText("输入或选择项目名称"), {
-      target: { value: target.name },
-    });
+    const projectInput = screen.getByPlaceholderText("输入或选择项目名称");
+    await actor.click(projectInput);
+    await actor.click(await screen.findByRole("option", { name: new RegExp(target.display_id) }));
     fireEvent.change(screen.getByLabelText(/^项目职责/), { target: { value: "reviewer" } });
     fireEvent.change(screen.getByPlaceholderText("例如：标注组A"), {
       target: { value: "  质检组  " },
@@ -451,8 +484,7 @@ describe("UsersPage", () => {
   it("数据组 tab 空态 → 显示暂无数据组提示", () => {
     installUsersApi({ groups: [] });
     renderUsers();
-    const groupTab = screen.getAllByRole("button").find((b) => b.textContent?.includes("数据组"));
-    fireEvent.click(groupTab!);
+    fireEvent.click(screen.getByRole("tab", { name: /^数据组/ }));
     expect(screen.getByText(/暂无数据组/)).toBeInTheDocument();
   });
 
@@ -717,5 +749,48 @@ describe("UsersPage", () => {
       expect(screen.getByTestId("location-search")).toHaveTextContent(/^$/);
       expect(screen.getByLabelText("账号状态")).toHaveValue("active");
     });
+  });
+
+  it("tracks indeterminate header state, row selection styling, and docked selection bar actions", async () => {
+    installUsersApi();
+    renderUsers();
+    await screen.findByText("Alice");
+
+    const selectAll = screen.getByRole("checkbox", { name: "选择本页成员" });
+    expect(selectAll).toBeInstanceOf(HTMLInputElement);
+    if (!(selectAll instanceof HTMLInputElement)) {
+      throw new Error("expected select-all checkbox input");
+    }
+    const aliceRow = screen.getByRole("row", { name: /Alice/ });
+    const bobRow = screen.getByRole("row", { name: /Bob/ });
+
+    expect(screen.queryByRole("region", { name: "成员批量操作" })).not.toBeInTheDocument();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(aliceRow).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 Alice" }));
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(true);
+    expect(aliceRow).toHaveAttribute("data-selected", "true");
+    expect(bobRow).not.toHaveAttribute("data-selected");
+
+    const bar = screen.getByRole("region", { name: "成员批量操作" });
+    expect(bar).toHaveAttribute("data-placement", "dock");
+    expect(within(bar).getByText("已选择 1 名成员")).toBeInTheDocument();
+    expect(within(bar).getByText("可跨页累计")).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "批量分配数据组" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 Bob" }));
+    expect(selectAll).toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(bobRow).toHaveAttribute("data-selected", "true");
+    expect(within(bar).getByText("已选择 2 名成员")).toBeInTheDocument();
+
+    fireEvent.click(within(bar).getByRole("button", { name: "清除选择" }));
+    expect(screen.queryByRole("region", { name: "成员批量操作" })).not.toBeInTheDocument();
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(aliceRow).not.toHaveAttribute("data-selected");
+    expect(bobRow).not.toHaveAttribute("data-selected");
   });
 });

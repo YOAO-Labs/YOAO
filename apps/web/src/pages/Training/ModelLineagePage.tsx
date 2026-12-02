@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -12,7 +13,7 @@ import {
   type NodeKind,
   type ModelDecisionCreate,
 } from "@/api/modelLineage";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -187,10 +188,10 @@ export function ModelLineagePage() {
   }
   if (!Object.prototype.hasOwnProperty.call(kindNames, kind))
     return (
-      <PageContainer>
+      <Page>
         <p role="alert">无法识别这条记录的类型</p>
         <Link to={`/projects/${id}/learning?tab=models`}>返回模型</Link>
-      </PageContainer>
+      </Page>
     );
   return (
     <LineageContent
@@ -353,7 +354,7 @@ function LineageContent({
   };
   const nodeLink = (node: LineageNode) => (
     <Link
-      className="break-words font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="break-words font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
       to={nodeHref(node)}
     >
       {node.name} <span className="font-normal text-muted-foreground">{kindNames[node.kind]}</span>
@@ -361,7 +362,7 @@ function LineageContent({
   );
   const node = query.data?.node;
   const detailUrl = node ? existingDetail(projectId, node) : undefined;
-  const Container = embedded ? "div" : PageContainer;
+  const Container = embedded ? "div" : Page;
   return (
     <Container>
       {!embedded && (
@@ -492,19 +493,20 @@ function LineageContent({
               <h2 id="lineage-related" className="text-sm font-semibold">
                 相关记录
               </h2>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <SegmentedControl<string>
+                aria-labelledby="lineage-related"
+                value={relation ?? null}
+                onValueChange={(next) => {
+                  if (next !== null) update({ relation: next, cursor: undefined });
+                }}
+                className="mt-3 flex-wrap"
+              >
                 {query.data.sections.map((section) => (
-                  <Button
-                    key={section}
-                    size="sm"
-                    variant={relation === section ? "primary" : "default"}
-                    aria-pressed={relation === section}
-                    onClick={() => update({ relation: section, cursor: undefined })}
-                  >
+                  <SegmentedControlItem key={section} value={section}>
                     {relationNames[section] ?? section}
-                  </Button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
               {!relation && (
                 <p className="mt-3 text-xs text-muted-foreground">
                   选择一类记录，按页查看来源和使用记录。

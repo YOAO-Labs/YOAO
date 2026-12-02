@@ -383,7 +383,7 @@ describe("ToolDock · 视频范围命令", () => {
     const onPointerDown = (event: Event) => captured.push(event.composedPath());
     document.addEventListener("pointerdown", onPointerDown, true);
     try {
-      const scopeButton = screen.getByRole("button", { name: "轨迹范围" });
+      const scopeButton = screen.getByRole("radio", { name: "轨迹范围" });
       await user.click(scopeButton);
       expect(captured[captured.length - 1]).toContain(scopeButton);
       expect(scopeButton).toHaveAttribute("data-workbench-video-tool-command");
@@ -393,8 +393,8 @@ describe("ToolDock · 视频范围命令", () => {
       expect(screen.getByTestId("video-tool-scope")).toHaveAttribute("data-scope", "frame");
       expect(screen.getByTestId("video-tool-btn-polygon")).toHaveAttribute("aria-pressed", "true");
       rerender(<ToolDock {...props} videoTool="polygon-track" videoToolScope="track" />);
-      expect(screen.getByRole("button", { name: "轨迹范围" })).toHaveAttribute(
-        "aria-pressed",
+      expect(screen.getByRole("radio", { name: "轨迹范围" })).toHaveAttribute(
+        "aria-checked",
         "true",
       );
       expect(screen.getByTestId("video-tool-scope")).toHaveAttribute("data-scope", "track");
@@ -424,7 +424,7 @@ describe("ToolDock · 视频范围命令", () => {
         onSetVideoToolScope={onSetVideoToolScope}
       />,
     );
-    const button = screen.getByRole("button", { name: "轨迹范围" });
+    const button = screen.getByRole("radio", { name: "轨迹范围" });
     button.focus();
     await user.keyboard("{Enter}");
     expect(onSetVideoToolScope).toHaveBeenCalledTimes(1);

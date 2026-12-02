@@ -118,10 +118,7 @@ export function TrainingStudyPanel({
     setError("");
   };
   return (
-    <section
-      aria-label="参数搜索"
-      className="mb-5 min-w-0 rounded-xl border border-border bg-card p-4"
-    >
+    <section aria-label="参数搜索" className="mb-5 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -135,7 +132,7 @@ export function TrainingStudyPanel({
         </button>
         <Link
           to={`/projects/${projectId}/learning/new?mode=study`}
-          className="text-xs text-primary hover:underline"
+          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           新建参数搜索
         </Link>
@@ -220,7 +217,7 @@ export function TrainingStudyPanel({
                   ["可用余额", secondsLabel(study.accounting.remaining_seconds)],
                   ["原生时间总上限", secondsLabel(study.plan.budgets.max_native_seconds)],
                 ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg bg-muted p-3">
+                  <div key={label}>
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="mt-1 font-medium">{value}</dd>
                   </div>
@@ -241,12 +238,9 @@ export function TrainingStudyPanel({
               <p className="mt-3 flex items-center gap-1 text-2xs text-muted-foreground">
                 计划摘要 <CopyValueButton value={study.plan_digest} label="复制搜索计划摘要" />
               </p>
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 divide-y divide-border">
                 {trials.items.map((trial) => (
-                  <article
-                    key={trial.id}
-                    className="min-w-0 rounded-lg border border-border p-3 text-xs"
-                  >
+                  <article key={trial.id} className="min-w-0 py-3 text-xs">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <p className="min-w-0 break-words font-medium">
                         试验 {trial.ordinal} · {JSON.stringify(trial.values)}
@@ -301,7 +295,7 @@ export function TrainingStudyPanel({
                     {trial.run_id && (
                       <Link
                         to={`/projects/${projectId}/learning?tab=training&run=${trial.run_id}${trial.result ? `&attempt=${trial.result.attempt_id}` : ""}`}
-                        className="mt-2 inline-block text-primary hover:underline"
+                        className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       >
                         查看实验、日志与续训
                       </Link>
@@ -332,10 +326,7 @@ export function TrainingStudyPanel({
                     .map((trial) => `${trial.run_id}:${trial.result?.attempt_id}`)
                     .join(",");
                   return (
-                    <div
-                      key={group.compatibility_digest}
-                      className="min-w-0 rounded-lg bg-muted p-3 text-xs"
-                    >
+                    <div key={group.compatibility_digest} className="min-w-0 text-xs">
                       <h4 className="font-medium">兼容评估组 {index + 1} · 组内排名</h4>
                       <ol className="mt-2 space-y-1">
                         {ranked.map((trial, place) => (
@@ -354,7 +345,7 @@ export function TrainingStudyPanel({
                       </p>
                       {ranked.length >= 2 && (
                         <Link
-                          className="mt-2 inline-block text-primary hover:underline"
+                          className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           to={`/projects/${projectId}/learning/compare?runs=${encodeURIComponent(selections)}`}
                         >
                           比较组内前 {Math.min(4, ranked.length)} 个实验

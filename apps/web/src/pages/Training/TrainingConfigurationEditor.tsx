@@ -88,7 +88,7 @@ export function TrainingConfigurationEditor({
               type="button"
               key={key}
               aria-current={activeGroup === key ? "true" : undefined}
-              className={`mb-1 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs focus-visible:ring-2 focus-visible:ring-ring ${activeGroup === key ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              className={`mb-1 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs ${activeGroup === key ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => {
                 setActiveGroup(key);
                 const node = groups.current.get(key);
@@ -131,15 +131,15 @@ export function TrainingConfigurationEditor({
                   if (node) groups.current.set(key, node);
                   else groups.current.delete(key);
                 }}
-                className="scroll-mt-20 rounded-lg border border-border bg-card"
+                className="scroll-mt-20"
               >
-                <summary className="cursor-pointer py-3 pl-4 pr-24 text-xs font-medium">
+                <summary className="cursor-pointer py-3 pr-24 text-xs font-medium">
                   {label}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">
                     {matching.filter((field) => field.group === key).length} 项
                   </span>
                 </summary>
-                <div className="border-t border-border px-4 pb-2">
+                <div className="pb-2">
                   {modifiedOnly && !matching.some((field) => field.group === key) && (
                     <p className="py-3 text-xs text-muted-foreground">本组没有已修改的参数。</p>
                   )}

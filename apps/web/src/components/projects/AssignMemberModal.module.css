@@ -8,36 +8,11 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 11px;
-  font-size: 13.5px;
+  font-size: 14px;
   background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
-  outline: none;
   font-family: inherit;
-}
-
-.roleTabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.roleButton {
-  padding: 7px 10px;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  background: var(--sc-muted);
-  color: var(--sc-muted-foreground);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.roleButtonActive {
-  border-color: color-mix(in oklab, var(--sc-brand) 42%, var(--sc-border));
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  color: var(--sc-brand);
-  font-weight: 600;
 }
 
 .list {
@@ -71,7 +46,7 @@
 }
 
 .userButtonActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-selected);
 }
 
 .userButtonDisabled {
@@ -95,12 +70,12 @@
   height: 18px;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
-  color: var(--sc-brand);
 }
 
 .checkboxActive {
-  border-color: var(--sc-brand);
-  background: var(--sc-brand);
+  border-color: var(--sc-primary);
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .userBody {

@@ -157,7 +157,7 @@ function ChangeOwner({
   trigger,
 }: Props & {
   session: number;
-  trigger: RefObject<HTMLButtonElement>;
+  trigger: RefObject<HTMLButtonElement | null>;
 }) {
   const noun = {
     avatars: "头像",
@@ -503,7 +503,7 @@ function ChangeOwner({
                   value={selected?.location_id ?? ""}
                   disabled={applying}
                   onChange={(event) => select(event.target.value)}
-                  className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground disabled:opacity-50"
                 >
                   <option value="" disabled hidden />
                   {choices.map((option) => (

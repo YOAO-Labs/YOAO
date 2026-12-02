@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { useAuthStore } from "@/stores/authStore";
 import { randomId } from "@/utils/id";
 import { ProjectTrainingPanel } from "../Projects/ProjectTrainingPanel";
@@ -18,10 +18,10 @@ export function TrainingExperimentPage() {
     [id, runId, revision, userId],
   );
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={trainingListPath(id, "experiments", params)}
-        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         返回实验列表
@@ -34,6 +34,6 @@ export function TrainingExperimentPage() {
         initialRunId={runId}
         initialAttemptId={params.get("attempt") ?? ""}
       />
-    </PageContainer>
+    </Page>
   );
 }

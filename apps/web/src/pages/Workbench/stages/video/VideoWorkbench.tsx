@@ -231,7 +231,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
   ) {
     const { config: workbenchConfig } = useWorkbenchConfig();
     const workbenchVideo = workbenchConfig.video;
-    const confirmedManifest = useRef<TaskVideoManifestResponse>();
+    const confirmedManifest = useRef<TaskVideoManifestResponse>(undefined);
     const currentManifest = incomingManifest?.task_id === taskId ? incomingManifest : undefined;
     useLayoutEffect(() => {
       if (currentManifest) confirmedManifest.current = currentManifest;

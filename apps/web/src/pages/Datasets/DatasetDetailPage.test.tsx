@@ -525,14 +525,37 @@ describe("Dataset detail workbench", () => {
       "href",
       "/datasets?page=4",
     );
-    expect(screen.getByRole("button", { name: "网格视图" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "表格视图" }));
+    expect(screen.getByRole("radio", { name: "网格视图" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "表格视图" }));
     expect(screen.getByTestId("location")).toHaveTextContent("page=3");
     expect(screen.getByTestId("location")).not.toHaveTextContent("view=grid");
     expect(screen.getByText("含 Scene", { exact: false })).toBeVisible();
+  });
+  it("keeps the filtered page until a focused tab is selected and restores it on Back", async () => {
+    const user = userEvent.setup();
+    const path = "/datasets/dataset-one?view=grid&page=2&page_size=10&q=car";
+    mount(path);
+    const data = await screen.findByRole("tab", { name: "数据", selected: true });
+    const versions = screen.getByRole("tab", { name: "关联版本" });
+    data.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}");
+    expect(versions).toHaveFocus();
+    expect(data).toHaveAttribute("aria-selected", "true");
+    const dataPanel = screen.getByRole("tabpanel", { name: "数据" });
+    expect(data).toHaveAttribute("aria-controls", dataPanel.id);
+    expect(screen.getByTestId("location").textContent).toBe(path);
+    expect(datasetsApi.trainingVersions).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    const panel = screen.getByRole("tabpanel", { name: "关联版本" });
+    expect(panel.id).toBe(versions.getAttribute("aria-controls"));
+    expect(await within(panel).findByText("冻结首轮")).toBeVisible();
+    expect(screen.getByTestId("location").textContent).toBe(`${path}&tab=versions`);
+
+    await user.click(screen.getByRole("button", { name: "返回先前筛选" }));
+    expect(screen.getByTestId("location").textContent).toBe(path);
+    expect(screen.getByRole("tab", { name: "数据", selected: true })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "网格视图", checked: true })).toBeVisible();
   });
   it("loads a deep-linked item directly instead of searching all sample pages", async () => {
     mount("/datasets/dataset-one?item=outside");
@@ -757,7 +780,9 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
     selected: { id: "scene-a", display_id: "S1", name: "街道 A" },
   });
   mount("/datasets/dataset-one?scene_id=scene-a&extension=png");
-  await screen.findByRole("option", { name: "街道 A" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A"),
+  );
   expect(datasetsApi.listItems).toHaveBeenCalledWith(
     "dataset-one",
     expect.objectContaining({ scene_id: "scene-a", extension: "png" }),
@@ -766,7 +791,7 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
   fireEvent.click(screen.getByRole("button", { name: "清除更多条件" }));
   await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("extension="));
   expect(screen.getByTestId("location")).toHaveTextContent("scene_id=scene-a");
-  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("scene-a");
+  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A");
 });
 
 it("offers the complete current filter in a centered project choice", async () => {
@@ -821,11 +846,11 @@ it("shows archived source history in readonly mode and retains linked projects a
   } as never);
   mount("/datasets/dataset-one?tab=sources&source=src&scan=run");
   expect(await screen.findByText(/来源面板 dataset-one/)).toHaveAttribute("data-archived", "true");
-  fireEvent.click(screen.getByRole("button", { name: "项目关联" }));
+  fireEvent.click(screen.getByRole("tab", { name: "项目关联" }));
   await screen.findByRole("link", { name: "车辆检测" });
   expect(screen.queryByRole("button", { name: "取消关联" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "为整份数据集创建版本" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "关联版本" }));
+  fireEvent.click(screen.getByRole("tab", { name: "关联版本" }));
   expect(await screen.findByText("冻结首轮")).toBeVisible();
 });
 

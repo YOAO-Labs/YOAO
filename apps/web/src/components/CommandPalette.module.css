@@ -1,35 +1,12 @@
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  background: oklch(0 0 0 / 40%);
-  backdrop-filter: blur(2px);
-}
-
-.dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(560px, calc(100vw - 32px));
-  overflow: hidden;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-}
-
 .input {
-  padding: 14px 18px;
+  width: 100%;
+  padding: 10px 12px;
   color: var(--sc-foreground);
   font-family: inherit;
   font-size: 14px;
   background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--sc-border);
-  outline: none;
+  border: 1px solid var(--sc-input);
+  border-radius: var(--radius-md);
 }
 
 .results {
@@ -53,7 +30,7 @@
   text-transform: uppercase;
 }
 
-.resultButton {
+.result {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -67,9 +44,9 @@
   border-left: 2px solid transparent;
 }
 
-.resultButtonActive {
-  background: var(--sc-muted);
-  border-left-color: var(--sc-brand);
+.result[data-highlighted] {
+  background: var(--sc-selected);
+  border-left-color: var(--sc-foreground);
 }
 
 .kindBadge {
@@ -104,8 +81,6 @@
 .footer {
   display: flex;
   justify-content: space-between;
-  padding: 8px 18px;
   color: var(--sc-muted-foreground);
   font-size: 11px;
-  border-top: 1px solid var(--sc-border);
 }

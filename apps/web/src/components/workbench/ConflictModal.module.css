@@ -25,7 +25,7 @@
 }
 
 .warningIcon {
-  color: oklch(0.65 0.18 55);
+  color: var(--sc-status-caution);
 }
 
 .title {
@@ -36,7 +36,7 @@
 
 .description {
   margin: 0 0 20px;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-body);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -49,27 +49,35 @@
 
 .button {
   padding: 7px 16px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   border-radius: var(--radius-md);
 }
 
 .cancelButton {
-  color: var(--sc-foreground);
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
+  color: var(--sc-secondary-foreground);
+  background: var(--sc-secondary);
+  border: 1px solid var(--sc-border-strong);
 }
 
 .overwriteButton {
-  color: #fff;
-  background: oklch(0.6 0.18 35);
+  color: var(--sc-destructive-foreground);
+  background: var(--sc-destructive);
   border: none;
 }
 
 .reloadButton {
-  color: #fff;
+  color: var(--sc-primary-foreground);
   font-weight: 600;
-  background: var(--sc-brand);
+  background: var(--sc-primary);
   border: none;
+}
+
+.cancelButton:enabled:hover {
+  background: var(--sc-accent);
+}
+
+.reloadButton:enabled:hover {
+  background: var(--sc-primary-hover);
 }

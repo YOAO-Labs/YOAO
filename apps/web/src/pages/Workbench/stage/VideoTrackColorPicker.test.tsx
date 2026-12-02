@@ -4,9 +4,9 @@ import { TRACK_COLOR_PALETTE } from "./colors";
 import { VideoTrackColorPicker } from "./VideoTrackColorPicker";
 
 describe("VideoTrackColorPicker", () => {
-  it("renders every palette swatch and emits the picked color", () => {
+  it("renders every palette swatch and emits the picked color", async () => {
     const onPick = vi.fn();
-    const { getByLabelText } = render(
+    const { findByLabelText } = render(
       <VideoTrackColorPicker
         currentColor={TRACK_COLOR_PALETTE[0].value}
         hasOverride={false}
@@ -15,13 +15,13 @@ describe("VideoTrackColorPicker", () => {
         onClose={() => {}}
       />,
     );
-    fireEvent.click(getByLabelText(TRACK_COLOR_PALETTE[1].label));
+    fireEvent.click(await findByLabelText(TRACK_COLOR_PALETTE[1].label));
     expect(onPick).toHaveBeenCalledWith(TRACK_COLOR_PALETTE[1].value);
   });
 
-  it("shows reset only when an override exists and emits onReset", () => {
+  it("shows reset only when an override exists and emits onReset", async () => {
     const onReset = vi.fn();
-    const { queryByText, rerender, getByText } = render(
+    const { findByRole, queryByText, rerender, findByText } = render(
       <VideoTrackColorPicker
         currentColor={TRACK_COLOR_PALETTE[0].value}
         hasOverride={false}
@@ -30,6 +30,7 @@ describe("VideoTrackColorPicker", () => {
         onClose={() => {}}
       />,
     );
+    await findByRole("dialog", { name: "选择轨迹颜色" });
     expect(queryByText("恢复默认")).toBeNull();
 
     rerender(
@@ -41,13 +42,13 @@ describe("VideoTrackColorPicker", () => {
         onClose={() => {}}
       />,
     );
-    fireEvent.click(getByText("恢复默认"));
+    fireEvent.click(await findByText("恢复默认"));
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 
-  it("closes on Escape", () => {
+  it("closes on Escape", async () => {
     const onClose = vi.fn();
-    render(
+    const { findByRole } = render(
       <VideoTrackColorPicker
         currentColor={TRACK_COLOR_PALETTE[0].value}
         hasOverride={false}
@@ -56,6 +57,7 @@ describe("VideoTrackColorPicker", () => {
         onClose={onClose}
       />,
     );
+    await findByRole("dialog", { name: "选择轨迹颜色" });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

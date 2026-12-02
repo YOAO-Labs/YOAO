@@ -65,7 +65,10 @@ it("resumes invitation search during navigation debounce and preserves member ke
       await vi.advanceTimersByTimeAsync(100);
     });
     fireEvent.change(input, { target: { value: "fresh@example.test" } });
-    fireEvent.click(screen.getByRole("button", { name: "已接受" }));
+    expect(screen.getByRole("radio", { name: "待接受" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "已接受" }));
+    expect(screen.getByRole("radio", { name: "已接受" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "待接受" })).not.toBeChecked();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(249);
     });
@@ -123,7 +126,7 @@ it("paginates 1000 invitations and shares selected filters with stats and export
   fireEvent.click(screen.getByRole("button", { name: "筛选" }));
   fireEvent.change(screen.getByLabelText("邀请项目筛选"), { target: { value: "p1" } });
   fireEvent.change(screen.getByLabelText("邀请角色筛选"), { target: { value: "employee" } });
-  fireEvent.click(screen.getByRole("button", { name: "待接受" }));
+  fireEvent.click(screen.getByRole("radio", { name: "待接受" }));
   fireEvent.change(screen.getByLabelText("搜索邀请"), { target: { value: "test" } });
   const filters = {
     scope: "me",

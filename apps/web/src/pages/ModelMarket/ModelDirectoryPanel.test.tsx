@@ -109,17 +109,14 @@ describe("模型目录分组与详情", () => {
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "YOLO 目标检测" });
     expect(dialog).toHaveAttribute("data-slot", "sheet-content");
-    await user.click(within(dialog).getByRole("button", { name: "s" }));
-    expect(within(dialog).getByRole("button", { name: "s" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await user.click(within(dialog).getByRole("radio", { name: "s" }));
+    expect(within(dialog).getByRole("radio", { name: "s" })).toBeChecked();
     expect(within(dialog).getByText("0 · s-class")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "用于预标注 / 管线" })).toHaveAttribute(
       "href",
       "/ai-pre?project=project&catalog_model=small",
     );
-    await user.click(within(dialog).getByRole("button", { name: "n" }));
+    await user.click(within(dialog).getByRole("radio", { name: "n" }));
     expect(within(dialog).getByText("0 · n-class")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "用于预标注 / 管线" })).toHaveAttribute(
       "href",
@@ -172,7 +169,7 @@ describe("模型目录分组与详情", () => {
     await user.click(within(table).getByRole("button", { name: "查看详情" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("link", { name: "用于预标注 / 管线" })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "s" }));
+    await user.click(within(dialog).getByRole("radio", { name: "s" }));
     expect(within(dialog).getByText("实例离线")).toBeInTheDocument();
     expect(within(dialog).getByText("原生类别（2）")).toBeInTheDocument();
     expect(

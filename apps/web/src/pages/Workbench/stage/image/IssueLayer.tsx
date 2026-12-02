@@ -41,13 +41,13 @@ export function IssueLayer({
   const safeScale = Math.max(scale, 0.0001);
   const colors = useMemo(() => {
     const vars = [
-      "--sc-card",
-      "--sc-brand",
-      "--sc-status-info-alt",
-      "--sc-status-caution",
-      "--sc-status-danger",
-      "--sc-status-positive",
-      "--sc-muted-foreground",
+      "--sc-canvas-surface",
+      "--sc-canvas-selection",
+      "--sc-chart-sky",
+      "--sc-chart-amber",
+      "--sc-chart-rose",
+      "--sc-chart-emerald",
+      "--sc-canvas-muted-foreground",
     ];
     return Object.fromEntries(vars.map((name) => [name, cssVarToHex(name, theme)]));
   }, [theme]);
@@ -56,8 +56,8 @@ export function IssueLayer({
   const selectedStroke = ISSUE_PIN_SELECTED_STROKE_PX / safeScale;
   const highlightRing = ISSUE_PIN_HIGHLIGHT_RING_PX / safeScale;
   const textSize = ISSUE_PIN_SYMBOL_PX / safeScale;
-  const ringColor = colors["--sc-card"];
-  const highlightColor = colors["--sc-brand"];
+  const ringColor = colors["--sc-canvas-surface"];
+  const highlightColor = colors["--sc-canvas-selection"];
 
   return (
     <Layer name="issue-pins" listening={true}>

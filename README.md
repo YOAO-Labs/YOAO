@@ -64,7 +64,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 
 | 模块       | 技术                                                                            |
 | ---------- | ------------------------------------------------------------------------------- |
-| 前端       | React 18 · TypeScript · Vite · Konva · Three.js                                 |
+| 前端       | React 19 · TypeScript · Vite · Konva · Three.js                                 |
 | 后端       | FastAPI · SQLAlchemy 2 · Celery · PostgreSQL 16 · Redis 7 · MinIO · DuckDB      |
 | AI 与训练  | Grounded-SAM-2 · SAM 3 · Ultralytics YOLO · LibreYOLO · ONNX Runtime · RapidOCR |
 | 文档与集成 | VitePress · OpenAPI · `yoao-sdk`（Python SDK / CLI / TUI）                      |

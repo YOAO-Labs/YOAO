@@ -58,24 +58,24 @@ test("project popover and status controls share one applied state and cancel kee
   );
   await page.getByRole("button", { name: "筛选", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "高级筛选" });
-  await drawer.getByRole("button", { name: "已完成", exact: true }).click();
+  await drawer.getByRole("radio", { name: "已完成", exact: true }).click();
   await drawer.getByRole("button", { name: "取消", exact: true }).click();
   await expect(drawer).not.toBeVisible();
   expect(new URL(page.url()).searchParams.has("status")).toBe(false);
 
   await page.getByRole("button", { name: "筛选", exact: true }).click();
-  await drawer.getByRole("button", { name: "已完成", exact: true }).click();
+  await drawer.getByRole("radio", { name: "已完成", exact: true }).click();
   const completed = getResponse(page, "/projects/query", { status: "completed" });
   await drawer.getByRole("button", { name: "应用", exact: true }).click();
   await expect(drawer).not.toBeVisible();
   await checked(await completed);
   await expect.poll(() => new URL(page.url()).searchParams.get("status")).toBe("completed");
   const inProgress = getResponse(page, "/projects/query", { status: "in_progress" });
-  await page.getByRole("button", { name: "进行中", exact: true }).click();
+  await page.getByRole("radio", { name: "进行中", exact: true }).click();
   await checked(await inProgress);
   await page.getByRole("button", { name: "筛选", exact: true }).click();
-  await expect(drawer.getByRole("button", { name: "进行中", exact: true })).toHaveAttribute(
-    "aria-pressed",
+  await expect(drawer.getByRole("radio", { name: "进行中", exact: true })).toHaveAttribute(
+    "aria-checked",
     "true",
   );
   await drawer.getByRole("button", { name: "取消", exact: true }).click();
@@ -113,7 +113,7 @@ test("members restore filters, clear selection on filter changes, and isolate in
     page.getByRole("checkbox", { name: `选择 ${names.inactive}`, exact: true }),
   ).not.toBeChecked();
   const invitations = getResponse(page, "/invitations/query", { search: keys.invitations });
-  await page.getByRole("button", { name: /邀请记录/ }).click();
+  await page.getByRole("tab", { name: "邀请记录", exact: true }).click();
   const inviteResult = await checked(await invitations);
   expect(inviteResult.items.map((invite: { id: string }) => invite.id)).toEqual([
     filtering.operations.invitation_ids[0],
@@ -220,7 +220,7 @@ test("template default scope stays private and explicit all survives reload", as
   const allResponse = getResponse(page, "/project-templates", {
     search: keysOf(filtering).keys.templates,
   });
-  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await page.getByRole("radio", { name: "全部", exact: true }).click();
   const all = await checked(await allResponse);
   expect(all.map((item: { id: string }) => item.id).sort()).toEqual(
     [...filtering.operations.template_ids].sort(),

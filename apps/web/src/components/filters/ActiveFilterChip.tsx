@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
+import { badgeVariants } from "@/components/shadcn/ui/badge";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 
@@ -21,13 +22,14 @@ export const ActiveFilterChip = forwardRef<HTMLButtonElement, Props>(function Ac
       {invalid && <span className="ml-1 text-status-danger">无效</span>}
     </>
   );
-  const mainClass = "inline-flex min-w-0 items-center px-2 py-1 text-xs";
+  const mainClass = "inline-flex min-w-0 items-center px-2 py-1";
   return (
     <span
       data-filter-chip=""
       data-invalid={invalid || undefined}
       className={cn(
-        "inline-flex max-w-64 items-center overflow-hidden rounded-md border border-border bg-muted/40 text-foreground",
+        badgeVariants({ variant: "outline" }),
+        "max-w-64 gap-0 overflow-visible bg-selected p-0",
         invalid && "border-status-danger/40",
         className,
       )}
@@ -40,7 +42,7 @@ export const ActiveFilterChip = forwardRef<HTMLButtonElement, Props>(function Ac
           title={text}
           className={cn(
             mainClass,
-            "cursor-pointer bg-transparent hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "cursor-pointer rounded-[inherit] bg-transparent enabled:hover:bg-accent",
           )}
           onClick={onClick}
           {...props}
@@ -60,7 +62,7 @@ export const ActiveFilterChip = forwardRef<HTMLButtonElement, Props>(function Ac
             event.stopPropagation();
             onRemove();
           }}
-          className="inline-flex shrink-0 cursor-pointer items-center self-stretch border-l border-border bg-transparent px-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex shrink-0 cursor-pointer items-center self-stretch rounded-r-full border-l border-border bg-transparent px-1 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <Icon name="x" className="size-3" />
         </button>

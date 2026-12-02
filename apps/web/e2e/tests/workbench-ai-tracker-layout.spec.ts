@@ -147,7 +147,7 @@ test("AI 与视频追踪使用同一 Dockview 工作区，隐藏和预设不重�
   await expect(tracker).toBeVisible();
   await tracker.getByTestId("tracker-direction-backward").click();
   await expect(tracker.getByTestId("tracker-direction-backward")).toHaveAttribute(
-    "aria-pressed",
+    "aria-checked",
     "true",
   );
   const trackerWrapper = page.locator('[data-workbench-panel="video-tracker"]');
@@ -162,7 +162,7 @@ test("AI 与视频追踪使用同一 Dockview 工作区，隐藏和预设不重�
     await trackerWrapper.evaluate((node, original) => node === original, trackerIdentity),
   ).toBe(true);
   await expect(tracker.getByTestId("tracker-direction-backward")).toHaveAttribute(
-    "aria-pressed",
+    "aria-checked",
     "true",
   );
 

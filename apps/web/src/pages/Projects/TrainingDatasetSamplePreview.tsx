@@ -327,61 +327,55 @@ function SamplePreviewContent({
               个实例
             </span>
           </div>
-          <div className={`${listStyles.surface} mt-2`}>
-            <div className={listStyles.scroll}>
-              <table className={listStyles.table}>
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="py-2 font-medium">冻结类别</th>
-                    <th className="py-2 font-medium">
-                      {masks
-                        ? "前景像素 / 像素边界（右下不含）"
-                        : polygons
-                          ? "顶点数量"
-                          : "中心位置"}
-                    </th>
-                    <th className="py-2 font-medium">
-                      {masks || polygons ? "面积占比 / 来源标注" : "宽 × 高（归一化）"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {value.labels.map((box, index) => (
-                    <tr key={index} className="border-t border-border">
-                      <td className="py-2">{box.class_name}</td>
-                      <td className="py-2 tabular-nums">
-                        {isInstanceMask(box)
-                          ? `${box.area_pixels} px · [${box.bbox_xyxy.join(", ")}]`
-                          : box.type === "polygon"
-                            ? `${box.points.length} 个顶点`
-                            : `${box.x_center.toFixed(4)}, ${box.y_center.toFixed(4)}`}
-                      </td>
-                      <td className="py-2 tabular-nums">
-                        {box.type === "polygon" || isInstanceMask(box) ? (
-                          <span className="inline-flex items-center gap-1">
-                            {(box.area * 100).toFixed(2)}% ·
+          <div className={`${listStyles.scroll} mt-2`}>
+            <table className={listStyles.table}>
+              <thead className="text-muted-foreground">
+                <tr>
+                  <th className="py-2 font-medium">冻结类别</th>
+                  <th className="py-2 font-medium">
+                    {masks ? "前景像素 / 像素边界（右下不含）" : polygons ? "顶点数量" : "中心位置"}
+                  </th>
+                  <th className="py-2 font-medium">
+                    {masks || polygons ? "面积占比 / 来源标注" : "宽 × 高（归一化）"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {value.labels.map((box, index) => (
+                  <tr key={index} className="border-t border-border">
+                    <td className="py-2">{box.class_name}</td>
+                    <td className="py-2 tabular-nums">
+                      {isInstanceMask(box)
+                        ? `${box.area_pixels} px · [${box.bbox_xyxy.join(", ")}]`
+                        : box.type === "polygon"
+                          ? `${box.points.length} 个顶点`
+                          : `${box.x_center.toFixed(4)}, ${box.y_center.toFixed(4)}`}
+                    </td>
+                    <td className="py-2 tabular-nums">
+                      {box.type === "polygon" || isInstanceMask(box) ? (
+                        <span className="inline-flex items-center gap-1">
+                          {(box.area * 100).toFixed(2)}% ·
+                          <CopyValueButton
+                            value={box.annotation_id}
+                            kind="id"
+                            label="复制冻结标注 ID"
+                          />
+                          · 标注版本 {box.annotation_version}
+                          {isInstanceMask(box) && (
                             <CopyValueButton
-                              value={box.annotation_id}
-                              kind="id"
-                              label="复制冻结标注 ID"
+                              value={box.pixel_sha256}
+                              label="复制冻结掩码像素摘要"
                             />
-                            · 标注版本 {box.annotation_version}
-                            {isInstanceMask(box) && (
-                              <CopyValueButton
-                                value={box.pixel_sha256}
-                                label="复制冻结掩码像素摘要"
-                              />
-                            )}
-                          </span>
-                        ) : (
-                          `${box.width.toFixed(4)} × ${box.height.toFixed(4)}`
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          )}
+                        </span>
+                      ) : (
+                        `${box.width.toFixed(4)} × ${box.height.toFixed(4)}`
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}

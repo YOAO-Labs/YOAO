@@ -15,7 +15,6 @@ import type {
 import { projectsApi } from "@/api/projects";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -219,9 +218,9 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+    <section aria-label="视频任务历史" className={listStyles.pane}>
+      <div className={listStyles.viewport}>
+        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
             <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
             <div className="mt-1 text-xs text-muted-foreground">
@@ -237,7 +236,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <FilterGroup label="筛选" hideLabel compact>
             <FilterSelect
               aria-label="筛选视频项目"
@@ -310,7 +309,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
           )}
         </div>
 
-        <div className="flex flex-col gap-3 p-4">
+        <div className="py-3">
           {jobsQ.isLoading ? (
             <div className="p-4 text-center text-xs text-muted-foreground">加载中…</div>
           ) : jobsQ.isError ? (
@@ -356,40 +355,39 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
               </div>
             </div>
           )}
-
-          <ListPagination
-            label="视频追踪任务"
-            page={previousCursors.length}
-            pageSize={pageSize}
-            count={items.length}
-            hasNext={!!nextCursor}
-            loading={jobsQ.isFetching}
-            onPageSizeChange={(size) => {
-              resetPagination();
-              setSearchParams(
-                (current) => {
-                  const next = new URLSearchParams(current);
-                  if (size !== 20) next.set("video_page_size", String(size));
-                  else next.delete("video_page_size");
-                  return next;
-                },
-                { replace: false },
-              );
-            }}
-            onPageChange={(next) => {
-              if (next < previousCursors.length) {
-                const history = [...previousCursors];
-                setCursor(history.pop() ?? null);
-                setPreviousCursors(history);
-              } else if (nextCursor) {
-                setPreviousCursors((history) => [...history, cursor]);
-                setCursor(nextCursor);
-              }
-            }}
-          />
         </div>
-      </Card>
-    </div>
+      </div>
+      <ListPagination
+        label="视频追踪任务"
+        page={previousCursors.length}
+        pageSize={pageSize}
+        count={items.length}
+        hasNext={!!nextCursor}
+        loading={jobsQ.isFetching}
+        onPageSizeChange={(size) => {
+          resetPagination();
+          setSearchParams(
+            (current) => {
+              const next = new URLSearchParams(current);
+              if (size !== 20) next.set("video_page_size", String(size));
+              else next.delete("video_page_size");
+              return next;
+            },
+            { replace: false },
+          );
+        }}
+        onPageChange={(next) => {
+          if (next < previousCursors.length) {
+            const history = [...previousCursors];
+            setCursor(history.pop() ?? null);
+            setPreviousCursors(history);
+          } else if (nextCursor) {
+            setPreviousCursors((history) => [...history, cursor]);
+            setCursor(nextCursor);
+          }
+        }}
+      />
+    </section>
   );
 }
 
@@ -423,7 +421,7 @@ function JobRow({
         <td>
           <Button
             size="xs"
-            variant={job.status === "pending_review" ? "ai" : "ghost"}
+            variant={job.status === "pending_review" ? "default" : "ghost"}
             disabled={!job.task_id}
             onClick={onOpenWorkbench}
           >

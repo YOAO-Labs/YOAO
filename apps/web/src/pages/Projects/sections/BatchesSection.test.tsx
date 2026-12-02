@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const mockUseBatches = vi.fn();
@@ -165,5 +165,56 @@ describe("BatchesSection (smoke)", () => {
     expect(screen.getByText("批次 1")).toBeInTheDocument();
     expect(screen.queryByText("批次 11")).not.toBeInTheDocument();
     expect(screen.getAllByRole("checkbox")[0]).toBeChecked();
+  });
+
+  it("shows indeterminate header state, docked bulk actions in list view only, and clears selection", () => {
+    mockUseBatches.mockReturnValue({
+      data: [
+        { ...baseBatch, id: "b-1", display_id: "B-1", name: "批次一" },
+        { ...baseBatch, id: "b-2", display_id: "B-2", name: "批次二" },
+      ],
+      isLoading: false,
+    });
+    renderUI();
+
+    const selectAll = screen.getAllByRole("checkbox")[0];
+    expect(selectAll).toBeInstanceOf(HTMLInputElement);
+    if (!(selectAll instanceof HTMLInputElement)) {
+      throw new Error("expected select-all checkbox input");
+    }
+    const rowOne = screen.getByRole("row", { name: /批次一/ });
+    const rowTwo = screen.getByRole("row", { name: /批次二/ });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择批次 批次一" }));
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(true);
+    expect(rowOne).toHaveAttribute("data-selected", "true");
+    expect(rowTwo).not.toHaveAttribute("data-selected");
+
+    const bar = screen.getByRole("region", { name: "批次批量操作" });
+    expect(bar).toHaveAttribute("data-placement", "dock");
+    expect(within(bar).getByText("1", { selector: "strong" }).parentElement).toHaveTextContent(
+      "已选 1 个批次",
+    );
+    for (const label of ["激活", "通过", "驳回", "改派", "归档", "删除"]) {
+      expect(within(bar).getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    const clearButton = within(bar).getByRole("button", { name: "取消" });
+    expect(clearButton).toHaveAttribute("title", "取消选择");
+
+    fireEvent.click(screen.getByRole("tab", { name: "看板" }));
+    expect(screen.queryByRole("region", { name: "批次批量操作" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "列表" }));
+    const restoredBar = screen.getByRole("region", { name: "批次批量操作" });
+    fireEvent.click(within(restoredBar).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("region", { name: "批次批量操作" })).not.toBeInTheDocument();
+    const restoredSelectAll = screen.getAllByRole("checkbox")[0];
+    expect(restoredSelectAll).toBeInstanceOf(HTMLInputElement);
+    if (!(restoredSelectAll instanceof HTMLInputElement)) {
+      throw new Error("expected restored select-all checkbox input");
+    }
+    expect(restoredSelectAll.indeterminate).toBe(false);
+    expect(screen.getByRole("row", { name: /批次一/ })).not.toHaveAttribute("data-selected");
   });
 });

@@ -282,7 +282,7 @@ describe("MaskQcPanel", () => {
   it("可切到项目范围并保留 cursor 列表入口", () => {
     render(<MaskQcPanel {...props()} />);
     expect(mocks.useIssues).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "task-1" }));
-    fireEvent.click(screen.getByRole("button", { name: "整个项目" }));
+    fireEvent.click(screen.getByRole("radio", { name: "整个项目" }));
     expect(mocks.useIssues).toHaveBeenLastCalledWith(
       expect.objectContaining({ taskId: undefined }),
     );

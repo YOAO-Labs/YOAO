@@ -503,16 +503,16 @@ function invitationError(error: ApiError): string {
 
 function Brand() {
   return (
-    <div className={styles.brand}>
+    <div className={styles.identity}>
       <img
         src="/ai-annotation-platform-icon.svg"
         alt=""
         aria-hidden="true"
-        className={styles.brandIcon}
+        className={styles.identityIcon}
       />
       <div>
-        <div className={styles.brandTitle}>YOAO</div>
-        <div className={styles.brandSubtitle}>You Only Annotate Once</div>
+        <div className={styles.identityTitle}>YOAO</div>
+        <div className={styles.identitySubtitle}>You Only Annotate Once</div>
       </div>
     </div>
   );

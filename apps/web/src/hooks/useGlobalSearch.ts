@@ -5,12 +5,13 @@ import { searchApi, type SearchResponse } from "@/api/search";
 const EMPTY: SearchResponse = { projects: [], tasks: [], datasets: [], members: [] };
 
 export function useGlobalSearch(input: string, limit = 5) {
-  const [debounced, setDebounced] = useState(input);
+  const term = input.trim();
+  const [debounced, setDebounced] = useState(term);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(input.trim()), 200);
+    const t = setTimeout(() => setDebounced(term), 200);
     return () => clearTimeout(t);
-  }, [input]);
+  }, [term]);
 
   const query = useQuery({
     queryKey: ["global-search", debounced, limit],
@@ -19,9 +20,9 @@ export function useGlobalSearch(input: string, limit = 5) {
     staleTime: 30 * 1000,
   });
 
+  const current = term === debounced;
   return {
-    data: query.data ?? EMPTY,
-    isLoading: query.isFetching && debounced.length > 0,
-    debounced,
+    data: current ? (query.data ?? EMPTY) : EMPTY,
+    isLoading: term.length > 0 && (!current || query.isFetching),
   };
 }

@@ -29,6 +29,15 @@ describe("Sidebar layout", () => {
   beforeEach(() => {
     localStorage.removeItem("anno.sidebar-layout");
   });
+  it("marks just the matching navigation destination as current", () => {
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Sidebar reviewCount={4} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "项目管理", current: "page" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { current: "page" })).toHaveLength(1);
+  });
   it("restores expanded width after collapsing and remounting; retains named navigation and counts", () => {
     const view = mount();
     fireEvent.keyDown(handle(), { key: "End" });

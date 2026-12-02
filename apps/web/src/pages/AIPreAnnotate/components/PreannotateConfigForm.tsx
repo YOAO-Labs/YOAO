@@ -1,7 +1,7 @@
 import { useId } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CatalogModelSelect } from "./CatalogModelSelect";
 import { Icon } from "@/components/ui/Icon";
-import { TabRow } from "@/components/ui/TabRow";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { type TextOutputMode } from "@/hooks/usePreannotation";
 import { SchemaForm } from "@/pages/Workbench/components/SchemaForm";
@@ -10,16 +10,11 @@ import { PresetRow } from "./PresetRow";
 import type { PreannotateConfig, useCropRecognitionConfig } from "./usePreannotateConfig";
 import styles from "./ProjectDetailPanel.module.css";
 
-const OUTPUT_MODE_TABS = ["□ 框", "○ 掩膜", "⊕ 全部"];
+const ALL_OUTPUT_MODES: readonly TextOutputMode[] = ["box", "mask", "both"];
 const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
   box: "□ 框",
   mask: "○ 掩膜",
   both: "⊕ 全部",
-};
-const OUTPUT_MODE_BY_LABEL: Record<string, TextOutputMode> = {
-  "□ 框": "box",
-  "○ 掩膜": "mask",
-  "⊕ 全部": "both",
 };
 
 const GEOMETRIC_TASK_LABELS: Record<string, string> = {
@@ -254,27 +249,33 @@ export function PreannotateConfigForm({
               ? cfg.textOutputOptions.length > 1 && (
                   <div className={styles.field}>
                     <span className={styles.fieldLabel}>输出形态</span>
-                    <TabRow
-                      tabs={cfg.textOutputOptions.map((o) => OUTPUT_MODE_LABELS[o])}
-                      active={OUTPUT_MODE_LABELS[cfg.outputMode]}
-                      onChange={(label) => {
-                        const m = OUTPUT_MODE_BY_LABEL[label];
-                        if (m) cfg.setOutputMode(m);
-                      }}
-                    />
+                    <SegmentedControl
+                      aria-label="输出形态"
+                      value={cfg.outputMode}
+                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                    >
+                      {cfg.textOutputOptions.map((mode) => (
+                        <SegmentedControlItem key={mode} value={mode} className="h-7">
+                          {OUTPUT_MODE_LABELS[mode]}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
                   </div>
                 )
               : cfg.panelShape.showOutputMode && (
                   <div className={styles.field}>
                     <span className={styles.fieldLabel}>输出形态</span>
-                    <TabRow
-                      tabs={OUTPUT_MODE_TABS}
-                      active={OUTPUT_MODE_LABELS[cfg.outputMode]}
-                      onChange={(label) => {
-                        const m = OUTPUT_MODE_BY_LABEL[label];
-                        if (m) cfg.setOutputMode(m);
-                      }}
-                    />
+                    <SegmentedControl
+                      aria-label="输出形态"
+                      value={cfg.outputMode}
+                      onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
+                    >
+                      {ALL_OUTPUT_MODES.map((mode) => (
+                        <SegmentedControlItem key={mode} value={mode} className="h-7">
+                          {OUTPUT_MODE_LABELS[mode]}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
                   </div>
                 ))}
         </>

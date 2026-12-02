@@ -38,7 +38,7 @@ export function VideoKonvaTracksLayer({
   keypointSchema,
 }: VideoKonvaTracksLayerProps) {
   const { resolved: theme } = useTheme();
-  const occludedDotFill = useMemo(() => cssVarToHex("--sc-card", theme), [theme]);
+  const occludedDotFill = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
 
   return (
     <Layer name="tracks" listening={false}>

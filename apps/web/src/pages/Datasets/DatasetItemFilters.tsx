@@ -6,7 +6,7 @@ import { DatasetSceneFilter } from "./DatasetSceneFilter";
 import { availabilityLabels } from "./datasetsUrlState";
 
 const control =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const rangeKeys = ["min_width", "max_width", "min_height", "max_height"] as const;
 const moreKeys = ["media_type", "extension", "dimension_state", ...rangeKeys] as const;
 
@@ -91,17 +91,14 @@ export function DatasetItemFilters({
           onChange={(scene_id) => onChange({ ...filters, scene_id })}
         />
       )}
-      <details
-        open={active > 0 || undefined}
-        className="rounded-md border border-border bg-muted/20"
-      >
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm">
+      <details open={active > 0 || undefined}>
+        <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm">
           <ChevronDown className="size-3.5" />
           更多筛选
           {active > 0 && <span className="text-xs text-muted-foreground">{active} 项条件</span>}
         </summary>
         <form
-          className="space-y-3 border-t border-border p-3"
+          className="space-y-3 pt-2"
           onSubmit={(e) => {
             e.preventDefault();
             const next: Filters = { ...filters };

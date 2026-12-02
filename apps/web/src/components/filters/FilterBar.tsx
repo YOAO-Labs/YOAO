@@ -1,6 +1,14 @@
 import { useMemo, useState, type ReactNode } from "react";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@ui-sdk/react/command";
 
-import { Input } from "@/components/shadcn/ui/input";
 import {
   Popover,
   PopoverContent,
@@ -42,6 +50,7 @@ export function FilterBar({
 }: FilterBarProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fieldQuery, setFieldQuery] = useState("");
+  const fieldByKey = useMemo(() => new Map(fields.map((field) => [field.key, field])), [fields]);
   const groupedFields = useMemo(() => {
     const query = fieldQuery.trim().toLocaleLowerCase();
     const groups = new Map<string, FilterFieldDefinition[]>();
@@ -104,49 +113,59 @@ export function FilterBar({
       ))}
       <FilterPanel
         open={pickerOpen}
-        onOpenChange={setPickerOpen}
+        onOpenChange={(nextOpen) => {
+          setPickerOpen(nextOpen);
+          if (!nextOpen) setFieldQuery("");
+        }}
         trigger={<FilterTrigger />}
         title="添加筛选"
         description="按名称或字段标识搜索。"
         align="start"
         className="w-80"
       >
-        <Input
-          value={fieldQuery}
-          onChange={(event) => setFieldQuery(event.target.value)}
-          placeholder="搜索筛选字段"
-          aria-label="搜索筛选字段"
-          className="my-2 h-8"
-        />
-        <div className="max-h-80 overflow-y-auto">
-          {groupedFields.map(([group, items]) => (
-            <div key={group} className="mb-2 last:mb-0">
-              <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">{group}</div>
-              {items.map((field) => (
-                <Button
-                  key={field.key}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-between gap-3 px-2 text-left font-normal"
-                  onClick={() => {
-                    onAdd(field);
-                    setPickerOpen(false);
-                    setFieldQuery("");
-                  }}
-                >
-                  <span>{field.label}</span>
-                  <span className="truncate font-mono text-2xs text-muted-foreground">
-                    {field.key}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          ))}
-          {!groupedFields.length && (
-            <div className="px-2 py-6 text-center text-sm text-muted-foreground">没有匹配字段</div>
-          )}
-        </div>
+        <Command
+          filter={false}
+          query={fieldQuery}
+          onQueryChange={setFieldQuery}
+          onAction={(key) => {
+            const field = fieldByKey.get(key);
+            if (!field) return;
+            onAdd(field);
+            setPickerOpen(false);
+            setFieldQuery("");
+          }}
+        >
+          <CommandInput
+            placeholder="搜索筛选字段"
+            aria-label="搜索筛选字段"
+            className="my-2 h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground placeholder:text-muted-foreground"
+          />
+          <CommandList className="max-h-80 overflow-y-auto">
+            {groupedFields.map(([group, items]) => (
+              <CommandGroup key={group} className="mb-2 last:mb-0">
+                <CommandGroupLabel className="px-2 py-1 text-2xs font-medium text-muted-foreground">
+                  {group}
+                </CommandGroupLabel>
+                {items.map((field) => (
+                  <CommandItem
+                    key={field.key}
+                    value={field.key}
+                    label={`${field.label} ${field.key}`}
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-left text-sm font-normal text-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                  >
+                    <span>{field.label}</span>
+                    <span className="truncate font-mono text-2xs text-muted-foreground">
+                      {field.key}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ))}
+            <CommandEmpty className="px-2 py-6 text-center text-sm text-muted-foreground">
+              没有匹配字段
+            </CommandEmpty>
+          </CommandList>
+        </Command>
       </FilterPanel>
       {canClear && (
         <Button

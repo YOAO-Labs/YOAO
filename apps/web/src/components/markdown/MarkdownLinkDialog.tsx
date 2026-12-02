@@ -15,6 +15,14 @@ import {
   type EditLinkDialog,
   type PreviewLinkDialog,
 } from "@mdxeditor/editor";
+import {
+  Autocomplete,
+  AutocompleteContent,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteLabel,
+  AutocompleteList,
+} from "@ui-sdk/react/autocomplete";
 import { Popover } from "radix-ui";
 import {
   createContext,
@@ -43,30 +51,15 @@ function LinkForm({
   const cancel = usePublisher(cancelLinkEdit$);
   const suggestions = useContext(MarkdownLinkSuggestions);
   const id = useId();
-  const listId = `${id}-suggestions`;
   const [url, setUrl] = useState(state.url);
-  const [showOptions, setShowOptions] = useState(true);
-  const [highlight, setHighlight] = useState(-1);
+  const [open, setOpen] = useState(false);
+
   const matches: string[] = [];
   const query = url.toLowerCase();
   for (const value of suggestions) {
     if (value.toLowerCase().includes(query)) matches.push(value);
     if (matches.length === 20) break;
   }
-  const expanded = showOptions && matches.length > 0;
-  const activeOption = expanded ? matches[highlight] : undefined;
-
-  useEffect(() => {
-    if (activeOption !== undefined) {
-      document.getElementById(`${listId}-${highlight}`)?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [activeOption, highlight, listId]);
-
-  const choose = (value: string) => {
-    setUrl(value);
-    setShowOptions(false);
-    setHighlight(-1);
-  };
 
   return (
     <form
@@ -82,72 +75,49 @@ function LinkForm({
         });
       }}
     >
-      <label id={`${id}-label`} htmlFor={id}>
-        {t("createLink.url", "URL")}
-      </label>
-      <input
-        id={id}
-        ref={addressRef}
-        value={url}
-        placeholder={t("createLink.urlPlaceholder", "Select or paste an URL")}
-        {...(suggestions.length > 0 && {
-          role: "combobox",
-          "aria-autocomplete": "list" as const,
-          "aria-expanded": expanded,
-          "aria-controls": listId,
-          "aria-activedescendant":
-            activeOption === undefined ? undefined : `${listId}-${highlight}`,
-          autoComplete: "off",
-          onClick: () => setShowOptions(true),
-        })}
-        onChange={(event) => {
-          setUrl(event.target.value);
-          setShowOptions(true);
-          setHighlight(-1);
-        }}
-        onBlur={() => {
-          setShowOptions(false);
-          setHighlight(-1);
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || matches.length === 0) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setShowOptions(true);
-            if (event.key === "ArrowDown") {
-              setHighlight(highlight < matches.length - 1 ? highlight + 1 : 0);
-            } else {
-              setHighlight(highlight > 0 ? highlight - 1 : matches.length - 1);
-            }
-          } else if (event.key === "Enter" && expanded) {
-            event.preventDefault();
-            if (activeOption !== undefined) choose(activeOption);
-            else setShowOptions(false);
-          }
-        }}
-      />
-      {suggestions.length > 0 && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-labelledby={`${id}-label`}
-          hidden={!expanded}
-          className={styles.linkSuggestions}
+      {suggestions.length > 0 ? (
+        <Autocomplete
+          filter={false}
+          value={url}
+          onValueChange={(next, details) => {
+            setUrl(next);
+            if (details.reason === "input-change") setOpen(true);
+            else if (details.reason === "item-press") setOpen(false);
+          }}
+          open={open && matches.length > 0}
+          onOpenChange={(nextOpen) => setOpen(nextOpen)}
         >
-          {expanded &&
-            matches.map((value, index) => (
-              <li
-                id={`${listId}-${index}`}
-                key={index}
-                role="option"
-                aria-selected={index === highlight}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => choose(value)}
-              >
-                {value}
-              </li>
-            ))}
-        </ul>
+          <AutocompleteLabel htmlFor={id}>{t("createLink.url", "URL")}</AutocompleteLabel>
+          <AutocompleteInput
+            id={id}
+            ref={addressRef}
+            placeholder={t("createLink.urlPlaceholder", "Select or paste an URL")}
+            autoComplete="off"
+            onClick={() => setOpen(true)}
+          />
+          <AutocompleteContent className="z-popover" sideOffset={4}>
+            <AutocompleteList className={styles.linkSuggestions}>
+              {matches.map((value) => (
+                <AutocompleteItem key={value} value={value}>
+                  {value}
+                </AutocompleteItem>
+              ))}
+            </AutocompleteList>
+          </AutocompleteContent>
+        </Autocomplete>
+      ) : (
+        <>
+          <label id={`${id}-label`} htmlFor={id}>
+            {t("createLink.url", "URL")}
+          </label>
+          <input
+            id={id}
+            ref={addressRef}
+            value={url}
+            placeholder={t("createLink.urlPlaceholder", "Select or paste an URL")}
+            onChange={(event) => setUrl(event.target.value)}
+          />
+        </>
       )}
       {state.withAnchorText && (
         <label>

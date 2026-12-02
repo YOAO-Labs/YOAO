@@ -902,6 +902,7 @@ def run_processes(
         "exec",
         "recover-inference",
     }
+    needs_fixture_inference = canonical_e2e or bool(options.scenario)
     ai_request_worker = os.environ.get("PLAYWRIGHT_AI_REQUEST_WORKER") == "1"
     if ai_request_worker and not (
         resources["mode"] == "e2e" and options.command == "exec" and options.with_worker
@@ -985,7 +986,7 @@ def run_processes(
     try:
         if fixture_inference is None:
             backend.prepare(skip_migrations=options.skip_migrations)
-            if canonical_e2e:
+            if needs_fixture_inference:
                 asyncio.run(backend.prepare_fixture_inference_database())
         else:
             from fixture_inference_services import FixtureInferenceServices
@@ -1018,7 +1019,7 @@ def run_processes(
                 raise
             record["phase"] = "prelaunch"
             atomic_json(record_path, record)
-        if canonical_e2e:
+        if needs_fixture_inference:
             if fixture_inference is None:
                 from fixture_inference_services import FixtureInferenceServices
 
@@ -1168,6 +1169,30 @@ def run_processes(
             acceptance_path = str(state_path(root, "e2e", "data", "filtering.json"))
             record["scenario"] = options.scenario
             atomic_json(record_path, record)
+        elif options.mode == "dev" and options.command == "up":
+            seed = launch(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.seed",
+                    "--users-only",
+                ],
+                "dev-seed",
+                root / "apps/api",
+                child_environment=application_environment(environment),
+            )
+            while seed.poll() is None and not stopping:
+                time.sleep(0.1)
+            if stopping:
+                return 0
+            if seed.returncode != 0:
+                raise WorktreeError(
+                    "开发测试账号初始化失败；未启动页面，请检查上面的原因"
+                )
+            children.remove(seed)
+            record["children"] = [
+                child for child in record["children"] if child["pid"] != seed.pid
+            ]
 
         if options.with_worker:
             from celery import Celery
@@ -1427,6 +1452,7 @@ def run_processes(
                 and not record.get("unsettled_consumers")
                 and (
                     boundary_proven
+                    or (not canonical_e2e and not children)
                     or (not children and record.get("phase") == "prelaunch")
                 )
             ):

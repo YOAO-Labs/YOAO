@@ -145,11 +145,11 @@ describe("AdminPeoplePage", () => {
       new URLSearchParams(screen.getByTestId("location-search").textContent ?? "");
     try {
       fireEvent.click(screen.getByRole("link", { name: "恢复筛选链接" }));
-      const input = screen.getByPlaceholderText("姓名 / 邮箱");
+      const input = screen.getByRole("searchbox", { name: "搜索成员" });
       expect(input).toHaveValue("restored");
       await act(async () => vi.advanceTimersByTime(100));
       fireEvent.change(input, { target: { value: "Alice" } });
-      fireEvent.click(screen.getByRole("button", { name: "标注员" }));
+      fireEvent.click(screen.getByRole("radio", { name: "标注员" }));
       expect(params().get("role")).toBe("annotator");
       await act(async () => vi.advanceTimersByTime(249));
       expect(params().get("q")).toBe("restored");
@@ -295,7 +295,7 @@ describe("AdminPeoplePage", () => {
     fireEvent.click(screen.getByText("Alice").closest("[class]")!);
     expect(mockUseAdminPersonDetail).toHaveBeenLastCalledWith("u1", "1m", "p1");
     expect(screen.getByText("4 周趋势")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "今日" }));
+    fireEvent.click(screen.getByRole("radio", { name: "今日" }));
     expect(mockUseAdminPersonDetail).toHaveBeenLastCalledWith("u1", "today", "p1");
     expect(screen.getByText("4 周趋势")).toBeInTheDocument();
   });
@@ -314,13 +314,13 @@ describe("AdminPeoplePage", () => {
     await waitFor(() => expect(screen.queryByText("4 周趋势")).not.toBeInTheDocument());
   });
 
-  it("页面标题「成员绩效」始终可见", () => {
+  it("页面标题「标注员绩效」始终可见", () => {
     mockUseAdminPeople.mockReturnValue({
       data: { items: [], total: 0, period: "7d" },
       isLoading: false,
     });
     renderUI();
-    expect(screen.getByText("成员绩效")).toBeInTheDocument();
+    expect(screen.getByText("标注员绩效")).toBeInTheDocument();
   });
 
   it("点击「导出 CSV」调用 exportPeople（带当前筛选）", async () => {
@@ -329,10 +329,13 @@ describe("AdminPeoplePage", () => {
       isLoading: false,
     });
     renderUI("/admin/people?role=annotator&sort=quality");
+    const sort = screen.getByRole("combobox", { name: "排序（降序）" });
+    expect(sort).toHaveValue("quality");
+    fireEvent.change(sort, { target: { value: "activity" } });
     fireEvent.click(screen.getByRole("button", { name: /导出 CSV/ }));
     await waitFor(() =>
       expect(mockExportPeople).toHaveBeenCalledWith(
-        expect.objectContaining({ role: "annotator", sort: "quality" }),
+        expect.objectContaining({ role: "annotator", sort: "activity" }),
       ),
     );
   });
@@ -356,10 +359,9 @@ describe("AdminPeoplePage", () => {
       isLoading: false,
     });
     renderUI();
-    const select = screen.getByLabelText("项目范围");
-    expect(select).toBeInTheDocument();
-    expect(screen.getByText("全部项目（全局）")).toBeInTheDocument();
-    expect(screen.getByText("下拉项目")).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: "项目范围" });
+    expect(within(select).getByRole("option", { name: "全部项目" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "下拉项目" })).toBeInTheDocument();
   });
 
   it("项目模式下点 reject 原因行 → 下钻调 tasksApi（带 project+assignee+reason）", async () => {

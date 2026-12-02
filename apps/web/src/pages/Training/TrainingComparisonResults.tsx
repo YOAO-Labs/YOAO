@@ -55,15 +55,9 @@ export function TrainingComparisonResults({
   return (
     <Tabs value={state.view} onValueChange={(view) => onChange("view", view)}>
       <TabsList aria-label="比较视图">
-        <TabsTrigger className="text-foreground" value="summary">
-          指标结果
-        </TabsTrigger>
-        <TabsTrigger className="text-foreground" value="inputs">
-          输入差异
-        </TabsTrigger>
-        <TabsTrigger className="text-foreground" value="curves">
-          训练曲线
-        </TabsTrigger>
+        <TabsTrigger value="summary">指标结果</TabsTrigger>
+        <TabsTrigger value="inputs">输入差异</TabsTrigger>
+        <TabsTrigger value="curves">训练曲线</TabsTrigger>
       </TabsList>
       <TabsContent value="summary" className="mt-4 space-y-5">
         <TrainingComparisonMetricTable experiments={experiments} source="best" />
@@ -138,7 +132,7 @@ export function TrainingComparisonResults({
                       <pre
                         tabIndex={0}
                         aria-label={`${name(e)}报告身份原文`}
-                        className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2"
+                        className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all border-t border-border py-2"
                       >
                         {JSON.stringify(
                           { descriptor: e.report.descriptor, provenance: e.report.provenance },
@@ -223,7 +217,7 @@ export function TrainingComparisonResults({
                     role="region"
                     aria-label={`${name(e)}分类别指标表`}
                     tabIndex={0}
-                    className="overflow-x-auto focus-visible:ring-2 focus-visible:ring-ring"
+                    className="overflow-x-auto"
                   >
                     <table className={`${tableClass} min-w-sm`}>
                       <caption className="sr-only">{name(e)}分类别指标</caption>
@@ -289,7 +283,7 @@ export function TrainingComparisonResults({
           role="region"
           aria-label="冻结输入差异表"
           tabIndex={0}
-          className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card focus-visible:ring-2 focus-visible:ring-ring"
+          className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card"
         >
           <table className={`${tableClass} min-w-xl`}>
             <caption className="sr-only">实验冻结输入差异</caption>
@@ -467,7 +461,7 @@ function ComparisonCurves({
         role="region"
         aria-label="原始轮次指标表"
         tabIndex={0}
-        className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card focus-visible:ring-2 focus-visible:ring-ring"
+        className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card"
       >
         <table className={`${tableClass} min-w-xl`}>
           <caption className="px-3 py-3 text-left text-sm font-medium">

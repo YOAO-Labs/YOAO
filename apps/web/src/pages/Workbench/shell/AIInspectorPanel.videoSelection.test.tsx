@@ -187,7 +187,7 @@ describe("AIInspectorPanel video selection commands", () => {
     expect(screen.getByTestId("select-frame-0")).toBeInTheDocument();
     expect(screen.queryByTestId("select-frame-1")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    fireEvent.click(screen.getByRole("radio", { name: "全部" }));
     expect(screen.getByTestId("select-frame-1")).toBeInTheDocument();
 
     rerender(<AIInspectorPanel {...props} taskId="task-b" />);

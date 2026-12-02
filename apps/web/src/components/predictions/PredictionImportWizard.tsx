@@ -1,6 +1,7 @@
+import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { CopyableError } from "@/components/ui/CopyableError";
 
-import { useState, type DragEvent } from "react";
+import { useState } from "react";
 import { clsx } from "clsx";
 
 import { Button } from "@/components/ui/Button";
@@ -78,7 +79,6 @@ export function PredictionImportWizard({
   const [overwriteExisting, setOverwriteExisting] = useState(initialTarget === "predictions");
   const [imageWidth, setImageWidth] = useState("");
   const [imageHeight, setImageHeight] = useState("");
-  const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<PredictionImportResult | null>(null);
   const [fileResults, setFileResults] = useState<FileImportPreview[]>([]);
@@ -116,12 +116,6 @@ export function PredictionImportWizard({
     if (normalized.some((f) => !f.name.toLowerCase().endsWith(".json"))) {
       pushToast({ msg: "请选择 JSON 文件", kind: "warning" });
     }
-  };
-
-  const handleDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    handleFiles(e.dataTransfer.files ?? null);
   };
 
   const importOptions = () => {
@@ -297,38 +291,37 @@ export function PredictionImportWizard({
             )}
 
             <div className={styles.formRow}>
-              <label className={styles.formLabel}>文件</label>
-              <label
-                htmlFor="pi-file"
-                className={clsx(styles.fileDrop, dragOver && styles.fileDropActive)}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragOver(true);
-                }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={handleDrop}
+              <span className={styles.formLabel}>文件</span>
+              <FileInput
+                value={files}
+                onValueChange={(next) => handleFiles(next)}
+                onReject={() =>
+                  pushToast({
+                    msg: format === "yolo" ? "请选择 YOLO zip 文件" : "请选择 JSON 文件",
+                    kind: "warning",
+                  })
+                }
+                accept={format === "yolo" ? "application/zip,.zip" : "application/json,.json"}
+                multiple={format !== "yolo"}
               >
-                {files.length > 0 ? (
-                  <>
-                    <div>已选 {files.length} 个文件</div>
-                    <div className={styles.fileName}>{files.map((f) => f.name).join(", ")}</div>
-                  </>
-                ) : (
-                  <div>
-                    {format === "yolo"
-                      ? "拖入 YOLO zip 文件或点击选择"
-                      : "拖入 JSON 文件或点击选择，可多选"}
-                  </div>
-                )}
-                <input
-                  id="pi-file"
-                  type="file"
-                  accept={format === "yolo" ? "application/zip,.zip" : "application/json,.json"}
-                  multiple={format !== "yolo"}
-                  hidden
-                  onChange={(e) => handleFiles(e.target.files)}
-                />
-              </label>
+                <FileInputDropzone className={styles.fileDrop}>
+                  {files.length > 0 ? (
+                    <>
+                      <div>已选 {files.length} 个文件</div>
+                      <div className={styles.fileName}>{files.map((f) => f.name).join(", ")}</div>
+                    </>
+                  ) : (
+                    <div>
+                      {format === "yolo"
+                        ? "拖入 YOLO zip 文件或点击选择"
+                        : "拖入 JSON 文件或点击选择，可多选"}
+                    </div>
+                  )}
+                  <FileInputTrigger className="mt-2 inline-flex cursor-pointer items-center rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-accent">
+                    {files.length > 0 ? "重新选择文件" : "选择文件"}
+                  </FileInputTrigger>
+                </FileInputDropzone>
+              </FileInput>
             </div>
 
             {format === "coco" && (

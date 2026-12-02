@@ -1,4 +1,7 @@
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
@@ -10,7 +13,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -58,7 +60,6 @@ export function AuditPage() {
   const { state: filters, issues, patch } = urlState;
   const [targetIdDraft, setTargetIdDraft] = useState(filters.targetId);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [actorQuery, setActorQuery] = useState("");
   const [detailKeyDraft, setDetailKeyDraft] = useState(filters.detailKey);
   const [detailValueDraft, setDetailValueDraft] = useState(filters.detailValue);
   const syncingTextDrafts = useRef({ targetId: false, detailKey: false, detailValue: false });
@@ -309,43 +310,43 @@ export function AuditPage() {
   };
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div>
-          <h1 className={styles.title}>审计日志</h1>
-          <p className={styles.description}>
-            所有写操作（POST/PATCH/PUT/DELETE）由中间件捕获；关键业务事件携带结构化 detail。
-          </p>
-          {!!issues.length && (
+    <Page>
+      <PageHeader
+        title={NAV.audit.label}
+        description="查看团队成员与系统关键业务操作的历史记录。"
+        notice={
+          !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
               URL 审计筛选无法完整恢复，已使用安全默认值。
             </div>
-          )}
-        </div>
-        <div className={styles.actions}>
-          <label className={styles.autoRefresh}>
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-              className={styles.checkbox}
-            />
-            30s 自动刷新
-          </label>
-          <Button onClick={() => handleExport("csv")} disabled={exporting}>
-            <Icon name="download" size={12} />
-            CSV
-          </Button>
-          <Button onClick={() => handleExport("json")} disabled={exporting}>
-            <Icon name="download" size={12} />
-            JSON
-          </Button>
-          <Button onClick={() => refetch()}>
-            <Icon name="refresh" size={12} />
-            刷新
-          </Button>
-        </div>
-      </header>
+          )
+        }
+        actions={
+          <>
+            <label className={styles.autoRefresh}>
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                className={styles.checkbox}
+              />
+              30s 自动刷新
+            </label>
+            <Button onClick={() => handleExport("csv")} disabled={exporting}>
+              <Icon name="download" size={12} />
+              CSV
+            </Button>
+            <Button onClick={() => handleExport("json")} disabled={exporting}>
+              <Icon name="download" size={12} />
+              JSON
+            </Button>
+            <Button onClick={() => refetch()}>
+              <Icon name="refresh" size={12} />
+              刷新
+            </Button>
+          </>
+        }
+      />
 
       <Card>
         <div className={styles.filters}>
@@ -422,41 +423,25 @@ export function AuditPage() {
                   ))}
                 </FilterSelect>
               </label>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <span className="text-xs font-medium text-muted-foreground">操作人</span>
-                <Input
-                  aria-label="搜索审计操作人"
-                  placeholder="搜索姓名或邮箱"
-                  value={actorQuery}
-                  onChange={(event) => setActorQuery(event.target.value)}
-                  className="h-8"
-                />
-                <FilterSelect
-                  aria-label="审计操作人"
-                  value={actorId}
-                  onChange={(e) => {
-                    patch({ actorId: e.target.value, page: 1 }, { replace: false });
+                <AsyncPaginatedCombobox
+                  label="审计操作人"
+                  value={actorId || null}
+                  onValueChange={(next) => {
+                    patch({ actorId: next ?? "", page: 1 }, { replace: false });
                   }}
-                  className="w-full"
-                >
-                  <option value="">全部用户</option>
-                  {actorId && !usersData.some((user) => user.id === actorId) && (
-                    <option value={actorId}>当前指定用户</option>
-                  )}
-                  {usersData
-                    .filter(
-                      (user) =>
-                        user.id === actorId ||
-                        `${user.name} ${user.email}`
-                          .toLocaleLowerCase()
-                          .includes(actorQuery.trim().toLocaleLowerCase()),
-                    )
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} · {u.email}
-                      </option>
-                    ))}
-                </FilterSelect>
+                  options={usersData.map((u) => ({
+                    value: u.id,
+                    label: `${u.name} · ${u.email}`,
+                    keywords: [u.name, u.email],
+                  }))}
+                  selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
+                  placeholder="全部用户（搜索姓名或邮箱）"
+                  emptyText="没有匹配的操作人"
+                  clearable
+                  clearLabel="清除操作人筛选"
+                />
               </div>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
                 对象 ID
@@ -624,9 +609,7 @@ export function AuditPage() {
                           <span className={styles.actorEmail}>{it.actor_email}</span>
                         )}
                         {it.actor_role && (
-                          <span className={styles.tinyBadge}>
-                            <Badge variant="outline">{roleLabel(it.actor_role)}</Badge>
-                          </span>
+                          <Badge variant="outline">{roleLabel(it.actor_role)}</Badge>
                         )}
                       </div>
                     ) : (
@@ -634,9 +617,9 @@ export function AuditPage() {
                     )}
                   </div>
                   <div className={styles.cell}>
-                    <SmallBadge variant={it.action.startsWith("http.") ? "outline" : "accent"}>
+                    <Badge variant={it.action.startsWith("http.") ? "outline" : "accent"}>
                       {auditActionLabel(it.action)}
-                    </SmallBadge>
+                    </Badge>
                   </div>
                   <div className={styles.targetCell}>
                     {it.target_type && it.target_id ? (
@@ -762,7 +745,7 @@ export function AuditPage() {
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 }
 
@@ -796,7 +779,7 @@ function AuditMonthlySummaryPanel({
     [data?.top_actions],
   );
 
-  const brand = cssVar("--sc-brand");
+  const seriesBlue = cssVar("--sc-chart-1");
   const danger = cssVar("--sc-destructive");
   const muted = cssVar("--sc-muted-foreground");
   const grid = cssVar("--sc-border");
@@ -896,7 +879,7 @@ function AuditMonthlySummaryPanel({
                         <Line
                           type="linear"
                           dataKey="事件"
-                          stroke={brand}
+                          stroke={seriesBlue}
                           strokeWidth={2}
                           dot={false}
                           activeDot={{ r: 3 }}
@@ -947,7 +930,7 @@ function AuditMonthlySummaryPanel({
                         <Bar
                           dataKey="event_count"
                           name="事件数"
-                          fill={brand}
+                          fill={seriesBlue}
                           radius={[0, 3, 3, 0]}
                         />
                       </BarChart>
@@ -1018,10 +1001,10 @@ function SummaryRanking({
 
 function statusBadge(code: number | null) {
   if (code === null) return <span className={styles.subtleText}>—</span>;
-  if (code >= 500) return <SmallBadge variant="danger">{code}</SmallBadge>;
-  if (code >= 400) return <SmallBadge variant="warning">{code}</SmallBadge>;
-  if (code >= 200) return <SmallBadge variant="success">{code}</SmallBadge>;
-  return <SmallBadge variant="outline">{code}</SmallBadge>;
+  if (code >= 500) return <Badge variant="danger">{code}</Badge>;
+  if (code >= 400) return <Badge variant="warning">{code}</Badge>;
+  if (code >= 200) return <Badge variant="success">{code}</Badge>;
+  return <Badge variant="outline">{code}</Badge>;
 }
 
 function KV({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -1030,20 +1013,6 @@ function KV({ label, value, mono }: { label: string; value: string; mono?: boole
       <div className={styles.kvLabel}>{label}</div>
       <div className={mono ? `mono ${styles.kvValue}` : styles.kvValue}>{value}</div>
     </div>
-  );
-}
-
-function SmallBadge({
-  children,
-  variant = "accent",
-}: {
-  children: ReactNode;
-  variant?: ComponentProps<typeof Badge>["variant"];
-}) {
-  return (
-    <Badge variant={variant} className={styles.smallBadge}>
-      {children}
-    </Badge>
   );
 }
 

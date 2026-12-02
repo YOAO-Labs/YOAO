@@ -85,10 +85,9 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
             }}
             className={cn(
               "flex w-full appearance-none items-center gap-2 whitespace-nowrap rounded-sm border-0 bg-transparent px-2.5 py-2 text-left text-sm font-normal text-muted-foreground",
-              item.active ? "font-semibold text-foreground" : "hover:bg-accent",
-              item.active && "bg-accent",
-              item.disabled &&
-                "cursor-not-allowed text-muted-foreground/60 opacity-60 hover:bg-transparent",
+              !item.disabled &&
+                (item.active ? "bg-selected font-semibold text-foreground" : "hover:bg-accent"),
+              item.disabled && "cursor-not-allowed text-muted-foreground/60 opacity-60",
             )}
           >
             {item.icon && <Icon name={item.icon} size={13} />}
@@ -98,7 +97,9 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
                 {item.kbd}
               </span>
             )}
-            {item.active && !item.kbd && <Icon name="check" size={12} className="text-brand" />}
+            {item.active && !item.disabled && !item.kbd && (
+              <Icon name="check" size={12} className="text-foreground" />
+            )}
           </button>
         );
       })}

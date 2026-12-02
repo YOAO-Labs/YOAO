@@ -141,7 +141,7 @@ describe("dashboard navigation preserves the notification session", () => {
   ] as const)("按 %s 角色加载仪表盘且不重挂通知连接", async (role, testId) => {
     useAuthStore.getState().setAuth("fixture-token", { ...user, role });
     mountApp("/dashboard", [{ label: "workbench", to: "/projects/p1/annotate" }]);
-    expect(screen.getByTestId("shell-topbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-topbar")).toBeInTheDocument();
     expect(await screen.findByTestId(testId)).toBeInTheDocument();
     expect(socketLifecycle.mounts).toBe(1);
     expect(socketLifecycle.unmounts).toBe(0);
@@ -176,9 +176,9 @@ describe("notification socket application lifetime", () => {
     expect(socketLifecycle.unmounts).toBe(0);
   });
 
-  it("主界面 shell 挂载一次，不因 AppShell 重复挂载", () => {
+  it("主界面 shell 挂载一次，不因 AppShell 重复挂载", async () => {
     mountApp("/unauthorized");
-    expect(screen.getByTestId("shell-topbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-topbar")).toBeInTheDocument();
     expect(socketLifecycle.mounts).toBe(1);
   });
 
@@ -190,7 +190,7 @@ describe("notification socket application lifetime", () => {
     expect(socketLifecycle.mounts).toBe(1);
 
     fireEvent.click(screen.getByTestId("jump-shell"));
-    expect(screen.getByTestId("shell-topbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-topbar")).toBeInTheDocument();
     expect(socketLifecycle.mounts).toBe(1);
     expect(socketLifecycle.unmounts).toBe(0);
 

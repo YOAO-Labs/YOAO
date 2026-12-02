@@ -1,4 +1,12 @@
 import { useMemo, useState } from "react";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@ui-sdk/react/combobox";
 
 import styles from "./ProjectDetailPanel.module.css";
 
@@ -78,46 +86,47 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
       </span>
       <div className={styles.presetRow}>
         <div className={styles.combo}>
-          <input
-            className={styles.textInput}
-            type="text"
-            value={draft}
-            placeholder="输入类名快速勾选，如 person"
-            onChange={(e) => {
-              setDraft(e.target.value);
-              setOpen(true);
+          <Combobox
+            filter={false}
+            autoHighlight
+            open={open && suggestions.length > 0}
+            onOpenChange={(nextOpen) => setOpen(nextOpen)}
+            query={draft}
+            onQueryChange={(text) => {
+              setDraft(text);
+              setOpen(text.trim().length > 0);
             }}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setTimeout(() => setOpen(false), 120)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addByName();
-              } else if (e.key === "Escape") {
-                setOpen(false);
-              }
+            value={null}
+            onValueChange={(val) => {
+              if (val != null) pick(Number(val));
             }}
-          />
-          {open && suggestions.length > 0 && (
-            <div className={styles.comboList}>
-              {suggestions.map((c) => (
-                <button
-                  key={c.index}
-                  type="button"
-                  className={styles.comboOption}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pick(c.index)}
-                  title={`勾选 [${c.index}] ${c.name}`}
-                >
-                  <span>
-                    {selected.has(c.index) ? "✓ " : ""}
-                    {c.name}
-                  </span>
-                  <span className={styles.comboOptionIdx}>[{c.index}]</span>
-                </button>
-              ))}
-            </div>
-          )}
+          >
+            <ComboboxInput
+              className={styles.textInput}
+              aria-label="搜索类别名称"
+              placeholder="输入类名快速勾选，如 person"
+            />
+            <ComboboxContent className={styles.choicePopup} sideOffset={4}>
+              <ComboboxList>
+                {suggestions.map((c) => (
+                  <ComboboxItem
+                    key={c.index}
+                    value={String(c.index)}
+                    label={c.name}
+                    className={styles.comboOption}
+                    title={`勾选 [${c.index}] ${c.name}`}
+                  >
+                    <span>
+                      {selected.has(c.index) ? "✓ " : ""}
+                      {c.name}
+                    </span>
+                    <span className={styles.comboOptionIdx}>[{c.index}]</span>
+                  </ComboboxItem>
+                ))}
+              </ComboboxList>
+              <ComboboxEmpty className={styles.mutedText}>无匹配类别</ComboboxEmpty>
+            </ComboboxContent>
+          </Combobox>
         </div>
         <button
           type="button"
@@ -129,13 +138,14 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
           添加
         </button>
       </div>
-      <div className={styles.aliasList}>
+      <div className={styles.aliasList} role="group" aria-label="类别白名单">
         {classes.map((c) => {
           const active = selected.has(c.index);
           return (
             <button
               key={c.index}
               type="button"
+              aria-pressed={active}
               onClick={() => toggle(c.index)}
               className={cx(styles.aliasChip, active && styles.aliasChipActive)}
               title={`类别 [${c.index}] ${c.name}`}

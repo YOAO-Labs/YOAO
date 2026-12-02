@@ -6,6 +6,8 @@
 
 .stepContent {
   min-height: 0;
+  margin-inline: -4px;
+  padding-inline: 4px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -36,9 +38,9 @@
   gap: 8px;
   margin-bottom: 12px;
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-secondary);
   color: var(--sc-muted-foreground);
   font-size: 12px;
 }
@@ -84,23 +86,23 @@
 }
 
 .stepperDotActive {
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .stepperDotCurrent {
-  border: 2px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-primary);
 }
 
 .stepperLabel {
   margin-left: 6px;
   color: var(--sc-muted-foreground);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .stepperLabelActive {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .stepperLabelCurrent {
@@ -115,7 +117,7 @@
 }
 
 .stepperLineDone {
-  background: var(--sc-brand);
+  background: var(--sc-foreground);
 }
 
 .formStack {
@@ -153,23 +155,22 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 11px;
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
-  outline: none;
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 13.5px;
+  font-size: 14px;
   font-family: inherit;
   transition: border-color 0.15s;
 }
 
-.inputInvalid {
-  border-color: var(--sc-destructive);
+.input[aria-invalid="true"] {
+  border-color: var(--sc-status-danger);
 }
 
 .fieldError {
   margin-top: 4px;
-  color: var(--sc-destructive);
+  color: var(--sc-status-danger);
   font-size: 11px;
 }
 
@@ -194,8 +195,8 @@
 }
 
 .typeButtonActive {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
 }
 
 .typeIcon {
@@ -212,8 +213,8 @@
 }
 
 .typeIconActive {
-  background: var(--sc-brand);
-  color: #fff;
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .typeBody {
@@ -235,18 +236,18 @@
 
 .sectionHint {
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sectionHintTall {
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
 }
 
 .schemaError {
   color: var(--sc-destructive);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .aiToggle {
@@ -324,7 +325,7 @@
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   text-align: center;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .datasetList,
@@ -379,8 +380,8 @@
 }
 
 .choiceButtonChecked {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
 }
 
 .checkMark {
@@ -393,11 +394,12 @@
   border: 1px solid var(--sc-border);
   border-radius: 3px;
   background: var(--sc-background);
-  color: #fff;
 }
 
 .checkMarkChecked {
-  background: var(--sc-brand);
+  border-color: var(--sc-primary);
+  background: var(--sc-primary);
+  color: var(--sc-primary-foreground);
 }
 
 .choiceBody {
@@ -406,7 +408,7 @@
 }
 
 .choiceTitle {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -424,7 +426,7 @@
 
 .splitTitle {
   margin-bottom: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -547,17 +549,17 @@
 }
 
 .unitChip:hover {
-  border-color: var(--sc-brand);
+  border-color: var(--sc-border-strong);
 }
 
 .unitChip input[type="checkbox"] {
   margin-top: 2px;
-  accent-color: var(--sc-brand);
+  accent-color: var(--sc-primary);
 }
 
 .unitChipActive {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
 }
 
 .unitChipDisabled {
@@ -583,47 +585,10 @@
   margin-top: 2px;
 }
 
-.unitTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--sc-border);
-}
-
-.unitTab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 12px;
-  color: var(--sc-muted-foreground);
-  cursor: pointer;
-}
-
-.unitTab:hover {
-  background: var(--sc-accent);
-}
-
-.unitTabActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  border-color: var(--sc-brand);
-  color: var(--sc-brand);
-  font-weight: 500;
-}
-
-.unitTabDisabled {
-  opacity: 0.55;
-}
-
 .unitTabBadge {
-  font-size: 10px;
+  font-size: var(--text-xs);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--sc-border);
   color: var(--sc-muted-foreground);
 }
