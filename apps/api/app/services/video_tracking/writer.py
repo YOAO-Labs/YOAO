@@ -93,6 +93,44 @@ async def _verify_candidate_masks(staged):
             raise VideoWriterRejected("mask_content_invalid") from None
 
 
+async def sync_async_job_in_transaction(
+    db,
+    *,
+    async_job_id,
+    outcome: str,
+    error_message: str | None = None,
+    gpu_arbiter_error: dict | None = None,
+) -> None:
+    """Atomically sync the AsyncJob summary row inside the caller's terminal transaction."""
+    if async_job_id is None:
+        return
+    from app.services import jobs_lifecycle_data as async_job_svc
+    from app.services.async_job_notify import notify_job_terminal
+
+    if outcome == "cancelled":
+        await async_job_svc.mark_cancelled(db, async_job_id)
+    elif outcome == "failed":
+        await async_job_svc.mark_failed(
+            db,
+            async_job_id,
+            error=error_message or "tracker job failed",
+            result={"gpu_arbiter_error": gpu_arbiter_error}
+            if gpu_arbiter_error
+            else None,
+        )
+    elif outcome in {
+        "completed",
+        "pending_review",
+        "partially_reviewed",
+        "accepted",
+        "discarded",
+    }:
+        await async_job_svc.mark_complete(db, async_job_id)
+    else:
+        return
+    await notify_job_terminal(db, job_id=async_job_id)
+
+
 async def commit_tracker_outcome(
     db,
     job_id,
@@ -103,6 +141,8 @@ async def commit_tracker_outcome(
     source_version=None,
     error_message=None,
     recover_cancelled=False,
+    async_job_id=None,
+    gpu_arbiter_error=None,
 ):
     """Publish one stable command, holding results through transient contention."""
     expected_input = None
@@ -137,10 +177,25 @@ async def commit_tracker_outcome(
             try:
                 if recover_cancelled:
                     receipt = await manager.publication(command.execution)
-                    await db.commit()
                     if receipt is not None:
+                        await sync_async_job_in_transaction(
+                            db,
+                            async_job_id=async_job_id,
+                            outcome=receipt.outcome,
+                            error_message=error_message,
+                            gpu_arbiter_error=gpu_arbiter_error,
+                        )
+                        await db.commit()
                         return receipt
+                    await db.commit()
                 receipt = await manager.execute(command)
+                await sync_async_job_in_transaction(
+                    db,
+                    async_job_id=async_job_id,
+                    outcome=receipt.outcome,
+                    error_message=error_message,
+                    gpu_arbiter_error=gpu_arbiter_error,
+                )
                 await db.commit()
                 return receipt
             except (VideoWriterUnavailable, SQLAlchemyError, OSError):
@@ -148,9 +203,17 @@ async def commit_tracker_outcome(
                 receipt = await manager.status(
                     command.operation_id, command.execution, digest
                 )
-                await db.commit()
                 if receipt is not None:
+                    await sync_async_job_in_transaction(
+                        db,
+                        async_job_id=async_job_id,
+                        outcome=receipt.outcome,
+                        error_message=error_message,
+                        gpu_arbiter_error=gpu_arbiter_error,
+                    )
+                    await db.commit()
                     return receipt
+                await db.commit()
                 raise VideoWriterUnavailable()
         except VideoWriterFailure as exc:
             await db.rollback()

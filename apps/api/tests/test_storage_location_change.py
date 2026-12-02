@@ -599,6 +599,7 @@ async def test_heartbeat_and_cache_access_updates_do_not_invalidate_review(
         source_id=retained.id,
         snapshot={},
         status="running",
+        lease_token=uuid.uuid4(),
         lease_expires_at=now + timedelta(minutes=1),
     )
     entry = cache_entry(where.id, uuid.uuid4(), now)

@@ -57,7 +57,7 @@ async def _retire_output(db, control, kind, identifier, remove):
         if not await control.output_done(kind, identifier):
             raise ContentError("fixture_media_output_unsettled", 409)
         return
-    if state not in {"building", "ready", "failed", "retiring"}:
+    if state not in {"pending", "building", "ready", "failed", "retiring"}:
         raise ContentError("fixture_media_owner_changed", 409)
     if state != "retiring":
         await control.transition(kind, identifier, state, "retiring")

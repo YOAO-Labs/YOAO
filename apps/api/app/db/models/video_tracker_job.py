@@ -31,6 +31,22 @@ class VideoTrackerJobStatus(str, enum.Enum):
     DISCARDED = "discarded"
 
 
+class VideoTrackerExecutionState(str, enum.Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class VideoTrackerReviewState(str, enum.Enum):
+    NONE = "none"
+    PENDING_REVIEW = "pending_review"
+    PARTIALLY_REVIEWED = "partially_reviewed"
+    ACCEPTED = "accepted"
+    DISCARDED = "discarded"
+
+
 class VideoTrackerJobKind(str, enum.Enum):
     TRACKING = "tracking"
     CORRECTION = "correction"
@@ -90,7 +106,9 @@ class VideoTrackerJob(Base):
     from_frame: Mapped[int] = mapped_column(Integer, nullable=False)
     to_frame: Mapped[int] = mapped_column(Integer, nullable=False)
     prompt: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    staged_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    staged_result: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     revision: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default="1"
     )
@@ -112,8 +130,46 @@ class VideoTrackerJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+    execution_state: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=VideoTrackerExecutionState.QUEUED.value,
+        server_default=VideoTrackerExecutionState.QUEUED.value,
+    )
+    review_state: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=VideoTrackerReviewState.NONE.value,
+        server_default=VideoTrackerReviewState.NONE.value,
+    )
 
     __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','running','completed','failed','cancelled','pending_review','partially_reviewed','accepted','discarded')",
+            name="ck_video_tracker_jobs_status",
+        ),
+        CheckConstraint(
+            "execution_state IN ('queued','running','completed','failed','cancelled')",
+            name="ck_video_tracker_jobs_execution_state",
+        ),
+        CheckConstraint(
+            "review_state IN ('none','pending_review','partially_reviewed','accepted','discarded')",
+            name="ck_video_tracker_jobs_review_state",
+        ),
+        CheckConstraint(
+            "(status IN ('queued','running','completed','failed') AND execution_state = status AND review_state = 'none') OR "
+            "(status = 'cancelled' AND execution_state = 'cancelled' AND review_state IN ('none','pending_review')) OR "
+            "(status IN ('pending_review','partially_reviewed','accepted','discarded') AND execution_state IN ('completed','cancelled') AND review_state = status)",
+            name="ck_video_tracker_jobs_state_projection",
+        ),
+        CheckConstraint(
+            "review_state NOT IN ('accepted','discarded') OR staged_result IS NULL",
+            name="ck_video_tracker_jobs_terminal_review_clean",
+        ),
+        CheckConstraint(
+            "from_frame >= 0 AND to_frame >= from_frame AND revision >= 1",
+            name="ck_video_tracker_jobs_bounds",
+        ),
         CheckConstraint(
             "job_kind IN ('tracking', 'correction')",
             name="ck_video_tracker_jobs_kind",

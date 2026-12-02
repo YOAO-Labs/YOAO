@@ -69,12 +69,12 @@ def _failure(output, asset_type):
 async def _project(db, job, output):
     if job.status not in ACTIVE:
         return
+    if output.state == "pending":
+        job.result = {"stage": "queued"}
+        return
     if output.state == "building":
-        if output.lease_token is not None:
-            await jobs.mark_running(db, job.id)
-            job.result = {"stage": "processing"}
-        else:
-            job.result = {"stage": "queued"}
+        await jobs.mark_running(db, job.id)
+        job.result = {"stage": "processing"}
         return
     error = _failure(output, job.payload["asset_type"])
     result = {

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
@@ -44,6 +44,9 @@ class Deployment:
     error_message: str | None
     checked_at: datetime | None
     created_at: datetime
+    check_expires_at: datetime | None = None
+    last_ready_receipt: dict = field(default_factory=dict)
+    last_ready_trial: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

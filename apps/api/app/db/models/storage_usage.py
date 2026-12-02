@@ -23,6 +23,17 @@ from app.db.base import Base
 
 class StorageUsageSnapshot(Base):
     __tablename__ = "storage_usage_snapshots"
+    __table_args__ = (
+        CheckConstraint(
+            "attempt_status IN ('never','pending','running','completed','failed','cancelled')",
+            name="ck_usage_snapshot_status",
+        ),
+        CheckConstraint(
+            "(object_count IS NULL OR object_count >= 0) AND "
+            "(total_size_bytes IS NULL OR total_size_bytes >= 0)",
+            name="ck_usage_snapshot_counts",
+        ),
+    )
 
     scope_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     object_count: Mapped[int | None] = mapped_column(BigInteger)
@@ -40,6 +51,21 @@ class StorageUsageSnapshot(Base):
 
 class StorageUsageInventory(Base):
     __tablename__ = "storage_usage_inventories"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('never','pending','running','completed','failed','cancelled')",
+            name="ck_usage_inventory_status",
+        ),
+        CheckConstraint(
+            "(status IN ('pending','running') AND async_job_id IS NOT NULL AND lease_until IS NOT NULL) OR "
+            "(status IN ('never','completed','failed','cancelled') AND lease_until IS NULL)",
+            name="ck_usage_inventory_lifecycle",
+        ),
+        CheckConstraint(
+            "bucket_index >= 0 AND success_count >= 0 AND failed_count >= 0 AND generation >= 0",
+            name="ck_usage_inventory_counts",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
     async_job_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -142,6 +168,12 @@ class StorageUsageSchedule(Base):
         ),
         CheckConstraint(
             "status IN ('off','active','paused')", name="ck_usage_schedule_status"
+        ),
+        CheckConstraint(
+            "(status = 'off' AND NOT enabled AND next_due_at IS NULL AND pause_reason IS NULL) OR "
+            "(status = 'active' AND enabled AND next_due_at IS NOT NULL AND pause_reason IS NULL) OR "
+            "(status = 'paused' AND enabled AND next_due_at IS NULL AND pause_reason IS NOT NULL)",
+            name="ck_usage_schedule_state_binding",
         ),
     )
     id: Mapped[str] = mapped_column(String(20), primary_key=True)

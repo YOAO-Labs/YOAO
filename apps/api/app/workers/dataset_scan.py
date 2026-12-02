@@ -182,3 +182,24 @@ async def retire_agent_receipt(db, receipt, code):
         await db.commit()
     except Exception:
         await db.rollback()
+
+
+async def recover_expired(*, limit: int = 100) -> int:
+    engine = create_async_engine(settings.database_url)
+    recovered = 0
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            candidates = await data.expired_scan_ids(db, await svc.now(db), limit=limit)
+            await db.commit()
+            for run_id in candidates:
+                if await svc.recover_expired_scan(db, run_id):
+                    recovered += 1
+                await db.commit()
+    finally:
+        await engine.dispose()
+    return recovered
+
+
+@celery_app.task(name="app.workers.dataset_scan.recover_expired_scans")
+def recover_expired_scans() -> int:
+    return asyncio.run(recover_expired())

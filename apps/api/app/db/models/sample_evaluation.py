@@ -40,6 +40,10 @@ class SampleEvaluationRun(Base):
         ),
         Index("ix_sample_evaluation_project_created", "project_id", "created_at"),
         CheckConstraint(f"status IN ({STATUSES})", name="ck_sample_evaluation_status"),
+        CheckConstraint(
+            "deletion_requested_at IS NULL OR status IN ('succeeded','failed','cancelled')",
+            name="ck_sample_evaluation_deletion_terminal",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

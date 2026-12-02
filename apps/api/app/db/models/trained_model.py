@@ -67,6 +67,19 @@ class ModelDeployment(Base):
             "status IN ('checking','ready','failed','draining','retired')",
             name="ck_trained_model_deployment_status",
         ),
+        CheckConstraint(
+            "(status = 'checking' AND check_expires_at IS NOT NULL AND error_message IS NULL) OR "
+            "(status <> 'checking' AND check_expires_at IS NULL)",
+            name="ck_trained_model_deployment_check_lease",
+        ),
+        CheckConstraint(
+            "status <> 'failed' OR (error_message IS NOT NULL AND receipt = '{}'::jsonb AND trial = '{}'::jsonb)",
+            name="ck_trained_model_deployment_failed_isolated",
+        ),
+        CheckConstraint(
+            "status <> 'ready' OR error_message IS NULL",
+            name="ck_trained_model_deployment_ready_clean",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -86,7 +99,14 @@ class ModelDeployment(Base):
     status: Mapped[str] = mapped_column(String(20), default="checking")
     receipt: Mapped[dict] = mapped_column(JSONB, default=dict)
     trial: Mapped[dict] = mapped_column(JSONB, default=dict)
+    last_ready_receipt: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default="{}"
+    )
+    last_ready_trial: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default="{}"
+    )
     error_message: Mapped[str | None] = mapped_column(String(1000))
+    check_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

@@ -343,7 +343,6 @@ FUNCTION_BODY_ARTIFACTS = {
         signature: "0463_native_pyramid_reads_retirement.sql"
         for signature in (
             "yoao_assets_v1.read_image_generation(uuid,uuid,uuid,integer,text)",
-            "yoao_assets_v1._cancel_image_source_work(text,uuid,text)",
             "yoao_assets_v1.cancel_image_media(uuid,uuid,uuid)",
             "yoao_assets_v1._image_enqueue(uuid,uuid,jsonb,jsonb,boolean)",
             "yoao_assets_v1._image_pyramid_summary(jsonb)",
@@ -494,7 +493,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_labeling_v1._raster_mask_reference_keys()": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1.spatial_quality_command(jsonb)": "0354_labeling_spatial_quality.sql",
     "yoao_labeling_v1.task_maintenance_command(jsonb)": "0383_labeling_task_delete_retention.sql",
-    "yoao_labeling_v1.discussion_command(jsonb)": "0347_labeling_discussion.sql",
+    "yoao_labeling_v1.discussion_command(jsonb)": "0534_ism_phase3_boundary_contracts.sql",
     "yoao_labeling_v1.task_event_command(jsonb)": "0347_labeling_discussion.sql",
     "yoao_labeling_v1.mask_edit_command(jsonb)": "0348_labeling_mask_edits.sql",
     "yoao_labeling_v1.mask_revision_command(jsonb)": "0422_mask_revision_digest.sql",
@@ -1352,6 +1351,74 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_inference_topology_v1.command_plugin_installation(uuid,integer,text,text)",
         )
     },
+    **{
+        signature: "0529_ism_dataset_scan_and_sync_contracts.sql"
+        for signature in (
+            "yoao_assets_v1.start_dataset_scan(uuid,uuid,jsonb)",
+            "yoao_assets_v1.bind_dataset_scan_attempt(uuid,uuid,integer,uuid,uuid,text)",
+            "yoao_assets_v1.settle_dataset_scan(uuid,uuid,text,integer,uuid,text,text,text)",
+            "yoao_assets_v1.due_expired_dataset_scans(timestamptz,integer)",
+            "yoao_assets_v1._transition_directory_registration_entry(uuid,text,text,text,text,uuid)",
+            "yoao_assets_v1.open_directory_registration_attempt(uuid,uuid,uuid,uuid,uuid,text)",
+            "yoao_assets_v1.finish_directory_registration(uuid,uuid,text,text,text)",
+            "yoao_assets_v1.confirm_directory_registration(uuid,uuid,integer,text)",
+            "yoao_assets_v1.retry_directory_registration_entry(uuid,integer,text)",
+            "yoao_assets_v1.settle_directory_sync_wakeup(uuid,integer,uuid,text,uuid,text,timestamptz)",
+        )
+    },
+    **{
+        signature: "0530_ism_site_agent_relay_and_checks.sql"
+        for signature in (
+            "yoao_assets_storage_v1.record_agent_chunk(uuid,uuid,integer,text,text,integer,integer,text)",
+            "yoao_assets_storage_v1.requeue_agent_relay(uuid,integer)",
+        )
+    },
+    **{
+        signature: "0531_ism_deployment_lease_and_preview_recovery.sql"
+        for signature in (
+            "yoao_learning_v1.start_model_deployment_check(uuid,uuid,uuid,uuid)",
+            "yoao_learning_v1.finish_model_deployment_check(uuid,uuid,uuid,jsonb,jsonb,text,timestamptz)",
+            "yoao_learning_v1.advance_model_deployment_retirement(uuid,uuid,uuid,uuid,boolean)",
+            "yoao_learning_v1.training_claim_preview(uuid,text,text,uuid,uuid,text,jsonb,timestamptz)",
+            "yoao_learning_v1.training_heartbeat_preview(uuid,text,uuid,text,timestamptz,text)",
+            "yoao_learning_v1.training_finish_executor_preview(uuid,text,uuid,text,boolean,text,timestamptz,text,text,jsonb)",
+            "yoao_learning_v1.training_cancel_preview(uuid,text)",
+            "yoao_learning_v1.training_preview_cleanup_expire(uuid,timestamptz)",
+            "yoao_learning_v1.training_recover_preview(uuid,text,uuid,text,boolean,text,timestamptz,text,uuid,boolean)",
+            "yoao_learning_v1.training_force_release_preview_lease(text,uuid,bigint,timestamptz,text)",
+        )
+    },
+    **{
+        signature: "0533_ism_media_leases_and_cache_quarantine.sql"
+        for signature in (
+            "yoao_assets_v1.legacy_video_attach_output(uuid,uuid,uuid)",
+            "yoao_assets_v1.legacy_video_locate_pending(uuid)",
+            "yoao_assets_v1.legacy_video_claim_attempt(uuid,uuid,integer)",
+            "yoao_assets_v1.legacy_video_abandoned_attempts(timestamptz,integer)",
+            "yoao_assets_v1.legacy_video_expire_attempt(uuid,timestamptz)",
+            "yoao_assets_v1.legacy_video_retirement_candidates(timestamptz,timestamptz,integer)",
+            "yoao_assets_v1.legacy_video_begin_sweep(uuid,timestamptz,timestamptz)",
+            "yoao_assets_v1.guard_fixture_media_output_mutation()",
+            "yoao_assets_v1.transition_fixture_media_output(uuid,uuid,uuid,text,uuid,text,text)",
+            "yoao_assets_v1.reuse_fixture_screenshot_producer(uuid,uuid)",
+            "yoao_assets_v1.reap_expired_image_pyramid_generations(timestamptz,integer)",
+            "yoao_assets_v1._cancel_image_source_work(text,uuid,text)",
+            "yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)",
+            "yoao_assets_v1.original_cache_charge(uuid)",
+            "yoao_assets_v1.due_original_cache_checks(timestamptz,integer)",
+            "yoao_assets_v1.quarantine_original_cache_entry(uuid,text,timestamptz)",
+        )
+    },
+    **{
+        signature: "0534_ism_phase3_boundary_contracts.sql"
+        for signature in (
+            "yoao_learning_v1.training_dataset_stalled_dispatches(timestamptz,integer)",
+            "yoao_diagnostics_v1._comment_context(public.bug_reports)",
+            "yoao_diagnostics_v1.patch_bug_report(uuid,uuid,jsonb)",
+            "yoao_diagnostics_v1.add_bug_comment(uuid,uuid,text)",
+            "yoao_diagnostics_v1.delete_bug_report(uuid,uuid)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -1415,7 +1482,7 @@ READ_RELATION_SPECS = {
         ],
     },
     "yoao_labeling_v1.video_tracker_job_rows": {
-        "sql": "0352_labeling_core_read.sql",
+        "sql": "0532_ism_video_tracker_orthogonal_states.sql",
         "owner": "labeling_code",
         "columns": [
             ("id", "uuid"),
@@ -1445,7 +1512,10 @@ READ_RELATION_SPECS = {
             ("error_message", "text"),
             ("created_at", "timestamp with time zone"),
             ("updated_at", "timestamp with time zone"),
+            ("execution_state", "character varying(20)"),
+            ("review_state", "character varying(20)"),
         ],
+        "frozen_exclude_columns": ("execution_state", "review_state"),
     },
     "yoao_labeling_v1.video_track_quality_run_rows": {
         "sql": "0428_video_export_core_reads.sql",
@@ -2028,6 +2098,12 @@ CURRENT_NAMESPACE_SQL = (
     "0525_ism_training_execution_fence.sql",
     "0526_ism_labeling_workflow_guards.sql",
     "0527_ism_inference_plugin_saga_and_health.sql",
+    "0529_ism_dataset_scan_and_sync_contracts.sql",
+    "0530_ism_site_agent_relay_and_checks.sql",
+    "0531_ism_deployment_lease_and_preview_recovery.sql",
+    "0532_ism_video_tracker_orthogonal_states.sql",
+    "0533_ism_media_leases_and_cache_quarantine.sql",
+    "0534_ism_phase3_boundary_contracts.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

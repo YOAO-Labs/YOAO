@@ -255,6 +255,8 @@ async def choose_action(db, source, row):
         return "dispatch_registration", "continued_run", None
     if run.lease_expires_at and run.lease_expires_at <= stamp:
         return "resume_registration", "continued_run", None
+    if row.state == "registering":
+        return None, "observe_preflight", None
     return None, "unchanged", None
 
 

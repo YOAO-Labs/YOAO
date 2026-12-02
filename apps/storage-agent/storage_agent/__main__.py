@@ -35,6 +35,18 @@ def main():
         "--pairing-file",
         help="Pair once using a private 0600 JSON file; never retries automatically",
     )
+    mode.add_argument(
+        "--list-unsettled",
+        action="store_true",
+        help="List locally isolated acked_unsettled commands awaiting operator recovery",
+    )
+    mode.add_argument(
+        "--clear-unsettled",
+        nargs="?",
+        const="ALL",
+        metavar="COMMAND_ID",
+        help="Operator recovery: clear one acked_unsettled command ID (or all when omitted) and delete its local stage",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -49,6 +61,26 @@ def main():
                     }
                 )
             )
+            return 0
+        if args.list_unsettled:
+            with Journal(config.state_dir, max_pending=config.max_pending) as journal:
+                items = [
+                    {
+                        "command_id": row["command_id"],
+                        "state": row["state"],
+                        "reconcile_attempts": row["reconcile_attempts"],
+                        "next_reconcile_at": row["next_reconcile_at"],
+                        "updated": row["updated"],
+                    }
+                    for row in journal.unsettled()
+                ]
+            print(json.dumps({"unsettled": items}))
+            return 0
+        if args.clear_unsettled is not None:
+            target = None if args.clear_unsettled == "ALL" else args.clear_unsettled
+            with Journal(config.state_dir, max_pending=config.max_pending) as journal:
+                cleared = journal.clear_unsettled(target)
+            print(json.dumps({"cleared": cleared}))
             return 0
         if args.pairing_file:
             pair(config, args.pairing_file)

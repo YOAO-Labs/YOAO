@@ -157,10 +157,12 @@ async def usage_snapshot(db, location):
         "ttl_seconds": location.config.get(
             "original_cache_ttl_seconds", DEFAULT_TTL_SECONDS
         ),
-        "charged_bytes": sum(state["bytes"] for state in states.values()),
+        "charged_bytes": sum(
+            stat["bytes"] for state, stat in states.items() if state != "quarantined"
+        ),
         **{
             state: states.get(state, {"count": 0, "bytes": 0})
-            for state in ("uploading", "ready", "deleting")
+            for state in ("uploading", "ready", "deleting", "quarantined")
         },
         "failed_count": sum(state["failed_count"] for state in states.values()),
         "uncertain_count": sum(state["uncertain_count"] for state in states.values()),
@@ -1009,13 +1011,17 @@ async def purge(factory, identity):
 
     async with factory() as db:
         record = await _cache_entry(db, identity, lock="skip")
-        if not record or record.next_check_at > now() or await readers(db, identity):
+        if not record or record.state == "quarantined" or record.next_check_at > now():
             return "skipped"
         await db.execute(
             text("SELECT yoao_assets_v1.expire_original_cache_reads(:entry, :checked)"),
             {"entry": identity, "checked": now()},
         )
+        if await readers(db, identity):
+            await db.commit()
+            return "skipped"
         if record.state == "uploading" and record.writer_until > now():
+            await db.commit()
             return "skipped"
         if record.state == "ready":
             configured = await scope(
@@ -1046,18 +1052,19 @@ async def purge(factory, identity):
                 "next": checked + timedelta(seconds=CHECK_SECONDS),
             },
         ):
+            await db.commit()
             return "skipped"
         try:
             await prepare_target(db, record, require_enabled=False)
             matched = True
         except saved_storage.MediaCacheStorageError:
             matched = False
-        await _record_cleanup_error(
-            db, identity, None if matched else "storage_identity_changed"
-        )
-        await db.commit()
         if not matched:
-            return "deferred"
+            await _quarantine_entry(db, identity, "storage_identity_changed", checked)
+            await db.commit()
+            return "quarantined"
+        await _record_cleanup_error(db, identity, None)
+        await db.commit()
     accounting, owned_permit, failure = None, None, None
     try:
         accounting = removal.Recorder(
@@ -1112,14 +1119,17 @@ async def purge(factory, identity):
     if failure is not None:
         if not isinstance(failure, Exception):
             raise failure
-        async with factory() as db:
-            await _record_cleanup_error(
-                db,
+        if isinstance(failure, saved_storage.MediaCacheStorageError):
+            async with factory() as db:
+                await _quarantine_entry(db, identity, "storage_identity_changed", now())
+                await db.commit()
+            log.warning(
+                "Original cache entry quarantined after storage identity drift entry=%s",
                 identity,
-                "storage_identity_changed"
-                if isinstance(failure, saved_storage.MediaCacheStorageError)
-                else "storage_cleanup_failed",
             )
+            return "quarantined"
+        async with factory() as db:
+            await _record_cleanup_error(db, identity, "storage_cleanup_failed")
             await db.commit()
         log.warning("Original cache deletion deferred entry=%s", identity)
         return "deferred"
@@ -1143,6 +1153,15 @@ async def _record_cleanup_error(db, identity, error):
     )
 
 
+async def _quarantine_entry(db, identity, error, checked):
+    await db.execute(
+        text(
+            "SELECT yoao_assets_v1.quarantine_original_cache_entry(:entry, :error, :checked)"
+        ),
+        {"entry": identity, "error": error, "checked": checked},
+    )
+
+
 async def maintain(factory, *, limit=50):
     async with factory() as db:
         ids = list(
@@ -1153,7 +1172,13 @@ async def maintain(factory, *, limit=50):
                 {"checked": now(), "limit": limit},
             )
         )
-    counts = {"removed": 0, "retained": 0, "deferred": 0, "skipped": 0}
+    counts = {
+        "removed": 0,
+        "retained": 0,
+        "deferred": 0,
+        "quarantined": 0,
+        "skipped": 0,
+    }
     for identity in ids:
         try:
             counts[await purge(factory, identity)] += 1

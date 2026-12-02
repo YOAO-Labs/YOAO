@@ -333,6 +333,29 @@ class PreviewSupervisor:
                     exc.response, storage=stage == "storage"
                 )
                 if 400 <= status < 500 and not transient:
+                    if (
+                        stage == "finish"
+                        and journal["claim"]["boot_id"] != self.boot
+                        and journal.get("outcome") in {"failed", "cancelled"}
+                    ):
+                        try:
+                            self.api(
+                                self.endpoint(journal, "recover"),
+                                {
+                                    **self.fence(journal),
+                                    "recovery_boot_id": self.boot,
+                                    "exclusive_resource_confirmed": True,
+                                    "process_exited": True,
+                                    "status": journal["outcome"],
+                                    "error_message": journal.get("error")
+                                    or "执行器重启后确认旧 CPU 预览进程退出",
+                                },
+                            )
+                            return True
+                        except RetiredAttempt:
+                            return True
+                        except httpx.HTTPStatusError:
+                            pass
                     if stage == "finish" and "publication_rejection" in journal:
                         print(
                             f"Failed CPU preview terminal publication rejected (HTTP {status}); "
@@ -737,10 +760,47 @@ class PreviewSupervisor:
             )
         self.confirm_exit()
         self.save(journal)
-        published = self.publish(journal, directory)
+        if (
+            recovery
+            and journal["claim"]["boot_id"] != self.boot
+            and journal.get("outcome") in {"failed", "cancelled"}
+        ):
+            published = self.recover_publication(journal)
+        else:
+            published = self.publish(journal, directory)
         if published:
             shutil.rmtree(directory)
             self.journal_path.unlink(missing_ok=True)
+
+    def recover_publication(self, journal):
+        while not self.shutdown.is_set():
+            try:
+                self.api(
+                    self.endpoint(journal, "recover"),
+                    {
+                        **self.fence(journal),
+                        "recovery_boot_id": self.boot,
+                        "exclusive_resource_confirmed": True,
+                        "process_exited": True,
+                        "status": journal["outcome"],
+                        "error_message": journal.get("error")
+                        or "执行器重启后确认旧 CPU 预览进程退出",
+                    },
+                )
+                return True
+            except RetiredAttempt:
+                return True
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if 400 <= status < 500 and not retryable_publication_response(
+                    exc.response, storage=False
+                ):
+                    self.publication_blocked = True
+                    return False
+            except Exception:
+                pass
+            self.shutdown.wait(2)
+        return False
 
     def run(self):
         lock_path = self.state / (

@@ -11,11 +11,13 @@ from starlette.responses import StreamingResponse
 from app.services.project_write_guard import lock_project_manager
 from app.api.v1.training_runs import executor_auth
 from app.db.models.project import Project
+from app.db.enums import UserRole
 from app.deps import (
     get_current_user,
     get_db,
     get_training_authority,
     require_project_owner,
+    require_roles,
     require_scopes,
 )
 from app.schemas.training_preview import (
@@ -25,12 +27,18 @@ from app.schemas.training_preview import (
     PreviewFinishResponse,
     PreviewFinish,
     PreviewHeartbeatResponse,
+    PreviewRecovery,
     PreviewUploadsResponse,
     PreviewUploads,
     TrainingPreviewCreate,
+    TrainingPreviewLeaseForceReleaseRequest,
+    TrainingPreviewLeaseForceReleaseResponse,
     TrainingPreviewOut,
 )
-from app.schemas.training_run import ExecutorFence
+from app.schemas.training_run import (
+    ExecutorFence,
+    ExecutorRecoveryResponse,
+)
 from app.services import training_previews as service
 from app.services.training_dataset_analysis import stream_media
 from app.services.training_authority_contract import TrainingAuthorityPort
@@ -279,3 +287,61 @@ async def finish(
     )
     await db.commit()
     return {"id": str(preview.id), "status": preview.status}
+
+
+@executor_router.post("/{preview_id}/recover", response_model=ExecutorRecoveryResponse)
+async def recover(
+    preview_id: uuid.UUID,
+    body: PreviewRecovery,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await service.recover(db, preview_id, body)
+    await db.commit()
+    return {"recovered": True}
+
+
+admin_router = APIRouter(
+    prefix="/admin/training",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN))],
+)
+
+
+@admin_router.post(
+    "/preview-leases/force-release",
+    response_model=TrainingPreviewLeaseForceReleaseResponse,
+)
+async def force_release_preview_lease(
+    body: TrainingPreviewLeaseForceReleaseRequest,
+    request: Request,
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.services.audit import AuditService
+
+    result = await service.force_release_lease(
+        db,
+        resource_id=body.resource_id,
+        expected_preview_id=body.expected_preview_id,
+        expected_fence_epoch=body.expected_fence_epoch,
+        reason=body.reason,
+    )
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="training_preview_lease.force_release",
+        target_type="training_preview_resource_lease",
+        target_id=body.resource_id,
+        request=request,
+        status_code=200,
+        detail={
+            "fence_epoch": result["fence_epoch"],
+            "released_preview_id": (
+                str(result["released_preview_id"])
+                if result["released_preview_id"] is not None
+                else None
+            ),
+            "reason": body.reason,
+        },
+    )
+    await db.commit()
+    return result

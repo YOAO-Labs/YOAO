@@ -128,6 +128,7 @@ async def test_foreign_learning_deployment_is_preserved_before_fixture_drain(
         model_version_id=model.id,
         registry_id=registry_id,
         status="ready",
+        receipt={"model_version_id": str(model.id)},
     )
     if arrival == "existing":
         db.add(deployment)

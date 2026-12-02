@@ -546,9 +546,15 @@ async def test_cleanup_never_follows_a_new_storage_target(cache_world, change):
         assert await cache.purge(world.factory, entry.id) == "removed"
         assert world.deletions == [(entry.bucket, cache.object_key(entry))]
     else:
-        assert await cache.purge(world.factory, entry.id) == "deferred"
+        assert await cache.purge(world.factory, entry.id) == "quarantined"
         assert not world.deletions and world.objects
-        assert (await record(world)).error_code == "storage_identity_changed"
+        quarantined = await record(world)
+        assert quarantined.state == "quarantined"
+        assert quarantined.error_code == "storage_identity_changed"
+        async with world.factory() as db:
+            location = await db.get(StorageLocation, entry.location_id)
+            usage = await cache.usage_snapshot(db, location)
+            assert usage["charged_bytes"] == 0
 
 
 async def test_retirement_does_not_delete_managed_or_neighbor_objects(cache_world):

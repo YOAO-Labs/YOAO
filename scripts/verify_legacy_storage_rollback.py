@@ -331,6 +331,9 @@ async def seed(factory, directory, backend, patches):
                 snapshot={"tasks": [str(task.id)], "legacy_path": item.file_path},
                 snapshot_digest="c" * 64,
                 manifest={"historical": True},
+                package_key=f"datasets/rollback/{project.id}.zip",
+                package_sha256="d" * 64,
+                size_bytes=1024,
             )
         )
         await db.commit()

@@ -280,18 +280,23 @@ def test_unsettled_source_close_stops_further_work_after_reporting(
     result = runner.execute(command)
     assert not result["closed"]
     opener = Opener(lambda req: Response(acknowledgement(result, ack_state)))
-    with pytest.raises(
-        AgentError,
-        match="ack_close_mismatch"
-        if ack_state == "applied"
-        else "source_close_unconfirmed",
-    ):
-        Client(config, credentials, opener=opener).run(runner)
-    assert len(opener.calls) == 1 and opener.calls[0].full_url.endswith("/result")
-    row = journal.get(command["command_id"])
-    assert row["state"] == ("completed" if ack_state == "applied" else "unsettled")
-    assert row["result"] == result
-    assert row in journal.pending()
+    if ack_state == "applied":
+        with pytest.raises(AgentError, match="ack_close_mismatch"):
+            Client(config, credentials, opener=opener).run(runner)
+        assert len(opener.calls) == 1 and opener.calls[0].full_url.endswith("/result")
+        row = journal.get(command["command_id"])
+        assert row["state"] == "completed"
+        assert row["result"] == result
+        assert row in journal.pending()
+    else:
+        ack = Client(config, credentials, opener=opener).submit(runner, result)
+        assert ack["state"] == ack_state
+        assert len(opener.calls) == 1 and opener.calls[0].full_url.endswith("/result")
+        row = journal.get(command["command_id"])
+        assert row["state"] == "acked_unsettled"
+        assert row["result"] == result
+        assert row not in journal.pending()
+        assert row in journal.unsettled()
 
 
 def test_actual_tls_expiry_during_chunk_handshake_sends_no_chunk_headers_or_bytes(

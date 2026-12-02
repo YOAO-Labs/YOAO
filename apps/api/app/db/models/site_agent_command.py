@@ -46,6 +46,19 @@ class SiteAgentCommand(Base):
             "(result IS NULL) = (result_digest IS NULL) AND (result IS NULL) = (closed IS NULL)",
             name="ck_agent_command_result",
         ),
+        CheckConstraint(
+            "relay_epoch >= 0",
+            name="ck_agent_command_relay_epoch",
+        ),
+        CheckConstraint(
+            "(state = 'queued' AND lease_session_id IS NULL AND result IS NULL AND received_bytes = 0 AND relay_released IS TRUE AND error_code IS NULL) OR "
+            "(state = 'leased' AND lease_session_id IS NOT NULL AND result IS NULL AND error_code IS NULL) OR "
+            "(state = 'received' AND lease_session_id IS NOT NULL AND result IS NOT NULL AND closed IS TRUE) OR "
+            "(state = 'applied' AND lease_session_id IS NOT NULL AND result IS NOT NULL AND closed IS TRUE AND error_code IS NULL) OR "
+            "(state = 'unsettled' AND lease_session_id IS NOT NULL AND closed IS NOT TRUE) OR "
+            "(state = 'rejected' AND error_code IS NOT NULL)",
+            name="ck_agent_command_lifecycle",
+        ),
         Index("ix_agent_commands_queue", "agent_id", "state", "priority", "created_at"),
         Index("ix_agent_commands_location", "location_id", "state"),
     )
@@ -64,6 +77,7 @@ class SiteAgentCommand(Base):
     lease_session_id: Mapped[uuid.UUID | None]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_bytes: Mapped[int] = mapped_column(default=0)
+    relay_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
     relay_released: Mapped[bool] = mapped_column(default=True)
     chunks: Mapped[dict] = mapped_column(JSONB, default=dict)
     result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))

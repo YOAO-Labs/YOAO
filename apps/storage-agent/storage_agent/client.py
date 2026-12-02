@@ -318,15 +318,27 @@ class Client:
         ):
             raise AgentError("ack_identity_mismatch")
         runner.journal.acknowledge(ack)
-        if not result["closed"]:
-            raise AgentError("source_close_unconfirmed")
         return ack
+
+    def reconcile_unsettled(self, runner):
+        reconciled = 0
+        for row in runner.journal.due_unsettled(self.clock()):
+            result = row.get("result")
+            if result is None:
+                continue
+            try:
+                self.submit(runner, result)
+                reconciled += 1
+            except RetryableError:
+                break
+        return reconciled
 
     def step(self, runner, *, drain=False):
         self.session_id = runner.journal.poll_session(self.credentials)
         for row in runner.journal.pending():
             result = row["result"] or runner.execute(row["command"])
             self.submit(runner, result)
+        self.reconcile_unsettled(runner)
         if drain:
             return False
         command = self.poll()

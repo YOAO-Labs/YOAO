@@ -53,11 +53,9 @@ async def test_summary_scopes_counts_and_jobs_across_source_pages(
     )
     db.add(hidden)
     await db.flush()
+    now = datetime.now(timezone.utc)
     hidden_job = AsyncJob(
-        kind="dataset_scan",
-        status="completed",
-        payload={},
-        completed_at=datetime.now(timezone.utc),
+        kind="dataset_scan", status="completed", completed_at=now, payload={}
     )
     db.add(hidden_job)
     await db.flush()
@@ -68,19 +66,22 @@ async def test_summary_scopes_counts_and_jobs_across_source_pages(
             snapshot=run.snapshot,
             status="completed",
             complete=True,
+            completed_at=now,
         )
     )
     old_job = AsyncJob(
         kind="dataset_scan",
         status="failed",
+        completed_at=now,
+        error_message="failed",
         payload={"run_id": str(run.id)},
-        completed_at=datetime.now(timezone.utc),
     )
     malformed_job = AsyncJob(
         kind="dataset_scan",
         status="failed",
+        completed_at=now,
+        error_message="failed",
         payload={"run_id": "not-a-uuid", "source_id": str(source.id)},
-        completed_at=datetime.now(timezone.utc),
     )
     db.add_all([old_job, malformed_job])
     await db.commit()
@@ -182,17 +183,22 @@ async def test_scan_filters_find_complete_and_resumed_active_outside_latest_page
 ):
     source, original = content_world[5:7]
     for index in range(24):
+        stamp = datetime.now(timezone.utc) + timedelta(seconds=index)
         db_session.add(
             DatasetScanRun(
                 source_id=source.id,
                 snapshot=original.snapshot,
                 status="failed",
                 complete=False,
-                created_at=datetime.now(timezone.utc) + timedelta(seconds=index),
+                created_at=stamp,
+                completed_at=stamp,
             )
         )
     original.status = "running"
     original.complete = False
+    original.completed_at = None
+    original.lease_token = uuid.uuid4()
+    original.lease_expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
     complete = DatasetScanRun(
         source_id=source.id,
         snapshot=original.snapshot,
@@ -246,7 +252,10 @@ async def test_active_registration_is_source_scoped_even_after_a_newer_scan(
     world, actor = managed_world
     run, _ = await dataset_registration.start_preflight(db_session, world[6].id, actor)
     newer = DatasetScanRun(
-        source_id=world[5].id, snapshot=world[6].snapshot, status="failed"
+        source_id=world[5].id,
+        snapshot=world[6].snapshot,
+        status="failed",
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(newer)
     await db_session.commit()
@@ -254,6 +263,9 @@ async def test_active_registration_is_source_scoped_even_after_a_newer_scan(
     response = await httpx_client.get(url, headers=headers(project_admin))
     assert response.status_code == 200 and response.json()["id"] == str(run.id)
     run.status = "completed"
+    run.lease_token = None
+    run.lease_expires_at = None
+    run.completed_at = datetime.now(timezone.utc)
     await db_session.commit()
     assert (await httpx_client.get(url, headers=headers(project_admin))).json() is None
     await db_session.execute(

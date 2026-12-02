@@ -378,7 +378,7 @@ async def target_world(db_session, super_admin):
         spec={},
         original_ref={"private": PRIVATE},
         auth_ref={"private": PRIVATE},
-        state="building",
+        state="pending",
         storage_ref=saved_ref(
             b,
             "media-cache",
@@ -481,6 +481,8 @@ async def target_world(db_session, super_admin):
         source_id=origin.id,
         snapshot={},
         status="completed",
+        complete=True,
+        completed_at=NOW,
     )
     await insert(
         db,
@@ -683,6 +685,9 @@ async def target_world(db_session, super_admin):
     )
     rows["training_dataset_versions"] = {"id": version.id}
     version.status = "ready"
+    version.package_key = f"datasets/retained/{version.id}.zip"
+    version.package_sha256 = SHA
+    version.size_bytes = 1024
     expected["training"] += 1
     identifier = uuid.uuid4()
     run = await add(
@@ -743,6 +748,7 @@ async def target_world(db_session, super_admin):
         id=uuid.uuid4(),
         model_version_id=model["id"],
         registry_id=registry.id,
+        check_expires_at=NOW + timedelta(minutes=5),
     )
     identifier = uuid.uuid4()
     await add(
@@ -760,6 +766,7 @@ async def target_world(db_session, super_admin):
         resource_id="fixture",
         expires_at=NOW + timedelta(days=1),
         status="expired",
+        completed_at=NOW,
         storage_ref=saved_ref(
             b,
             "training-preview",

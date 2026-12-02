@@ -134,6 +134,9 @@ async def legacy(test_engine, monkeypatch):
             },
             snapshot_digest="c" * 64,
             manifest={"historical": True},
+            package_key="owned/historical.zip",
+            package_sha256="d" * 64,
+            size_bytes=1024,
         )
         db.add(frozen)
         await ensure_legacy_bindings(db)

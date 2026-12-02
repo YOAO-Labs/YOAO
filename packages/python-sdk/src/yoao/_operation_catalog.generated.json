@@ -972,7 +972,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 797,
+  "operation_count": 799,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -33460,6 +33460,54 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/training/preview-leases/force-release",
+      "method": "POST",
+      "path": "/api/v1/admin/training/preview-leases/force-release",
+      "operation_id": "force_release_preview_lease_api_v1_admin_training_preview_leases_force_release_post",
+      "summary": "Force Release Preview Lease",
+      "description": null,
+      "tags": [
+        "admin-training"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingPreviewLeaseForceReleaseResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrainingPreviewLeaseForceReleaseRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/annotations/bulk-update",
       "method": "POST",
       "path": "/api/v1/annotations/bulk-update",
@@ -38185,6 +38233,75 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ExecutorFence"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/internal/training/previews/{preview_id}/recover",
+      "method": "POST",
+      "path": "/api/v1/internal/training/previews/{preview_id}/recover",
+      "operation_id": "recover_api_v1_internal_training_previews__preview_id__recover_post",
+      "summary": "Recover",
+      "description": null,
+      "tags": [
+        "training-executor"
+      ],
+      "status": "excluded",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "preview_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Preview Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-training-executor-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "X-Training-Executor-Token",
+            "type": "string",
+            "default": ""
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutorRecoveryResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "executor-only",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PreviewRecovery"
             }
           }
         }

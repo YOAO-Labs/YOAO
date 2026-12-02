@@ -179,6 +179,11 @@ MANIFEST = BuiltinModuleManifest(
             schedule=30.0,
         ),
         BeatScheduleSpec(
+            name="recover-dataset-scans",
+            task="app.workers.dataset_scan.recover_expired_scans",
+            schedule=30.0,
+        ),
+        BeatScheduleSpec(
             name="recover-dataset-registrations",
             task="app.workers.dataset_registration.recover_registrations",
             schedule=30.0,
@@ -196,6 +201,11 @@ MANIFEST = BuiltinModuleManifest(
         BeatScheduleSpec(
             name="reap-expired-migration-inventories",
             task="app.workers.storage_migration_inventory.reap_expired_inventories",
+            schedule=60.0,
+        ),
+        BeatScheduleSpec(
+            name="reap-expired-media-leases",
+            task="app.workers.media.reap_expired_media_leases",
             schedule=60.0,
         ),
     ),

@@ -110,6 +110,24 @@ class DatasetScanRun(Base):
             "status IN ('pending','running','completed','failed','cancelled')",
             name="ck_dataset_scan_status",
         ),
+        CheckConstraint(
+            "phase IN ('enumerating','resume_validation','validating')",
+            name="ck_dataset_scan_phase",
+        ),
+        CheckConstraint(
+            "complete = (status = 'completed')",
+            name="ck_dataset_scan_complete_binding",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND completed_at IS NULL AND lease_token IS NULL) OR "
+            "(status = 'running' AND completed_at IS NULL AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL) OR "
+            "(status IN ('completed','failed','cancelled') AND completed_at IS NOT NULL AND lease_token IS NULL AND lease_expires_at IS NULL)",
+            name="ck_dataset_scan_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR error_code IS NULL",
+            name="ck_dataset_scan_completed_clean",
+        ),
         Index(
             "uq_dataset_source_active_scan",
             "source_id",
@@ -206,6 +224,16 @@ class DatasetRegistrationRun(Base):
         CheckConstraint(
             "phase IN ('preflight','registering')", name="ck_dataset_registration_phase"
         ),
+        CheckConstraint(
+            "(status = 'pending' AND completed_at IS NULL AND lease_token IS NULL) OR "
+            "(status = 'running' AND completed_at IS NULL AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL) OR "
+            "(status IN ('completed','failed','cancelled') AND completed_at IS NOT NULL AND lease_token IS NULL AND lease_expires_at IS NULL)",
+            name="ck_dataset_registration_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR error_code IS NULL",
+            name="ck_dataset_registration_completed_clean",
+        ),
         Index(
             "uq_dataset_source_active_registration",
             "source_id",
@@ -257,6 +285,16 @@ class DatasetRegistrationEntry(Base):
         CheckConstraint(
             "state IN ('pending','ready','registered','unchanged','error')",
             name="ck_dataset_registration_entry_state",
+        ),
+        CheckConstraint(
+            "(state = 'error' AND error_code IS NOT NULL) OR "
+            "(state <> 'error' AND error_code IS NULL)",
+            name="ck_dataset_registration_entry_error",
+        ),
+        CheckConstraint(
+            "attempts >= 0 AND original_estimated_bytes >= 0 AND "
+            "(preview_estimated_bytes IS NULL OR preview_estimated_bytes >= 0)",
+            name="ck_dataset_registration_entry_nonnegative",
         ),
         Index("ix_dataset_registration_work", "run_id", "state", "path_digest"),
     )
@@ -486,6 +524,16 @@ class DatasetSourceSyncSchedule(Base):
         CheckConstraint(
             "state IN ('idle','scanning','preflighting','awaiting_review','registering','blocked')",
             name="ck_source_sync_state",
+        ),
+        CheckConstraint(
+            "(dispatch_token IS NULL) = (dispatch_expires_at IS NULL)",
+            name="ck_source_sync_dispatch_lease",
+        ),
+        CheckConstraint(
+            "(state <> 'scanning' OR scan_id IS NOT NULL) AND "
+            "(state NOT IN ('preflighting','awaiting_review','registering') OR registration_id IS NOT NULL) AND "
+            "(state <> 'awaiting_review' OR next_run_at IS NULL)",
+            name="ck_source_sync_state_refs",
         ),
         Index("ix_source_sync_due", "enabled", "next_check_at", "source_id"),
     )

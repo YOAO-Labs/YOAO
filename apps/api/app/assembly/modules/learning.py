@@ -79,6 +79,11 @@ MANIFEST = BuiltinModuleManifest(
             attr="admin_router",
             tags=("admin-training",),
         ),
+        RouterMount(
+            module_path="app.api.v1.training_previews",
+            attr="admin_router",
+            tags=("admin-training",),
+        ),
     ),
     celery_includes=(
         "app.workers.training_dataset",
@@ -119,6 +124,11 @@ MANIFEST = BuiltinModuleManifest(
             name="check-training-studies",
             task="app.workers.training_study.check_studies",
             schedule=timedelta(seconds=10),
+        ),
+        BeatScheduleSpec(
+            name="recover-pending-training-datasets",
+            task="app.workers.training_dataset.recover_pending_datasets",
+            schedule=CronSpec(minute="*"),
         ),
     ),
     migrations=MigrationSurface(

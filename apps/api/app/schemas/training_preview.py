@@ -221,3 +221,25 @@ class PreviewFinish(ExecutorFence):
     status: Literal["succeeded", "failed", "cancelled"]
     process_exited: Literal[True]
     error_message: str | None = Field(default=None, max_length=1000)
+
+
+class PreviewRecovery(ExecutorFence):
+    recovery_boot_id: uuid.UUID
+    exclusive_resource_confirmed: Literal[True]
+    process_exited: Literal[True]
+    status: Literal["failed", "cancelled"]
+    error_message: str | None = Field(default=None, max_length=1000)
+
+
+class TrainingPreviewLeaseForceReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resource_id: str = Field(min_length=1, max_length=200)
+    expected_preview_id: uuid.UUID | None = None
+    expected_fence_epoch: int | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class TrainingPreviewLeaseForceReleaseResponse(BaseModel):
+    resource_id: str
+    fence_epoch: int
+    released_preview_id: uuid.UUID | None = None

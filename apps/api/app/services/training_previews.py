@@ -341,6 +341,9 @@ async def _terminal_job(db, preview, status, at, error):
     await notify_job_terminal(db, job_id=preview.async_job_id)
 
 
+_LOST_HEARTBEAT_MESSAGE = "执行器心跳失联；CPU 租约保留，等待确认进程退出"
+
+
 def due_to_stop(preview):
     if preview.expires_at <= now():
         return "原生预览已过期，正在停止执行"
@@ -351,6 +354,12 @@ def due_to_stop(preview):
         return "原生预览超过执行时限，正在停止执行"
     if preview.status == "cancelling":
         return preview.error_message or "已请求取消原生预览"
+    if (
+        preview.status == "lost"
+        and preview.error_message
+        and preview.error_message != _LOST_HEARTBEAT_MESSAGE
+    ):
+        return preview.error_message
     return None
 
 
@@ -565,8 +574,12 @@ async def heartbeat(db, preview_id, body, *, training_authority: TrainingAuthori
     at = now()
     await data.heartbeat(db, preview.id, body, at, stop)
     if stop:
-        preview.status, preview.error_message = "cancelling", stop
+        if preview.status != "lost":
+            preview.status = "cancelling"
+        preview.error_message = stop
         await jobs.request_cancel(db, preview.async_job_id)
+    elif preview.status == "lost":
+        preview.status = "running"
     preview.heartbeat_at = at
     return dict(stop=bool(stop), reason=stop)
 
@@ -853,7 +866,7 @@ async def finish(db, preview_id, body, *, training_authority: TrainingAuthorityP
                 api_key_id=preview.authorization.get("api_key_id"),
             )
             verified_artifacts = artifacts
-    error = stop or body.error_message
+    error = None if status == "succeeded" else (stop or body.error_message)
     if error:
         error = redact_text(
             error, (settings.training_executor_token, body.lease_token)
@@ -873,12 +886,128 @@ async def cancel(db, preview):
     if preview.status == "queued":
         await terminal(db, preview, "cancelled", "已取消原生预览")
     elif preview.status in ACTIVE:
-        preview.status, preview.error_message = (
-            "cancelling",
-            "已请求取消原生预览，等待确认进程退出",
-        )
-        await data.cancel(db, preview.id, preview.error_message)
+        cancel_message = "已请求取消原生预览，等待确认进程退出"
+        if preview.status != "lost":
+            preview.status = "cancelling"
+        preview.error_message = cancel_message
+        await data.cancel(db, preview.id, cancel_message)
         await jobs.request_cancel(db, preview.async_job_id)
+
+
+async def recover(db, preview_id, body):
+    """Release a crashed boot's CPU preview lease after confirmed process exit."""
+    lease, preview = await fenced(db, preview_id, body, allow_terminal=True)
+    if preview.status in TERMINAL:
+        return preview
+    if lease.preview_id != preview.id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "stale_preview",
+                "message": "CPU 预览租约已变化，拒绝恢复汇报",
+            },
+        )
+    if (
+        body.recovery_boot_id == preview.boot_id
+        or not body.exclusive_resource_confirmed
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="CPU 预览恢复必须来自新启动纪元并确认资源独占",
+        )
+    status = (
+        "cancelled"
+        if (
+            preview.status == "cancelling"
+            or (
+                preview.status == "lost"
+                and preview.error_message
+                and preview.error_message != _LOST_HEARTBEAT_MESSAGE
+            )
+        )
+        else body.status
+    )
+    error = redact_text(
+        body.error_message or "执行器重启后确认旧 CPU 预览进程退出",
+        (settings.training_executor_token, body.lease_token),
+    )[:1000]
+    at = now()
+    await data.recover_preview(db, preview.id, body, status, at, error)
+    preview.status = status
+    preview.completed_at = at
+    preview.error_message = error
+    await _terminal_job(db, preview, status, at, error)
+    return preview
+
+
+async def force_release_lease(
+    db,
+    *,
+    resource_id: str,
+    expected_preview_id=None,
+    expected_fence_epoch: int | None = None,
+    reason: str,
+) -> dict:
+    """Super-admin fenced release of a deadlocked CPU preview resource slot."""
+    at = now()
+    error = f"管理员强制释放 CPU 预览租约：{reason}"[:1000]
+    row = await data.force_release_lease(
+        db,
+        resource_id=resource_id,
+        expected_preview_id=expected_preview_id,
+        expected_fence_epoch=expected_fence_epoch,
+        at=at,
+        error=error,
+    )
+    if row is None or not row["released"]:
+        raise HTTPException(
+            status_code=409,
+            detail="CPU 预览资源租约不存在或预期状态/纪元已变化",
+        )
+    async_job_id = row.get("async_job_id")
+    if async_job_id is not None:
+        await jobs.mark_failed(db, async_job_id, error=error)
+    return {
+        "resource_id": resource_id,
+        "fence_epoch": int(row["fence_epoch"]),
+        "released_preview_id": row.get("released_preview_id"),
+    }
+
+
+async def reconcile_timeout_state(db, preview):
+    """Persist heartbeat-lost and unleased-expired transitions instead of faking on read."""
+    at = now()
+    cutoff = at - timedelta(seconds=30)
+    if (
+        preview.status == "running"
+        and preview.heartbeat_at is not None
+        and preview.heartbeat_at < cutoff
+        and await data.preview_has_lease(db, preview.id)
+    ):
+        msg = _LOST_HEARTBEAT_MESSAGE
+        try:
+            await data.declare_lost(db, preview.id, cutoff, msg)
+            preview.status = "lost"
+            preview.error_message = msg
+        except HTTPException:
+            pass
+    if preview.expires_at <= at and preview.status in {
+        "queued",
+        "succeeded",
+        "failed",
+        "cancelled",
+    }:
+        if not await data.preview_has_lease(db, preview.id):
+            if preview.status == "queued":
+                await terminal(db, preview, "cancelled", "原生预览已过期")
+            try:
+                await data.expire_for_cleanup(db, preview.id, at)
+                preview.status = "expired"
+                if preview.completed_at is None:
+                    preview.completed_at = at
+            except HTTPException:
+                pass
+    return preview
 
 
 async def expire(db, preview):
@@ -889,6 +1018,7 @@ async def expire(db, preview):
 
 
 async def output(preview, *, include_report=True, db):
+    preview = await reconcile_timeout_state(db, preview)
     expired = preview.expires_at <= now()
     report = None
     if (
@@ -915,11 +1045,6 @@ async def output(preview, *, include_report=True, db):
             raise HTTPException(
                 status_code=422, detail="原生预览报告缺失、损坏或身份不符"
             ) from exc
-    lost = (
-        preview.status in {"running", "lost"}
-        and preview.heartbeat_at
-        and preview.heartbeat_at < now() - timedelta(seconds=30)
-    )
     return TrainingPreviewOut(
         id=preview.id,
         project_id=preview.project_id,
@@ -928,10 +1053,8 @@ async def output(preview, *, include_report=True, db):
         input_digest=preview.input_digest,
         config_digest=preview.spec["config_digest"],
         configuration=preview.spec["config"]["configuration"],
-        status="expired" if expired else "lost" if lost else preview.status,
-        error_message="执行器心跳失联；CPU 租约保留，等待确认进程退出"
-        if lost
-        else preview.error_message,
+        status="expired" if expired else preview.status,
+        error_message=preview.error_message,
         created_at=preview.created_at,
         started_at=preview.started_at,
         completed_at=preview.completed_at,
@@ -957,7 +1080,7 @@ async def cleanup(db):
                 "执行器心跳失联；CPU 租约保留，等待确认进程退出",
             )
             await data.declare_lost(db, active.id, cutoff, active.error_message)
-        if active and active.expires_at <= now():
+        if active and active.expires_at <= now() and active.status == "running":
             active.status, active.error_message = (
                 "cancelling",
                 "原生预览已过期，等待确认进程退出",
@@ -965,6 +1088,8 @@ async def cleanup(db):
             await data.cancel(db, active.id, active.error_message)
             await jobs.request_cancel(db, active.async_job_id)
             stopping += 1
+        elif active and active.expires_at <= now() and active.status == "lost":
+            await jobs.request_cancel(db, active.async_job_id)
     await db.commit()
     rows = await data.cleanup_queue(db, now())
     removed = 0

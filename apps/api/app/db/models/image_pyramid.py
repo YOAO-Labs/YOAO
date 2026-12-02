@@ -186,6 +186,18 @@ class ImagePyramidGeneration(Base):
             "status IN ('pending', 'building', 'ready', 'failed')",
             name="ck_image_pyramid_generation_status",
         ),
+        CheckConstraint(
+            "status <> 'ready' OR ((output_id IS NOT NULL OR (manifest_key IS NOT NULL AND overview_key IS NOT NULL)) AND error_code IS NULL)",
+            name="ck_image_pyramid_generation_ready_output",
+        ),
+        CheckConstraint(
+            "status NOT IN ('pending', 'ready', 'failed') OR (lease_token IS NULL AND lease_expires_at IS NULL)",
+            name="ck_image_pyramid_generation_nonbuilding_lease",
+        ),
+        CheckConstraint(
+            "attempts >= 0",
+            name="ck_image_pyramid_generation_attempts_nonnegative",
+        ),
         CheckConstraint("tile_size > 0", name="ck_image_pyramid_tile_size_positive"),
         CheckConstraint("overlap >= 0", name="ck_image_pyramid_overlap_nonnegative"),
         Index(

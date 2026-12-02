@@ -433,6 +433,7 @@ async def _seed_database(engine) -> dict:
             model_version_id=world.model.id,
             registry_id=other_backend.id,
             status="ready",
+            receipt={"model_version_id": str(world.model.id)},
         )
         db.add(other_deployment)
         await db.flush()

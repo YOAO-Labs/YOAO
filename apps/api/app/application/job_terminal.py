@@ -88,7 +88,60 @@ async def apply_signal_terminal(
         (job.payload or {}).get("video_execution_protocol")
         == "aap-video-execution-data/v1"
     ):
-        return False
+        raw_tracker_id = (job.payload or {}).get("video_tracker_job_id")
+        if not isinstance(raw_tracker_id, str):
+            return False
+        try:
+            tracker_job_id = uuid.UUID(raw_tracker_id)
+        except ValueError:
+            return False
+        from yoao_labeling.video_control_contract import ReadWorkerJob
+        from app.services.video_tracking.control import video_control_command
+
+        canonical = await video_control_command(
+            db,
+            ReadWorkerJob(
+                schema="aap-labeling-video-control/v1",
+                operation="read_worker_job",
+                job_id=tracker_job_id,
+            ),
+        )
+        if canonical is None:
+            return False
+        canonical_status = canonical.get("status")
+        if canonical_status in {"queued", "running"}:
+            return False
+        if isinstance(db, AsyncSession):
+            locked = await db.scalar(
+                job_lock_statement(job.id, mode="update", populate_existing=True)
+            )
+            if locked is None or locked.status in {
+                AsyncJobStatus.COMPLETED.value,
+                AsyncJobStatus.FAILED.value,
+                AsyncJobStatus.CANCELLED.value,
+            }:
+                return False
+            job = locked
+        if canonical_status == "cancelled":
+            await jobs.mark_cancelled(db, job.id)
+        elif canonical_status == "failed":
+            await jobs.mark_failed(
+                db,
+                job.id,
+                error=canonical.get("error_message") or error or "tracker job failed",
+            )
+        elif canonical_status in {
+            "completed",
+            "pending_review",
+            "partially_reviewed",
+            "accepted",
+            "discarded",
+        }:
+            await jobs.mark_complete(db, job.id)
+        else:
+            return False
+        await notify_job_terminal(db, job_id=job.id)
+        return True
     interruption = _INTERRUPTION_HANDLERS.get(job.kind)
     if interruption is not None:
         await interruption(db, job, cancelled=cancelled)

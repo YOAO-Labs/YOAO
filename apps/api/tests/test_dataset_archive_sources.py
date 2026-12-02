@@ -329,10 +329,12 @@ async def test_periodic_delegation_blocks_after_restore_until_explicit_new_cycle
         status="completed",
         phase="preflight",
         comparison_complete=True,
+        completed_at=await scans.now(db),
     )
     db.add(old)
     await db.flush()
     row.scan_id, row.registration_id, row.state = scan.id, old.id, "awaiting_review"
+    row.next_run_at = None
     row.next_check_at = await scans.now(db) - timedelta(seconds=1)
     await db.commit()
     await transition(db, dataset, archived=True)

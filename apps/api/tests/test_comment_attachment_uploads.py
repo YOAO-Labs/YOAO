@@ -884,7 +884,7 @@ async def test_retirement_grace_expiry_and_feedback_do_not_keep_owner_alive(
     assert row.state == "retired" and row.retired_at is not None
     retired_at = row.retired_at
     mirror = await db_session.scalar(select(AnnotationFeedback))
-    assert mirror.is_active and mirror.attachments == [value]
+    assert not mirror.is_active and mirror.attachments == [value]
     assert (await uploads.cleanup(db_session))["objects"] == 0
     assert not objects.deleted
     monkeypatch.setattr(

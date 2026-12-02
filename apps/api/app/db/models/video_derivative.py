@@ -51,7 +51,7 @@ COALESCE(jsonb_typeof(spec) = 'object'
 """
 VIDEO_DERIVATIVE_PUBLICATION_CHECK = """
 COALESCE((state != 'ready' OR (inventory IS NOT NULL AND result IS NOT NULL))
-    AND (state != 'building' OR (inventory IS NULL AND result IS NULL))
+    AND (state NOT IN ('pending', 'building') OR (inventory IS NULL AND result IS NULL))
     AND ((inventory IS NULL AND result IS NULL)
         OR (jsonb_typeof(inventory) = 'object'
             AND inventory ?& ARRAY['schema','objects']
@@ -62,7 +62,8 @@ COALESCE((state != 'ready' OR (inventory IS NOT NULL AND result IS NOT NULL))
 """
 VIDEO_DERIVATIVE_LEASE_CHECK = """
 ((lease_token IS NULL) = (lease_expires_at IS NULL))
-    AND (state != 'ready' OR lease_token IS NOT NULL)
+    AND (state != 'pending' OR lease_token IS NULL)
+    AND (state NOT IN ('building', 'ready') OR lease_token IS NOT NULL)
 """
 
 
@@ -88,7 +89,7 @@ class VideoDerivativeOutput(Base):
         server_onupdate=FetchedValue(),
     )
     state: Mapped[str] = mapped_column(
-        String(16), nullable=False, server_default="building"
+        String(16), nullable=False, server_default="pending"
     )
     lease_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -110,7 +111,7 @@ class VideoDerivativeOutput(Base):
             "kind IN ('metadata', 'frame', 'chunk')", name="ck_video_derivative_kind"
         ),
         CheckConstraint(
-            "state IN ('building', 'ready', 'retiring', 'deleted')",
+            "state IN ('pending', 'building', 'ready', 'retiring', 'deleted')",
             name="ck_video_derivative_state",
         ),
         CheckConstraint(

@@ -6803,7 +6803,29 @@ ALTER FUNCTION yoao_learning_v1.training_list_gpu_leases() OWNER TO :"learning_o
 ALTER FUNCTION yoao_learning_v1.training_force_release_lease(
     text,uuid,bigint,timestamptz,text,jsonb
 ) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_recover_preview(
+    uuid,text,uuid,text,boolean,text,timestamptz,text,uuid,boolean
+) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_force_release_preview_lease(
+    text,uuid,bigint,timestamptz,text
+) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_dataset_stalled_dispatches(
+    timestamptz,integer
+) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
+
+GRANT SELECT (check_expires_at, last_ready_receipt, last_ready_trial),
+    INSERT (check_expires_at, last_ready_receipt, last_ready_trial),
+    UPDATE (check_expires_at, last_ready_receipt, last_ready_trial)
+    ON public.trained_model_deployments TO :"learning_owner";
+GRANT SELECT (fence_epoch),
+    INSERT (fence_epoch),
+    UPDATE (fence_epoch)
+    ON public.training_preview_resource_leases TO :"learning_owner";
+GRANT SELECT (lease_fence_epoch),
+    INSERT (lease_fence_epoch),
+    UPDATE (lease_fence_epoch)
+    ON public.training_previews TO :"learning_owner";
 
 GRANT SELECT (lease_token, lease_expires_at, heartbeat_at),
     INSERT (lease_token, lease_expires_at, heartbeat_at),
@@ -6813,6 +6835,10 @@ GRANT SELECT (lease_token, lease_expires_at, heartbeat_at),
     INSERT (lease_token, lease_expires_at, heartbeat_at),
     UPDATE (lease_token, lease_expires_at, heartbeat_at)
     ON public.storage_migration_inventories TO :"assets_owner";
+GRANT SELECT (relay_epoch),
+    INSERT (relay_epoch),
+    UPDATE (relay_epoch)
+    ON public.site_agent_commands TO :"assets_owner";
 GRANT USAGE, CREATE ON SCHEMA yoao_assets_v1 TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.read_migration_copy_attempt_lease(uuid)
     OWNER TO :"assets_owner";
@@ -6831,12 +6857,32 @@ ALTER FUNCTION yoao_assets_v1.renew_migration_inventory_lease(
 ) OWNER TO :"assets_owner";
 ALTER FUNCTION yoao_assets_v1.reap_expired_migration_inventories(timestamptz,integer)
     OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.due_expired_dataset_scans(timestamptz,integer)
+    OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.reap_expired_image_pyramid_generations(timestamptz,integer)
+    OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.quarantine_original_cache_entry(uuid,text,timestamptz)
+    OWNER TO :"assets_owner";
 REVOKE CREATE ON SCHEMA yoao_assets_v1 FROM :"assets_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_assets_storage_v1 TO :"assets_owner";
+ALTER FUNCTION yoao_assets_storage_v1.requeue_agent_relay(uuid,integer)
+    OWNER TO :"assets_owner";
+REVOKE CREATE ON SCHEMA yoao_assets_storage_v1 FROM :"assets_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_jobs_v1 TO :"jobs_owner";
+ALTER FUNCTION yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)
+    OWNER TO :"jobs_owner";
+REVOKE CREATE ON SCHEMA yoao_jobs_v1 FROM :"jobs_owner";
 
 GRANT SELECT (submission_kind, review_outcome),
     INSERT (submission_kind, review_outcome),
     UPDATE (submission_kind, review_outcome)
     ON public.tasks TO :"labeling_owner";
+GRANT SELECT (execution_state, review_state),
+    INSERT (execution_state, review_state),
+    UPDATE (execution_state, review_state)
+    ON public.video_tracker_jobs TO :"labeling_owner";
 
 GRANT SELECT (account_status),
     INSERT (account_status),

@@ -938,6 +938,7 @@ async def test_enabled_cpu_plugin_catalog_preflight_and_claim(
         },
         package_key="owned/dataset.zip",
         package_sha256="e" * 64,
+        size_bytes=1024,
     )
     db_session.add(dataset)
     await db_session.flush()

@@ -776,6 +776,7 @@ async def test_tracker_pins_follow_late_attachment_reparenting_and_job_deletion(
     await annotation(reparented)
     sibling = await annotation()
     job.status = "accepted"
+    job.staged_result = None
     job.prompt = {**job.prompt, "touched_annotation_ids": [str(parent.id)]}
     await db_session.flush()
     await _native_call(

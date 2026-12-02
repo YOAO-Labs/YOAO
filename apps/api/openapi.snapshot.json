@@ -41164,6 +41164,74 @@
         "title": "PreviewOutput",
         "type": "object"
       },
+      "PreviewRecovery": {
+        "additionalProperties": false,
+        "properties": {
+          "boot_id": {
+            "format": "uuid",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "exclusive_resource_confirmed": {
+            "const": true,
+            "title": "Exclusive Resource Confirmed",
+            "type": "boolean"
+          },
+          "executor_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Executor Id",
+            "type": "string"
+          },
+          "lease_token": {
+            "maxLength": 128,
+            "minLength": 32,
+            "title": "Lease Token",
+            "type": "string"
+          },
+          "process_exited": {
+            "const": true,
+            "title": "Process Exited",
+            "type": "boolean"
+          },
+          "recovery_boot_id": {
+            "format": "uuid",
+            "title": "Recovery Boot Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "executor_id",
+          "boot_id",
+          "lease_token",
+          "recovery_boot_id",
+          "exclusive_resource_confirmed",
+          "process_exited",
+          "status"
+        ],
+        "title": "PreviewRecovery",
+        "type": "object"
+      },
       "PreviewSource": {
         "additionalProperties": false,
         "properties": {
@@ -63984,6 +64052,83 @@
         "title": "TrainingPreviewCreate",
         "type": "object"
       },
+      "TrainingPreviewLeaseForceReleaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_fence_epoch": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Fence Epoch"
+          },
+          "expected_preview_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Preview Id"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resource_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "reason"
+        ],
+        "title": "TrainingPreviewLeaseForceReleaseRequest",
+        "type": "object"
+      },
+      "TrainingPreviewLeaseForceReleaseResponse": {
+        "properties": {
+          "fence_epoch": {
+            "title": "Fence Epoch",
+            "type": "integer"
+          },
+          "released_preview_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Preview Id"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "fence_epoch"
+        ],
+        "title": "TrainingPreviewLeaseForceReleaseResponse",
+        "type": "object"
+      },
       "TrainingPreviewOut": {
         "properties": {
           "async_job_id": {
@@ -76134,6 +76279,52 @@
           }
         ],
         "summary": "Force Release Training Lease",
+        "tags": [
+          "admin-training"
+        ]
+      }
+    },
+    "/api/v1/admin/training/preview-leases/force-release": {
+      "post": {
+        "operationId": "force_release_preview_lease_api_v1_admin_training_preview_leases_force_release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingPreviewLeaseForceReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingPreviewLeaseForceReleaseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Force Release Preview Lease",
         "tags": [
           "admin-training"
         ]
@@ -88505,6 +88696,69 @@
           }
         },
         "summary": "Heartbeat",
+        "tags": [
+          "training-executor"
+        ]
+      }
+    },
+    "/api/v1/internal/training/previews/{preview_id}/recover": {
+      "post": {
+        "operationId": "recover_api_v1_internal_training_previews__preview_id__recover_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Preview Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-training-executor-token",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Training-Executor-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRecovery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorRecoveryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Recover",
         "tags": [
           "training-executor"
         ]

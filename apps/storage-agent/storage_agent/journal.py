@@ -62,17 +62,36 @@ class Journal:
             self.connection.execute("PRAGMA synchronous=FULL")
             self.connection.execute("PRAGMA max_page_count=8192")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in {0, 1}:
+            if version not in {0, 1, 2}:
                 raise AgentError("journal_version_incompatible")
             self.connection.execute("""CREATE TABLE IF NOT EXISTS commands (
                 command_id TEXT PRIMARY KEY, command_digest TEXT NOT NULL,
                 command TEXT, result TEXT, result_digest TEXT, stage TEXT,
-                state TEXT NOT NULL, ack TEXT, updated REAL NOT NULL)""")
+                state TEXT NOT NULL, ack TEXT, updated REAL NOT NULL,
+                reconcile_attempts INTEGER NOT NULL DEFAULT 0,
+                next_reconcile_at REAL)""")
+            columns = {
+                row["name"]
+                for row in self.connection.execute(
+                    "PRAGMA table_info(commands)"
+                ).fetchall()
+            }
+            if "reconcile_attempts" not in columns:
+                self.connection.execute(
+                    "ALTER TABLE commands ADD COLUMN reconcile_attempts INTEGER NOT NULL DEFAULT 0"
+                )
+            if "next_reconcile_at" not in columns:
+                self.connection.execute(
+                    "ALTER TABLE commands ADD COLUMN next_reconcile_at REAL"
+                )
+            self.connection.execute(
+                "UPDATE commands SET state='acked_unsettled' WHERE state='unsettled'"
+            )
             self.connection.execute("""CREATE TABLE IF NOT EXISTS poll_session (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 agent_id TEXT NOT NULL, credential_revision INTEGER NOT NULL,
                 session_id TEXT NOT NULL)""")
-            self.connection.execute("PRAGMA user_version=1")
+            self.connection.execute("PRAGMA user_version=2")
             self.connection.commit()
             if self.connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 self._corrupt()
@@ -147,7 +166,7 @@ class Journal:
                     raise AgentError("command_replay_conflict")
                 return prior
             count = self.connection.execute(
-                "SELECT count(*) FROM commands WHERE state NOT IN ('applied','rejected')"
+                "SELECT count(*) FROM commands WHERE state IN ('accepted','completed','received')"
             ).fetchone()[0]
             if count >= self.max_pending:
                 raise AgentError("journal_capacity_exceeded")
@@ -206,15 +225,22 @@ class Journal:
             unsettled = not prior["result"]["closed"]
             terminal = ack["state"] in {"applied", "rejected"} and not unsettled
             stage = prior["stage"] if terminal else None
+            now_ts = time.time()
+            attempts = (prior.get("reconcile_attempts") or 0) + (1 if unsettled else 0)
+            backoff_seconds = min(2 ** min(attempts, 8), 300)
+            next_reconcile = now_ts + backoff_seconds if unsettled else None
             self.connection.execute(
-                "UPDATE commands SET state=?,ack=?,command=?,result=?,stage=?,updated=? WHERE command_id=?",
+                "UPDATE commands SET state=?,ack=?,command=?,result=?,stage=?,updated=?,"
+                "reconcile_attempts=?,next_reconcile_at=? WHERE command_id=?",
                 (
-                    "unsettled" if unsettled else ack["state"],
+                    "acked_unsettled" if unsettled else ack["state"],
                     canonical_json(ack).decode(),
                     None if terminal else canonical_json(prior["command"]).decode(),
                     None if terminal else canonical_json(prior["result"]).decode(),
                     None if terminal else prior["stage"],
-                    time.time(),
+                    now_ts,
+                    attempts,
+                    next_reconcile,
                     ack["command_id"],
                 ),
             )
@@ -228,9 +254,56 @@ class Journal:
         return [
             self.get(row[0])
             for row in self.connection.execute(
-                "SELECT command_id FROM commands WHERE state NOT IN ('applied','rejected') ORDER BY updated"
+                "SELECT command_id FROM commands WHERE state IN ('accepted','completed','received') ORDER BY updated"
             ).fetchall()
         ]
+
+    def unsettled(self):
+        return [
+            self.get(row[0])
+            for row in self.connection.execute(
+                "SELECT command_id FROM commands WHERE state = 'acked_unsettled' ORDER BY updated"
+            ).fetchall()
+        ]
+
+    def due_unsettled(self, now=None):
+        stamp = time.time() if now is None else now
+        return [
+            self.get(row[0])
+            for row in self.connection.execute(
+                "SELECT command_id FROM commands WHERE state = 'acked_unsettled' "
+                "AND (next_reconcile_at IS NULL OR next_reconcile_at <= ?) ORDER BY updated",
+                (stamp,),
+            ).fetchall()
+        ]
+
+    def clear_unsettled(self, command_id=None):
+        cleared = []
+        stages = []
+        with self.transaction():
+            if command_id is not None:
+                prior = self.get(command_id)
+                if prior is None or prior["state"] != "acked_unsettled":
+                    raise AgentError("unsettled_command_not_found")
+                rows = [prior]
+            else:
+                rows = self.unsettled()
+            now_ts = time.time()
+            for row in rows:
+                cid = row["command_id"]
+                if row["stage"] is not None:
+                    stages.append(row["stage"])
+                self.connection.execute(
+                    "UPDATE commands SET state='rejected',command=NULL,result=NULL,"
+                    "stage=NULL,next_reconcile_at=NULL,updated=? WHERE command_id=?",
+                    (now_ts, cid),
+                )
+                cleared.append(cid)
+        if stages:
+            for stage in stages:
+                (self.stages / stage).unlink(missing_ok=True)
+            self.sync_stages()
+        return cleared
 
     def sync_stages(self):
         fd = os.open(self.stages, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)

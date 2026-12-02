@@ -207,6 +207,16 @@ async def _seed(
                     status="building" if lease_expires_at else "ready",
                     lease_token=uuid.uuid4() if lease_expires_at else None,
                     lease_expires_at=lease_expires_at,
+                    manifest_key=(
+                        None
+                        if lease_expires_at
+                        else f"fixture/{asset_id}/manifest.json"
+                    ),
+                    overview_key=(
+                        None
+                        if lease_expires_at
+                        else f"fixture/{asset_id}/overview.webp"
+                    ),
                     normalization_version="source-delete-test-v1",
                 )
             )

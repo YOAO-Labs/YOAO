@@ -718,7 +718,7 @@ async def test_fixture_video_publication_proof_uses_private_postgres_state(
         "INSERT INTO public.video_derivative_outputs "
         "(id,dataset_item_id,kind,spec,original_ref,auth_ref,storage_ref) "
         "VALUES (:metadata,:item,'metadata','{}',CAST(:source AS jsonb),'{}',CAST(:saved AS jsonb))",
-        "UPDATE public.video_derivative_outputs SET lease_token=:lease,"
+        "UPDATE public.video_derivative_outputs SET state='building',lease_token=:lease,"
         "lease_expires_at=now()+interval '1 minute' WHERE id=:metadata",
         "UPDATE public.video_derivative_outputs SET state='ready',result='{}',"
         "inventory=jsonb_build_object('schema',1,'objects','{}'::jsonb) WHERE id=:metadata",
@@ -901,7 +901,7 @@ async def test_fixture_video_publication_proof_uses_private_postgres_state(
             )
             assert await probe() == [(ids["output"], None, ids["token"], "running")]
             await execute(
-                "UPDATE public.video_derivative_outputs SET lease_token=:lease,"
+                "UPDATE public.video_derivative_outputs SET state='building',lease_token=:lease,"
                 "lease_expires_at=clock_timestamp()+interval '1 minute' WHERE id=:output"
             )
             assert await probe() == evidence("running")
@@ -1329,7 +1329,7 @@ async def test_finalize_adopts_only_idle_unbuilt_owners_allocated_during_cleanup
     )
     extra = SimpleNamespace(
         id=extra_identifier,
-        state="building",
+        state="pending",
         lease_token=None,
         inventory=None,
         original_ref={"location_id": str(uuid.uuid4())},
@@ -1360,7 +1360,7 @@ async def test_finalize_adopts_only_idle_unbuilt_owners_allocated_during_cleanup
         with pytest.raises(HTTPException) as failure:
             await seed._finalize_fixture_video_cleanup(db, plan, resolve)
         assert failure.value.detail == {"code": "e2e_seed_video_owner_changed"}
-        assert extra.state == "building"
+        assert extra.state == "pending"
         db.execute.assert_not_awaited()
     else:
         await seed._finalize_fixture_video_cleanup(db, plan, resolve)

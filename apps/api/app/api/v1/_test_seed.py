@@ -942,7 +942,7 @@ async def _finalize_fixture_video_cleanup(db, plan, resolve_scope):
         if output.id in expected:
             continue
         if (
-            output.state != "building"
+            output.state != "pending"
             or output.lease_token is not None
             or output.inventory is not None
             or await _fixture_video_output_in_use(db, output.id)

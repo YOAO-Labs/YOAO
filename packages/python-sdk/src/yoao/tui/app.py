@@ -14,7 +14,7 @@ import json
 import sys
 from collections import deque
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from rich.console import RenderableType
 from rich.text import Text
@@ -90,6 +90,78 @@ _TRAINING_STATUS_STYLE = {
     "cancelled": "dim",
     "lost": "red",
 }
+
+RefreshSlotState = Literal["idle", "running", "running_pending"]
+
+
+class RefreshSlot:
+    """Explicit single-flight refresh state machine with one coalesced rerun."""
+
+    __slots__ = ("_state", "_request_id", "_worker")
+
+    def __init__(self) -> None:
+        self._state: RefreshSlotState = "idle"
+        self._request_id = 0
+        self._worker: Worker[Any] | None = None
+
+    @property
+    def state(self) -> RefreshSlotState:
+        return self._state
+
+    @property
+    def request_id(self) -> int:
+        return self._request_id
+
+    @property
+    def worker(self) -> Worker[Any] | None:
+        return self._worker
+
+    @property
+    def refreshing(self) -> bool:
+        return self._state != "idle"
+
+    @property
+    def pending(self) -> bool:
+        return self._state == "running_pending"
+
+    def begin(self) -> int | None:
+        if self._state == "idle":
+            self._state = "running"
+            self._request_id += 1
+            self._worker = None
+            return self._request_id
+        self._state = "running_pending"
+        return None
+
+    def bind_worker(self, request_id: int, worker: Worker[Any]) -> bool:
+        if self._state == "idle" or request_id != self._request_id:
+            return False
+        self._worker = worker
+        return True
+
+    def abort(self, request_id: int) -> None:
+        if request_id != self._request_id:
+            return
+        self._state = "idle"
+        self._worker = None
+
+    def is_current(self, request_id: int) -> bool:
+        return request_id == self._request_id
+
+    def finish(self, request_id: int | None = None) -> bool:
+        if request_id is not None and request_id != self._request_id:
+            return False
+        if self._state == "idle":
+            return False
+        should_rerun = self._state == "running_pending"
+        self._state = "idle"
+        self._worker = None
+        return should_rerun
+
+    def finish_for_worker(self, worker: Worker[Any]) -> bool:
+        if self._state == "idle" or worker is not self._worker:
+            return False
+        return self.finish(self._request_id)
 
 
 def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -2032,18 +2104,12 @@ class TuiApp(App[None]):
         self._job_filter = ("", "")
         self._project_request = 0
         self._dataset_request = 0
-        self._jobs_request = 0
-        self._jobs_refreshing = False
-        self._jobs_refresh_pending = False
-        self._jobs_worker: Worker[Any] | None = None
+        self._jobs_slot = RefreshSlot()
         self._after_jobs_refresh: str | None = None
         self._training_offset = 0
         self._training_total = 0
         self._training_filter = ("", "all")
-        self._training_request = 0
-        self._training_refreshing = False
-        self._training_refresh_pending = False
-        self._training_worker: Worker[Any] | None = None
+        self._training_slot = RefreshSlot()
         self._training_runs: dict[str, Any] = {}
 
     def compose(self) -> ComposeResult:
@@ -2528,10 +2594,9 @@ class TuiApp(App[None]):
         )
 
     def _refresh_jobs(self) -> None:
-        if self._jobs_refreshing:
-            self._jobs_refresh_pending = True
+        request = self._jobs_slot.begin()
+        if request is None:
             return
-        self._jobs_refreshing = True
         started = False
         try:
             raw_status = self.query_one("#jobs-status", Select).value
@@ -2540,21 +2605,18 @@ class TuiApp(App[None]):
             kind = str(raw_kind) if raw_kind else None
             self._job_filter = (status or "", kind or "")
             offset = self._jobs_offset
-            self._jobs_request += 1
-            request = self._jobs_request
             self._begin_view("tab-jobs")
-            self._jobs_worker = self.run_worker(
+            worker = self.run_worker(
                 lambda: self._load_jobs(status, kind, offset, request),
                 thread=True,
                 exclusive=True,
                 group="jobs",
             )
+            self._jobs_slot.bind_worker(request, worker)
             started = True
         finally:
             if not started:
-                self._jobs_refreshing = False
-                self._jobs_refresh_pending = False
-                self._jobs_worker = None
+                self._jobs_slot.abort(request)
 
     def _training_visible(self) -> bool:
         try:
@@ -2568,38 +2630,35 @@ class TuiApp(App[None]):
     def _refresh_training(self) -> None:
         if not self._training_visible():
             return
-        if self._training_refreshing:
-            self._training_refresh_pending = True
+        request = self._training_slot.begin()
+        if request is None:
             return
-        self._training_refreshing = True
         started = False
         try:
             project_id = str(self.query_one("#training-project", Select).value or "")
             state = str(self.query_one("#training-state", Select).value or "all")
             self._training_filter = (project_id, state)
             offset = self._training_offset
-            self._training_request += 1
-            request = self._training_request
             self._begin_view("tab-training")
-            self._training_worker = self.run_worker(
+            worker = self.run_worker(
                 lambda: self._load_training(project_id or None, state, offset, request),
                 thread=True,
                 group="training",
             )
+            self._training_slot.bind_worker(request, worker)
             started = True
         finally:
             if not started:
-                self._training_refreshing = False
-                self._training_refresh_pending = False
-                self._training_worker = None
+                self._training_slot.abort(request)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
         if event.state not in (WorkerState.CANCELLED, WorkerState.ERROR):
             return
-        if event.worker is self._jobs_worker and self._jobs_refreshing:
-            self._finish_jobs_refresh(self._jobs_request)
-        elif event.worker is self._training_worker and self._training_refreshing:
-            self._finish_training_refresh(self._training_request)
+        if self._jobs_slot.finish_for_worker(event.worker):
+            self._refresh_jobs()
+        elif self._training_slot.finish_for_worker(event.worker):
+            if self._training_visible():
+                self._refresh_training()
 
     def _refresh_ml_backends(self) -> None:
         self._begin_view("tab-ml-backends")
@@ -2661,14 +2720,7 @@ class TuiApp(App[None]):
                     offset=offset,
                 )
             except Exception as exc:  # noqa: BLE001
-                self.call_from_thread(
-                    self._jobs_failed,
-                    "tab-jobs",
-                    "jobs",
-                    exc,
-                    "_jobs_request",
-                    request,
-                )
+                self.call_from_thread(self._jobs_failed, exc, request)
                 dispatched = True
                 return
             self.call_from_thread(self._render_jobs, page, offset, request)
@@ -2678,10 +2730,7 @@ class TuiApp(App[None]):
                 try:
                     self.call_from_thread(self._finish_jobs_refresh, request)
                 except Exception:  # noqa: BLE001
-                    if request == self._jobs_request:
-                        self._jobs_refreshing = False
-                        self._jobs_refresh_pending = False
-                        self._jobs_worker = None
+                    self._jobs_slot.abort(request)
 
     def _load_training(
         self, project_id: str | None, state: str | None, offset: int, request: int
@@ -2707,36 +2756,24 @@ class TuiApp(App[None]):
                 try:
                     self.call_from_thread(self._finish_training_refresh, request)
                 except Exception:  # noqa: BLE001
-                    if request == self._training_request:
-                        self._training_refreshing = False
-                        self._training_refresh_pending = False
-                        self._training_worker = None
+                    self._training_slot.abort(request)
 
     def _finish_jobs_refresh(self, request: int | None = None) -> None:
-        if request is not None and request != self._jobs_request:
-            return
-        self._jobs_refreshing = False
-        self._jobs_worker = None
-        if self._jobs_refresh_pending:
-            self._jobs_refresh_pending = False
+        if self._jobs_slot.finish(request):
             self._refresh_jobs()
 
-    def _jobs_failed(
-        self,
-        tab: str,
-        label: str,
-        exc: Exception,
-        request_attr: str,
-        request: int,
-    ) -> None:
+    def _jobs_failed(self, exc: Exception, request: int) -> None:
         try:
-            self._view_failed_if_current(tab, label, exc, request_attr, request)
+            if self._jobs_slot.is_current(request):
+                self._view_failed("tab-jobs", "jobs", exc)
         finally:
             self._finish_jobs_refresh(request)
 
     def _render_training(self, page: Any, offset: int, request: int) -> None:
         try:
-            if offset != self._training_offset or request != self._training_request:
+            if offset != self._training_offset or not self._training_slot.is_current(
+                request
+            ):
                 return
             items = list(_field(page, "items", []) or [])
             runs = [_field(item, "run", item) for item in items]
@@ -2778,21 +2815,14 @@ class TuiApp(App[None]):
 
     def _training_failed(self, exc: Exception, request: int) -> None:
         try:
-            self._view_failed_if_current(
-                "tab-training", "training", exc, "_training_request", request
-            )
+            if self._training_slot.is_current(request):
+                self._view_failed("tab-training", "training", exc)
         finally:
             self._finish_training_refresh(request)
 
     def _finish_training_refresh(self, request: int | None = None) -> None:
-        if request is not None and request != self._training_request:
-            return
-        self._training_refreshing = False
-        self._training_worker = None
-        if self._training_refresh_pending:
-            self._training_refresh_pending = False
-            if self._training_visible():
-                self._refresh_training()
+        if self._training_slot.finish(request) and self._training_visible():
+            self._refresh_training()
 
     def _load_ml_backends(self) -> None:
         """ml-backends 列表是 project-scoped: 遍历项目逐个聚合 (N+1, 单 worker 内串行)。
@@ -2983,7 +3013,7 @@ class TuiApp(App[None]):
 
     def _render_jobs(self, page: Any, offset: int, request: int) -> None:
         try:
-            if offset != self._jobs_offset or request != self._jobs_request:
+            if offset != self._jobs_offset or not self._jobs_slot.is_current(request):
                 return
             jobs = page.items
             table = self.query_one("#jobs-table", DataTable)

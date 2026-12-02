@@ -105,6 +105,7 @@ async def ready_dataset(db, owner):
         },
         package_key="owned/dataset.zip",
         package_sha256="e" * 64,
+        size_bytes=1024,
     )
     db.add(dataset)
     await db.flush()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -24,6 +25,8 @@ from app.services.labeling_core_read_relations import get_core_row, task_row
 from yoao_labeling.video_control_contract import LockWorkerJob, ReadWorkerJob
 from app.services.video_tracking.runner import run_tracker_job
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 
 async def _sync_terminal_summary(
@@ -155,6 +158,7 @@ async def _run_video_tracker_job(job_id: str, celery_task_id: str | None) -> Non
                     failure_recorder=_record_gpu_arbiter_failure,
                     tracker_input_ready=tracker_input_ready,
                     celery_task_id=celery_task_id,
+                    async_job_id=async_job_id,
                     on_started=_summary_started,
                 )
             except (TrackerInputDeferred, TrackerExecutionDeferred):
@@ -168,6 +172,11 @@ async def _run_video_tracker_job(job_id: str, celery_task_id: str | None) -> Non
                             gpu_arbiter_error=gpu_arbiter_error,
                         )
                     except Exception:
+                        logger.warning(
+                            "video tracker fallback summary sync failed job_id=%s",
+                            job_id,
+                            exc_info=True,
+                        )
                         await db.rollback()
                 raise
             except Exception as e:
@@ -181,6 +190,11 @@ async def _run_video_tracker_job(job_id: str, celery_task_id: str | None) -> Non
                             gpu_arbiter_error=gpu_arbiter_error,
                         )
                     except Exception:
+                        logger.warning(
+                            "video tracker fallback summary sync failed job_id=%s",
+                            job_id,
+                            exc_info=True,
+                        )
                         await db.rollback()
                 raise
             else:
@@ -193,6 +207,11 @@ async def _run_video_tracker_job(job_id: str, celery_task_id: str | None) -> Non
                             gpu_arbiter_error=gpu_arbiter_error,
                         )
                     except Exception:
+                        logger.warning(
+                            "video tracker fallback summary sync failed job_id=%s",
+                            job_id,
+                            exc_info=True,
+                        )
                         await db.rollback()
     finally:
         await engine.dispose()

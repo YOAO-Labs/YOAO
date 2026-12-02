@@ -76,7 +76,7 @@ async def capture(
     )
     stage = None
     try:
-        stage = await transport.read_stage(receipt)
+        stage = await transport.read_stage(receipt, db=db)
 
         @contextmanager
         def staged_file():

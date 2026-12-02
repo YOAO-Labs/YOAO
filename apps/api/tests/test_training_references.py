@@ -188,6 +188,7 @@ async def test_real_training_rows_protect_and_classify_until_their_saved_owner_i
             authorization={},
             resource_id="test/preview",
             status="expired",
+            completed_at=datetime.now(timezone.utc) - timedelta(days=1),
             expires_at=datetime.now(timezone.utc) - timedelta(days=1),
         )
         purpose, namespace, category = "training-preview", "previews", "preview_cache"

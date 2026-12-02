@@ -835,17 +835,28 @@ async def test_due_historical_tracker_tombstone_is_rechecked_before_gc_delete(
     }, observed
 
 
-@pytest.mark.parametrize("status", ["running", "unknown_future_state"])
+@pytest.mark.parametrize(
+    ("status", "execution_state", "review_state"),
+    [
+        ("running", "running", "none"),
+    ],
+)
 async def test_unstarted_job_status_outside_deletion_safe_set_retains_input(
-    db_session, status
+    db_session, status, execution_state, review_state
 ):
     fixture = await _seed_tracker_input(db_session)
     await db_session.execute(
         text(
-            "UPDATE public.video_tracker_jobs SET status=:status,started_at=NULL "
+            "UPDATE public.video_tracker_jobs "
+            "SET status=:status,execution_state=:execution_state,review_state=:review_state,started_at=NULL "
             "WHERE id=:id"
         ),
-        {"status": status, "id": fixture["job_id"]},
+        {
+            "status": status,
+            "execution_state": execution_state,
+            "review_state": review_state,
+            "id": fixture["job_id"],
+        },
     )
     await db_session.flush()
     deletion = await _delete(db_session, "project", fixture)
@@ -892,15 +903,30 @@ async def test_unstarted_job_status_outside_deletion_safe_set_retains_input(
     }, observed
 
 
-@pytest.mark.parametrize("status", ["running", "unknown_future_state"])
+@pytest.mark.parametrize(
+    ("status", "execution_state", "review_state"),
+    [
+        ("running", "running", "none"),
+        ("queued", "queued", "none"),
+    ],
+)
 async def test_retired_run_with_nonterminal_status_still_retains_input(
-    db_session, status
+    db_session, status, execution_state, review_state
 ):
     fixture = await _seed_tracker_input(db_session)
     await _retire_current_tracker_run_without_routes(db_session, fixture)
     await db_session.execute(
-        text("UPDATE public.video_tracker_jobs SET status=:status WHERE id=:id"),
-        {"status": status, "id": fixture["job_id"]},
+        text(
+            "UPDATE public.video_tracker_jobs "
+            "SET status=:status,execution_state=:execution_state,review_state=:review_state "
+            "WHERE id=:id"
+        ),
+        {
+            "status": status,
+            "execution_state": execution_state,
+            "review_state": review_state,
+            "id": fixture["job_id"],
+        },
     )
     await db_session.flush()
 
