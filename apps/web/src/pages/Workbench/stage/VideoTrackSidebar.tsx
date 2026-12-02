@@ -712,10 +712,10 @@ export function VideoTrackSidebar({
         onToggleCollapsed={onToggleTrackSection}
       />
       {maskTracks.length > 0 && (
-        <section className="border-t border-border py-2" aria-label="Mask 轨迹">
-          <div className="mb-1.5 flex items-center justify-between px-1 text-sm font-semibold text-foreground">
+        <section className="border-t border-border/60 py-2" aria-label="Mask 轨迹">
+          <div className="mb-1.5 flex items-center justify-between px-3 text-sm font-semibold text-foreground">
             <span>Mask 轨迹</span>
-            <span className="text-xs font-normal text-muted-foreground">
+            <span className="text-xs font-normal tabular-nums text-muted-foreground">
               {maskTracks.length} 条 · 帧间保持
             </span>
           </div>
@@ -729,21 +729,26 @@ export function VideoTrackSidebar({
                 <QueueRow
                   key={annotation.id}
                   data-selected={selected}
-                  className="cursor-default gap-0.5 data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]"
+                  selected={selected}
+                  className="cursor-default gap-0.5 @min-[240px]:gap-0.5"
                 >
                   <button
                     type="button"
                     data-testid={`video-mask-track-${annotation.id}`}
                     aria-pressed={selected}
                     data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
-                    className="flex h-full min-w-0 flex-1 items-center gap-1 text-left"
+                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-foreground"
                     onClick={(event) =>
                       (onSelectVideoObject ?? onSelect)(annotation.id, { shift: event.shiftKey })
                     }
                   >
                     <QueueText
                       text={annotation.class_name}
-                      className="max-w-3/5 shrink-0 text-sm font-medium"
+                      className={
+                        selected
+                          ? "max-w-3/5 shrink-0 text-sm font-semibold"
+                          : "max-w-3/5 shrink-0 text-sm font-medium"
+                      }
                     />
                     <QueueText
                       text={`${annotation.geometry.keyframes.length} 关键帧 · ${resolved ? `保持 F${resolved.keyframeFrame}` : "当前 outside"}`}
@@ -753,32 +758,36 @@ export function VideoTrackSidebar({
                   <Button
                     variant="ghost"
                     size="xs"
+                    className="!size-5 !p-0"
                     title={hidden ? "显示轨迹" : "隐藏轨迹"}
                     onClick={() => onToggleHiddenTrack(annotation.geometry.track_id)}
                   >
-                    <Icon name={hidden ? "eyeOff" : "eye"} size={13} />
+                    <Icon name={hidden ? "eyeOff" : "eye"} size={12} />
                   </Button>
                   <Button
                     variant="ghost"
                     size="xs"
+                    className="!size-5 !p-0"
                     title={locked ? "解锁轨迹" : "锁定轨迹"}
                     onClick={() => onToggleLockedTrack(annotation.geometry.track_id)}
                   >
-                    <Icon name={locked ? "lock" : "unlock"} size={13} />
+                    <Icon name={locked ? "lock" : "unlock"} size={12} />
                   </Button>
                   <Button
                     variant="ghost"
                     size="xs"
+                    className="!size-5 !p-0"
                     title="AI 延展 Mask 轨迹"
                     disabled={readOnly || locked || !onPropagateTrack}
                     onClick={() => onPropagateTrack?.(annotation)}
                   >
-                    <Icon name="bot" size={13} />
+                    <Icon name="bot" size={12} />
                   </Button>
                   <Button
                     variant="danger"
                     size="xs"
                     title="删除 Mask 轨迹"
+                    className="!size-5 !p-0 border-transparent hover:border-status-danger/30"
                     disabled={readOnly || locked || !onDeleteTracks}
                     onClick={() => {
                       void (async () => {
@@ -793,7 +802,7 @@ export function VideoTrackSidebar({
                       })();
                     }}
                   >
-                    <Icon name="trash" size={13} />
+                    <Icon name="trash" size={12} />
                   </Button>
                 </QueueRow>
               );

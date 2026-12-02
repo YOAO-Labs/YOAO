@@ -302,12 +302,11 @@ export function VideoTrackPanel({
   ) : null;
 
   return (
-    <div className="grid gap-3 py-0.5 pb-2">
+    <div className="grid gap-0.5 py-0.5 pb-2">
       <div
         className={cn(
-          "rounded-lg border border-border bg-card px-2.5 py-1.5 text-foreground",
-          "flex flex-wrap items-center justify-between gap-2",
-          onToggleCollapsed && "hover:bg-muted",
+          "flex h-8 flex-wrap items-center justify-between gap-2 border-t border-border/60 px-3 text-foreground",
+          onToggleCollapsed && "transition-colors duration-150 hover:bg-muted/60",
         )}
       >
         <button
@@ -317,20 +316,27 @@ export function VideoTrackPanel({
           aria-expanded={!collapsed}
           title={collapsed ? "展开轨迹" : "折叠轨迹"}
           data-testid="section-header-track"
-          className="flex items-center gap-1.5 min-w-0 appearance-none bg-transparent cursor-pointer text-left disabled:cursor-default"
+          className="flex items-center gap-1 min-w-0 appearance-none bg-transparent cursor-pointer text-left disabled:cursor-default"
         >
-          {onToggleCollapsed && <Icon name={collapsed ? "chevRight" : "chevDown"} size={13} />}
+          {onToggleCollapsed && (
+            <Icon
+              name={collapsed ? "chevRight" : "chevDown"}
+              size={12}
+              className="shrink-0 text-muted-foreground"
+            />
+          )}
           <span className="text-sm font-semibold">轨迹</span>
         </button>
         <div className="flex items-center gap-1.5">
-          <span className={cn("mono", "text-xs font-medium text-muted-foreground")}>
+          <span className="text-xs font-medium tabular-nums text-muted-foreground">
             {trackFilter === "current"
               ? `${filteredVideoTracks.length}/${videoTracks.length}`
               : videoTracks.length}
           </span>
           <Button
+            variant="ghost"
             size="sm"
-            className="!w-6 !h-6 !p-0 !justify-center !rounded-md"
+            className="!w-6 !h-6 !p-0 !justify-center !rounded-sm text-muted-foreground hover:text-foreground"
             disabled={readOnly || !onStartNewTrack}
             title="清除当前轨迹选择，下一次画框会新建轨迹"
             aria-label="新建轨迹"
@@ -364,6 +370,7 @@ export function VideoTrackPanel({
                   data-annotation-id={ann.id}
                   data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
                   aria-selected={selected}
+                  selected={selected}
                   onClick={(e) => {
                     const toggle = e.shiftKey || e.metaKey || e.ctrlKey;
                     const targetFrame = toggle ? null : firstVisibleTrackFrame(track);
@@ -381,13 +388,10 @@ export function VideoTrackPanel({
                   }}
                   className={cn(
                     "select-none",
-                    selected && "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
-                    primarySelected &&
-                      batchCount > 1 &&
-                      "shadow-[inset_4px_0_0_var(--sc-foreground)]!",
+                    primarySelected && batchCount > 1 && "before:w-[3px]",
                   )}
                 >
-                  <div className="relative flex h-full min-w-0 flex-1 items-center gap-1">
+                  <div className="relative flex h-full min-w-0 flex-1 items-center gap-1.5">
                     <button
                       type="button"
                       className="relative inline-flex shrink-0 items-center p-0 border-0 bg-transparent cursor-pointer disabled:cursor-default"
@@ -429,12 +433,15 @@ export function VideoTrackPanel({
                         </div>
                       )}
                     </button>
-                    <span className="shrink-0 font-mono text-xs font-medium">
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       #{trackNumbers.get(ann.id) ?? "?"}
                     </span>
                     <QueueText
                       text={displayClassName(ann.class_name)}
-                      className="max-w-1/3 shrink-0 text-sm font-semibold"
+                      className={cn(
+                        "max-w-1/3 shrink-0 text-sm text-foreground",
+                        selected ? "font-semibold" : "font-medium",
+                      )}
                     />
                     <QueueText
                       text={`${track.track_id} · ${sourceLabel} · ${track.keyframes.length} 关键帧 · ${frameRange(frames)} · ${statusChipText(exact, outside)}`}
@@ -458,7 +465,7 @@ export function VideoTrackPanel({
                     <div className="relative flex items-center justify-end group/act">
                       <div
                         className={cn(
-                          "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-lg border border-border bg-card py-0.5 pl-1.5 pr-1 shadow-md",
+                          "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
                           "pointer-events-none translate-x-1.5 opacity-0 transition-all duration-200 ease-out",
                           "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
                           "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
@@ -535,6 +542,7 @@ export function VideoTrackPanel({
                         </Button>
                       </div>
                       <Button
+                        variant="ghost"
                         size="sm"
                         title="更多操作"
                         aria-label="更多操作"
@@ -543,7 +551,10 @@ export function VideoTrackPanel({
                           e.stopPropagation();
                           setActionsPinnedId((prev) => (prev === ann.id ? null : ann.id));
                         }}
-                        className="!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3 text-muted-foreground"
+                        className={cn(
+                          "!w-[22px] !h-[22px] !justify-center !p-0 !rounded-sm [&_svg]:!size-3.5 text-muted-foreground/60 hover:text-foreground group-hover/row:text-muted-foreground group-focus-within/row:text-foreground",
+                          actionsPinnedId === ann.id && "bg-accent text-foreground",
+                        )}
                       >
                         <Icon name="more" size={13} />
                       </Button>
@@ -553,12 +564,12 @@ export function VideoTrackPanel({
               );
             })}
             {videoTracks.length === 0 && (
-              <div className="text-muted-foreground text-xs">
+              <div className="px-5 py-1.5 text-xs text-muted-foreground">
                 暂无轨迹。暂停后画框会创建第一条轨迹。
               </div>
             )}
             {videoTracks.length > 0 && filteredVideoTracks.length === 0 && (
-              <div className="text-muted-foreground text-sm">当前帧暂无轨迹。</div>
+              <div className="px-5 py-1.5 text-sm text-muted-foreground">当前帧暂无轨迹。</div>
             )}
           </div>
           {batchDockNode &&

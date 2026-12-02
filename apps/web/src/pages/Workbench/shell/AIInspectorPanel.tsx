@@ -46,8 +46,8 @@ import {
   AI_PANEL_SURFACE_CLASS,
 } from "./workbenchAiPanelChrome";
 
-const SECTION_CARD_CLASS =
-  "mb-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-foreground";
+const SECTION_HEADER_CLASS =
+  "flex h-8 w-full items-center justify-between gap-2 px-3 text-foreground";
 
 interface AIInspectorPanelProps {
   open: boolean;
@@ -246,7 +246,7 @@ export function AIInspectorPanel({
       data-testid="ai-inspector-panel"
       onKeyDown={handleCandidateKeyDown}
       className={cn(
-        "relative flex h-full min-h-0 flex-col overflow-hidden bg-card",
+        "@container relative flex h-full min-h-0 flex-col overflow-hidden bg-card",
         floating ? "border-l-0" : "border-l border-border",
       )}
     >
@@ -1087,7 +1087,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
     <FilterGroup
       label="来源"
       compact
-      className="mb-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5"
+      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-3 py-1.5"
       aria-label="预测来源筛选"
     >
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
@@ -1326,7 +1326,7 @@ function BoxesList({
       const row = rows[i];
       if (row?.kind === "frameFilter") return 38;
       if (row?.kind === "sourceFilter") return 48;
-      if (row?.kind === "header") return 36;
+      if (row?.kind === "header") return i === 0 ? 32 : 36;
       if (row?.kind === "videoTracks") return 420;
       return QUEUE_ROW_HEIGHT;
     },
@@ -1355,7 +1355,7 @@ function BoxesList({
     <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
       <div
         data-testid="boxes-list-sticky-header"
-        className="sticky top-0 z-base flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card/95 px-2 py-1.5 backdrop-blur-sm"
+        className="sticky top-0 z-base flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card/95 px-3 py-1.5 backdrop-blur-sm"
       >
         <button
           type="button"
@@ -1400,7 +1400,7 @@ function BoxesList({
       <InspectorDockHostContext.Provider value={dockSlot}>
         <div
           ref={parentRef}
-          className={cn("flex-1 overflow-y-auto p-1", hasSelectionBar && "pb-16")}
+          className={cn("flex-1 overflow-y-auto py-1", hasSelectionBar && "pb-16")}
         >
           <div
             className="relative h-[var(--ai-inspector-list-height)]"
@@ -1458,34 +1458,44 @@ function BoxesList({
                         title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
                         data-testid={`section-header-${r.sectionKey ?? "unknown"}`}
                         className={cn(
-                          SECTION_CARD_CLASS,
-                          "flex w-full cursor-pointer appearance-none items-center justify-between gap-2 text-left hover:bg-muted",
+                          SECTION_HEADER_CLASS,
+                          "cursor-pointer appearance-none bg-transparent text-left transition-colors duration-150 hover:bg-muted/60",
+                          vItem.index > 0
+                            ? "mt-1 border-x-0 border-b-0 border-t border-border/60"
+                            : "border-0",
                         )}
                       >
-                        <span className="flex items-center gap-1.5 text-sm font-semibold">
-                          <Icon name={r.collapsed ? "chevRight" : "chevDown"} size={13} />
-                          {r.label}
+                        <span className="flex items-center gap-1">
+                          <Icon
+                            name={r.collapsed ? "chevRight" : "chevDown"}
+                            size={12}
+                            className="shrink-0 text-muted-foreground"
+                          />
+                          <span className="text-sm font-semibold">{r.label}</span>
                         </span>
-                        <span className="mono text-xs font-medium text-muted-foreground">
+                        <span className="text-xs font-medium tabular-nums text-muted-foreground">
                           {showFrameFilter && frameFilter === "current"
                             ? `${r.count}/${r.totalCount}`
                             : r.count}
                         </span>
                       </button>
                     ) : (
-                      <div className={SECTION_CARD_CLASS}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold">{r.label}</span>
-                          <span className="mono text-xs font-medium text-muted-foreground">
-                            {showFrameFilter && frameFilter === "current"
-                              ? `${r.count}/${r.totalCount}`
-                              : r.count}
-                          </span>
-                        </div>
+                      <div
+                        className={cn(
+                          SECTION_HEADER_CLASS,
+                          vItem.index > 0 && "mt-1 border-t border-border/60",
+                        )}
+                      >
+                        <span className="text-sm font-semibold">{r.label}</span>
+                        <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                          {showFrameFilter && frameFilter === "current"
+                            ? `${r.count}/${r.totalCount}`
+                            : r.count}
+                        </span>
                       </div>
                     ))}
                   {r.kind === "frameFilter" && (
-                    <FilterGroup label="显示范围" compact className="mb-1.5 grid gap-1">
+                    <FilterGroup label="显示范围" compact className="mb-1.5 grid gap-1 px-3 py-1">
                       <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
                     </FilterGroup>
                   )}
@@ -1494,7 +1504,7 @@ function BoxesList({
                     <div data-testid="video-track-panel-row">{resolvedVideoTrackPanel}</div>
                   )}
                   {r.kind === "user" && (
-                    <div className={r.depth ? "ml-3 border-l-2 border-border pl-2" : undefined}>
+                    <div className={r.depth ? "ml-4 border-l-2 border-border/60" : undefined}>
                       <BoxListItem
                         b={r.box}
                         rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}

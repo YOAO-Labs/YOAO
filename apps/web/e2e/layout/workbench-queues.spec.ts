@@ -15,11 +15,21 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
   const task = page.locator('[aria-current="true"]');
   const candidate = page.getByTestId("box-list-item-ai");
   const manual = page.getByTestId("box-list-item-manual");
+  const taskHeading = page.getByText("任务队列", { exact: true });
+  const aiHeading = page.getByText("AI 待审", { exact: true });
+  const manualHeading = page.getByText("人工", { exact: true });
   const file = page.getByTitle(/站台北侧_.*0042\.webp$/);
   const category = candidate.getByTitle("站台边缘等待区域中的通勤车辆");
   for (const width of [1440, 640, 400, 1440]) {
     await page.setViewportSize({ width, height: width === 400 ? 240 : 540 });
     for (const row of [task, candidate, manual]) await expectSingleRow(row);
+    for (const [row, heading] of [
+      [task, taskHeading],
+      [candidate, aiHeading],
+      [manual, manualHeading],
+    ] as const) {
+      expect((await row.boundingBox())!.x).toBeGreaterThan((await heading.boundingBox())!.x);
+    }
     await expect(candidate.getByRole("button", { name: "更多操作" })).toBeInViewport();
     const compactFile = file.getByText(/^站[^…]*…[^…]*p$/);
     const compactClass = category.getByText(/^站[^…]*…[^…]*辆$/);

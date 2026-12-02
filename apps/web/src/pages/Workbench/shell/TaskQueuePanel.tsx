@@ -119,48 +119,51 @@ function TaskItem({
             : task.total_predictions > 0
               ? "AI 已预标"
               : "未开始";
-  const markerClassName = cn(
-    "absolute inset-y-1 left-0 w-0.5 rounded-full",
-    isActive ? "bg-foreground" : isRejected && "bg-status-danger",
-  );
-
   return (
     <QueueRow
+      selected={isActive}
+      tone={isRejected ? "danger" : "default"}
       aria-current={isActive || undefined}
       onClick={onSelect}
-      className={cn(
-        "aria-[current=true]:bg-selected",
-        isRejected && !isActive && "bg-status-danger-soft",
-      )}
     >
-      {(isActive || isRejected) && <span aria-hidden className={markerClassName} />}
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={16} height={16} />
-      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+      <div className="flex min-w-0 flex-1 items-baseline gap-0.5 @min-[240px]:gap-1">
         <QueueText
           text={task.display_id}
-          className="max-w-3/8 shrink-0 font-mono text-xs font-medium"
+          className="max-w-[18%] shrink-0 font-mono text-xs text-muted-foreground @min-[240px]:max-w-[36%]"
         />
-        <QueueText text={task.file_name} className="text-sm text-foreground" />
+        <QueueText
+          text={task.file_name}
+          className={cn(
+            "min-w-0 flex-1 text-sm text-foreground",
+            isActive ? "font-medium" : "font-normal",
+          )}
+        />
       </div>
-      {task.total_annotations > 0 && (
-        <span
-          className="shrink-0 text-xs tabular-nums text-secondary-foreground"
-          title={`${task.total_annotations} 个标注`}
-        >
-          {task.total_annotations}
-        </span>
-      )}
-      <span
-        className={cn("inline-flex shrink-0 items-center gap-0.5 text-xs", statusClassName(task))}
-        title={isLocked ? `${statusLabel} · 已锁定` : statusLabel}
-      >
-        {isLocked ? (
-          <Icon name="lock" size={11} />
-        ) : (
-          <span className="size-1 rounded-full bg-current" />
+      <div className="flex shrink-0 items-center gap-0.5 @min-[240px]:gap-1">
+        {task.total_annotations > 0 && (
+          <span
+            className="shrink-0 text-xs tabular-nums text-muted-foreground"
+            title={`${task.total_annotations} 个标注`}
+          >
+            {task.total_annotations}
+          </span>
         )}
-        {statusLabel}
-      </span>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-0.5 text-xs font-medium @min-[240px]:gap-1",
+            statusClassName(task),
+          )}
+          title={isLocked ? `${statusLabel} · 已锁定` : statusLabel}
+        >
+          {isLocked ? (
+            <Icon name="lock" size={11} className="opacity-80" />
+          ) : (
+            <span className="size-1.5 rounded-full bg-current" />
+          )}
+          {statusLabel}
+        </span>
+      </div>
     </QueueRow>
   );
 }
@@ -369,7 +372,7 @@ export function TaskQueuePanel({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+          <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
             <div className="flex items-center gap-1.5 text-sm font-semibold">
               任务队列
               {selectedBatchId && batches && (
@@ -387,7 +390,7 @@ export function TaskQueuePanel({
             </div>
             <div className="inline-flex items-center gap-1.5 shrink-0">
               <span
-                className="text-muted-foreground text-xs mono"
+                className="font-sans text-xs tabular-nums text-muted-foreground"
                 title={
                   hasNextPage
                     ? `已加载 ${tasks.length} / 共 ${totalCount ?? tasks.length}（滚动加载更多）`

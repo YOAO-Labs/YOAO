@@ -258,21 +258,25 @@ export function BoxListItem({
     <QueueRow
       data-testid={`box-list-item-${b.id}`}
       data-selected={selected}
+      selected={selected}
       onClick={(e) => onSelect({ shiftKey: e.shiftKey })}
-      className={cn(
-        "select-none data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]",
-        dimmed && "opacity-55",
-      )}
+      className={cn("select-none", dimmed && "opacity-55")}
     >
       <svg className="size-2 shrink-0" viewBox="0 0 10 10" aria-hidden="true">
         <circle cx="5" cy="5" r="5" fill={color} />
       </svg>
-      <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-baseline gap-1 @min-[240px]:gap-1.5">
         <QueueText
           text={displayClassName(b.cls)}
-          className="max-w-3/5 shrink-0 text-sm font-semibold"
+          className={cn(
+            "max-w-[55%] shrink-0 text-sm text-foreground",
+            selected ? "font-semibold" : "font-medium",
+          )}
         />
-        <QueueText text={details.join(" · ")} className="flex-1 text-xs text-muted-foreground" />
+        <QueueText
+          text={details.join(" · ")}
+          className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground"
+        />
       </div>
       <span
         className={cn(
@@ -280,8 +284,8 @@ export function BoxListItem({
           !isAi
             ? "text-muted-foreground"
             : predictionSource === "external_import"
-              ? "text-status-caution"
-              : "text-status-info",
+              ? "font-medium text-status-caution"
+              : "font-medium text-status-info",
         )}
       >
         {sourceLabel}
@@ -322,7 +326,7 @@ export function BoxListItem({
         <div className="group/act relative flex items-center justify-end">
           <div
             className={cn(
-              "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-lg border border-border bg-card py-0.5 pl-1.5 pr-1 shadow-md",
+              "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
               "pointer-events-none translate-x-1.5 opacity-0 transition-all duration-200 ease-out",
               "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
               "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
@@ -467,6 +471,7 @@ export function BoxListItem({
             )}
           </div>
           <Button
+            variant="ghost"
             size="sm"
             title="更多操作"
             aria-label="更多操作"
@@ -477,7 +482,10 @@ export function BoxListItem({
                 previous === actionIdentity ? null : actionIdentity,
               );
             }}
-            className="!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3 text-muted-foreground"
+            className={cn(
+              "!w-[22px] !h-[22px] !justify-center !p-0 !rounded-sm [&_svg]:!size-3.5 text-muted-foreground/60 hover:text-foreground group-hover/row:text-muted-foreground group-focus-within/row:text-foreground",
+              actionsPinned && "bg-accent text-foreground",
+            )}
           >
             <Icon name="more" size={13} />
           </Button>

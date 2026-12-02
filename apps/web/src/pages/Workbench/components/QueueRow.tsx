@@ -3,12 +3,27 @@ import { cn } from "@/lib/utils";
 
 export const QUEUE_ROW_HEIGHT = 32;
 
-export function QueueRow({ className, ...props }: ComponentPropsWithoutRef<"div">) {
+export interface QueueRowProps extends ComponentPropsWithoutRef<"div"> {
+  selected?: boolean;
+  tone?: "default" | "danger";
+}
+
+export function QueueRow({
+  selected = false,
+  tone = "default",
+  className,
+  ...props
+}: QueueRowProps) {
   return (
     <div
       {...props}
       className={cn(
-        "relative flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap border-b border-border px-1 hover:bg-muted",
+        "group/row relative ml-3.5 mr-0 flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm pl-1.5 pr-0.5 transition-colors duration-150 @min-[240px]:ml-4 @min-[240px]:mr-1 @min-[240px]:gap-1.5 @min-[240px]:pl-2 @min-[240px]:pr-1",
+        selected
+          ? "bg-selected before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-['']"
+          : tone === "danger"
+            ? "bg-status-danger-soft before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-status-danger before:content-['']"
+            : "hover:bg-muted/75",
         className,
       )}
     />
@@ -78,7 +93,7 @@ export function QueueText({ text, className }: { text: string; className?: strin
         …
       </span>
       {compact !== null && (
-        <span aria-hidden className="absolute inset-x-0">
+        <span aria-hidden className="absolute inset-x-0 top-0">
           {compact}
         </span>
       )}
