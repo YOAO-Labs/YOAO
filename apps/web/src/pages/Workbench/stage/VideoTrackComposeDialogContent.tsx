@@ -59,7 +59,7 @@ export default function VideoTrackComposeDialogContent({
         className="fixed left-1/2 top-1/2 z-workbench-modal grid w-[360px] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[10px] border border-border bg-card p-4 shadow-lg outline-none"
       >
         <div className="flex items-center justify-between">
-          <DialogTitle className="text-sm font-semibold">跳连两条轨迹</DialogTitle>
+          <DialogTitle className="text-md font-semibold">跳连两条轨迹</DialogTitle>
           <DialogClose
             aria-label="关闭"
             className="cursor-pointer border-0 bg-transparent text-sm text-muted-foreground"
@@ -69,7 +69,7 @@ export default function VideoTrackComposeDialogContent({
         </div>
 
         <fieldset className="m-0 border-0 p-0">
-          <legend className="mb-2 p-0 text-xs text-muted-foreground">gap 填充模式</legend>
+          <legend className="mb-2 p-0 text-sm text-muted-foreground">gap 填充模式</legend>
           <RadioGroup
             aria-label="gap 填充模式"
             value={gapMode}
@@ -94,7 +94,7 @@ export default function VideoTrackComposeDialogContent({
                 </span>
                 <span className="grid gap-0.5">
                   <b className="text-sm text-foreground">{option.label}</b>
-                  <span className="text-xs leading-[1.4] text-muted-foreground">{option.hint}</span>
+                  <span className="text-xs text-muted-foreground">{option.hint}</span>
                 </span>
               </Radio>
             ))}

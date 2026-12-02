@@ -6,6 +6,7 @@ import {
   clampWindow,
   zoomWindow,
   panWindow,
+  spacedRulerLabels,
   MIN_VISIBLE_SPAN,
   type TimelineWindow,
 } from "./timelineCoords";
@@ -141,5 +142,14 @@ describe("panWindow", () => {
 
   it("clamps at the left edge without shrinking", () => {
     expect(panWindow({ from: 0, to: 50 }, 100, -50, MIN_VISIBLE_SPAN)).toEqual({ from: 0, to: 50 });
+  });
+});
+
+describe("spacedRulerLabels", () => {
+  it("leaves room for six-digit frame labels as the same ruler narrows", () => {
+    const window = { from: 123450, to: 123550 };
+    const ticks = [123450, 123470, 123490, 123510, 123530, 123550];
+    expect(spacedRulerLabels(ticks, window, 140, 48)).toEqual([123450, 123490, 123530]);
+    expect(spacedRulerLabels(ticks, window, 400, 48)).toEqual(ticks);
   });
 });

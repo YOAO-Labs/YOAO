@@ -155,11 +155,11 @@ const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
 const BTN_ACTIVE =
   "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
-const SIZE_CTL = "flex items-center gap-1.5 text-xs text-muted-foreground";
+const SIZE_CTL = "flex items-center gap-1.5 text-sm text-muted-foreground";
 const SELECT_CTL =
-  "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-xs";
+  "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-sm";
 const FIT_GROUP =
-  "grid grid-cols-2 items-center gap-1.5 py-1.5 border-y border-border [&_button]:w-full [&_button]:px-1.5 [&_button]:py-1 [&_button]:text-xs";
+  "grid grid-cols-2 items-center gap-1.5 py-1.5 border-y border-border [&_button]:w-full [&_button]:px-1.5 [&_button]:py-1";
 const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const MEASUREMENT_PANEL =
@@ -167,11 +167,11 @@ const MEASUREMENT_PANEL =
 const MEASUREMENT_ROW = "flex items-start justify-between gap-2 py-2";
 const MEASUREMENT_VALUE_GRID = "grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground";
 const MEASUREMENT_ACTIONS = "flex shrink-0 items-center gap-1";
-const ERR = "text-status-danger";
+const ERR = "text-sm text-status-danger";
 const MISMATCH_BANNER =
-  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-xs bg-card border border-amber-600 dark:border-amber-400 rounded-md shadow-sm";
+  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-amber-600 dark:border-amber-400 rounded-md shadow-sm";
 const EDIT_PANEL_SURFACE =
-  "w-[210px] flex flex-col gap-1.5 p-2.5 rounded-md bg-card border shadow-sm text-xs text-foreground";
+  "w-[210px] flex flex-col gap-1.5 p-2.5 rounded-md bg-card border shadow-sm text-sm text-foreground";
 const EDIT_PANEL_FLOATING =
   "absolute top-3 right-3 translate-x-[var(--psr-dx)] translate-y-[var(--psr-dy)] border-border";
 const EDIT_PANEL_PET_LINKED =
@@ -185,19 +185,19 @@ const EDIT_SUMMARY = "text-xs text-muted-foreground";
 const EDIT_BODY = "flex flex-col gap-1.5";
 const EDIT_TITLE = "flex items-center justify-between gap-1.5 text-sm font-semibold";
 const CLASS_SELECT =
-  "appearance-none flex-1 min-w-0 px-1.5 py-0.5 rounded-sm border border-border bg-background text-foreground text-xs";
+  "appearance-none flex-1 min-w-0 px-1.5 py-0.5 rounded-sm border border-border bg-background text-foreground text-sm";
 const LOCK_BTN =
-  "appearance-none shrink-0 px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+  "appearance-none shrink-0 px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const LOCK_BTN_ON =
   "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const EDIT_GROUP_LABEL = "mt-1 text-muted-foreground";
 const EDIT_GROUP_LABEL_ROW = "flex items-center justify-between gap-1.5";
 const RESET_BTN =
-  "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+  "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const EDIT_ROW =
-  "flex gap-1.5 [&_input]:flex-1 [&_input]:min-w-0 [&_input]:px-1.5 [&_input]:py-1 [&_input]:rounded-sm [&_input]:border [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground [&_input]:text-xs";
+  "flex gap-1.5 [&_input]:flex-1 [&_input]:min-w-0 [&_input]:px-1.5 [&_input]:py-1 [&_input]:rounded-sm [&_input]:border [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground [&_input]:text-sm";
 const DELETE_BTN =
-  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-rose-600 dark:border-rose-400 bg-transparent text-status-danger cursor-pointer text-xs hover:bg-rose-600 dark:hover:bg-rose-400 hover:text-white dark:hover:text-white";
+  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-rose-600 dark:border-rose-400 bg-transparent text-status-danger cursor-pointer text-sm hover:bg-rose-600 dark:hover:bg-rose-400 hover:text-white dark:hover:text-white";
 const QUALITY_PANEL_WIDTH = 360;
 const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
 const CAM_GROUP =
@@ -207,18 +207,18 @@ const CAM_MODAL =
 const CAM_MODAL_BODY =
   "relative w-fit max-w-[calc(100%-24px)] p-3 rounded-md border border-border bg-card shadow-sm";
 const CAM_MODAL_CLOSE =
-  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const CAM_MODAL_TOOL_GROUP = "absolute top-4 left-4 z-local-1 flex items-center gap-2";
 const CAM_MODAL_SEED =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
+  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const CAM_MODAL_SEED_ACTIVE =
   "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const CAM_MODAL_MEMBER_BAR =
   "absolute bottom-9 left-4 right-4 z-local-1 flex flex-wrap items-center justify-center gap-2 pointer-events-none";
 const CAM_MODAL_MEMBER_CARD =
-  "flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-xs text-foreground shadow-sm pointer-events-auto";
+  "flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-sm text-foreground shadow-sm pointer-events-auto";
 const CAM_MODAL_SWITCH =
-  "absolute top-1/2 z-local-1 w-9 h-12 -translate-y-1/2 rounded-md border border-border bg-background text-foreground cursor-pointer text-control-xl leading-none hover:border-strong hover:text-foreground";
+  "absolute top-1/2 z-local-1 w-9 h-12 -translate-y-1/2 rounded-md border border-border bg-background text-foreground cursor-pointer hover:border-strong hover:text-foreground";
 const CAM_MODAL_PREV = "left-4";
 const CAM_MODAL_NEXT = "right-4";
 import {
@@ -3018,7 +3018,9 @@ export function ThreeDWorkbench({
 
             <div className={MEASUREMENT_ROW} data-testid="measurement-draft">
               <div className="min-w-0 flex-1">
-                <div className="font-medium">当前测量 · {measurementDraft.length} 个锚点</div>
+                <div className="text-sm font-medium">
+                  当前测量 · {measurementDraft.length} 个锚点
+                </div>
                 {measurementDraft.length === 0 ? (
                   <div className="mt-1 text-muted-foreground">在主点云中依次单击真实点。</div>
                 ) : measurementDraft.length === 1 ? (
@@ -3067,7 +3069,7 @@ export function ThreeDWorkbench({
                   data-testid={`measurement-item-${measurement.id}`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium">
+                    <div className="text-sm font-medium">
                       测量 {index + 1} · {summary.segmentCount} 段
                     </div>
                     <div className={`${MEASUREMENT_VALUE_GRID} mt-1`}>
@@ -3194,30 +3196,36 @@ export function ThreeDWorkbench({
                   </div>
                   {selectedPsrEditable && (
                     <div className={FIT_GROUP} role="group" aria-label="自动贴合">
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={handleFitDefault}
-                        title="贴合 (Q):收尺寸 + 贴地"
-                      >
-                        贴合
-                      </button>
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={handleFitSize}
-                        title="只收尺寸 (Shift+Q)"
-                      >
-                        收尺寸
-                      </button>
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={handleFitBottom}
-                        title="只贴地 (Alt+Q)"
-                      >
-                        贴地
-                      </button>
+                      <Tooltip name="贴合" side="top" hotkey="Q" desc="收尺寸 + 贴地">
+                        <button
+                          type="button"
+                          className={BTN}
+                          onClick={handleFitDefault}
+                          aria-keyshortcuts="Q"
+                        >
+                          贴合
+                        </button>
+                      </Tooltip>
+                      <Tooltip name="只收尺寸" side="top" hotkey="Shift+Q">
+                        <button
+                          type="button"
+                          className={BTN}
+                          onClick={handleFitSize}
+                          aria-keyshortcuts="Shift+Q"
+                        >
+                          收尺寸
+                        </button>
+                      </Tooltip>
+                      <Tooltip name="只贴地" side="top" hotkey="Alt+Q">
+                        <button
+                          type="button"
+                          className={BTN}
+                          onClick={handleFitBottom}
+                          aria-keyshortcuts="Alt+Q"
+                        >
+                          贴地
+                        </button>
+                      </Tooltip>
                       <button
                         type="button"
                         className={BTN}
@@ -3495,16 +3503,22 @@ export function ThreeDWorkbench({
                       className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_PREV}`}
                       onClick={() => cycleEnlargedCamera(-1)}
                       title="上一视角"
+                      aria-label="上一视角"
                     >
-                      ‹
+                      <span aria-hidden="true" className="text-control-xl leading-none">
+                        ‹
+                      </span>
                     </button>
                     <button
                       type="button"
                       className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_NEXT}`}
                       onClick={() => cycleEnlargedCamera(1)}
                       title="下一视角"
+                      aria-label="下一视角"
                     >
-                      ›
+                      <span aria-hidden="true" className="text-control-xl leading-none">
+                        ›
+                      </span>
                     </button>
                   </>
                 )}
@@ -3587,7 +3601,7 @@ export function ThreeDWorkbench({
                                 <option value="unknown">未知</option>
                               </select>
                               {enlargedCameraMember.residual && (
-                                <span className="text-muted-foreground">
+                                <span className="text-xs text-muted-foreground">
                                   IoU {enlargedCameraMember.residual.iou.toFixed(2)} · 边差{" "}
                                   {enlargedCameraMember.residual.max_edge_residual_px.toFixed(1)}px
                                 </span>

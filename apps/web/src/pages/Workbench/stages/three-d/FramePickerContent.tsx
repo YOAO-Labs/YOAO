@@ -21,11 +21,11 @@ const THUMB_PLACEHOLDER =
 const THUMB_NUM = "text-xs text-muted-foreground";
 const STEPS = "flex gap-1.5";
 const CHIP =
-  "flex-1 cursor-pointer appearance-none rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:border-foreground/20 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
-const LABEL = "flex items-center gap-2 text-xs text-muted-foreground";
+  "flex-1 cursor-pointer appearance-none rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground hover:border-foreground/20 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+const LABEL = "flex items-center gap-2 text-sm text-muted-foreground";
 const INPUT =
   "flex-1 appearance-none rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-const FEEDBACK = "min-h-4 text-xs";
+const FEEDBACK = "min-h-4 text-sm";
 const OK = "text-status-positive";
 const WARN = "text-status-caution";
 const ACTIONS = "flex justify-end gap-2";

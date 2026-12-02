@@ -287,13 +287,13 @@ export function PointCloudQualityPanel({
             {issues.map((issue) => (
               <article
                 key={issue.id}
-                className="rounded-md border border-border bg-background p-2.5 text-xs"
+                className="rounded-md border border-border bg-background p-2.5 text-sm"
                 data-testid={`point-cloud-quality-issue-${issue.code}`}
               >
                 <div className="flex items-start gap-2">
                   <span
                     className={cn(
-                      "mt-0.5 rounded-sm px-1.5 py-0.5 font-medium",
+                      "mt-0.5 rounded-sm px-1.5 py-0.5 text-xs font-medium",
                       issue.severity === "blocker" && "bg-status-danger-soft text-status-danger",
                       issue.severity === "warning" && "bg-status-caution-soft text-status-caution",
                       issue.severity === "info" && "bg-muted text-muted-foreground",
@@ -305,7 +305,7 @@ export function PointCloudQualityPanel({
                     <div className="font-medium text-foreground">
                       {CODE_LABEL[issue.code] ?? issue.code}
                     </div>
-                    <div className="mt-0.5 text-muted-foreground">
+                    <div className="mt-0.5 text-xs text-muted-foreground">
                       F{issue.frame_start ?? "—"}
                       {issue.frame_end != null && issue.frame_end !== issue.frame_start
                         ? `–F${issue.frame_end}`

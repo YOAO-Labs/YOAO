@@ -22,9 +22,9 @@ const SPAN_PRESETS = ["10", "30", "60"] as const;
 const RANGE_PRESETS = [...SPAN_PRESETS, "next-keyframe", "end"] as const;
 
 const TRACKER_SELECT_CLASS =
-  "h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30";
-const TRACKER_FIELD_LABEL_CLASS = "text-xs font-medium leading-none text-foreground";
-const TRACKER_FIELD_HELP_CLASS = "text-2xs leading-relaxed text-muted-foreground";
+  "h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background px-2.5 text-sm text-foreground shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30";
+const TRACKER_FIELD_LABEL_CLASS = "text-sm font-medium text-foreground";
+const TRACKER_FIELD_HELP_CLASS = "text-xs text-muted-foreground";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -520,7 +520,7 @@ export function VideoTrackerPropagateDialog({
                     </span>
                   )}
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   正在处理 F{range.from} 到 F{range.to}，结果将先进入候选审阅。
                 </p>
               </div>
@@ -546,9 +546,7 @@ export function VideoTrackerPropagateDialog({
           )}
 
           <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-            <span className="text-2xs leading-relaxed text-muted-foreground">
-              关闭面板不会中止后台任务。
-            </span>
+            <span className="text-xs text-muted-foreground">关闭面板不会中止后台任务。</span>
             <Button variant="ghost" size="sm" onClick={onCancel}>
               后台继续
             </Button>
@@ -570,7 +568,7 @@ export function VideoTrackerPropagateDialog({
               <div className="flex min-w-0 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold tracking-tight">{scopeTitle}</h2>
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     Ctrl+B
                   </kbd>
                 </div>
@@ -579,7 +577,7 @@ export function VideoTrackerPropagateDialog({
             <Button variant="ghost" size="xs" onClick={onCancel} aria-label={`关闭${scopeTitle}`}>
               <X data-icon="inline-start" />
             </Button>
-            <p className="w-full text-xs leading-relaxed text-muted-foreground">
+            <p className="w-full text-xs text-muted-foreground">
               {scopeDescription}结果先进入候选审阅。
             </p>
           </header>
@@ -598,10 +596,7 @@ export function VideoTrackerPropagateDialog({
                       ? "多选 · 延展"
                       : "单轨 · 延展"}
                 </span>
-                <span
-                  data-testid="tracker-impact-summary"
-                  className="text-xs leading-relaxed text-foreground"
-                >
+                <span data-testid="tracker-impact-summary" className="text-sm text-foreground">
                   {operationScope === "batch"
                     ? `批量延展 ${sourceCount} 条轨迹 · ${sourceClassNames.length === 1 ? `「${sourceClassNames[0]}」` : `${sourceClassNames.length} 类`}`
                     : operationScope === "canvas"
@@ -615,7 +610,7 @@ export function VideoTrackerPropagateDialog({
               data-testid="tracker-settings-section"
               className={cn(AI_PANEL_SECTION_CLASS, "flex flex-col gap-2.5")}
             >
-              <h3 id="tracker-settings-heading" className="text-xs font-semibold text-foreground">
+              <h3 id="tracker-settings-heading" className="text-sm font-semibold text-foreground">
                 本次追踪
               </h3>
               <div className="grid grid-cols-1 gap-2.5 @min-[280px]/tracker-panel:grid-cols-2">
@@ -810,7 +805,7 @@ export function VideoTrackerPropagateDialog({
                     )}
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <h3 id="tracker-prompt-heading" className="text-xs font-medium text-foreground">
+                    <h3 id="tracker-prompt-heading" className="text-sm font-medium text-foreground">
                       {textDrivenActive ? "文本目标" : "目标种子"}
                     </h3>
                     <p className={TRACKER_FIELD_HELP_CLASS}>
@@ -917,12 +912,12 @@ export function VideoTrackerPropagateDialog({
                                 </span>
                                 <div className="flex min-w-0 flex-col gap-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-xs font-medium text-foreground">
+                                    <span className="text-sm font-medium text-foreground">
                                       目标 {target.targetId}
                                     </span>
                                     {isActive && <Badge variant="secondary">当前</Badge>}
                                   </div>
-                                  <span className="mono text-2xs leading-relaxed text-muted-foreground">
+                                  <span className="mono text-xs text-muted-foreground">
                                     {frames.length > 0
                                       ? `帧 ${frames.map((frame) => `F${frame}`).join("、")}`
                                       : "等待在画布添加种子"}
@@ -970,7 +965,7 @@ export function VideoTrackerPropagateDialog({
               <div className="flex items-start gap-2">
                 <Clock3 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="flex flex-col gap-1">
-                  <h3 id="tracker-impact-heading" className="text-xs font-medium text-foreground">
+                  <h3 id="tracker-impact-heading" className="text-sm font-medium text-foreground">
                     处理范围
                   </h3>
                   <span className="mono text-xs font-medium text-foreground">
@@ -1005,7 +1000,7 @@ export function VideoTrackerPropagateDialog({
             {(selectedModelDisabled || isPolylineTrack || error) && (
               <div className={cn(AI_PANEL_SECTION_CLASS, "flex flex-col gap-2")} aria-live="polite">
                 {selectedModelDisabled && (
-                  <p className="rounded-md bg-status-caution-soft px-3 py-2 text-xs leading-relaxed text-status-caution">
+                  <p className="rounded-md bg-status-caution-soft px-3 py-2 text-sm text-status-caution">
                     当前项目没有可执行的追踪模型。请在项目设置中启用并连接支持视频追踪的 ML
                     Backend。
                   </p>
@@ -1013,7 +1008,7 @@ export function VideoTrackerPropagateDialog({
                 {isPolylineTrack && (
                   <p
                     data-testid="tracker-polyline-unsupported"
-                    className="rounded-md bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
+                    className="rounded-md bg-status-danger-soft px-3 py-2 text-sm text-status-danger"
                   >
                     polyline 轨迹追踪暂不支持
                   </p>
@@ -1021,7 +1016,7 @@ export function VideoTrackerPropagateDialog({
                 {error && (
                   <p
                     role="alert"
-                    className="rounded-md bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
+                    className="rounded-md bg-status-danger-soft px-3 py-2 text-sm text-status-danger"
                   >
                     <CopyableError message={error} />
                   </p>
@@ -1031,9 +1026,7 @@ export function VideoTrackerPropagateDialog({
           </div>
 
           <footer className="flex flex-col gap-2 bg-card px-3.5 py-2.5 @min-[320px]/tracker-panel:flex-row @min-[320px]/tracker-panel:items-center @min-[320px]/tracker-panel:justify-between">
-            <span className="text-2xs leading-relaxed text-muted-foreground">
-              Shift + 时间轴拖选范围
-            </span>
+            <span className="text-xs text-muted-foreground">Shift + 时间轴拖选范围</span>
             <div className="flex shrink-0 flex-col gap-2 @min-[240px]/tracker-panel:flex-row @min-[240px]/tracker-panel:items-center @min-[240px]/tracker-panel:justify-end">
               <Button variant="ghost" size="sm" onClick={onCancel} disabled={submitting}>
                 取消

@@ -93,7 +93,7 @@ export default function VideoKeyframesPropagateDialogContent({
         className="fixed left-1/2 top-1/2 z-workbench-modal grid w-[340px] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[10px] border border-border bg-card p-4 shadow-lg outline-none"
       >
         <div className="flex items-center justify-between">
-          <DialogTitle className="text-sm font-semibold">复制框到后续帧</DialogTitle>
+          <DialogTitle className="text-md font-semibold">复制框到后续帧</DialogTitle>
           <DialogClose
             aria-label="关闭"
             className="cursor-pointer border-0 bg-transparent text-sm text-muted-foreground"
@@ -102,7 +102,7 @@ export default function VideoKeyframesPropagateDialogContent({
           </DialogClose>
         </div>
 
-        <div className="grid gap-1 text-xs text-muted-foreground">
+        <div className="grid gap-1 text-sm text-muted-foreground">
           <span>方向</span>
           <SegmentedControl
             aria-label="复制方向"
@@ -129,7 +129,7 @@ export default function VideoKeyframesPropagateDialogContent({
           </SegmentedControl>
         </div>
 
-        <label className="grid gap-1 text-xs text-muted-foreground">
+        <label className="grid gap-1 text-sm text-muted-foreground">
           {grid > 1 ? "格数" : "帧数"}
           <div className="grid auto-cols-fr grid-flow-col gap-1">
             {COUNT_PRESETS.map((preset) => (
@@ -139,7 +139,7 @@ export default function VideoKeyframesPropagateDialogContent({
                 aria-pressed={count === preset}
                 onClick={() => setCount(preset)}
                 className={cn(
-                  "cursor-pointer rounded-md border py-1.5 text-xs text-foreground",
+                  "cursor-pointer rounded-md border py-1.5 text-sm text-foreground",
                   count === preset
                     ? "border-strong bg-selected shadow-[inset_0_-2px_0_var(--sc-foreground)]"
                     : "border-border bg-background",
@@ -170,7 +170,7 @@ export default function VideoKeyframesPropagateDialogContent({
           </span>
         </label>
 
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
             checked={effectiveOverwrite}

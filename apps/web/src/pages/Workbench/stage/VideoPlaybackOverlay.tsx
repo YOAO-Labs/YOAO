@@ -1,4 +1,4 @@
-import { niceFrameStep } from "./timelineCoords";
+import { useElementSize } from "./shared/useViewportTransform";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ButtonHTMLAttributes,
@@ -10,10 +10,13 @@ import type {
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import { getTrackColor } from "./colors";
 import { frameTimebaseDuration, frameToTime, type FrameTimebase } from "./frameTimebase";
 import {
+  niceFrameStep,
+  spacedRulerLabels,
   frameToPct,
   pctToFrame,
   isFullWindow,
@@ -194,10 +197,17 @@ function TimelineSpan({ vars, ...props }: HTMLAttributes<HTMLSpanElement> & { va
 
 function TimelineButton({
   vars,
+  tooltip,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { vars: CSSVars }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { vars: CSSVars; tooltip?: string }) {
   const ref = useCssVars<HTMLButtonElement>(vars);
-  return <button ref={ref} {...props} />;
+  const button = <button ref={ref} {...props} />;
+  if (!tooltip) return button;
+  return (
+    <Tooltip name={<span className="block max-w-72 break-all">{tooltip}</span>} side="top">
+      {button}
+    </Tooltip>
+  );
 }
 
 function TimelineDiv({ vars, ...props }: HTMLAttributes<HTMLDivElement> & { vars: CSSVars }) {
@@ -267,6 +277,8 @@ export function VideoPlaybackOverlay({
   const rangeDraftRef = useRef<TimelineRangeDraft | null>(null);
   const seekDragRef = useRef(false);
   const timelineShellRef = useRef<HTMLDivElement | null>(null);
+  const { ref: rulerRef, size: rulerSize } = useElementSize<HTMLDivElement>();
+  const { ref: labelMeasureRef, size: labelSize } = useElementSize<HTMLSpanElement>();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const timelineToggleRef = useRef<HTMLButtonElement | null>(null);
   const restoreToggleFocusRef = useRef(false);
@@ -335,6 +347,10 @@ export function VideoPlaybackOverlay({
     }
     return ticks;
   }, [maxFrame, timelineWindow]);
+  const rulerLabels = useMemo(
+    () => spacedRulerLabels(rulerTicks, timelineWindow, rulerSize.w, labelSize.w),
+    [rulerTicks, timelineWindow, rulerSize.w, labelSize.w],
+  );
   const rulerMinorTicks = useMemo(() => {
     if (maxFrame <= 0) return [] as number[];
     const span = timelineWindow.to - timelineWindow.from;
@@ -682,7 +698,7 @@ export function VideoPlaybackOverlay({
     <div
       data-workbench-tracker-review
       className={cn(
-        "col-span-full flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded bg-card px-2 py-1 text-2xs text-card-foreground",
+        "col-span-full flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded bg-card px-2 py-1 text-xs text-card-foreground",
         isInteractive && styles.interactive,
       )}
       onPointerDown={(event) => event.stopPropagation()}
@@ -771,19 +787,21 @@ export function VideoPlaybackOverlay({
       >
         <Icon name="chevLeft" size={14} />
       </Button>
-      <Button
-        size="xs"
-        title="播放 / 暂停 (Space)"
-        aria-label="播放 / 暂停"
-        onClick={onTogglePlay}
-        className={cn(
-          styles.controlButton,
-          styles.compactPlayButton,
-          highlightAction === "play" && styles.controlButtonActive,
-        )}
-      >
-        <Icon name={isPlaying ? "pause" : "play"} size={13} />
-      </Button>
+      <Tooltip name="播放 / 暂停" side="top" hotkey="Space">
+        <Button
+          size="xs"
+          aria-keyshortcuts="Space"
+          aria-label="播放 / 暂停"
+          onClick={onTogglePlay}
+          className={cn(
+            styles.controlButton,
+            styles.compactPlayButton,
+            highlightAction === "play" && styles.controlButtonActive,
+          )}
+        >
+          <Icon name={isPlaying ? "pause" : "play"} size={13} />
+        </Button>
+      </Tooltip>
       <Button
         size="xs"
         title="下一帧"
@@ -889,14 +907,16 @@ export function VideoPlaybackOverlay({
           <span data-testid="video-loop-region-label">
             循环 F{loopRegion.startFrame}–F{loopRegion.endFrame}
           </span>
-          <button
-            type="button"
-            title="清除循环区间 (Alt+L)"
-            onClick={onClearLoopRegion}
-            className={cn(styles.clearLoopButton, isInteractive && styles.interactive)}
-          >
-            清除
-          </button>
+          <Tooltip name="清除循环区间" side="top" hotkey="Alt+L">
+            <button
+              type="button"
+              aria-keyshortcuts="Alt+L"
+              onClick={onClearLoopRegion}
+              className={cn(styles.clearLoopButton, isInteractive && styles.interactive)}
+            >
+              清除
+            </button>
+          </Tooltip>
         </span>
       )}
       <span data-testid="video-timeline-window-readout" className={styles.windowReadout}>
@@ -986,7 +1006,10 @@ export function VideoPlaybackOverlay({
           </div>
           <div className={styles.laneRow}>
             <span className={styles.laneLabel} />
-            <div className={styles.rulerBody}>
+            <div ref={rulerRef} className={styles.rulerBody}>
+              <span ref={labelMeasureRef} className={styles.rulerMeasure} aria-hidden>
+                {Math.floor(timelineWindow.to)}
+              </span>
               <div className={styles.rulerMinorTrack} aria-hidden>
                 {rulerMinorTicks.map((frame) => (
                   <TimelineSpan
@@ -999,7 +1022,7 @@ export function VideoPlaybackOverlay({
                   />
                 ))}
               </div>
-              {rulerTicks.map((frame) => (
+              {rulerLabels.map((frame) => (
                 <TimelineSpan
                   key={`xruler-${frame}`}
                   className={styles.rulerMajor}
@@ -1097,7 +1120,7 @@ export function VideoPlaybackOverlay({
           {showChapterLane && (
             <div data-testid="video-timeline-lane-chapters" className={styles.laneRow}>
               <span className={styles.laneLabel}>章节</span>
-              <div className={styles.laneBody}>
+              <div className={cn(styles.laneBody, styles.chapterLane)}>
                 {rangeDraft?.purpose === "chapter-draft" && (
                   <TimelineSpan
                     data-testid={RANGE_DRAFT_TESTID[rangeDraft.purpose]}
@@ -1125,7 +1148,8 @@ export function VideoPlaybackOverlay({
                         type="button"
                         data-testid="video-timeline-chapter"
                         data-hovered={hoveredChapterId === chapter.id ? "true" : undefined}
-                        title={`${chapter.title} · F${startFrame}-F${endFrame}`}
+                        aria-label={chapter.title}
+                        tooltip={`${chapter.title} · F${startFrame}-F${endFrame}`}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -1461,19 +1485,21 @@ export function VideoPlaybackOverlay({
         visible ? styles.overlayVisible : styles.overlayHidden,
       )}
     >
-      <Button
-        size="sm"
-        title="播放 / 暂停 (Space)"
-        aria-label="播放 / 暂停"
-        onClick={onTogglePlay}
-        className={cn(
-          styles.controlButton,
-          styles.collapsedPlayButton,
-          highlightAction === "play" && styles.controlButtonActive,
-        )}
-      >
-        <Icon name={isPlaying ? "pause" : "play"} size={13} />
-      </Button>
+      <Tooltip name="播放 / 暂停" side="top" hotkey="Space">
+        <Button
+          size="sm"
+          aria-keyshortcuts="Space"
+          aria-label="播放 / 暂停"
+          onClick={onTogglePlay}
+          className={cn(
+            styles.controlButton,
+            styles.collapsedPlayButton,
+            highlightAction === "play" && styles.controlButtonActive,
+          )}
+        >
+          <Icon name={isPlaying ? "pause" : "play"} size={13} />
+        </Button>
+      </Tooltip>
       <div className={cn("mono", styles.collapsedStatus)}>
         <span>
           F {frameIndex} / {maxFrame}
@@ -1614,7 +1640,8 @@ export function VideoPlaybackOverlay({
                       type="button"
                       data-testid="video-timeline-chapter"
                       data-hovered={hoveredChapterId === chapter.id ? "true" : undefined}
-                      title={`${chapter.title} · F${startFrame}-F${endFrame}`}
+                      aria-label={chapter.title}
+                      tooltip={`${chapter.title} · F${startFrame}-F${endFrame}`}
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();

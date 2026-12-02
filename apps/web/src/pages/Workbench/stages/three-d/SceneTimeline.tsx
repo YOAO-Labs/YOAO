@@ -877,7 +877,7 @@ export function SceneTimeline({
 
   if (query.isError && !data?.scene_id)
     return (
-      <div className="flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-xs text-status-danger">
+      <div className="flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-sm text-status-danger">
         <span>Scene 时间轴加载失败</span>
         <Button size="xs" variant="ghost" onClick={() => void query.refetch()}>
           重试
@@ -918,7 +918,7 @@ export function SceneTimeline({
   return (
     <section
       ref={rootRef}
-      className="@container min-w-0 shrink-0 border-t border-border bg-card text-xs text-foreground"
+      className="@container min-w-0 shrink-0 border-t border-border bg-card text-sm text-foreground"
       aria-label="3D Scene 时间轴"
       data-testid="three-d-scene-timeline"
       data-scene-timeline
@@ -1110,18 +1110,18 @@ export function SceneTimeline({
               type="text"
               inputMode="numeric"
               aria-label="Scene 帧号"
-              className="h-6 w-14 rounded-sm border border-border bg-background px-1 text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="h-6 w-14 rounded-sm border border-border bg-background px-1 text-sm tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               value={frameInput}
               onChange={(event) => setFrameInput(event.target.value)}
             />
-            <span className="text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               · {currentFrame - sceneStart + 1}/{frameCount}
             </span>
           </form>
           <select
             aria-label="Scene 浏览速率"
             title="最高浏览速率；加载较慢时实际速率降低"
-            className="h-6 shrink-0 rounded-sm border border-border bg-card px-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="h-6 shrink-0 rounded-sm border border-border bg-card px-1 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             value={rate}
             onChange={(event) => setRate(Number(event.target.value) as ScenePlaybackRate)}
           >
@@ -1191,7 +1191,7 @@ export function SceneTimeline({
                     <Icon name="shieldAlert" />
                     <span className="hidden @[480px]:inline">质检</span>
                     {qualityIssueCount > 0 && (
-                      <span className="tabular-nums">{qualityIssueCount}</span>
+                      <span className="text-xs tabular-nums">{qualityIssueCount}</span>
                     )}
                   </Button>
                 </Tooltip>
@@ -1211,7 +1211,7 @@ export function SceneTimeline({
             </div>
           </div>
         </div>
-        <div className="flex h-4 items-center gap-2 px-3 pb-1 text-2xs tabular-nums text-muted-foreground">
+        <div className="flex min-h-5 items-center gap-2 px-3 pb-1 text-xs tabular-nums text-muted-foreground">
           <span>F{sceneStart}</span>
           <div
             ref={overviewRef}

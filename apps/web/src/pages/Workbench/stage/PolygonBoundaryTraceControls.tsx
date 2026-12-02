@@ -17,7 +17,7 @@ export function PolygonBoundaryTraceControls({
     <div
       data-workbench-polygon-trace
       data-testid="polygon-boundary-trace"
-      className="absolute left-3 top-3 z-local-overlay max-w-full rounded border border-border bg-card p-2 text-xs text-foreground shadow-sm"
+      className="absolute left-3 top-3 z-local-overlay max-w-full rounded border border-border bg-card p-2 text-sm text-foreground shadow-sm"
       onKeyDown={(event) => {
         if (event.key === "Escape" && trace) {
           event.preventDefault();
@@ -39,7 +39,7 @@ export function PolygonBoundaryTraceControls({
               取消追踪
             </Button>
           </div>
-          <p role="status" className="m-0 text-2xs text-muted-foreground">
+          <p role="status" className="m-0 text-xs text-muted-foreground">
             {trace.paths
               ? "选择路径后确认追加；Esc 取消预览。"
               : trace.source
@@ -82,7 +82,7 @@ export function PolygonBoundaryTraceControls({
             </>
           )}
           {trace.error && (
-            <p role="alert" className="m-0 text-2xs text-status-danger">
+            <p role="alert" className="m-0 text-sm text-status-danger">
               <CopyableError message={trace.error} />
             </p>
           )}
