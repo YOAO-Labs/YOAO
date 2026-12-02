@@ -122,7 +122,12 @@ class SqlAlchemyImageDatabase:
                         raw_connection.driver_connection, "image", request
                     )
             async with scope:
-                async with self.db.begin_nested():
+                transaction = (
+                    nullcontext()
+                    if self.commit and operation.startswith("read_")
+                    else self.db.begin_nested()
+                )
+                async with transaction:
                     raw = (
                         await self.db.execute(
                             text(f"SELECT yoao_assets_v1.{operation}({placeholders})"),

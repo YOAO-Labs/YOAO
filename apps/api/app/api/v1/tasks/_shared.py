@@ -471,7 +471,11 @@ async def _attach_image_pyramids_batch(
                     path,
                     await thumbnail_url(db, "task", task.id, path, actor_id=actor_id),
                 )
-            else:
+            elif (
+                task.file_type != "image"
+                or path.startswith("thumbnails/")
+                or "/thumbnails/objects/" in path
+            ):
                 task._media_cache_thumbnail = (
                     path,
                     await thumbnail_outputs.thumbnail_url(db, "task", task.id, path),

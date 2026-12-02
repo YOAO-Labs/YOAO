@@ -130,9 +130,10 @@ test.describe("verified original native video", () => {
     let prepares = 0;
     let allowRenewal: (() => void) | undefined;
     await page.route(`**/api/v1/files/tasks/${data.task_id}/original-playback`, async (route) => {
-      const response = await route.fetch({
-        headers: { ...(await route.request().allHeaders()), "sec-fetch-site": "same-origin" },
-      });
+      const headers = await route.request().allHeaders();
+      expect(headers.origin).toBe(new URL(page.url()).origin);
+      delete headers["sec-fetch-site"];
+      const response = await route.fetch({ headers });
       expect(response.ok()).toBe(true);
       const body = await response.json();
       prepares++;

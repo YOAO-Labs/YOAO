@@ -42,7 +42,6 @@ const config: Parameters<typeof defineConfig>[0] = {
     proxy: {
       "/api": {
         target: apiTarget,
-        changeOrigin: true,
       },
       "/ws": {
         target: wsTarget,

@@ -17,7 +17,8 @@ vi.mock("@/api/originals", async (actual) => ({
   ...(await actual<object>()),
   describeOriginal: vi.fn(),
 }));
-vi.mock("@/api/originalVideo", () => ({
+vi.mock("@/api/originalVideo", async (actual) => ({
+  ...(await actual<object>()),
   prepareOriginalVideo: vi.fn(),
   probeOriginalVideo: vi.fn(),
 }));
@@ -103,11 +104,12 @@ type Props = {
   resource: VideoOriginalResource | null;
   identityPath: string | null;
   video: HTMLVideoElement | null;
+  playbackActive?: boolean;
 };
 function mounted(video: HTMLVideoElement | null, extra: Partial<Props> = {}, strict = false) {
   return renderHook(
     (props: Props) => {
-      const result = useOriginalVideoPlayback(props);
+      const result = useOriginalVideoPlayback({ ...props, playbackActive: !!props.playbackActive });
       useLayoutEffect(() => {
         if (props.video && result.mediaPath) props.video.setAttribute("src", result.mediaPath);
       }, [props.video, result.mediaPath]);
@@ -138,8 +140,117 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   useAuthStore.getState().logout();
   vi.useRealTimers();
+});
+
+function tabVisibility() {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  return (state: DocumentVisibilityState) => {
+    visibility.mockReturnValue(state);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+  };
+}
+
+it("releases a paused background video and restores the same content once on return", async () => {
+  const visibility = tabVisibility();
+  const first = lease();
+  vi.mocked(prepareOriginalVideo).mockResolvedValueOnce(first);
+  const { result } = mounted(nativeVideo().node);
+  await flush();
+  const key = result.current.contentKey;
+  visibility("hidden");
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  visibility("visible");
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(first.release).not.toHaveBeenCalled();
+  visibility("hidden");
+  await act(() => vi.advanceTimersByTimeAsync(305_000));
+  expect(first.release).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ mediaPath: undefined, contentKey: key });
+  expect(prepareOriginalVideo).toHaveBeenCalledTimes(1);
+  visibility("visible");
+  act(() => window.dispatchEvent(new Event("focus")));
+  await flush();
+  expect(prepareOriginalVideo).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({ status: "ready", contentKey: key });
+});
+
+it("waits for a background tab to become visible before preparing its first video", async () => {
+  const visibility = tabVisibility();
+  visibility("hidden");
+  const { result } = mounted(null);
+  await flush();
+  expect(prepareOriginalVideo).not.toHaveBeenCalled();
+  visibility("visible");
+  await flush();
+  expect(result.current.status).toBe("ready");
+});
+
+it("releases a late renewal after a paused tab already gave up its slot", async () => {
+  const visibility = tabVisibility();
+  const renewal = deferred<OriginalVideoLease>();
+  const first = lease();
+  vi.mocked(prepareOriginalVideo).mockResolvedValueOnce(first).mockReturnValueOnce(renewal.promise);
+  const { result } = mounted(nativeVideo().node);
+  await flush();
+  await act(() => vi.advanceTimersByTimeAsync(270_000));
+  expect(result.current.status).toBe("refreshing");
+  visibility("hidden");
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  const late = lease();
+  renewal.resolve(late);
+  await flush();
+  expect(first.release).toHaveBeenCalledTimes(1);
+  expect(late.release).toHaveBeenCalledTimes(1);
+  expect(result.current.mediaPath).toBeUndefined();
+  visibility("visible");
+  await flush();
+  expect(result.current.status).toBe("ready");
+  expect(result.current.mediaPath).not.toBe(late.mediaPath);
+});
+
+it.each([true, false])(
+  "keeps background playback active until paused (native playing %s)",
+  async (playing) => {
+    const visibility = tabVisibility();
+    const native = nativeVideo();
+    const first = lease();
+    vi.mocked(prepareOriginalVideo).mockResolvedValueOnce(first);
+    const { rerender } = mounted(native.node);
+    await flush();
+    native.playing(playing);
+    rerender({ resource, identityPath, video: native.node, playbackActive: true });
+    visibility("hidden");
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(first.release).not.toHaveBeenCalled();
+    native.playing(false);
+    rerender({ resource, identityPath, video: native.node, playbackActive: false });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(first.release).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("keeps a valid source when renewal is busy and prepares again at expiry", async () => {
+  const first = lease();
+  vi.mocked(prepareOriginalVideo)
+    .mockResolvedValueOnce(first)
+    .mockRejectedValueOnce(
+      new ApiError(429, "Too Many Requests", { code: "video_playback_preparing" }),
+    );
+  const { result } = mounted(nativeVideo().node);
+  await flush();
+  await act(() => vi.advanceTimersByTimeAsync(270_000));
+  expect(result.current).toMatchObject({ status: "ready", mediaPath: first.mediaPath });
+  expect(first.release).not.toHaveBeenCalled();
+  act(() => window.dispatchEvent(new Event("focus")));
+  expect(prepareOriginalVideo).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(first.release).toHaveBeenCalledTimes(1);
+  expect(prepareOriginalVideo).toHaveBeenCalledTimes(3);
+  expect(result.current.status).toBe("ready");
+  expect(result.current.mediaPath).not.toBe(first.mediaPath);
 });
 
 it.each([{ resource: null }, { identityPath: null }, { identityPath: "" }])(
@@ -454,15 +565,18 @@ it.each(["valid", "forbidden"])(
     expect(prepareOriginalVideo).toHaveBeenCalledTimes(1);
   },
 );
-it("keeps code-only API failures visible when HTTP statusText is empty", async () => {
-  vi.mocked(prepareOriginalVideo).mockRejectedValueOnce(
-    new ApiError(429, "", { code: "video_playback_capacity_exceeded" }),
-  );
-  const { result } = mounted(null);
-  await flush();
-  expect(result.current.status).toBe("error");
-  expect(result.current.error).toContain("请检查权限或连接");
-});
+it.each(["", "Too Many Requests"])(
+  "explains exhausted slots with status text %j",
+  async (statusText) => {
+    vi.mocked(prepareOriginalVideo).mockRejectedValueOnce(
+      new ApiError(429, statusText, { code: "video_playback_capacity_exceeded" }),
+    );
+    const { result } = mounted(null);
+    await flush();
+    expect(result.current.status).toBe("error");
+    expect(result.current.error).toContain("视频播放名额已满");
+  },
+);
 
 it("remembers actual foreground playback after an earlier pause intent", async () => {
   const native = nativeVideo();

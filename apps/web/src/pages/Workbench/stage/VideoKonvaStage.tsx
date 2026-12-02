@@ -186,6 +186,7 @@ interface VideoKonvaStageProps {
   onSourceRetry?: () => void;
   onSourceRecover?: () => void;
   onSourcePrimed?: () => void;
+  onPlaybackActiveChange?: (active: boolean) => void;
   onPauseIntent?: () => void;
   isSourceReady?: () => boolean;
   frameIndex?: number;
@@ -311,6 +312,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onSourceRetry,
       onSourceRecover,
       onSourcePrimed,
+      onPlaybackActiveChange,
       onPauseIntent,
       isSourceReady,
       frameIndex: controlledFrameIndex,
@@ -648,6 +650,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       seekOverlayByFrames: seekOverlayByFramesInternal,
       controls: controllerControls,
     } = controller;
+    useLayoutEffect(() => {
+      onPlaybackActiveChange?.(isPlaybackActive);
+    }, [isPlaybackActive, onPlaybackActiveChange]);
     const controls = useMemo<typeof controllerControls>(
       () => ({
         ...controllerControls,

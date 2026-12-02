@@ -9,6 +9,7 @@ import {
   type OriginalOwner,
 } from "@/api/originals";
 import {
+  originalVideoBusyMessage,
   prepareOriginalVideo,
   probeOriginalVideo,
   type OriginalVideoLease,
@@ -32,6 +33,7 @@ const idle: Snapshot = {
   error: null,
 };
 const liveSessions = new Set<VideoSession>();
+const BACKGROUND_IDLE_MS = 3_000;
 
 function sourceMatches(video: HTMLVideoElement, path: string): boolean {
   const source = video.getAttribute("src");
@@ -44,6 +46,8 @@ function detach(video: HTMLVideoElement | null, path: string | undefined): void 
   video.load();
 }
 function message(error: unknown): string {
+  const busy = originalVideoBusyMessage(error);
+  if (busy) return busy;
   if (error instanceof ApiError)
     return error.message || "原视频播放准备失败，请检查权限或连接后重试";
   if (error instanceof Error && error.name === "AbortError") return "原视频请求已取消，请重试";
@@ -63,6 +67,9 @@ class VideoSession {
   private probeRequest: AbortController | null = null;
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
   private expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+  private waitingForVisibility = false;
+  private playbackActive = false;
   private renewNotBefore = 0;
   private resumeWanted = false;
   private cancelRevision = 0;
@@ -84,7 +91,7 @@ class VideoSession {
     window.addEventListener("storage", this.onStorage);
     window.addEventListener("focus", this.foreground);
     window.addEventListener("pagehide", this.onPageHide);
-    document.addEventListener("visibilitychange", this.foreground);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
   }
   private alive(): boolean {
     return !this.disposed && !this.closing && isOriginalOwnerCurrent(this.owner);
@@ -140,6 +147,7 @@ class VideoSession {
     const leases = this.lease ? [...this.retiring, this.lease] : [...this.retiring];
     this.lease = null;
     this.retiring.clear();
+    clearTimeout(this.backgroundTimer);
     this.clearTimers();
     for (const lease of leases) lease.retireOnUnload();
   };
@@ -148,10 +156,43 @@ class VideoSession {
     this.update({ mediaPath: undefined, status: "error", error: message(error) });
   }
   bind(video: HTMLVideoElement | null): void {
-    if (this.video !== video) detach(this.video, this.lease?.mediaPath);
+    if (this.video === video) return;
+    this.video?.removeEventListener("leavepictureinpicture", this.checkBackground);
+    detach(this.video, this.lease?.mediaPath);
     this.video = video;
-    if (this.disposed) detach(video, this.snapshot.mediaPath);
+    if (this.disposed) {
+      detach(video, this.snapshot.mediaPath);
+      return;
+    }
+    video?.addEventListener("leavepictureinpicture", this.checkBackground);
   }
+  setPlaybackActive(active: boolean): void {
+    this.playbackActive = active;
+    this.checkBackground();
+  }
+  private backgroundIdle(): boolean {
+    return (
+      document.visibilityState === "hidden" &&
+      !this.playbackActive &&
+      (!this.video || (this.video.paused && document.pictureInPictureElement !== this.video))
+    );
+  }
+  private deferUntilVisible(): void {
+    this.waitingForVisibility = true;
+    this.releaseCurrent();
+    this.update({ status: "preparing", mediaPath: undefined, error: null });
+  }
+  private checkBackground = (): void => {
+    clearTimeout(this.backgroundTimer);
+    if (!this.backgroundIdle() || !this.alive() || !this.lease) return;
+    this.backgroundTimer = setTimeout(() => {
+      if (this.alive() && this.lease && this.backgroundIdle()) this.deferUntilVisible();
+    }, BACKGROUND_IDLE_MS);
+  };
+  private onVisibilityChange = (): void => {
+    this.checkBackground();
+    this.foreground();
+  };
   private assertCurrent(signal: AbortSignal): void {
     signal.throwIfAborted();
     if (!this.alive()) throw new DOMException("登录会话已变更", "AbortError");
@@ -161,6 +202,11 @@ class VideoSession {
   };
   private start(refreshIdentity = false): Promise<void> {
     if (!this.alive() || this.operation) return this.operation ?? Promise.resolve();
+    if (this.backgroundIdle()) {
+      this.deferUntilVisible();
+      return Promise.resolve();
+    }
+    this.waitingForVisibility = false;
     const controller = new AbortController();
     this.request = controller;
     const revision = this.cancelRevision;
@@ -198,6 +244,10 @@ class VideoSession {
           identity,
         });
         this.assertCurrent(controller.signal);
+        if (this.waitingForVisibility && this.backgroundIdle()) {
+          void candidate.release();
+          return;
+        }
         const previousExpiry = this.lease?.expiresAt;
         this.releaseCurrent(this.cancelRevision === revision);
         this.lease = candidate;
@@ -205,12 +255,24 @@ class VideoSession {
         this.preparedToken = useAuthStore.getState().token;
         this.update({ mediaPath: this.lease.mediaPath, status: "ready", error: null });
         this.schedule(this.lease, previousExpiry);
+        this.checkBackground();
       } catch (error) {
         if (candidate) {
           if (this.closing) candidate.retireOnUnload();
           else void candidate.release();
         }
-        if (!controller.signal.aborted && this.alive()) this.fail(error);
+        if (!controller.signal.aborted && this.alive() && !this.waitingForVisibility) {
+          if (
+            !refreshIdentity &&
+            this.lease &&
+            this.lease.expiresAt > Date.now() &&
+            this.preparedToken === useAuthStore.getState().token &&
+            originalVideoBusyMessage(error)
+          ) {
+            this.renewNotBefore = this.lease.expiresAt;
+            this.update({ status: "ready" });
+          } else this.fail(error);
+        }
       } finally {
         if (this.request === controller) {
           this.request = null;
@@ -245,7 +307,13 @@ class VideoSession {
     );
   }
   private foreground = (): void => {
-    if (document.visibilityState === "hidden" || !this.alive() || !this.lease) return;
+    if (document.visibilityState === "hidden" || !this.alive()) return;
+    if (this.waitingForVisibility) {
+      this.waitingForVisibility = false;
+      void this.start();
+      return;
+    }
+    if (!this.lease) return;
     if (Date.now() < this.renewNotBefore) return;
     if (Date.now() >= this.lease.expiresAt) {
       if (!this.operation) this.operationCancelRevision = this.cancelRevision;
@@ -332,13 +400,15 @@ class VideoSession {
     this.disposed = true;
     this.request?.abort();
     this.probeRequest?.abort();
+    clearTimeout(this.backgroundTimer);
+    this.video?.removeEventListener("leavepictureinpicture", this.checkBackground);
     this.clearTimers();
     this.releaseCurrent(false);
     this.unsubscribe();
     window.removeEventListener("storage", this.onStorage);
     window.removeEventListener("focus", this.foreground);
     window.removeEventListener("pagehide", this.onPageHide);
-    document.removeEventListener("visibilitychange", this.foreground);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     liveSessions.delete(this);
   }
 }
@@ -352,10 +422,12 @@ export function useOriginalVideoPlayback({
   resource,
   identityPath,
   video,
+  playbackActive,
 }: {
   resource: VideoOriginalResource | null;
   identityPath: string | null | undefined;
   video: HTMLVideoElement | null;
+  playbackActive: boolean;
 }) {
   const userId = useAuthStore((state) => state.user?.id);
   const sessionId = useAuthStore((state) => state.sessionId);
@@ -404,6 +476,9 @@ export function useOriginalVideoPlayback({
   useLayoutEffect(() => {
     session.current?.bind(video);
   }, [video, value.mediaPath]);
+  useLayoutEffect(() => {
+    session.current?.setPlaybackActive(playbackActive);
+  }, [key, playbackActive]);
   const invoke = useCallback(
     (action: "retry" | "recover" | "onPrimed" | "cancelResume") => {
       const current = session.current;

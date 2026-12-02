@@ -238,10 +238,12 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     }, [currentManifest]);
     const manifest = currentManifest ?? confirmedManifest.current;
     const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+    const [playbackActive, setPlaybackActive] = useState(false);
     const original = useOriginalVideoPlayback({
       resource: taskId ? { kind: "task", taskId } : null,
       identityPath: manifest?.original_identity_path,
       video,
+      playbackActive,
     });
     const playbackManifest = useMemo(
       () => manifest && { ...manifest, video_url: original.mediaPath ?? "" },
@@ -259,6 +261,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
         ref={ref}
         manifest={playbackManifest}
         onVideoNode={setVideo}
+        onPlaybackActiveChange={setPlaybackActive}
         sourceStatus={original.status}
         sourceContentKey={original.contentKey}
         sourceError={

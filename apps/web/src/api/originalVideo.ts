@@ -31,14 +31,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RETIREMENT_PREFIX = "yoao:original-video-retirement:";
 const SHA = /^[0-9a-f]{64}$/;
 const MAX_BYTES = 5 * 1024 ** 3;
-const RETRY_CODES = new Set([
-  "video_playback_preparing",
-  "video_playback_capacity_exceeded",
-  "video_playback_lease_capacity_exceeded",
-  "snapshot_capacity_exceeded",
-]);
 const leases = new WeakMap<OriginalVideoLease, { released: boolean; token: string }>();
 const attemptedRetirements = new Map<string, Promise<void> | null>();
+
+export function originalVideoBusyMessage(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || error.status !== 429) return;
+  switch (error.code) {
+    case "video_playback_preparing":
+      return "服务器正在核验这个视频，请稍后点击「重新准备视频」。";
+    case "video_playback_capacity_exceeded":
+    case "video_playback_lease_capacity_exceeded":
+      return "视频播放名额已满。请关闭闲置的视频工作台，或稍后点击「重新准备视频」。";
+    case "snapshot_capacity_exceeded":
+      return "服务器正在读取其他原件，请稍后点击「重新准备视频」。";
+  }
+}
 
 function invalid(): never {
   throw new ApiError(409, "原视频身份或播放路径无效，请刷新后重试");
@@ -308,17 +315,7 @@ export async function prepareOriginalVideo(
       throw aborted();
     }
     if (failure !== undefined) {
-      const code =
-        failure instanceof ApiError && failure.detailRaw && typeof failure.detailRaw === "object"
-          ? (failure.detailRaw as { code?: unknown }).code
-          : null;
-      if (
-        failure instanceof ApiError &&
-        failure.status === 429 &&
-        typeof code === "string" &&
-        RETRY_CODES.has(code) &&
-        capacityRetries < 3
-      ) {
+      if (originalVideoBusyMessage(failure) && capacityRetries < 3) {
         await delay(options.signal, 1000 * 2 ** capacityRetries++);
         continue;
       }

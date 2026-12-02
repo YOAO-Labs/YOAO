@@ -77,6 +77,48 @@ def test_sync_task_serializer_only_consumes_prepared_regular_thumbnail(monkeypat
     sign.assert_not_called()
 
 
+@pytest.mark.parametrize("url", ["https://storage.invalid/current-thumbnail", None])
+async def test_task_keeps_image_owner_thumbnail(monkeypatch, url):
+    from app.services import image_pyramid, thumbnail_outputs
+
+    task = _task()
+    path = f"image-assets/{uuid.uuid4()}/g1/a{uuid.uuid4()}/thumbnail.webp"
+    monkeypatch.setattr(
+        image_pyramid, "task_pyramid_assets", AsyncMock(return_value={})
+    )
+    lookup = AsyncMock(
+        side_effect=AssertionError("unexpected ordinary thumbnail lookup")
+    )
+    monkeypatch.setattr(thumbnail_outputs, "thumbnail_url", lookup)
+    monkeypatch.setattr(
+        shared.TaskOut, "model_validate", lambda *a, **kw: SimpleNamespace()
+    )
+    ref = SimpleNamespace(
+        source=SimpleNamespace(
+            file_type="image",
+            source_drifted=False,
+            thumbnail_current=bool(url),
+            width=640,
+            height=488,
+            blurhash=None,
+        ),
+        thumbnail_url=url,
+        original_url=None,
+    )
+
+    await shared._attach_image_pyramids_batch(
+        object(), [task], {task.id: (640, 488, path, None, None)}, actor_id=uuid.uuid4()
+    )
+    dto = shared._task_with_url(
+        task,
+        thumbnail_path=path,
+        owner_source_reference=ref,
+        owner_source_reference_loaded=True,
+    )
+    assert dto.thumbnail_url == url
+    lookup.assert_not_awaited()
+
+
 async def test_task_batch_rechecks_and_clears_previous_pyramid_thumbnail(monkeypatch):
     from app.services import image_pyramid as pyramids, image_pyramid_objects as objects
 
