@@ -26,6 +26,9 @@ export interface OfflineQueueDrawerProps {
   onClose: () => void;
   currentTaskId?: string;
   queueScope?: OfflineQueueScope;
+  syncError?: string | null;
+  onRetrySyncError?: () => Promise<boolean> | void;
+  onClearSyncError?: () => void;
   onFlushOne: (op: OfflineOp) => Promise<void>;
   onFlushAll: () => Promise<void>;
   classifyError?: DrainOptions["classifyError"];
@@ -67,6 +70,9 @@ export default function OfflineQueueDrawerContent({
   onClose,
   currentTaskId,
   queueScope,
+  syncError,
+  onRetrySyncError,
+  onClearSyncError,
   onFlushOne,
   onFlushAll,
   classifyError,
@@ -242,6 +248,37 @@ export default function OfflineQueueDrawerContent({
             <Icon name="x" size={16} />
           </DrawerClose>
         </header>
+
+        {syncError && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 border-b border-status-danger/30 bg-status-danger-soft px-4 py-3 text-xs text-status-danger"
+          >
+            <span>{syncError}</span>
+            {(onRetrySyncError || onClearSyncError) && (
+              <div className="flex items-center gap-2">
+                {onRetrySyncError && (
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded-[var(--radius-sm)] border border-status-danger/40 bg-background px-2.5 py-1 text-xs font-medium text-foreground"
+                    onClick={() => void onRetrySyncError()}
+                  >
+                    重试
+                  </button>
+                )}
+                {onClearSyncError && (
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded-[var(--radius-sm)] border border-border bg-transparent px-2.5 py-1 text-xs font-medium text-muted-foreground"
+                    onClick={onClearSyncError}
+                  >
+                    清除错误
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {items.length > 0 && (
           <FilterGroup

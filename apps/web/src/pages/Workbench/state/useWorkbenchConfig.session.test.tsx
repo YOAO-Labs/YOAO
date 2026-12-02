@@ -304,3 +304,26 @@ it("偏好传输拒绝已经退休但 token 未变化的会话，不依赖 React
   ).rejects.toMatchObject({ status: 401 });
   expect(patches).toEqual([]);
 });
+
+it("ISM-22: 凭据在保存期间变化时，in-flight 保存结束后不卡死 session.saving", async () => {
+  const { result } = renderHook(useWorkbenchConfig, { wrapper });
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  const pending = deferredResponse();
+  patchPreferences = () => pending.promise;
+  let completion!: Promise<unknown>;
+  act(() => {
+    completion = result.current
+      .update({ image: { controlPointsSize: 16 } })
+      .catch((error: unknown) => error);
+  });
+  expect(result.current.saving).toBe(true);
+
+  localStorage.setItem("token", "other-tab-refreshed-token");
+
+  await act(async () => {
+    pending.resolve(Response.json({ workbench: { image: { controlPointsSize: 16 } } }));
+    await completion;
+  });
+
+  expect(result.current.saving).toBe(false);
+});

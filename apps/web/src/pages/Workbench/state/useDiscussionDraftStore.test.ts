@@ -225,4 +225,25 @@ describe("createDiscussionDraftStore", () => {
     expect(store.getSendTarget("project-a", "task-a")).toEqual(annotation);
     expect(store.getSendTarget("project-a", "task-b")).toBeUndefined();
   });
+
+  it("ISM-22: setTargetAvailability(..., false) synchronously clears inFlight so later resubmission is never locked", () => {
+    const store = makeStore();
+    store.patchDraft(annotation, { body: "draft text" });
+    const firstSubmission = store.beginSubmission(annotation);
+    expect(firstSubmission).not.toBeNull();
+    expect(store.getDraft(annotation)?.status).toBe("submitting");
+    expect(store.getDraft(annotation)?.inFlightRequestId).toBe(firstSubmission!.requestId);
+
+    store.setTargetAvailability(annotation, false, "目标已删除");
+    const unavailable = store.getDraft(annotation);
+    expect(unavailable?.status).toBe("dirty");
+    expect(unavailable?.inFlightRequestId).toBeNull();
+
+    expect(store.resolveSubmission(firstSubmission!)).toBe(false);
+
+    store.setTargetAvailability(annotation, true);
+    const retrySubmission = store.beginSubmission(annotation);
+    expect(retrySubmission).not.toBeNull();
+    expect(retrySubmission?.requestId).not.toBe(firstSubmission!.requestId);
+  });
 });

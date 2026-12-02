@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { useAuthStore } from "@/stores/authStore";
 import { videoToolScopeForTool, type VideoToolSelection } from "../stage/videoToolUnits";
 import { useWorkbenchState } from "./useWorkbenchState";
 import type { DiscussionOrigin } from "./discussionTypes";
@@ -177,5 +178,42 @@ describe("useWorkbenchState discussion drawing ownership", () => {
     expect(result.current.canvasDraft.active).toBe(false);
     expect(result.current.canvasDraft.pendingResult).toBeNull();
     expect(result.current.canvasDraft.origin).toBeNull();
+  });
+
+  it("ISM-22: switching tool exits active canvasDraft, toggleSelected keeps selectedId derived, and userId resets layoutTouchedRef", () => {
+    useAuthStore.getState().setAuth("tok-a", { id: "user-a" } as never);
+    try {
+      const { result, rerender, unmount } = renderHook(() => useWorkbenchState());
+
+      act(() => result.current.beginCanvasDraft("annotation-a", drawing, origin));
+      expect(result.current.tool).toBe("canvas");
+      expect(result.current.canvasDraft.active).toBe(true);
+      act(() => result.current.setTool("box"));
+      expect(result.current.tool).toBe("box");
+      expect(result.current.canvasDraft.active).toBe(false);
+
+      act(() => result.current.toggleSelected("a1"));
+      expect(result.current.selectedIds).toEqual(["a1"]);
+      expect(result.current.selectedId).toBe("a1");
+      act(() => result.current.toggleSelected("a2"));
+      expect(result.current.selectedIds).toEqual(["a1", "a2"]);
+      expect(result.current.selectedId).toBe("a2");
+      act(() => result.current.toggleSelected("a2"));
+      expect(result.current.selectedIds).toEqual(["a1"]);
+      expect(result.current.selectedId).toBe("a1");
+      act(() => result.current.toggleSelected("a1"));
+      expect(result.current.selectedIds).toEqual([]);
+      expect(result.current.selectedId).toBeNull();
+
+      act(() => result.current.setLeftOpen(false));
+      expect(result.current.leftOpen).toBe(false);
+      config.layout = { ...config.layout, leftOpen: true };
+      act(() => useAuthStore.getState().setAuth("tok-b", { id: "user-b" } as never));
+      rerender();
+      expect(result.current.leftOpen).toBe(true);
+      unmount();
+    } finally {
+      act(() => useAuthStore.getState().logout());
+    }
   });
 });

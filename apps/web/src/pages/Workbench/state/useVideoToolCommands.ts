@@ -219,11 +219,11 @@ export function useVideoToolCommands(options: Options) {
         if (!discard || !isCurrent()) return false;
         if (hasPending && latest.current.state.pendingDrawing !== pending) return false;
       }
-      if (initial.needsMaskGuard) {
+      if (latest.current.needsMaskGuard) {
         try {
-          if (!(await initial.guardMask())) return false;
+          if (!(await latest.current.guardMask())) return false;
         } catch {
-          if (isCurrent()) initial.explain("Mask 保存失败，已保留当前绘制");
+          if (isCurrent()) latest.current.explain("Mask 保存失败，已保留当前绘制");
           return false;
         }
       }

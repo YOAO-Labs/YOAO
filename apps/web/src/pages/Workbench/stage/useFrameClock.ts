@@ -373,6 +373,14 @@ export function useFrameClock({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || isPlaying) return;
+    const activePending = pendingSeekRef.current;
+    if (
+      activePending &&
+      activePending.ownerEpoch === ownerEpoch &&
+      activePending.frameIndex === frameIndex
+    ) {
+      return;
+    }
     const tolerance = Math.max(0.001, 0.5 / timebase.fps);
     const nextTime = frameToSeekTime(frameIndex, timebase);
     if (Math.abs(video.currentTime - nextTime) > tolerance) startSeek(frameIndex);
@@ -423,6 +431,8 @@ export function useFrameClock({
   return {
     currentFrame: frameIndex,
     isSeeking,
+    activeSeekId: pendingSeekRef.current?.id ?? null,
+    ownerEpoch,
     seekTo,
     seekToAsync,
     getFrameEvidence,

@@ -2,7 +2,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 
 import { ApiError } from "@/api/client";
-import { newMaskIdempotencyKey, useInteractiveAI, simplifyCandidateRing } from "./useInteractiveAI";
+import {
+  INITIAL_INFERENCE_PHASE,
+  INITIAL_PROMPT_SESSION,
+  inferencePhaseReducer,
+  newMaskIdempotencyKey,
+  promptSessionReducer,
+  simplifyCandidateRing,
+  useInteractiveAI,
+} from "./useInteractiveAI";
 import { simplifyPolygon } from "../stage/shared/geometry/simplify";
 
 const interactiveAnnotateMock = vi.fn();
@@ -537,7 +545,7 @@ describe("useInteractiveAI", () => {
     expect(item.refineSource).toEqual({ annotationId: "annotation-mask-1", sourceVersion: 7 });
   });
 
-  it("负 scribble 累加且跨工具回灌 logits；网络失败保留候选与笔迹并可原样重试", async () => {
+  it("负 scribble 累加且跨工具回灌 logits；网络失败清空过期候选、保留笔迹并可原样重试", async () => {
     interactiveAnnotateMock
       .mockResolvedValueOnce(nativeResponse("SIGNED_LOGITS_A"))
       .mockRejectedValueOnce(new Error("network lost"))
@@ -564,7 +572,8 @@ describe("useInteractiveAI", () => {
     act(() => result.current.runScribble(stroke, 0, 0.008));
     await waitFor(() => expect(result.current.canRetry).toBe(true));
 
-    expect(result.current.candidates).toHaveLength(1);
+    expect(result.current.inferencePhase.kind).toBe("error");
+    expect(result.current.candidates).toEqual([]);
     expect(result.current.canAcceptCandidates).toBe(false);
     expect(result.current.sessionPoints).toEqual([]);
     expect(result.current.sessionScribbles).toEqual([
@@ -1259,5 +1268,89 @@ describe("simplifyCandidateRing · 候选顶点简化", () => {
       [0.5, 0.5],
     ];
     expect(simplifyCandidateRing(dot)).toEqual(dot);
+  });
+});
+
+describe("ISM-21 · PromptSession & InferencePhase reducers and regressions", () => {
+  it("promptSessionReducer and inferencePhaseReducer enforce discriminated union transitions", () => {
+    let prompt = INITIAL_PROMPT_SESSION;
+    prompt = promptSessionReducer(prompt, {
+      type: "ADD_POINT",
+      point: { pt: [0.2, 0.3], polarity: 1 },
+    });
+    expect(prompt).toEqual({ kind: "point", points: [{ pt: [0.2, 0.3], polarity: 1 }] });
+    prompt = promptSessionReducer(prompt, { type: "ENTER_BBOX" });
+    expect(prompt).toEqual({ kind: "bbox" });
+    prompt = promptSessionReducer(prompt, { type: "RESET" });
+    expect(prompt).toBe(INITIAL_PROMPT_SESSION);
+
+    let phase = INITIAL_INFERENCE_PHASE;
+    phase = inferencePhaseReducer(phase, { type: "START", requestId: 1 });
+    expect(phase).toEqual({ kind: "running", requestId: 1 });
+    phase = inferencePhaseReducer(phase, {
+      type: "FAIL",
+      message: "timeout",
+      canRetry: true,
+    });
+    expect(phase).toEqual({ kind: "error", message: "timeout", canRetry: true });
+    expect(inferencePhaseReducer(phase, { type: "CYCLE", dir: 1 })).toBe(phase);
+    expect(inferencePhaseReducer(phase, { type: "RESET" })).toBe(INITIAL_INFERENCE_PHASE);
+  });
+
+  it("点选后 80ms 内切框选，原子取消旧点选防抖定时器不被劫持", async () => {
+    vi.useFakeTimers();
+    try {
+      interactiveAnnotateMock.mockResolvedValue({
+        result: [{ type: "bbox", bbox: [0.1, 0.1, 0.4, 0.4], score: 0.9 }],
+      });
+      const { result } = renderHook(() => useInteractiveAI(ARGS));
+      act(() => {
+        result.current.runPoint([0.5, 0.5], 1);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40);
+      });
+      act(() => {
+        result.current.runBbox([0.1, 0.1, 0.4, 0.4]);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      expect(interactiveAnnotateMock).toHaveBeenCalledTimes(1);
+      expect(interactiveAnnotateMock.mock.calls[0][2].context.type).toBe("interactive_box");
+      expect(result.current.promptSession.kind).toBe("bbox");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warmup 绑定生命周期取消信号并在切换任务/卸载时中止", async () => {
+    const signals: AbortSignal[] = [];
+    const transport = vi.fn(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<{ result: []; score: null; inference_time_ms: number }>((resolve) => {
+          signals.push(signal);
+          signal.addEventListener("abort", () =>
+            resolve({ result: [], score: null, inference_time_ms: 0 }),
+          );
+        }),
+    );
+    const { result, rerender, unmount } = renderHook(
+      ({ taskId }) => useInteractiveAI({ ...ARGS, taskId, transport }),
+      { initialProps: { taskId: "task-1" } },
+    );
+    act(() => result.current.warmup());
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    rerender({ taskId: "task-2" });
+    expect(signals[0].aborted).toBe(true);
+
+    act(() => result.current.warmup());
+    expect(signals).toHaveLength(2);
+    expect(signals[1].aborted).toBe(false);
+
+    unmount();
+    expect(signals[1].aborted).toBe(true);
   });
 });

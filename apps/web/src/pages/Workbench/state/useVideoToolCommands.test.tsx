@@ -750,4 +750,30 @@ describe("explicit video tool commands", () => {
     await act(async () => save.resolve(true));
     expect(options.explain).not.toHaveBeenCalled();
   });
+
+  it("ISM-22: re-samples needsMaskGuard after confirmation dialog resolves", async () => {
+    const guardMask = vi.fn(async () => true);
+    const discardDrawingDraft = vi.fn();
+    const { result, rerender, options } = setup({
+      needsMaskGuard: false,
+      guardMask,
+      controlsRef: {
+        current: {
+          getDrawingDraft: () => ({ tool: "polygon", frameIndex: 0 }),
+          discardDrawingDraft,
+        } as unknown as NonNullable<
+          Parameters<typeof useVideoToolCommands>[0]["controlsRef"]["current"]
+        >,
+      },
+    });
+    act(() => result.current.state.setVideoTool("polygon"));
+    act(() => result.current.commands.requestTool("box"));
+    expect(result.current.commands.confirmationOpen).toBe(true);
+
+    rerender({ ...options, needsMaskGuard: true, guardMask });
+
+    await act(async () => result.current.commands.settleConfirmation(true));
+    expect(guardMask).toHaveBeenCalledTimes(1);
+    expect(result.current.state.videoTool).toBe("box");
+  });
 });

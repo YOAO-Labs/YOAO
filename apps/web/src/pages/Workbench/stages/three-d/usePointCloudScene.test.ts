@@ -734,4 +734,50 @@ describe("usePointCloudScene camera continuity", () => {
       cancel.mockRestore();
     }
   });
+
+  it("ISM-22: WebGPU 降级重建场景时清理旧 loadError", async () => {
+    const container = document.createElement("div");
+    const sceneRef = { current: null };
+    const view = renderHook(() =>
+      usePointCloudScene({
+        viewportRef: { current: container },
+        sceneRef: sceneRef as never,
+        pcdDecimate: 100,
+        rendererMode: "webgpu-experimental",
+        pointSize: 0.06,
+        showGrid: true,
+        showAxisGizmo: true,
+        cameraDamping: 0.1,
+        persistCameraView: false,
+        pointCloudUrl: "frame-broken.pcd",
+        continuityKey: "scene-fallback-error",
+        axisConvention: "iso_8855",
+        boxes: [],
+        selectedId: null,
+        selectedPsrEditable: false,
+        pointcloudCamera: null,
+        onWorkbenchLayoutChange: vi.fn(),
+        onViewModeChange: vi.fn(),
+        onTransformPreview: vi.fn(),
+        onTransformCommit: vi.fn(),
+      }),
+    );
+
+    await waitFor(() => expect(view.result.current.loadedPointCloudUrl).toBe("frame-broken.pcd"));
+    const firstScene = mockState.instances[0];
+    firstScene.loadPcd.mockRejectedValueOnce(new Error("webgpu buffer decode failed"));
+    act(() => view.result.current.retryLoad());
+    await waitFor(() => expect(view.result.current.loadError).toBe("webgpu buffer decode failed"));
+
+    const onDeviceLost = mockState.createOptions[0]?.onDeviceLost as
+      | ((reason: string) => void)
+      | undefined;
+    expect(onDeviceLost).toBeTypeOf("function");
+    act(() => onDeviceLost?.("destroyed"));
+    expect(view.result.current.loadError).toBeNull();
+
+    await waitFor(() => expect(mockState.instances).toHaveLength(2));
+    expect(view.result.current.loadError).toBeNull();
+    view.unmount();
+  });
 });

@@ -59,7 +59,11 @@ export function useReviewMode({
   } else {
     reviewSessionRef.current.available = reviewAvailable;
   }
-  type Decision = { session: typeof reviewSessionRef.current; kind: "approve" | "reject" };
+  type Decision = {
+    session: typeof reviewSessionRef.current;
+    kind: "approve" | "reject";
+    settled?: boolean;
+  };
   const decisionRef = useRef<Decision | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
   useEffect(
@@ -68,6 +72,17 @@ export function useReviewMode({
     },
     [],
   );
+  useEffect(() => {
+    const activeDecision = decisionRef.current;
+    if (!activeDecision) return;
+    if (
+      activeDecision.session !== reviewSessionRef.current ||
+      (!reviewAvailable && activeDecision.settled)
+    ) {
+      decisionRef.current = null;
+      setDecision(null);
+    }
+  }, [reviewAvailable, taskId, mode, decision]);
   const ownsReviewTask = useCallback(
     (ownerTaskId: string) => {
       const current = currentReviewContextRef.current;
@@ -90,6 +105,9 @@ export function useReviewMode({
       const operation: Decision = { session, kind };
       decisionRef.current = operation;
       setDecision(operation);
+      let lockReleased = false;
+      let lockResumed = false;
+      let mutationDispatched = false;
       const owns = () =>
         decisionRef.current === operation &&
         reviewSessionRef.current === session &&
@@ -100,11 +118,17 @@ export function useReviewMode({
         decisionRef.current = null;
         if (reviewSessionRef.current === session) setDecision(null);
       };
+      const resumeLockOnce = () => {
+        if (!lockReleased || lockResumed) return;
+        if (!ownsReviewTask(ownerTaskId)) return;
+        lockResumed = true;
+        resumeTaskLock?.(ownerTaskId);
+      };
       const onError = () => {
         if (!owns()) return;
         clear();
         if (!ownsReviewTask(ownerTaskId)) return;
-        resumeTaskLock?.(ownerTaskId);
+        resumeLockOnce();
         pushToast({
           msg: kind === "approve" ? "通过失败，请重试" : "退回失败，请重试",
           kind: "error",
@@ -127,7 +151,10 @@ export function useReviewMode({
           clear();
           return;
         }
-        await releaseTaskLock?.(ownerTaskId);
+        if (releaseTaskLock) {
+          lockReleased = true;
+          await releaseTaskLock(ownerTaskId);
+        }
         if (!owns() || !ownsReviewTask(ownerTaskId) || !ownsClaim()) {
           clear();
           return;
@@ -135,11 +162,18 @@ export function useReviewMode({
         const callbacks = {
           onSuccess: () => {
             if (!owns()) return;
+            operation.settled = true;
             pushToast({ msg: kind === "approve" ? "任务已通过" : "任务已退回", kind: "success" });
             navigateTask("next");
+            if (!ownsReviewTask(ownerTaskId)) {
+              clear();
+            } else {
+              setDecision({ ...operation });
+            }
           },
           onError,
         };
+        mutationDispatched = true;
         if (kind === "reject" && payload) {
           rejectMut.mutate({ taskId: ownerTaskId, ...payload }, callbacks);
         } else {
@@ -147,6 +181,10 @@ export function useReviewMode({
         }
       } catch {
         onError();
+      } finally {
+        if (lockReleased && !mutationDispatched) {
+          resumeLockOnce();
+        }
       }
     },
     [
