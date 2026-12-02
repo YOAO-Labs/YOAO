@@ -1,7 +1,6 @@
 name: Documentation
 
 on:
-  workflow_call:
   pull_request:
     branches-ignore: [dev, "ci/**"]
     paths:

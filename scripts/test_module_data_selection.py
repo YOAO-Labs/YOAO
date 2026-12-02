@@ -6,11 +6,13 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
-import re
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+
+import yaml
 
 from scripts.verify_module_data_boundary import (
     CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
@@ -612,73 +614,40 @@ class ModuleDataSelectionTests(unittest.TestCase):
                 )
 
     def test_ci_native_routed_tests_partition_ordinary_shards_and_native_jobs(self):
-        backend_workflow = (ROOT / ".github/workflows/backend-test.yml").read_text(
-            encoding="utf-8"
-        )
-        full_workflow = (ROOT / ".github/workflows/ci-full.yml").read_text(
-            encoding="utf-8"
-        )
-        ignored = re.findall(r"--ignore=(tests/[\w./-]+\.py)", backend_workflow)
-        self.assertEqual(ignored, list(CI_NATIVE_ROUTED_TESTS))
-        self.assertEqual(len(ignored), len(set(ignored)))
-
-        gpu_section = re.search(
-            r"(?ms)^  backend-gpu-arbiter:\n(.*?)^  backend-fixture-governance:",
-            full_workflow,
-        )
-        fixture_section = re.search(
-            r"(?ms)^  backend-fixture-governance:\n(.*?)^  backend-fixture-attachments:",
-            full_workflow,
-        )
-        attachments_section = re.search(
-            r"(?ms)^  backend-fixture-attachments:\n(.*?)^  backend-fixture-seed-owned:",
-            full_workflow,
-        )
-        seed_owned_section = re.search(
-            r"(?ms)^  backend-fixture-seed-owned:\n(.*?)^  backend-fixture-seed-router:",
-            full_workflow,
-        )
-        seed_router_section = re.search(
-            r"(?ms)^  backend-fixture-seed-router:\n(.*?)^  worktree-tests:",
-            full_workflow,
-        )
-        self.assertIsNotNone(gpu_section)
-        self.assertIsNotNone(fixture_section)
-        self.assertIsNotNone(attachments_section)
-        self.assertIsNotNone(seed_owned_section)
-        self.assertIsNotNone(seed_router_section)
-        gpu_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", gpu_section.group(1)
-        )
-        fixture_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", fixture_section.group(1)
-        )
-        attachments_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", attachments_section.group(1)
-        )
-        seed_owned_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", seed_owned_section.group(1)
-        )
-        seed_router_targets = re.findall(
-            r"--test-file\s+(tests/[\w./:-]+)", seed_router_section.group(1)
-        )
-        self.assertEqual(gpu_targets, list(CI_GPU_NATIVE_TESTS))
-        self.assertEqual(fixture_targets, list(CI_FIXTURE_GOVERNANCE_NATIVE_TESTS))
-        self.assertEqual(attachments_targets, list(CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS))
-        self.assertEqual(seed_owned_targets, list(CI_FIXTURE_SEED_OWNED_NATIVE_TESTS))
-        self.assertEqual(seed_router_targets, list(CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS))
-        groups = [
-            set(gpu_targets),
-            set(fixture_targets),
-            set(attachments_targets),
-            set(seed_owned_targets),
-            set(seed_router_targets),
+        jobs = yaml.safe_load(
+            (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        )["jobs"]
+        ignored = [
+            option.removeprefix("--ignore=")
+            for step in jobs["pytest"]["steps"]
+            if step.get("run", "").startswith("uv run pytest ")
+            for option in shlex.split(step["run"])
+            if option.startswith("--ignore=")
         ]
-        for idx, left in enumerate(groups):
-            for right in groups[idx + 1 :]:
-                self.assertEqual(left & right, set())
-        self.assertEqual(set().union(*groups), set(ignored))
-        self.assertTrue(set(CI_NATIVE_ROUTED_TESTS) <= set(TEST_FILES))
+        self.assertCountEqual(ignored, CI_NATIVE_ROUTED_TESTS)
+
+        routes = {
+            "backend-gpu-arbiter": CI_GPU_NATIVE_TESTS,
+            "backend-fixture-governance": CI_FIXTURE_GOVERNANCE_NATIVE_TESTS,
+            "backend-fixture-attachments": CI_FIXTURE_ATTACHMENTS_NATIVE_TESTS,
+            "backend-fixture-seed-owned": CI_FIXTURE_SEED_OWNED_NATIVE_TESTS,
+            "backend-fixture-seed-router": CI_FIXTURE_SEED_ROUTER_NATIVE_TESTS,
+        }
+        verifier = "scripts/verify_module_data_boundary.py"
+        routed = []
+        for job, expected in routes.items():
+            with self.subTest(job=job):
+                (command,) = (
+                    shlex.split(step["run"])
+                    for step in jobs[job]["steps"]
+                    if verifier in step.get("run", "")
+                )
+                targets = _arguments(command[command.index(verifier) + 1 :]).test_files
+                self.assertCountEqual(targets, expected)
+                routed.extend(targets)
+
+        self.assertCountEqual(routed, set(ignored))
+        self.assertTrue(set(routed) <= set(TEST_FILES))
 
     def test_ci_native_routed_tests_and_e2e_support_never_skip_on_role_acceptance(self):
         e2e_support = (ROOT / "apps/api/tests/identity_e2e_support.py").read_text(

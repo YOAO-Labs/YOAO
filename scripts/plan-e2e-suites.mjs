@@ -533,13 +533,12 @@ export function selectSuites(eventName, paths, options = {}) {
   if (eventName === "pull_request" && !options.forceFull) return selectPrSuites(paths);
   const scopes = {
     pull_request: "full",
-    merge_group: "full",
     push: "full",
     schedule: process.env.E2E_SCHEDULE_SCOPE ?? "full",
     workflow_dispatch: options.dispatchScope ?? "extended",
   };
   if (!Object.hasOwn(scopes, eventName)) throw new Error(`Unsupported E2E event: ${eventName}`);
-  const scope = scopes[eventName];
+  const scope = options.forceFull ? "full" : scopes[eventName];
   const nightly = eventName === "schedule";
   if (!["extended", "full"].includes(scope))
     throw new Error(
@@ -624,7 +623,7 @@ export function planE2ESuites(eventName, paths) {
   const legacy = SUITE_CONTRACT.filter((suite) => suite.legacyGate);
   if (["schedule", "workflow_dispatch"].includes(eventName))
     return { include: legacy.filter(({ scope }) => scope === "extended") };
-  if (eventName === "push" || eventName === "merge_group") return { include: legacy };
+  if (eventName === "push") return { include: legacy };
   if (eventName !== "pull_request") throw new Error(`Unsupported E2E event: ${eventName}`);
   if (!Array.isArray(paths)) throw new Error("PR changed paths must be supplied");
   return {
@@ -649,7 +648,7 @@ function dispatchMatrix(entries) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const eventName = process.env.GITHUB_EVENT_NAME;
-  const forceFull = eventName === "merge_group" || process.env.E2E_FORCE_FULL === "true";
+  const forceFull = process.argv[2] === "--full";
   let paths = [];
   if (eventName === "pull_request" && !forceFull) {
     const base = process.argv[2];
@@ -672,7 +671,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ...Object.values(SHARED_CONTRACT_SUITES).flatMap((suite) => suite.triggers),
     "scripts/test-suites.json",
     "scripts/run-ml-cpu-tests.sh",
-    ".github/workflows/ml-cpu-test.yml",
+    ".github/workflows/ci.yml",
   ];
   let mlCpu;
   if (forceFull || eventName === "push" || eventName === "schedule") mlCpu = true;
