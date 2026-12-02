@@ -3,9 +3,9 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import {
   Table,
@@ -275,22 +275,16 @@ function BindingToolbar({
           />
         </div>
         <span className="text-2xs text-muted-foreground">视图</span>
-        <Button
-          size="sm"
-          variant={isByProject ? "primary" : "ghost"}
-          onClick={() => patchUrl({ bindingView: "by-project" })}
-          aria-pressed={isByProject}
+        <SegmentedControl
+          aria-label="关联视图"
+          value={isByProject ? "by-project" : "by-pool"}
+          onValueChange={(next) =>
+            patchUrl({ bindingView: next === "by-pool" ? "by-pool" : "by-project" })
+          }
         >
-          按项目
-        </Button>
-        <Button
-          size="sm"
-          variant={!isByProject ? "primary" : "ghost"}
-          onClick={() => patchUrl({ bindingView: "by-pool" })}
-          aria-pressed={!isByProject}
-        >
-          按服务池
-        </Button>
+          <SegmentedControlItem value="by-project">按项目</SegmentedControlItem>
+          <SegmentedControlItem value="by-pool">按服务池</SegmentedControlItem>
+        </SegmentedControl>
         <span
           className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground"
           title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
@@ -337,7 +331,7 @@ function ProjectBindingRow({
         <div className="flex min-w-0 items-center gap-1">
           <span className="font-medium">{binding.project_name}</span>
           {ordinal && (
-            <Badge variant="outline" className="text-2xs">
+            <Badge variant="outline">
               同名项目 {ordinal.index}/{ordinal.total}
             </Badge>
           )}
@@ -352,7 +346,7 @@ function ProjectBindingRow({
         {binding.pools.length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {binding.pools.map((p) => (
-              <Badge key={p.id} variant="outline" className="text-2xs">
+              <Badge key={p.id} variant="outline">
                 {p.name}
               </Badge>
             ))}
@@ -383,7 +377,7 @@ function ProjectBindingRow({
         <Link
           to={`/projects/${binding.project_id}/settings?section=ml-backends`}
           aria-label={ordinal ? `打开「${projectIdentity}」设置` : undefined}
-          className="whitespace-nowrap text-xs text-brand no-underline hover:underline"
+          className="whitespace-nowrap text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           打开项目设置 →
         </Link>
@@ -408,7 +402,7 @@ function PoolBindingRow({
         <div className="flex min-w-0 items-center gap-1">
           <span className="font-medium">{binding.pool.name}</span>
           {ordinal && (
-            <Badge variant="outline" className="text-2xs">
+            <Badge variant="outline">
               同名服务池 {ordinal.index}/{ordinal.total}
             </Badge>
           )}
@@ -429,7 +423,7 @@ function PoolBindingRow({
         {binding.projects.length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {binding.projects.map((p) => (
-              <Badge key={p.project_id} variant="outline" className="text-2xs">
+              <Badge key={p.project_id} variant="outline">
                 {p.project_name}
               </Badge>
             ))}

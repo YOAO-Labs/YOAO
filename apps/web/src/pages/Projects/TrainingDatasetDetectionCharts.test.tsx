@@ -92,7 +92,7 @@ it("enhances sparse color intensity without changing cell counts", async () => {
     name: "宽 / px 0–0.5 · 高 / px 0–0.5：1 张图片项",
   });
   const before = Number(cell.getAttribute("fill-opacity"));
-  await user.click(within(grid.closest("figure")!).getByRole("button", { name: "增强稀疏区域" }));
+  await user.click(within(grid.closest("figure")!).getByRole("radio", { name: "增强稀疏区域" }));
   expect(Number(cell.getAttribute("fill-opacity"))).toBeGreaterThan(before);
   expect(cell).toHaveAttribute("aria-label", "宽 / px 0–0.5 · 高 / px 0–0.5：1 张图片项");
 });

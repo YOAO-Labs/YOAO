@@ -29,11 +29,7 @@ export function DiagnosticBadge({
         type="button"
         disabled={!clickable}
         onClick={clickable ? () => onClick?.(diagnostic) : undefined}
-        className={
-          clickable
-            ? "cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-full"
-            : "cursor-default"
-        }
+        className={clickable ? "cursor-pointer focus:outline-none rounded-full" : "cursor-default"}
       >
         <Badge variant={token.variant}>
           <Icon name={token.icon} size={11} />

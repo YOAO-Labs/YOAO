@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
@@ -174,13 +174,11 @@ function ProgressBar({ pct, status }: { pct: number; status: AsyncJobStatus }) {
     "--async-job-progress": `${pct}%`,
   } as CSSProperties);
   const fillColor =
-    status === "completed"
+    status === "completed" || status === "running"
       ? "bg-status-positive"
       : status === "failed"
         ? "bg-status-danger"
-        : status === "cancelled"
-          ? "bg-muted-foreground"
-          : "bg-brand";
+        : "bg-muted-foreground";
   return (
     <div className="h-[3px] overflow-hidden rounded-[2px] bg-border">
       <div
@@ -193,16 +191,14 @@ function ProgressBar({ pct, status }: { pct: number; status: AsyncJobStatus }) {
 
 function StatusPill({ status }: { status: AsyncJobStatus }) {
   const cls =
-    status === "running"
-      ? "bg-brand/20 text-brand"
-      : status === "completed"
-        ? "bg-status-positive-soft text-status-positive"
-        : status === "failed"
-          ? "bg-status-danger-soft text-status-danger"
-          : "bg-muted text-muted-foreground";
+    status === "running" || status === "completed"
+      ? "bg-status-positive-soft text-status-positive"
+      : status === "failed"
+        ? "bg-status-danger-soft text-status-danger"
+        : "bg-muted text-muted-foreground";
   return (
     <span
-      className={`rounded-full px-1.5 py-px text-2xs font-semibold uppercase ${cls}`}
+      className={`rounded-full px-1.5 py-px text-xs font-semibold uppercase ${cls}`}
       data-testid={`job-status-${status}`}
     >
       {STATUS_LABEL[status]}
@@ -282,7 +278,7 @@ function JobRow({
       <button
         type="button"
         onClick={() => onDetail(job.id)}
-        className="self-start rounded-sm px-1 py-0.5 text-xs font-medium text-brand hover:bg-muted"
+        className="self-start rounded-sm px-1 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-accent"
         aria-label={`查看${kindLabel}详情`}
       >
         查看详情
@@ -304,7 +300,7 @@ function JobRow({
         <a
           href={downloadUrl}
           download
-          className="mt-0.5 inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border border-border bg-muted px-2 py-1 text-xs font-semibold text-brand no-underline transition-colors duration-200 hover:border-brand hover:bg-popover"
+          className="mt-0.5 inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border border-border bg-muted px-2 py-1 text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 transition-colors duration-200 hover:border-strong hover:bg-popover"
           data-testid={`job-download-${job.id}`}
         >
           <Icon name="download" size={12} />
@@ -465,7 +461,7 @@ export function JobsBell() {
         <Icon name="layers" size={15} />
         {runningCount > 0 && (
           <span
-            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-center text-2xs font-semibold leading-4 text-white"
+            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-center text-xs font-semibold leading-4 text-secondary-foreground"
             data-testid="jobs-bell-badge"
           >
             {runningCount}
@@ -479,32 +475,20 @@ export function JobsBell() {
             <span>后台任务 {runningCount > 0 ? `(${runningCount} 进行中)` : ""}</span>
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <FilterGroup
-              label="状态"
-              hideLabel
-              compact
+            <SegmentedControl
               aria-label="任务筛选"
-              className="inline-flex rounded-md bg-muted/40 p-0.5"
+              value={filter}
+              onValueChange={(next) => {
+                if (next !== null) changeFilter(next);
+              }}
             >
-              <FilterToggle
-                compact
-                active={filter === "all"}
-                onClick={() => changeFilter("all")}
-                className="px-2.5 py-1 text-xs"
-                data-testid="jobs-bell-filter-all"
-              >
+              <SegmentedControlItem value="all" data-testid="jobs-bell-filter-all">
                 全部
-              </FilterToggle>
-              <FilterToggle
-                compact
-                active={filter === "active"}
-                onClick={() => changeFilter("active")}
-                className="px-2.5 py-1 text-xs"
-                data-testid="jobs-bell-filter-active"
-              >
+              </SegmentedControlItem>
+              <SegmentedControlItem value="active" data-testid="jobs-bell-filter-active">
                 进行中
-              </FilterToggle>
-            </FilterGroup>
+              </SegmentedControlItem>
+            </SegmentedControl>
             {visibleTerminalIds.length > 0 && (
               <button
                 type="button"
@@ -565,7 +549,7 @@ export function JobsBell() {
                 type="button"
                 onClick={() => void jobsQuery.fetchNextPage()}
                 disabled={jobsQuery.isFetchingNextPage}
-                className="w-full rounded-sm px-3 py-2 text-xs font-medium text-brand hover:bg-muted disabled:opacity-50"
+                className="w-full rounded-sm px-3 py-2 text-xs font-medium text-secondary-foreground enabled:hover:bg-accent disabled:opacity-50"
               >
                 {jobsQuery.isFetchingNextPage ? "正在加载…" : "加载更早任务"}
               </button>

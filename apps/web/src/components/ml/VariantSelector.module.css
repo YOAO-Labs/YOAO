@@ -31,7 +31,7 @@
   border-radius: var(--radius-sm);
   background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .select:disabled {
@@ -55,20 +55,20 @@
   border-radius: var(--radius-pill);
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
 .tierFast {
-  border-color: var(--sc-positive);
-  background: color-mix(in srgb, var(--sc-positive) 14%, transparent);
-  color: var(--sc-positive);
+  border-color: var(--sc-chart-2);
+  background: color-mix(in srgb, var(--sc-chart-2) 14%, transparent);
+  color: var(--sc-chart-2);
 }
 
 .tierBalanced {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  color: var(--sc-brand);
+  border-color: var(--sc-chart-1);
+  background: color-mix(in srgb, var(--sc-chart-1) 12%, transparent);
+  color: var(--sc-chart-1);
 }
 
 .tierAccurate {
@@ -85,6 +85,6 @@
 
 .note {
   color: var(--sc-muted-foreground);
-  font-size: 10.5px;
+  font-size: 10px;
   line-height: 1.4;
 }

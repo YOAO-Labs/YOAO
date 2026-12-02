@@ -160,12 +160,15 @@ describe("MlBackendsSection 启用清单", () => {
       isError: false,
     });
     renderSection({ id: "p1", ml_backend_id: "b1", iou_dedup_threshold: 0.7 });
-    const slider = screen.getByRole("slider");
+    const slider = screen.getByRole("slider", { name: "AI 框去重阈值" });
+    slider.focus();
 
-    fireEvent.change(slider, { target: { value: "0.85" } });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
     expect(mockUpdateMutate).not.toHaveBeenCalled();
 
-    fireEvent.pointerUp(slider);
+    fireEvent.keyUp(slider, { key: "ArrowRight" });
     expect(mockUpdateMutate).toHaveBeenCalledTimes(1);
     expect(mockUpdateMutate.mock.calls[0][0]).toMatchObject({ iou_dedup_threshold: 0.85 });
   });

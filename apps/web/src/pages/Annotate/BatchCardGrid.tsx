@@ -102,19 +102,15 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
   );
   const visibleIds = new Set(pagination.items.map((batch) => batch.batch_id));
   return (
-    <section aria-label="标注批次列表" className={listStyles.surface}>
-      <div className={`${styles.root} p-4`}>
+    <section aria-label="标注批次列表" className={listStyles.pane}>
+      <div className={`${styles.root} ${listStyles.viewport} p-4`}>
         {groups
           .filter((group) => group.items.some((batch) => visibleIds.has(batch.batch_id)))
           .map((g) => (
             <div key={g.project_id} className={styles.projectSection}>
               <div className={styles.projectHeader}>
                 <span className={styles.projectName}>{g.project_name}</span>
-                {g.remaining > 0 && (
-                  <span className={styles.remainingBadge}>
-                    <Badge variant="accent">待标 {g.remaining}</Badge>
-                  </span>
-                )}
+                {g.remaining > 0 && <Badge>待标 {g.remaining}</Badge>}
               </div>
               <div className={styles.grid}>
                 {g.items
@@ -144,11 +140,9 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                         <div className={styles.body}>
                           <div className={styles.cardTop}>
                             <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <span className={styles.cardStatus}>
-                              <Badge variant={s.variant} dot>
-                                {s.label}
-                              </Badge>
-                            </span>
+                            <Badge variant={s.variant} dot className="ml-auto">
+                              {s.label}
+                            </Badge>
                           </div>
                           <div className={styles.cardName}>{b.batch_name}</div>
                           <div className={styles.progress}>
@@ -157,7 +151,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                               count={startedDone}
                               total={total}
                               pct={pctOf(startedDone)}
-                              color="var(--sc-brand)"
+                              color="var(--sc-chart-1)"
                             />
                             <ProgressRow
                               label="送审"
@@ -171,7 +165,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                               count={approvedDone}
                               total={total}
                               pct={pctOf(approvedDone)}
-                              color="var(--sc-positive)"
+                              color="var(--sc-chart-2)"
                             />
                           </div>
                         </div>

@@ -7,7 +7,7 @@ import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/reac
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -144,7 +144,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
       return next;
     });
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={`/projects/${projectId}/learning?tab=training`}
         className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -172,17 +172,14 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           </Button>
         </div>
       )}
-      <details
-        className="mb-5 rounded-xl border border-border bg-card p-4"
-        open={state.selections.length < 2 && !state.error}
-      >
+      <details className="mb-5" open={state.selections.length < 2 && !state.error}>
         <summary className="cursor-pointer text-sm font-medium">
           选择实验{" "}
           <span className="text-xs font-normal text-muted-foreground">
             · 已选实验保留到移除为止
           </span>
         </summary>
-        <div className="mt-4 space-y-2">
+        <div className="mt-4 divide-y divide-border">
           {runs.error && (
             <p role="alert" className="text-sm text-status-danger">
               <CopyableError message={runs.error.message} />
@@ -196,10 +193,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           {runs.data?.items.map((run) => {
             const chosen = state.selections.some((s) => s.runId === run.id);
             return (
-              <div
-                key={run.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
-              >
+              <div key={run.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium">{run.name}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -328,6 +322,6 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           <TrainingComparisonResults experiments={experiments} state={state} onChange={update} />
         </>
       )}
-    </PageContainer>
+    </Page>
   );
 }

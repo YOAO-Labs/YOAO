@@ -1,3 +1,4 @@
+import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { useMemo, useState } from "react";
@@ -6,7 +7,6 @@ import { useSearchParams } from "react-router-dom";
 import { ProjectCardGrid } from "./components/ProjectCardGrid";
 import { ProjectDetailPanel } from "./components/ProjectDetailPanel";
 import { useAIPreProjectSummary } from "@/hooks/useBulkPreannotateActions";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Input } from "@/components/shadcn/ui/input";
@@ -59,7 +59,7 @@ export default function AIPreAnnotatePage() {
     );
 
   return (
-    <section className="min-w-0 space-y-4" aria-labelledby="ai-pre-projects-title">
+    <section className={`${listStyles.pane} gap-4`} aria-labelledby="ai-pre-projects-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="ai-pre-projects-title" className="text-sm font-semibold">
@@ -97,23 +97,17 @@ export default function AIPreAnnotatePage() {
         </div>
       </div>
       {summaryQ.isError && (
-        <Card>
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <p className="text-sm font-medium text-status-danger">项目列表加载失败</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                请检查网络连接，或稍后重新加载项目列表。
-              </p>
-            </div>
-            <Button
-              size="sm"
-              disabled={summaryQ.isFetching}
-              onClick={() => void summaryQ.refetch()}
-            >
-              重新加载
-            </Button>
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <p className="text-sm font-medium text-status-danger">项目列表加载失败</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              请检查网络连接，或稍后重新加载项目列表。
+            </p>
           </div>
-        </Card>
+          <Button size="sm" disabled={summaryQ.isFetching} onClick={() => void summaryQ.refetch()}>
+            重新加载
+          </Button>
+        </div>
       )}
       {!summaryQ.isLoading && !summaryQ.isError && items.length > 0 && (
         <p className="text-xs tabular-nums text-muted-foreground" role="status">
@@ -122,8 +116,8 @@ export default function AIPreAnnotatePage() {
             : `共 ${items.length} 个项目`}
         </p>
       )}
-      {items.length > 0 && filteredItems.length === 0 ? (
-        <Card>
+      <div className={listStyles.viewport}>
+        {items.length > 0 && filteredItems.length === 0 ? (
           <div className="space-y-2 p-8 text-center">
             <p className="text-sm font-medium">没有匹配的项目</p>
             <p className="text-xs text-muted-foreground">
@@ -133,16 +127,16 @@ export default function AIPreAnnotatePage() {
               清除搜索
             </Button>
           </div>
-        </Card>
-      ) : (
-        (!summaryQ.isError || items.length > 0) && (
-          <ProjectCardGrid
-            items={pagination.items}
-            isLoading={summaryQ.isLoading}
-            onSelect={setSelectedProjectId}
-          />
-        )
-      )}
+        ) : (
+          (!summaryQ.isError || items.length > 0) && (
+            <ProjectCardGrid
+              items={pagination.items}
+              isLoading={summaryQ.isLoading}
+              onSelect={setSelectedProjectId}
+            />
+          )
+        )}
+      </div>
       <ListPagination
         label="预标项目"
         {...pagination}

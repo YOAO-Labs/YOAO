@@ -725,7 +725,7 @@ function MembersToolbar({
         </Button>
       </div>
       {customOpen && (
-        <div className="mt-2 flex flex-wrap items-end gap-2 border-t border-border pt-2">
+        <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             开始日期
             <Input
@@ -832,7 +832,7 @@ function MembersSummary({
       aria-label="项目成员绩效汇总"
       className="overflow-hidden rounded-md border border-border bg-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <span className="text-xs text-muted-foreground">
           {scope
             ? `${formatPerformanceDate(scope.from, scope.timezone)} — ${formatPerformanceDate(scope.to, scope.timezone)}`
@@ -842,7 +842,7 @@ function MembersSummary({
       </div>
       <div
         className={cn(
-          "grid grid-cols-2 gap-px bg-border",
+          "grid grid-cols-2 gap-2",
           workType === "annotation" ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-4",
         )}
       >
@@ -852,7 +852,7 @@ function MembersSummary({
             {loading ? (
               <Skeleton className="mt-1 h-6 w-16" />
             ) : (
-              <strong className="mt-1 block truncate font-mono text-lg font-semibold text-foreground">
+              <strong className="mt-1 block truncate font-sans text-lg font-semibold tabular-nums text-foreground">
                 {label === "首审通过率" ? rateText(metric) : metricText(metric, unit)}
               </strong>
             )}
@@ -885,7 +885,7 @@ function MembersTable({
 }) {
   return (
     <div className="overflow-hidden rounded-md border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
         <h3 className="text-sm font-semibold text-foreground">成员贡献明细</h3>
         <span className="text-xs text-muted-foreground">
           点击姓名查看趋势、原因和依据 · 没有活动的成员仍保留
@@ -1014,7 +1014,7 @@ function MemberRow({
         <button
           type="button"
           onClick={() => onSelect(member.user_id)}
-          className="flex min-w-48 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-48 items-center gap-2 rounded-md text-left"
         >
           <UserAvatar
             size="sm"
@@ -1023,7 +1023,7 @@ function MemberRow({
           <span className="min-w-0">
             <span className="flex items-center gap-1.5 truncate font-medium text-foreground">
               {member.name}
-              {member.is_owner && <Badge variant="accent">负责人</Badge>}
+              {member.is_owner && <Badge>负责人</Badge>}
               {!member.is_current_member && <Badge variant="outline">历史贡献者</Badge>}
             </span>
             <span className="mt-0.5 block truncate text-xs text-muted-foreground">
@@ -1205,7 +1205,7 @@ function MemberDetail({
               <Badge variant={activeMember.is_current_member ? "outline" : "warning"}>
                 {activeMember.is_current_member ? "当前项目成员" : "历史贡献者"}
               </Badge>
-              {activeMember.is_owner && <Badge variant="accent">负责人</Badge>}
+              {activeMember.is_owner && <Badge>负责人</Badge>}
               {detail?.scope && (
                 <span>
                   {boundaryLabel(detail.scope.from, detail.scope.timezone)} —{" "}
@@ -1280,14 +1280,14 @@ function MemberDetail({
                       <Line
                         type="monotone"
                         dataKey="审核通过"
-                        stroke="var(--sc-status-positive)"
+                        stroke="var(--sc-chart-emerald)"
                         strokeWidth={2}
                         dot={false}
                       />
                       <Line
                         type="monotone"
                         dataKey="审核决策"
-                        stroke="var(--sc-status-caution)"
+                        stroke="var(--sc-chart-amber)"
                         strokeWidth={2}
                         dot={false}
                       />
@@ -1302,13 +1302,13 @@ function MemberDetail({
               <BreakdownCard
                 title="退回原因"
                 data={reasonData}
-                color="var(--sc-status-danger)"
+                color="var(--sc-chart-rose)"
                 empty="当前范围无退回记录"
               />
               <BreakdownCard
                 title="类别分布"
                 data={classData}
-                color="var(--sc-brand)"
+                color="var(--sc-chart-1)"
                 empty="当前范围暂无标注"
               />
             </div>
@@ -1353,9 +1353,9 @@ function DetailMetrics({
           ["当前待审", metricText(member.metrics.review_backlog, "个")],
         ];
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-border bg-border">
+    <div className="grid grid-cols-2 gap-2">
       {items.map(([label, value]) => (
-        <div key={label} className="bg-card px-2.5 py-2">
+        <div key={label} className="px-2.5 py-2">
           <div className="text-2xs text-muted-foreground">{label}</div>
           <strong className="mt-1 block font-mono text-sm text-foreground">{value}</strong>
         </div>
@@ -1604,7 +1604,7 @@ function EvidenceCard({
   const location = useLocation();
   return (
     <section aria-label="成员活动依据" className="rounded-md border border-border">
-      <div className="border-b border-border px-3 py-2.5">
+      <div className="px-3 py-2.5">
         <h3 className="text-sm font-semibold text-foreground">活动依据</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">事件属于当前项目和当前时间范围。</p>
       </div>

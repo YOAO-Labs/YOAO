@@ -225,3 +225,27 @@ it("switching batch URL retires a delayed resume error", async () => {
     false,
   );
 });
+
+it("renders floating selection bar only when rows are selected and restores focus on close", async () => {
+  const rendered = view({ ...props, selectedIds: [] });
+  expect(screen.getByRole("button", { name: "批量复核" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "质量结果批量操作" })).toBeNull();
+
+  rendered.rerenderProps(props);
+  const bar = screen.getByRole("region", { name: "质量结果批量操作" });
+  expect(bar).toHaveAttribute("data-placement", "floating");
+  expect(bar).toHaveTextContent("已选 2 / 200 项");
+
+  const trigger = screen.getByRole("button", { name: "批量复核已选" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "关闭" })[0]);
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "清空勾选" }));
+  expect(props.clearSelection).toHaveBeenCalledOnce();
+});

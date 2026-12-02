@@ -10,31 +10,31 @@ describe("VideoTrackComposeDialog", () => {
     expect(queryByTestId("video-track-compose-dialog")).toBeNull();
   });
 
-  it("submits the default gap mode (interpolate)", () => {
+  it("submits the default gap mode (interpolate)", async () => {
     const onSubmit = vi.fn();
-    const { getByText } = render(
+    const { findByText } = render(
       <VideoTrackComposeDialog open onCancel={() => {}} onSubmit={onSubmit} />,
     );
-    fireEvent.click(getByText("跳连"));
+    fireEvent.click(await findByText("跳连"));
     expect(onSubmit).toHaveBeenCalledWith("interpolate");
   });
 
-  it("submits the selected gap mode (outside)", () => {
+  it("submits the selected gap mode (outside)", async () => {
     const onSubmit = vi.fn();
-    const { getByText, getByDisplayValue } = render(
+    const { findByRole, getByText } = render(
       <VideoTrackComposeDialog open onCancel={() => {}} onSubmit={onSubmit} />,
     );
-    fireEvent.click(getByDisplayValue("outside"));
+    fireEvent.click(await findByRole("radio", { name: /标记消失/ }));
     fireEvent.click(getByText("跳连"));
     expect(onSubmit).toHaveBeenCalledWith("outside");
   });
 
-  it("cancels via the close button", () => {
+  it("cancels via the close button", async () => {
     const onCancel = vi.fn();
-    const { getByText } = render(
+    const { findByText } = render(
       <VideoTrackComposeDialog open onCancel={onCancel} onSubmit={() => {}} />,
     );
-    fireEvent.click(getByText("取消"));
+    fireEvent.click(await findByText("取消"));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

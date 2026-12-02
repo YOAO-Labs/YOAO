@@ -9,7 +9,7 @@ import {
   type EvaluationAggregate,
   type EvaluationComparison,
 } from "@/api/sampleEvaluations";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
@@ -240,10 +240,10 @@ function EvaluationContent({
     },
   });
   return (
-    <PageContainer>
+    <Page layout={!evaluationId && !state.error ? "fill" : "flow"}>
       {params.get("returnTo") && (
         <Link
-          className="mb-3 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+          className="mb-3 inline-flex items-center gap-2 self-start text-xs text-muted-foreground hover:text-foreground"
           to={lineageReturn(projectId, params.get("returnTo"))}
         >
           <ArrowLeft className="size-3.5" />
@@ -287,18 +287,18 @@ function EvaluationContent({
       )}
       {!evaluationId && !state.error && (
         <>
-          {list.isPending && (
-            <p role="status" className="text-sm text-muted-foreground">
-              正在加载评估历史…
-            </p>
-          )}
-          {list.error && (
-            <p role="alert" className="text-sm text-status-danger">
-              <CopyableError message={list.error.message} />
-            </p>
-          )}
-          {list.data && !list.error && (
-            <>
+          <div className={listStyles.viewport}>
+            {list.isPending && (
+              <p role="status" className="text-sm text-muted-foreground">
+                正在加载评估历史…
+              </p>
+            )}
+            {list.error && (
+              <p role="alert" className="text-sm text-status-danger">
+                <CopyableError message={list.error.message} />
+              </p>
+            )}
+            {list.data && !list.error && (
               <div className="divide-y divide-border rounded-lg border border-border bg-card">
                 {list.data.items.map((item) => (
                   <Link
@@ -323,17 +323,17 @@ function EvaluationContent({
                   </p>
                 )}
               </div>
-              <PickerPage
-                page={state.page}
-                total={list.data.total}
-                label="评估历史"
-                pageSize={pageSize}
-                loading={list.isFetching}
-                onPageSizeChange={(size) => update({ page_size: String(size), page: undefined })}
-                onChange={(page) => update({ page: String(page) })}
-              />
-            </>
-          )}
+            )}
+          </div>
+          <PickerPage
+            page={state.page}
+            total={list.data?.total ?? 0}
+            label="评估历史"
+            pageSize={pageSize}
+            loading={list.isFetching}
+            onPageSizeChange={(size) => update({ page_size: String(size), page: undefined })}
+            onChange={(page) => update({ page: String(page) })}
+          />
         </>
       )}
       {evaluationId && (
@@ -549,10 +549,7 @@ function EvaluationContent({
                     )}
                 </>
               )}
-              <section
-                className="mt-5 rounded-lg border border-border bg-card p-4"
-                aria-labelledby="evaluation-compare"
-              >
+              <section className="mt-5" aria-labelledby="evaluation-compare">
                 <h2 id="evaluation-compare" className="text-sm font-semibold">
                   两个候选比较
                 </h2>
@@ -722,7 +719,7 @@ function EvaluationContent({
           )}
         </>
       )}
-    </PageContainer>
+    </Page>
   );
 }
 
@@ -759,7 +756,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
         ))}
       </dl>
       {"matched_mean_iou" in aggregate && (
-        <div className="mt-4 border-t border-border pt-4">
+        <div className="mt-4">
           <dl className="grid grid-cols-2 gap-4">
             {maskMetrics.map(([key, label]) => (
               <div key={key}>
@@ -895,7 +892,7 @@ function ComparisonResults({
               {data.candidates.map((item) => (
                 <th key={item.evaluation_id} className="min-w-32 px-3 py-2 text-right font-normal">
                   <Link
-                    className="text-primary hover:underline"
+                    className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     to={`/projects/${projectId}/learning/evaluations/${item.evaluation_id}?attempt=${item.attempt_id}`}
                   >
                     {item.name}
@@ -931,7 +928,7 @@ function ComparisonResults({
       </div>
       {data.compatible && pair && second && (
         <Link
-          className="mt-3 inline-flex text-xs text-primary hover:underline"
+          className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={`/projects/${projectId}/learning/evaluations/${second.evaluation_id}?attempt=${second.attempt_id}&sample=${pair.right_ordinal}&second=${data.candidates[0].evaluation_id}`}
         >
           查看第二候选中的同一冻结成员（样本 {pair.right_ordinal + 1}）

@@ -197,7 +197,7 @@ describe("SystemSettingsSection", () => {
     fireEvent.change(host, { target: { value: "smtp.changed.example.com" } });
     expect(screen.getByRole("button", { name: "先保存后测试邮件" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "清除密码" }));
+    fireEvent.click(screen.getByRole("radio", { name: "清除密码" }));
     fireEvent.click(screen.getByRole("button", { name: "保存邮件与访问地址" }));
     expect(mockUpdate.mutate).toHaveBeenCalledWith(
       expect.objectContaining({ smtp_host: "smtp.changed.example.com", smtp_password: "" }),

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
 import type { ProjectTaskQueryPayload } from "@/api/taskViews";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
@@ -85,7 +86,7 @@ afterEach(() => {
 });
 
 describe("ProjectDataManagerPage task data", () => {
-  it("loads the builtin task view and lets users select and clear rows", async () => {
+  it("loads tasks at the API boundary and queries the resolved builtin view", async () => {
     const captured = installDataManagerApi();
 
     renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
@@ -99,30 +100,6 @@ describe("ProjectDataManagerPage task data", () => {
       limit: 20,
       offset: 0,
     });
-
-    const selectionHint = "可勾选任务进行批量操作";
-    const clearName = "清除任务选择";
-    const expectSelectionPanel = (text: string) => {
-      const panel = screen.getByText(text).closest("[data-dm-task-actions]");
-      expect(panel).toHaveClass("rounded-lg", "border", "p-2.5");
-    };
-    expectSelectionPanel(selectionHint);
-    expect(screen.getByRole("button", { name: clearName })).toBeDisabled();
-
-    const checkbox = screen.getByRole("checkbox", { name: "选择任务 T-1" });
-    expect(checkbox).not.toBeChecked();
-    fireEvent.click(checkbox);
-
-    expect(checkbox).toBeChecked();
-    expectSelectionPanel("已选择 1 / 200 个任务");
-    const clearButton = screen.getByRole("button", { name: clearName });
-    expect(clearButton).toBeEnabled();
-    expect(clearButton).not.toHaveClass("invisible");
-
-    fireEvent.click(clearButton);
-    expect(checkbox).not.toBeChecked();
-    expectSelectionPanel(selectionHint);
-    expect(screen.getByRole("button", { name: clearName })).toBeDisabled();
   });
 
   it("filters the first task and summary requests from a dataset and class deep link", async () => {
@@ -396,7 +373,7 @@ describe("ProjectDataManagerPage task data", () => {
     await waitFor(() => expect(captured.taskQueries).toHaveLength(1));
 
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    await user.click(screen.getByRole("button", { name: /标注员 task\.assignee/ }));
+    await user.click(screen.getByRole("option", { name: /标注员 task\.assignee/ }));
 
     expect(captured.taskQueries).toHaveLength(1);
     expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();
@@ -497,5 +474,49 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
     expect(currentView()).toBe("saved:v1");
+  });
+
+  it("keeps selection and permitted actions together as tasks are selected and cleared", async () => {
+    installDataManagerApi({
+      capabilities: [...READ_CAPABILITIES, "export.annotations"],
+      tasks: [
+        createDataManagerTask({
+          id: "task-bubble-1",
+          display_id: "T-bubble-1",
+        }),
+      ],
+    });
+    server.use(
+      http.get("*/api/v1/projects/p1/ml-backends", () => HttpResponse.json([])),
+      http.get("*/api/v1/projects/p1/members", () => HttpResponse.json([])),
+      http.get("*/api/v1/projects/p1/model-catalog", () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 200 }),
+      ),
+      http.get("*/api/v1/auth/me/preferences", () =>
+        HttpResponse.json({ ai: {}, ui: {}, workbench: DEFAULT_WORKBENCH_PREFERENCES }),
+      ),
+    );
+
+    renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
+    expect(await screen.findByText("T-bubble-1")).toBeInTheDocument();
+
+    expect(screen.queryByRole("group", { name: "任务批量操作" })).toBeNull();
+
+    const checkbox = screen.getByRole("checkbox", { name: "选择任务 T-bubble-1" });
+    fireEvent.click(checkbox);
+
+    const actions = within(screen.getByRole("group", { name: "任务批量操作" }));
+    const clear = actions.getByRole("button", { name: "清除任务选择" });
+    const exportTasks = await actions.findByRole("button", { name: "导出" });
+    expect(actions.getByText("已选择 1 / 200 个任务")).toBeVisible();
+    expect(actions.getAllByText(/已选(?:择)? 1(?: \/ 200)? 个任务/)).toHaveLength(1);
+    expect(clear).toBeEnabled();
+    expect(exportTasks).toBeEnabled();
+    expect(actions.getByRole("button", { name: "分派" })).toBeDisabled();
+    expect(actions.getByRole("button", { name: "运行预标" })).toBeDisabled();
+
+    fireEvent.click(clear);
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByRole("group", { name: "任务批量操作" })).toBeNull();
   });
 });

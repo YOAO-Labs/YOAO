@@ -1629,7 +1629,7 @@ function TrainingCreateContent({
               aria-current={step === index ? "step" : undefined}
               disabled={(index > 0 && !contextValid) || studyBusy}
               onClick={() => setStep(index)}
-              className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 py-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${step === index ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}
+              className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 py-2.5 text-xs disabled:opacity-50 ${step === index ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}
             >
               <span className="hidden sm:inline">{index + 1}.</span>
               {label}
@@ -1792,10 +1792,7 @@ function TrainingCreateContent({
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
           {step === 0 && (
-            <section
-              aria-label="数据与模型"
-              className="rounded-xl border border-border bg-card p-5"
-            >
+            <section aria-label="数据与模型">
               <h2 className="mb-4 text-sm font-semibold">实验任务与模型</h2>
               <fieldset disabled={locked} className="grid min-w-0 gap-5 sm:grid-cols-2">
                 <label className="text-xs text-muted-foreground">
@@ -2010,7 +2007,7 @@ function TrainingCreateContent({
               </p>
               <Link
                 to={`/projects/${projectId}/learning?tab=data`}
-                className="mt-3 inline-flex text-xs text-primary hover:underline"
+                className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
                 管理训练数据版本
               </Link>
@@ -2121,7 +2118,7 @@ function TrainingCreateContent({
                 </p>
               )}
               <details
-                className="mt-5 rounded-lg border border-border p-4 text-xs"
+                className="mt-5 text-xs"
                 onToggle={(event) => setInventoryOpen(event.currentTarget.open)}
               >
                 <summary className="cursor-pointer font-medium">完整原生目录与支持边界</summary>
@@ -2281,7 +2278,7 @@ function TrainingCreateContent({
               </div>
             ))}
           </dl>
-          <p className="mt-4 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
             {catalog.data?.online
               ? catalog.data.busy
                 ? "执行器正忙，新实验将排队。"

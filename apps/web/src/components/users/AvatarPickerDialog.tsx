@@ -1,3 +1,6 @@
+import { byCell, createGridFocus, definePrimitive, selects, type GridCell } from "@ui-sdk/core";
+import { createParts } from "@ui-sdk/react/primitive";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useAvatarPresets } from "@/hooks/useAvatarPresets";
 import { presetAvatarUrl } from "@/utils/avatar";
@@ -9,6 +12,67 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/shadcn/ui/dialog";
+
+type AvatarGridOptions = {
+  rows?: number;
+  cols?: number;
+};
+
+const avatarGridPrimitive = definePrimitive({
+  name: "avatar-grid",
+  options: {
+    rows: "number",
+    cols: "number",
+  },
+  state: (_options: AvatarGridOptions) => ({ active: null as GridCell | null }),
+  api: (context) => ({
+    grid: createGridFocus(context, {
+      key: "active",
+      rows: () => context.options().rows ?? 1,
+      cols: () => context.options().cols ?? 8,
+    }),
+  }),
+  slots: (slot) => ({
+    root: slot({
+      role: "grid",
+      keys: { none: "Focus stays on cell buttons, whose keydown handles grid navigation." },
+    }),
+    cell: slot<{ id: string; row: number; col: number }>({
+      props: { id: "string", row: "number", col: "number" },
+      keys: [
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "mod+Home",
+        "mod+End",
+        "PageUp",
+        "PageDown",
+      ],
+      selects: selects({ active: byCell }),
+      attrs: (state, { props, api }) => ({
+        tabindex: api.grid.tabIndex(state, props),
+      }),
+      on: {
+        keydown: (event, { api }) => {
+          api.grid.keydown(event);
+        },
+        pointerdown: (event, { api, props }) => {
+          api.grid.focus(props, { reason: "item-press", event });
+        },
+      },
+      bind: (el, { api, props }) => api.grid.bind(el, props),
+    }),
+  }),
+  agent: { actions: [] },
+});
+
+const { Root: AvatarGridRoot, Cell: AvatarGridCell } = createParts(avatarGridPrimitive, {
+  root: "div",
+  cell: "button",
+});
 
 interface Props {
   open: boolean;
@@ -28,6 +92,10 @@ export function AvatarPickerDialog({
   onClear,
 }: Props) {
   const presets = useAvatarPresets();
+  const narrow = useMediaQuery("(max-width: 760px)");
+  const cols = narrow ? 6 : 8;
+  const items = presets.data?.items ?? [];
+  const rows = Math.max(1, Math.ceil(items.length / cols));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -53,13 +121,23 @@ export function AvatarPickerDialog({
         )}
 
         {presets.data && (
-          <div className="grid max-h-[46vh] grid-cols-8 gap-2 overflow-y-auto py-1 max-[760px]:grid-cols-6">
-            {presets.data.items.map((item) => {
+          <AvatarGridRoot
+            aria-label="内置头像列表"
+            rows={rows}
+            cols={cols}
+            className="grid max-h-[46vh] grid-cols-8 gap-2 overflow-y-auto py-1 max-[760px]:grid-cols-6"
+          >
+            {items.map((item, index) => {
               const ref = `preset:${item.id}`;
               const selected = currentRef === ref;
+              const row = Math.floor(index / cols);
+              const col = index % cols;
               return (
-                <button
+                <AvatarGridCell
                   key={item.id}
+                  id={item.id}
+                  row={row}
+                  col={col}
                   type="button"
                   title={item.label}
                   aria-label={item.label}
@@ -68,8 +146,8 @@ export function AvatarPickerDialog({
                   onClick={() => onSelect(ref)}
                   className={cn(
                     "cursor-pointer rounded-full border border-border bg-muted p-0.5 transition-[box-shadow,border-color] duration-150",
-                    "hover:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 focus-visible:outline-none",
-                    selected && "border-ring ring-2 ring-ring/40",
+                    "enabled:hover:border-strong",
+                    selected && !pending && "border-foreground ring-2 ring-foreground",
                     pending && "cursor-not-allowed opacity-60",
                   )}
                 >
@@ -82,10 +160,10 @@ export function AvatarPickerDialog({
                     loading="lazy"
                     className="size-full rounded-full"
                   />
-                </button>
+                </AvatarGridCell>
               );
             })}
-          </div>
+          </AvatarGridRoot>
         )}
 
         <DialogFooter>

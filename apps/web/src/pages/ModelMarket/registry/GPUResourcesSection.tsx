@@ -347,7 +347,7 @@ function GpuResourceRow({
         </TableCell>
         <TableCell>
           <div className="flex flex-col gap-0.5">
-            <Badge variant="outline" className="w-fit text-2xs">
+            <Badge variant="outline" className="w-fit">
               {resource.desired_mode}
             </Badge>
             <span className="text-2xs text-muted-foreground">→ {resource.effective_mode}</span>

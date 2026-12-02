@@ -6,11 +6,14 @@ import { useEffect } from "react";
 const mockUseProjectPage = vi.fn();
 const mockUseProjectStats = vi.fn();
 const mockPushToast = vi.fn();
-const mockBuildWorkbenchUrl = vi.hoisted(() => vi.fn((id: string) => `/workbench/${id}`));
 
 vi.mock("@/hooks/useProjects", () => ({
   useProjectPage: (...args: unknown[]) => mockUseProjectPage(...args),
   useProjectStats: () => mockUseProjectStats(),
+}));
+
+vi.mock("@/api/maskFormats", () => ({
+  maskFormatsApi: { list: async () => [] },
 }));
 
 vi.mock("@/components/projects/CreateProjectWizard", () => ({
@@ -31,7 +34,7 @@ vi.mock("./ExportModal", () => ({
 }));
 
 vi.mock("@/utils/workbenchNavigation", () => ({
-  buildProjectEntryUrl: (id: string) => mockBuildWorkbenchUrl(id),
+  buildProjectEntryUrl: (id: string) => `/workbench/${id}`,
   currentWorkbenchReturnTo: () => "/dashboard",
 }));
 
@@ -71,7 +74,7 @@ function NavigateOnMount({ to }: { to: string }) {
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location-search">{location.search}</output>;
+  return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
 describe("AdminProjectsDashboard", () => {
@@ -79,15 +82,15 @@ describe("AdminProjectsDashboard", () => {
     mockUseProjectPage.mockReset();
     mockUseProjectStats.mockReset();
     mockPushToast.mockReset();
-    mockBuildWorkbenchUrl.mockClear();
     mockUseProjectPage.mockReturnValue({ data: pageResult([]), isLoading: false });
     mockUseProjectStats.mockReturnValue({ data: undefined });
   });
 
   it("renders a super-admin project management surface", () => {
     renderUI();
-    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "全部项目" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "项目管理" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "项目列表" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "全部项目" })).not.toBeInTheDocument();
     expect(screen.queryByText("我的项目")).not.toBeInTheDocument();
   });
 
@@ -111,7 +114,7 @@ describe("AdminProjectsDashboard", () => {
     expect(screen.queryByText("↑ 12%")).not.toBeInTheDocument();
   });
 
-  it("does not open projects from row text; the open button still enters workbench", () => {
+  it("opens the project directly and routes management actions through its menu", async () => {
     mockUseProjectPage.mockReturnValue({
       data: pageResult([
         {
@@ -135,10 +138,22 @@ describe("AdminProjectsDashboard", () => {
       isLoading: false,
     });
     renderUI();
+    const location = screen.getByTestId("location");
     fireEvent.click(screen.getByText("Demo项目"));
-    expect(mockBuildWorkbenchUrl).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /打开/ }));
-    expect(mockBuildWorkbenchUrl).toHaveBeenCalledWith("p1");
+    expect(location).toHaveTextContent(/^\/dashboard$/);
+
+    const menu = screen.getByRole("button", { name: "Demo项目的更多操作" });
+    expect(screen.queryByRole("button", { name: "数据管理" })).not.toBeInTheDocument();
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "项目设置" }));
+    expect(location).toHaveTextContent(/^\/projects\/p1\/settings$/);
+
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "数据管理" }));
+    expect(location).toHaveTextContent(/^\/projects\/p1\/data-manager\?section=overview$/);
+
+    fireEvent.click(screen.getByRole("button", { name: "打开 Demo项目 工作台" }));
+    expect(location).toHaveTextContent(/^\/workbench\/p1$/);
   });
 
   it("restores status from the URL and tab changes the query", () => {
@@ -146,10 +161,10 @@ describe("AdminProjectsDashboard", () => {
     expect(mockUseProjectPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: "pending_review" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "已完成" }));
-    expect(screen.getByTestId("location-search").textContent).toContain("status=completed");
-    expect(screen.getByTestId("location-search").textContent).toContain("new=1");
-    expect(screen.getByTestId("location-search").textContent).toContain("from=p1");
+    fireEvent.click(screen.getByRole("radio", { name: "已完成" }));
+    expect(screen.getByTestId("location").textContent).toContain("status=completed");
+    expect(screen.getByTestId("location").textContent).toContain("new=1");
+    expect(screen.getByTestId("location").textContent).toContain("from=p1");
     expect(mockUseProjectPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: "completed" }),
     );
@@ -179,14 +194,14 @@ describe("AdminProjectsDashboard", () => {
     });
     expect(screen.getByTestId("cp-wizard")).toBeInTheDocument();
     expect(input).toHaveValue("car");
-    expect(screen.getByTestId("location-search").textContent).toContain("new=1");
+    expect(screen.getByTestId("location").textContent).toContain("new=1");
 
     await act(async () => {
       vi.advanceTimersByTime(250);
     });
     expect(input).toHaveValue("car");
     expect(mockUseProjectPage).toHaveBeenLastCalledWith(expect.objectContaining({ search: "car" }));
-    const search = screen.getByTestId("location-search").textContent ?? "";
+    const search = screen.getByTestId("location").textContent ?? "";
     expect(search).toContain("q=car");
     expect(search).toContain("new=1");
   });

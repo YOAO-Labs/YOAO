@@ -95,8 +95,8 @@ describe("Step5Datasets", () => {
     });
     expect(screen.getByText("nuScenes")).toBeInTheDocument();
     expect(screen.getByText(/时序/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /nuScenes/ }));
-    expect(screen.getByLabelText("按 scene 分包")).toBeChecked();
+    fireEvent.click(screen.getByRole("option", { name: /nuScenes/ }));
+    expect(screen.getByRole("radio", { name: "按 scene 分包" })).toBeChecked();
   });
 
   it("无匹配数据集时显示 kind 空态", () => {

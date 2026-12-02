@@ -5,14 +5,13 @@ import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { TabRow } from "@/components/ui/TabRow";
 import { asyncJobsApi, type AsyncJob, type AsyncJobStatus } from "@/api/asyncJobs";
 import { VideoTrackerJobsPanel } from "@/pages/ModelMarket/VideoTrackerJobsPage";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -23,7 +22,6 @@ import styles from "./AIPreAnnotateJobsPage.module.css";
 
 type StatusFilter = "" | AsyncJobStatus;
 
-const JOB_TABS = ["图像", "视频"];
 const IMAGE_JOB_KINDS = ["batch_predict", "prediction_retry"];
 const STATUS_ORDER: AsyncJobStatus[] = ["pending", "running", "completed", "failed", "cancelled"];
 
@@ -44,27 +42,31 @@ export default function AIPreAnnotateJobsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "video" ? "video" : "image";
   const projectId = searchParams.get("project_id") ?? undefined;
-  const setTab = (next: "image" | "video") => {
-    setSearchParams((prev) => {
-      const n = new URLSearchParams(prev);
-      n.set("tab", next);
-      return n;
-    });
+  const setTab = (next: typeof tab | null) => {
+    if (next === null) return;
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", next);
+    setSearchParams(params);
   };
 
   return (
-    <div className={styles.page}>
-      <TabRow
-        tabs={JOB_TABS}
-        active={tab === "video" ? "视频" : "图像"}
-        onChange={(label) => setTab(label === "视频" ? "video" : "image")}
-      />
-      {tab === "video" ? (
-        <VideoTrackerJobsPanel projectId={projectId} />
-      ) : (
+    <Tabs
+      className={`${listStyles.pane} gap-4`}
+      value={tab}
+      activation="manual"
+      onValueChange={setTab}
+    >
+      <TabsList aria-label="任务类型">
+        <TabsTab value="image">图像</TabsTab>
+        <TabsTab value="video">视频</TabsTab>
+      </TabsList>
+      <TabsPanel value="image" className={listStyles.pane}>
         <ImageJobsPanel projectId={projectId} />
-      )}
-    </div>
+      </TabsPanel>
+      <TabsPanel value="video" className={listStyles.pane}>
+        <VideoTrackerJobsPanel projectId={projectId} />
+      </TabsPanel>
+    </Tabs>
   );
 }
 
@@ -227,7 +229,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
   }, [jobsQ.data, lastPage, page, searchDraftPending, setSearchParams]);
 
   return (
-    <Card>
+    <section aria-label="图像任务历史" className={listStyles.pane}>
       <div className={styles.cardHeader}>
         <span className="shrink-0">图片预标任务 ({total})</span>
         <FilterGroup compact label="筛选" hideLabel className="flex-wrap">
@@ -261,7 +263,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           />
         </FilterGroup>
       </div>
-      <div className={styles.cardBody}>
+      <div className={`${listStyles.viewport} px-4`}>
         {jobsQ.isLoading ? (
           <div className={styles.message}>加载中…</div>
         ) : items.length === 0 ? (
@@ -306,20 +308,18 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
             </div>
           </div>
         )}
-
-        <ListPagination
-          label="图片预标任务"
-          page={page - 1}
-          pageSize={pageSize}
-          total={total}
-          hasNext={hasNext}
-          loading={jobsQ.isFetching}
-          onPageChange={(next) => updateImageUrl({ page: next + 1 }, { replace: false })}
-          onPageSizeChange={(size) =>
-            updateImageUrl({ page: 1, pageSize: size }, { replace: false })
-          }
-        />
       </div>
+
+      <ListPagination
+        label="图片预标任务"
+        page={page - 1}
+        pageSize={pageSize}
+        total={total}
+        hasNext={hasNext}
+        loading={jobsQ.isFetching}
+        onPageChange={(next) => updateImageUrl({ page: next + 1 }, { replace: false })}
+        onPageSizeChange={(size) => updateImageUrl({ page: 1, pageSize: size }, { replace: false })}
+      />
       {selectedJobId && (
         <AsyncJobDetailModal
           key={selectedJobId}
@@ -332,7 +332,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           }}
         />
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -482,8 +482,13 @@ function JobProgress({ job }: { job: AsyncJob }) {
 }
 
 function StatusBadge({ status }: { status: AsyncJobStatus }) {
-  if (status === "pending") return <Badge variant="ai">排队中</Badge>;
-  if (status === "running") return <Badge variant="ai">运行中</Badge>;
+  if (status === "pending") return <Badge>排队中</Badge>;
+  if (status === "running")
+    return (
+      <Badge variant="success" dot>
+        运行中
+      </Badge>
+    );
   if (status === "completed") return <Badge variant="success">已完成</Badge>;
   if (status === "failed") return <Badge variant="danger">失败</Badge>;
   return <Badge variant="default">已取消</Badge>;

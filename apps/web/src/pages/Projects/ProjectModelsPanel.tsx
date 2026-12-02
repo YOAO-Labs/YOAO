@@ -47,7 +47,7 @@ import { trainingRecordPath, useTrainingListFilters } from "../Training/Training
 import { metricLabel, trainingTaskLabel, trainingTaskOf } from "../Training/trainingPresentation";
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const states: Record<string, string> = {
   checking: "检查中",
   ready: "加载与试用通过",
@@ -94,7 +94,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
       </p>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {Object.entries(metrics).map(([key, value]) => (
-          <div key={key} className="rounded-md bg-background p-2">
+          <div key={key} className="min-w-0 py-2">
             <dt className="text-muted-foreground">{metricLabel(key)}</dt>
             <dd className="mt-1 font-mono">{numeric(value)}</dd>
           </div>
@@ -107,7 +107,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
       )}
       {perClass.length > 0 && (
         <details>
-          <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="cursor-pointer rounded-sm">
             分类别结果（仅列出验证集中出现的类别）
           </summary>
           <div className="mt-2 overflow-x-auto">
@@ -147,9 +147,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
         </details>
       )}
       <details>
-        <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          来源与评估范围
-        </summary>
+        <summary className="cursor-pointer rounded-sm">来源与评估范围</summary>
         <dl className="mt-2 space-y-1 text-muted-foreground">
           <div className="flex items-center gap-1">
             实验：
@@ -817,7 +815,7 @@ function ModelsContent({
           taskFilter={
             <select
               aria-label="模型与发布任务"
-              className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
               value={selectedTask}
               onChange={(event) =>
                 updateModelParams({
@@ -857,12 +855,12 @@ function ModelsContent({
           }}
         >
           {selectedTask === "all" && (
-            <p className="border-t border-border p-4 text-xs text-muted-foreground">
+            <p className="p-4 text-xs text-muted-foreground">
               选择目标检测或实例分割，可使用对应默认模型预标注并查看切换记录。
             </p>
           )}
           {mode === "list" && (current?.model_version_id || jobId) && (
-            <section aria-label="使用默认预标模型" className="border-t border-border p-4">
+            <section aria-label="使用默认预标模型" className="p-4">
               <h3 className="text-sm font-semibold">使用默认预标模型</h3>
               {current && (
                 <p className="mt-2 break-all text-xs text-muted-foreground">
@@ -995,7 +993,7 @@ function ModelsContent({
                     </p>
                   )}
                   <Link
-                    className="mt-2 inline-block text-primary hover:underline"
+                    className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     to={`/projects/${projectId}/annotate`}
                   >
                     前往工作台修正与确认
@@ -1010,15 +1008,13 @@ function ModelsContent({
             </section>
           )}
           {mode === "list" && modelTask && (
-            <details className="border-t border-border p-4 text-xs">
-              <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                默认预标切换记录
-              </summary>
-              <div className="mt-3 space-y-2">
+            <details className="p-4 text-xs">
+              <summary className="cursor-pointer rounded-sm">默认预标切换记录</summary>
+              <div className="mt-3 divide-y divide-border">
                 {releases.data?.items.map((release) => (
                   <div
                     key={release.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 py-3"
                   >
                     <span className="inline-flex flex-wrap items-center gap-1">
                       第 {release.generation} 次切换 · {modelName(release)}
@@ -1110,10 +1106,7 @@ function ModelsContent({
           )}
           {activeModel && (
             <div
-              className={cn(
-                "min-w-0 space-y-4",
-                !publicationOnly && "mt-5 rounded-xl border border-border bg-card p-4 sm:p-5",
-              )}
+              className={cn("min-w-0 space-y-4", !publicationOnly && "mt-5 px-4 sm:px-5")}
               role="region"
               aria-label="模型版本详情"
             >
@@ -1276,9 +1269,7 @@ function ModelsContent({
                 className="mt-3 text-xs leading-relaxed text-muted-foreground"
                 open={!backends.isPending && !backends.isError && readyBackends.length === 0}
               >
-                <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  配置推理服务
-                </summary>
+                <summary className="cursor-pointer rounded-sm">配置推理服务</summary>
                 <p className="mt-2">
                   推理服务负责加载候选模型并生成预标注。只有本项目已启用、配置 Token
                   认证且在线的服务可用于加载。
@@ -1296,7 +1287,7 @@ function ModelsContent({
                         </span>
                         {canAccessPage("model-market") && (
                           <Link
-                            className="text-primary hover:underline"
+                            className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                             to={`/model-market?${new URLSearchParams({
                               tab: "registry",
                               registry_view: "instances",
@@ -1328,14 +1319,14 @@ function ModelsContent({
                 <div className="mt-3 flex flex-wrap gap-3">
                   {canAccessPage("model-market") && (
                     <Link
-                      className="text-primary hover:underline"
+                      className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       to="/model-market?tab=registry&registry_view=instances"
                     >
                       {role === "super_admin" ? "去注册管理" : "查看已注册的推理服务"}
                     </Link>
                   )}
                   <Link
-                    className="text-primary hover:underline"
+                    className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     to={`/projects/${projectId}/settings?section=ml-backends`}
                   >
                     去项目设置启用
@@ -1343,7 +1334,7 @@ function ModelsContent({
                 </div>
               </details>
               {detail.data?.deployments.map((deployment) => (
-                <div key={deployment.id} className="mt-4 rounded-md border border-border p-3">
+                <div key={deployment.id} className="pt-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant={

@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
@@ -217,25 +218,19 @@ export function StatusBar({
         <Sep />
         {diffMode !== undefined && onSetDiffMode && (
           <>
-            <div className="flex gap-0.5">
+            <SegmentedControl
+              aria-label="审核图层"
+              value={diffMode}
+              onValueChange={(next) => {
+                if (next !== null) onSetDiffMode(next);
+              }}
+            >
               {(["final", "raw", "diff"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => onSetDiffMode(m)}
-                  className={cn(
-                    "cursor-pointer appearance-none border border-border px-2 py-px text-xs",
-                    m === "final" && "rounded-l",
-                    m === "diff" && "rounded-r",
-                    diffMode === m
-                      ? "border-brand/30 bg-brand/10 text-brand"
-                      : "bg-card text-muted-foreground",
-                  )}
-                >
+                <SegmentedControlItem key={m} value={m} className="h-6 px-2">
                   {m === "final" ? "仅最终" : m === "raw" ? "仅 AI" : "叠加"}
-                </button>
+                </SegmentedControlItem>
               ))}
-            </div>
+            </SegmentedControl>
             <Sep />
           </>
         )}
@@ -294,7 +289,7 @@ export function StatusBar({
           <span
             className={cn(
               "size-1.5 flex-shrink-0 rounded-full",
-              preannotationConn === "open" && "bg-emerald-500",
+              preannotationConn === "open" && "bg-status-positive",
               preannotationConn === "reconnecting" && "bg-amber-500",
               preannotationConn === "failed" && "bg-muted-foreground",
             )}

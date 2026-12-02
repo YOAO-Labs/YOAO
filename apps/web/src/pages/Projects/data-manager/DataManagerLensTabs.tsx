@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import type { DataManagerEntityScope } from "@/api/taskViews";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
+import { listStyles } from "@/components/ui/listStyles";
 
 const LABELS: Record<DataManagerEntityScope, string> = {
   tasks: "任务",
@@ -24,16 +25,16 @@ export function DataManagerLensTabs({
     <Tabs
       value={scope}
       onValueChange={(value) => onScopeChange(value as DataManagerEntityScope)}
-      className="flex flex-col"
+      className={listStyles.pane}
     >
-      <TabsList variant="line" aria-label="Data Manager 数据粒度" className="shrink-0">
+      <TabsList aria-label="Data Manager 数据粒度">
         {availableScopes.map((item) => (
           <TabsTrigger key={item} value={item}>
             {LABELS[item]}
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value={scope} className="outline-none">
+      <TabsContent value={scope} className={listStyles.pane}>
         {children}
       </TabsContent>
     </Tabs>

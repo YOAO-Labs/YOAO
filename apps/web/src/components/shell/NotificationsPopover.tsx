@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
@@ -57,7 +57,7 @@ const TONE_CLASS: Record<NotificationTone, string> = {
   danger: "bg-status-danger-soft text-status-danger",
   success: "bg-status-positive-soft text-status-positive",
   ai: "bg-status-info-soft text-status-info",
-  accent: "bg-brand/10 text-brand",
+  accent: "bg-status-info-alt-soft text-status-info-alt",
 };
 
 function relativeTime(iso: string): string {
@@ -253,7 +253,7 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
     <div
       className={clsx(
         "group flex items-start gap-2.5 border-b border-border px-3.5 py-2.5",
-        isUnread && "bg-brand/10",
+        isUnread && "bg-selected",
       )}
     >
       <button
@@ -266,12 +266,12 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
           className={clsx(
             "relative mt-px inline-flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md border",
             TONE_CLASS[visual.tone],
-            isUnread ? "border-brand" : "border-border",
+            isUnread ? "border-strong" : "border-border",
           )}
         >
           <Icon name={visual.icon} size={14} />
           {isUnread && (
-            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full border border-popover bg-brand" />
+            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full border border-popover bg-foreground" />
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -477,7 +477,7 @@ export function NotificationsPopover({
           <span
             data-testid="notifications-unread-badge"
             aria-hidden="true"
-            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-2xs font-semibold leading-[13px] text-primary-foreground"
+            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
           >
             {badgeText}
           </span>
@@ -601,7 +601,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => clearRead.mutate()}
               disabled={clearRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand disabled:cursor-not-allowed"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               清空已读
             </button>
@@ -611,7 +611,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => markAllRead.mutate()}
               disabled={markAllRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand disabled:cursor-not-allowed"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               全部已读
             </button>
@@ -619,27 +619,27 @@ function NotificationsPanel({
         </div>
       </div>
 
-      <FilterGroup
-        label="通知类型筛选"
-        hideLabel
-        compact
-        className="shrink-0 border-b border-border px-3.5 py-2.5"
-      >
-        <div className="grid min-w-0 flex-1 grid-cols-3 gap-1.5 sm:grid-cols-6">
+      <div className="shrink-0 border-b border-border px-3.5 py-2.5">
+        <SegmentedControl
+          aria-label="通知类型筛选"
+          value={activeFilter}
+          onValueChange={(next) => {
+            if (next !== null) setActiveFilter(next);
+          }}
+          className="grid w-full grid-cols-3 sm:grid-cols-6"
+        >
           {FILTERS.map((filter) => (
-            <FilterToggle
+            <SegmentedControlItem
               key={filter.key}
-              compact
-              active={activeFilter === filter.key}
-              onClick={() => setActiveFilter(filter.key)}
-              className="min-h-[30px] px-1 text-xs"
+              value={filter.key}
+              className="px-1"
               data-testid={`notification-filter-${filter.key}`}
             >
               {filter.label}
-            </FilterToggle>
+            </SegmentedControlItem>
           ))}
-        </div>
-      </FilterGroup>
+        </SegmentedControl>
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {notificationsQ.isPending ? (
@@ -653,7 +653,7 @@ function NotificationsPanel({
             <button
               type="button"
               onClick={() => void notificationsQ.refetch()}
-              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-brand"
+              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent"
             >
               重试
             </button>
@@ -690,7 +690,7 @@ function NotificationsPanel({
         <div className="shrink-0 border-t border-border px-3.5 py-2.5">
           <button
             type="button"
-            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs text-brand disabled:cursor-not-allowed disabled:text-muted-foreground"
+            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
             disabled={notificationsQ.isFetchingNextPage}
             onClick={() => notificationsQ.fetchNextPage()}
           >

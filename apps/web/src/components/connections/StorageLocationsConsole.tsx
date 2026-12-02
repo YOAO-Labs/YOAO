@@ -1,7 +1,9 @@
 import { storageAccessDenied } from "./storageQueryState";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs } from "@ui-sdk/react/tabs";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
 import type { StorageLocationOut } from "@/api/generated/types.gen";
@@ -67,27 +69,46 @@ const CAPABILITY: Record<string, string> = {
 };
 type Location = StorageLocationOut & { allowed_actions?: string[] };
 
-export function StorageLocationsConsole() {
-  const revision = useSessionRevision();
-  const { role } = usePermissions();
-  return <ConsoleOwner key={`${revision}/${role}`} />;
+export interface StorageLocationsConsoleProps {
+  usagePanel?: ReactNode;
+  videoFailuresPanel?: ReactNode;
 }
 
-function ConsoleOwner() {
+export function StorageLocationsConsole({
+  usagePanel,
+  videoFailuresPanel,
+}: StorageLocationsConsoleProps = {}) {
+  const revision = useSessionRevision();
+  const { role } = usePermissions();
+  return (
+    <ConsoleOwner
+      key={`${revision}/${role}`}
+      usagePanel={usagePanel}
+      videoFailuresPanel={videoFailuresPanel}
+    />
+  );
+}
+
+function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsoleProps) {
   const { role } = usePermissions();
   const owner = useAuthStore((s) => `${s.user?.id}/${s.sessionId}/${s.user?.role}`);
   const location = useLocation();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const allowed = role === "super_admin" || role === "project_admin";
+  const rawTab = params.get("tab");
   const tab =
-    params.get("tab") === "agents"
+    rawTab === "agents"
       ? "agents"
-      : params.get("tab") === "migration"
+      : rawTab === "migration"
         ? "migration"
-        : params.get("tab") === "bindings"
+        : rawTab === "bindings"
           ? "bindings"
-          : "locations";
+          : rawTab === "usage"
+            ? "usage"
+            : rawTab === "video-failures"
+              ? "video-failures"
+              : "locations";
   const rawId = params.get("location") ?? "";
   const locationId = UUID.test(rawId) ? rawId : "";
   const pageValue = Number(params.get("page") ?? 1);
@@ -158,7 +179,10 @@ function ConsoleOwner() {
     | Location
     | undefined;
   const returnLink = returnTo && (
-    <Link className="mb-4 inline-block text-sm text-brand underline" to={returnTo}>
+    <Link
+      className="mb-4 inline-block text-sm text-foreground underline decoration-border-strong underline-offset-2"
+      to={returnTo}
+    >
       返回数据集
       {new URL(returnTo, "https://dataset.invalid").searchParams.has("import") ? "导入" : "工作台"}
     </Link>
@@ -167,46 +191,42 @@ function ConsoleOwner() {
   return (
     <>
       {returnLink}
-      <nav aria-label="存储管理视图" className="mb-4 flex flex-wrap gap-2">
-        <Button
-          aria-pressed={tab === "locations"}
-          variant={tab === "locations" ? "primary" : "default"}
-          onClick={() => patch({ tab: "locations" })}
-        >
-          存储位置
-        </Button>
-        <Button
-          aria-pressed={tab === "bindings"}
-          variant={tab === "bindings" ? "primary" : "default"}
-          onClick={() => patch({ tab: "bindings" })}
-        >
-          用途映射
-        </Button>
-        <Button
-          aria-pressed={tab === "migration"}
-          variant={tab === "migration" ? "primary" : "default"}
-          onClick={() => patch({ tab: "migration" })}
-        >
-          迁移准备
-        </Button>
-        {role === "super_admin" && (
-          <Button
-            aria-pressed={tab === "agents"}
-            variant={tab === "agents" ? "primary" : "default"}
-            onClick={() => patch({ tab: "agents" })}
-          >
-            站点与 Agent
-          </Button>
-        )}
-      </nav>
+      <Tabs
+        value={tab}
+        onValueChange={(next) => patch({ tab: next })}
+        activation="manual"
+        className="mb-4"
+      >
+        <PageTabsList aria-label="存储管理视图">
+          <PageTab value="locations">存储位置</PageTab>
+          <PageTab value="bindings">用途映射</PageTab>
+          <PageTab value="migration">迁移准备</PageTab>
+          {role === "super_admin" && <PageTab value="agents">站点与 Agent</PageTab>}
+          {role === "super_admin" && <PageTab value="usage">平台对象占用</PageTab>}
+          <PageTab value="video-failures">视频资产失败</PageTab>
+        </PageTabsList>
+      </Tabs>
       {tab === "agents" ? (
         <SiteAgentsPanel />
       ) : tab === "migration" ? (
         <MigrationInventoryPanel />
+      ) : tab === "usage" ? (
+        role !== "super_admin" ? (
+          <Card>
+            <div className="p-4">
+              <h2 className="mb-1 text-md font-semibold">平台对象占用</h2>
+              <p className="text-xs text-muted-foreground">平台对象占用仅超级管理员可查看。</p>
+            </div>
+          </Card>
+        ) : (
+          (usagePanel ?? null)
+        )
+      ) : tab === "video-failures" ? (
+        (videoFailuresPanel ?? null)
       ) : tab === "bindings" ? (
         <Card>
           <div className="p-4">
-            <h2 className="mb-1 text-sm font-semibold">平台用途映射</h2>
+            <h2 className="mb-1 text-md font-semibold">平台用途映射</h2>
             <p className="mb-3 text-xs text-muted-foreground">
               用途与物理桶独立计列；已配置表示用途映射有效，不代表位置在线或迁移完成。
             </p>
@@ -250,7 +270,7 @@ function ConsoleOwner() {
                             <td className="px-2 py-2">
                               {binding?.location_id ? (
                                 <Link
-                                  className="text-brand underline"
+                                  className="text-foreground underline decoration-border-strong underline-offset-2"
                                   to={`/storage?${new URLSearchParams({ tab: "locations", location: binding.location_id, ...(returnTo ? { returnTo } : {}) })}`}
                                 >
                                   查看位置
@@ -360,7 +380,7 @@ function ConsoleOwner() {
           <Card>
             <div className="p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">存储位置</h2>
+                <h2 className="text-md font-semibold">存储位置</h2>
                 <span className="text-xs text-muted-foreground">
                   {locationData?.total ?? "…"} 个
                 </span>
@@ -424,7 +444,7 @@ function ConsoleOwner() {
                       >
                         <td className="min-w-0 sm:min-w-40">
                           <button
-                            className="break-all text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="break-all text-left text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2"
                             onClick={(event) => {
                               dialogTrigger.current = event.currentTarget;
                               setCreateKind(null);
@@ -624,13 +644,13 @@ function ConsoleOwner() {
                             尚无探测记录；声明能力尚未在节点核验。
                           </p>
                         ) : (
-                          <ul className="space-y-2 text-xs">
+                          <ul className="divide-y divide-border text-xs">
                             {probeData?.map((probe) => {
                               const stale =
                                 new Date(probe.expires_at).getTime() <= now ||
                                 probe.code === "stale";
                               return (
-                                <li key={probe.node_id} className="rounded-md bg-muted p-2">
+                                <li key={probe.node_id} className="py-2">
                                   <div className="text-sm font-medium">
                                     {probe.node_id} ·{" "}
                                     {stale ? "已过期" : probe.ok ? "探测通过" : "探测未通过"} ·{" "}

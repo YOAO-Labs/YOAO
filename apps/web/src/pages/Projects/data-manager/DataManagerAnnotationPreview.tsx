@@ -404,7 +404,7 @@ export default function DataManagerAnnotationPreview({
               {failedMaskIds.length} 个掩码加载失败
               <button
                 type="button"
-                className="ml-1 rounded-sm text-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="ml-1 rounded-sm text-foreground underline"
                 onClick={() => failedMaskIds.forEach((id) => retryMask(id))}
               >
                 重试掩码

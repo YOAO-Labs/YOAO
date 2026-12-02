@@ -31,12 +31,12 @@
 
 .stepDotActive,
 .stepDotDone {
-  color: var(--sc-card);
-  background: var(--sc-brand);
+  color: var(--sc-primary-foreground);
+  background: var(--sc-primary);
 }
 
 .stepDotActive {
-  border: 2px solid color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-primary);
 }
 
 .stepLabel {
@@ -48,7 +48,7 @@
 
 .stepLabelActive,
 .stepLabelDone {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .stepLabelActive {
@@ -63,7 +63,7 @@
 }
 
 .stepLineDone {
-  background: var(--sc-brand);
+  background: var(--sc-foreground);
 }
 
 .stackLarge,
@@ -108,11 +108,10 @@
   padding: 8px 11px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
-  outline: none;
 }
 
 .inputInvalid {
@@ -121,38 +120,6 @@
 
 .textarea {
   resize: vertical;
-}
-
-.segmented {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.modeTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.segmentButton {
-  padding: 6px 12px;
-  color: var(--sc-foreground);
-  font-size: 12.5px;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-
-.modeButton {
-  padding: 6px 14px;
-}
-
-.segmentButtonActive {
-  color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  border-color: var(--sc-brand);
 }
 
 .dropZone {
@@ -168,8 +135,8 @@
 }
 
 .dropZoneHover {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
-  border-color: var(--sc-brand);
+  background: var(--sc-accent);
+  border-color: var(--sc-border-strong);
 }
 
 .uploadIcon,
@@ -184,11 +151,7 @@
 .dropTitle {
   margin-bottom: 4px;
   color: var(--sc-foreground);
-  font-size: 13.5px;
-}
-
-.accentText {
-  color: var(--sc-brand);
+  font-size: 14px;
 }
 
 .dropHint,
@@ -198,7 +161,7 @@
 }
 
 .dropHint {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .hiddenInput {
@@ -264,7 +227,7 @@
 
 .fileRow {
   padding: 6px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .fileRow:not(:last-child),
@@ -311,12 +274,12 @@
 .summaryPanel {
   display: flex;
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--sc-muted);
 }
 
 .runningText {
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
 }
 
 .progressPanel {
@@ -327,11 +290,10 @@
 
 .progressItem {
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
-.successIcon,
-.successText {
+.successIcon {
   color: var(--sc-positive);
 }
 
@@ -417,7 +379,7 @@
   margin-top: 6px;
   overflow: auto;
   scrollbar-gutter: stable;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .errorRow {
@@ -433,7 +395,7 @@
 .zipError {
   padding: 10px 12px;
   color: var(--sc-destructive);
-  font-size: 12.5px;
+  font-size: 13px;
   background: color-mix(in srgb, var(--sc-destructive) 14%, transparent);
   border: 1px solid var(--sc-destructive);
   border-radius: var(--radius-md);
@@ -442,7 +404,7 @@
 .connectionJobHint {
   padding: 10px 12px;
   color: var(--sc-muted-foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);

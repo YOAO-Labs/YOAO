@@ -12,6 +12,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { dashboardApi } from "@/api/dashboard";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { useTheme } from "@/hooks/useTheme";
@@ -21,7 +24,6 @@ import styles from "./MyPerformancePage.module.css";
 const PERIOD = "4w";
 
 const WEEK_LABELS = ["前 3 周", "前 2 周", "上周", "本周"];
-type KpiTone = "accent" | "success" | "warning" | "danger" | "neutral";
 
 function cssVar(name: string): string {
   if (typeof window === "undefined") return "";
@@ -35,7 +37,7 @@ export function MyPerformancePage() {
   });
 
   useTheme();
-  const accent = cssVar("--sc-brand");
+  const accent = cssVar("--sc-chart-1");
   const muted = cssVar("--sc-muted-foreground");
   const danger = cssVar("--sc-destructive");
   const gridColor = cssVar("--sc-border");
@@ -120,52 +122,31 @@ export function MyPerformancePage() {
     return Math.max(0, 100 - sum);
   }, [data]);
 
-  const qualityTone: KpiTone =
-    !data || data.quality_score >= 90 ? "success" : data.quality_score >= 70 ? "warning" : "danger";
-
-  const firstPassTone: KpiTone =
-    !data || data.first_pass_yield === null
-      ? "neutral"
-      : data.first_pass_yield >= 0.9
-        ? "success"
-        : data.first_pass_yield >= 0.75
-          ? "warning"
-          : "danger";
-
   return (
-    <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
-          <h1 className={styles.title}>我的绩效</h1>
-          <p className={styles.subtitle}>
-            自己的产出趋势对标团队均线，帮助自我改进。统计窗口：近 4 周，数据实时统计。
-          </p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title={NAV.myPerformance.label}
+        description="自己的产出趋势对标团队均线，帮助自我改进。统计窗口：近 4 周，数据实时统计。"
+      />
 
       {perfQ.isError && <div className={styles.notReady}>绩效数据暂不可用，请稍后再试。</div>}
 
       {data && (
         <>
-          <div className={styles.kpiGrid}>
-            <KpiCard
+          <StatStrip className="lg:grid-cols-5">
+            <StatCard
               icon="activity"
               label="本期产出"
-              value={data.throughput.toLocaleString()}
-              caption={`本周 ${formatMaybeNumber(latestMine)} / 团队 ${formatMaybeNumber(
-                latestTeam,
-              )}`}
-              tone="accent"
+              value={data.throughput}
+              hint={`本周 ${formatMaybeNumber(latestMine)} / 团队 ${formatMaybeNumber(latestTeam)}`}
             />
-            <KpiCard
+            <StatCard
               icon="checkCircle"
               label="质量分"
-              value={`${data.quality_score}`}
-              suffix="/100"
-              caption={avgQuality === null ? "暂无趋势样本" : `4 周均值 ${avgQuality}`}
-              tone={qualityTone}
+              value={`${data.quality_score}/100`}
+              hint={avgQuality === null ? "暂无趋势样本" : `4 周均值 ${avgQuality}`}
             />
-            <KpiCard
+            <StatCard
               icon="arrowRight"
               label="周环比"
               value={
@@ -173,17 +154,10 @@ export function MyPerformancePage() {
                   ? "—"
                   : `${data.weekly_compare_pct > 0 ? "+" : ""}${data.weekly_compare_pct}%`
               }
-              positive={data.weekly_compare_pct !== null && data.weekly_compare_pct >= 0}
-              caption={data.weekly_compare_pct === null ? "暂无上周对比" : "相对上周产出"}
-              tone={
-                data.weekly_compare_pct === null
-                  ? "neutral"
-                  : data.weekly_compare_pct >= 0
-                    ? "success"
-                    : "danger"
-              }
+              trend={data.weekly_compare_pct ?? undefined}
+              hint={data.weekly_compare_pct === null ? "暂无上周对比" : "相对上周产出"}
             />
-            <KpiCard
+            <StatCard
               icon="clock"
               label="耗时 p50 / p95"
               value={
@@ -193,20 +167,17 @@ export function MyPerformancePage() {
                     )}s`
                   : "—"
               }
-              caption={`耗时样本 ${durationSampleCount.toLocaleString()} 次`}
-              tone="neutral"
+              hint={`耗时样本 ${durationSampleCount.toLocaleString()} 次`}
             />
-            <KpiCard
+            <StatCard
               icon="shield"
               label="首过率"
               value={
                 data.first_pass_yield === null ? "—" : `${Math.round(data.first_pass_yield * 100)}%`
               }
-              suffix={data.first_pass_yield === null ? undefined : "一次通过"}
-              caption={`Reject ${rejectTotal.toLocaleString()} 次`}
-              tone={firstPassTone}
+              hint={`Reject ${rejectTotal.toLocaleString()} 次`}
             />
-          </div>
+          </StatStrip>
 
           <div className={styles.grid}>
             <div className={`${styles.card} ${styles.cardWide}`}>
@@ -404,50 +375,13 @@ export function MyPerformancePage() {
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }
 
 function formatMaybeNumber(value: number | null): string {
   if (value === null) return "—";
   return value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-}
-
-function KpiCard({
-  icon,
-  label,
-  value,
-  suffix,
-  positive,
-  caption,
-  tone = "neutral",
-}: {
-  icon: IconName;
-  label: string;
-  value: string;
-  suffix?: string;
-  positive?: boolean;
-  caption?: string;
-  tone?: KpiTone;
-}) {
-  return (
-    <div className={styles.kpiCard} data-tone={tone}>
-      <div className={styles.kpiTop}>
-        <span className={styles.kpiIcon}>
-          <Icon name={icon} size={14} />
-        </span>
-        <span className={styles.kpiLabel}>{label}</span>
-      </div>
-      <div
-        className={styles.kpiValue}
-        data-positive={positive === undefined ? undefined : positive}
-      >
-        {value}
-        {suffix && <span className={styles.kpiSuffix}>{suffix}</span>}
-      </div>
-      {caption && <div className={styles.kpiCaption}>{caption}</div>}
-    </div>
-  );
 }
 
 function EmptyState({ icon, text }: { icon: IconName; text: string }) {

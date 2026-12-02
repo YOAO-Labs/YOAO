@@ -52,12 +52,12 @@ describe("ProjectFilterPanel", () => {
       "data-filter-panel",
       "popover",
     );
-    await user.click(screen.getByRole("button", { name: "已完成" }));
+    await user.click(screen.getByRole("radio", { name: "已完成" }));
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(apply).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    expect(screen.getByRole("button", { name: "已完成" })).toHaveAttribute("aria-pressed", "false");
-    await user.click(screen.getByRole("button", { name: "进行中" }));
+    expect(screen.getByRole("radio", { name: "已完成" })).toHaveAttribute("aria-checked", "false");
+    await user.click(screen.getByRole("radio", { name: "进行中" }));
     await user.click(screen.getByRole("button", { name: "应用" }));
     expect(apply).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ status: "in_progress" }));
@@ -74,9 +74,9 @@ describe("ProjectFilterPanel", () => {
     await user.keyboard("{Escape}");
     expect(apply).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    expect(screen.getByRole("button", { name: "已完成" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "已完成" })).toHaveAttribute("aria-checked", "true");
     rerender(<Harness initial={{ ...EMPTY_FILTERS, status: "in_progress" }} onApply={apply} />);
-    expect(screen.getByRole("button", { name: "进行中" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "进行中" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("keeps selected members during option search and rejects reversed dates", async () => {
@@ -102,7 +102,7 @@ describe("ProjectFilterPanel", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("alert")).toHaveTextContent("成员加载失败");
     expect(within(dialog).queryByText("暂无成员")).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "我参与的" })).toBeDisabled();
+    expect(within(dialog).getByRole("radio", { name: "我参与的" })).toBeDisabled();
   });
 });
 

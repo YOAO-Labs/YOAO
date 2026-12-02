@@ -2,12 +2,25 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test/queryClient";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useSearchParams } from "react-router-dom";
+import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { copyToClipboard } from "@/lib/clipboard";
 
 vi.mock("@/components/connections/StorageLocationsConsole", () => ({
-  StorageLocationsConsole: () => <div data-testid="locations-console" />,
+  StorageLocationsConsole: ({
+    usagePanel,
+    videoFailuresPanel,
+  }: {
+    usagePanel?: ReactNode;
+    videoFailuresPanel?: ReactNode;
+  }) => {
+    const [params] = useSearchParams();
+    const tab = params.get("tab") ?? "locations";
+    if (tab === "usage") return <>{usagePanel}</>;
+    if (tab === "video-failures") return <>{videoFailuresPanel}</>;
+    return <div data-testid="locations-console" />;
+  },
 }));
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn() }));
 
@@ -82,13 +95,13 @@ const queryClients: ReturnType<typeof createTestQueryClient>[] = [];
 afterEach(() => {
   queryClients.splice(0).forEach((client) => client.clear());
 });
-function renderUI() {
+function renderUI(initialPath = "/storage?tab=video-failures") {
   const client = createTestQueryClient();
   queryClients.push(client);
   return {
     ...render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[initialPath]}>
           <StoragePage />
         </MemoryRouter>
       </QueryClientProvider>,
@@ -113,12 +126,14 @@ describe("StoragePage", () => {
     });
   });
 
-  it("renders the location console without bucket scans or a duplicate dataset query", () => {
-    renderUI();
+  it("renders the location console without bucket scans, video failure queries, or a duplicate dataset query", () => {
+    renderUI("/storage");
     expect(screen.getByText("存储管理")).toBeInTheDocument();
     expect(screen.getByTestId("locations-console")).toBeInTheDocument();
     expect(mockUseStorageBuckets).not.toHaveBeenCalled();
+    expect(mockUseVideoAssetFailures).not.toHaveBeenCalled();
     expect(mockUseDatasets).not.toHaveBeenCalled();
+    expect(screen.queryByText("视频资产失败")).not.toBeInTheDocument();
     expect(screen.queryByText("总容量")).not.toBeInTheDocument();
   });
 
@@ -165,7 +180,7 @@ describe("StoragePage", () => {
     mockUseVideoAssetFailures.mockReturnValue({ data, isLoading: false, isError: true });
     rerender(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={["/storage?tab=video-failures"]}>
           <StoragePage />
         </MemoryRouter>
       </QueryClientProvider>,

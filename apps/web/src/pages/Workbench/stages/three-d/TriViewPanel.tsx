@@ -13,11 +13,12 @@ const TRI_AXIS_GLYPH =
   "absolute left-1.5 bottom-1 z-local-2 w-[42px] h-[42px] pointer-events-none [filter:drop-shadow(0_0_5px_var(--sc-muted))]";
 const TRI_AXIS_PATH =
   "[fill:none] [stroke:currentColor] [stroke-width:2] [stroke-linecap:round] [stroke-linejoin:round] [vector-effect:non-scaling-stroke]";
-const TRI_AXIS_TEXT = "[fill:currentColor] font-mono text-xs font-bold";
-const TRI_AXIS_ORIGIN = "[fill:var(--sc-foreground)] [stroke:var(--sc-card)] [stroke-width:1]";
-const AXIS_X = "text-status-danger";
-const AXIS_Y = "text-status-positive";
-const AXIS_Z = "text-brand";
+const TRI_AXIS_TEXT = "[fill:currentColor] font-mono text-xs font-semibold";
+const TRI_AXIS_ORIGIN =
+  "[fill:var(--sc-canvas-ink)] [stroke:var(--sc-canvas-surface)] [stroke-width:1]";
+const AXIS_X = "text-chart-rose";
+const AXIS_Y = "text-chart-emerald";
+const AXIS_Z = "text-canvas-selection";
 const TRI_EMPTY =
   "absolute inset-0 z-local-3 flex items-center justify-center text-center p-3 bg-card text-xs text-muted-foreground leading-relaxed";
 

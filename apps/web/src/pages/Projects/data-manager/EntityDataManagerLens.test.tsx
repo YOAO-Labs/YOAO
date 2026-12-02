@@ -2,11 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RefObject } from "react";
 
 import { EntityDataManagerLens } from "./EntityDataManagerLens";
-
-const scrollRef: RefObject<HTMLDivElement | null> = { current: null };
 
 const state = vi.hoisted(() => ({
   schemaError: false,
@@ -247,7 +244,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
       </MemoryRouter>,
     );
@@ -277,7 +273,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
         <LocationProbe />
       </MemoryRouter>,
@@ -303,7 +298,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
         <LocationProbe />
       </MemoryRouter>,
@@ -329,7 +323,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
       </MemoryRouter>,
     );
@@ -345,7 +338,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
       </MemoryRouter>,
     );
@@ -355,12 +347,7 @@ describe("EntityDataManagerLens", () => {
   it("copies an annotation ID without selecting its row", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    const scrollElement = document.createElement("div");
-    Object.defineProperties(scrollElement, {
-      offsetHeight: { value: 600 },
-      offsetWidth: { value: 1000 },
-    });
-    document.body.appendChild(scrollElement);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     try {
       render(
         <MemoryRouter initialEntries={["/projects/p1?lens=objects"]}>
@@ -372,7 +359,6 @@ describe("EntityDataManagerLens", () => {
             scope="objects"
             availableScopes={["tasks", "objects"]}
             onScopeChange={vi.fn()}
-            scrollContainerRef={{ current: scrollElement }}
           />
         </MemoryRouter>,
       );
@@ -381,7 +367,7 @@ describe("EntityDataManagerLens", () => {
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("a1"));
       expect(screen.getByTestId("entity-selected")).toHaveTextContent("");
     } finally {
-      scrollElement.remove();
+      height.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -390,12 +376,7 @@ describe("EntityDataManagerLens", () => {
     state.objectTrackIds = ["track-a", "track-b", "track-a", null];
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    const scrollElement = document.createElement("div");
-    Object.defineProperties(scrollElement, {
-      offsetHeight: { value: 600 },
-      offsetWidth: { value: 1000 },
-    });
-    document.body.appendChild(scrollElement);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     const content = () => (
       <MemoryRouter
         initialEntries={[
@@ -410,7 +391,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={{ current: scrollElement }}
         />
       </MemoryRouter>
     );
@@ -430,7 +410,7 @@ describe("EntityDataManagerLens", () => {
       expect(await screen.findByText("轨迹 3")).toBeVisible();
       expect(screen.getAllByText("轨迹 1")).toHaveLength(2);
     } finally {
-      scrollElement.remove();
+      height.mockRestore();
     }
   });
 
@@ -446,7 +426,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
       </MemoryRouter>,
     );
@@ -469,7 +448,6 @@ describe("EntityDataManagerLens", () => {
           scope="objects"
           availableScopes={["tasks", "objects"]}
           onScopeChange={vi.fn()}
-          scrollContainerRef={scrollRef}
         />
       </MemoryRouter>,
     );

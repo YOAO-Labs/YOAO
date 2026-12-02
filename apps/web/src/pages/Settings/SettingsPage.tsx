@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
+import { Tabs } from "@ui-sdk/react/tabs";
+import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
@@ -41,7 +43,9 @@ import {
   type WorkbenchSettingValue,
 } from "@/pages/Workbench/state/workbenchSettingsFields";
 import type { UserRole } from "@/types";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
+import { NAV } from "@/components/shell/navigation";
 import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
 import { SystemSettingsSection } from "./SystemSettingsSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
@@ -57,7 +61,7 @@ const INPUT_CLASS =
 const INPUT_BUTTON_CLASS =
   "w-auto cursor-pointer rounded-md border border-border bg-card px-3.5 py-2 text-sm text-foreground disabled:cursor-not-allowed";
 const ACTIONS_END_CLASS = "flex justify-end";
-const SECTION_HEADER_CLASS = "flex items-center justify-between border-b border-border px-4 py-3";
+const SECTION_HEADER_CLASS = "flex items-center justify-between px-4 py-3";
 
 export function SettingsPage() {
   const { role } = usePermissions();
@@ -85,43 +89,28 @@ export function SettingsPage() {
     sections.find((item) => item.key === searchParams.get("section"))?.key ?? "profile";
 
   return (
-    <PageContainer>
-      <header className="mb-4">
-        <h1 className="mb-1 text-xl font-semibold">设置</h1>
-        <p className="text-sm text-muted-foreground">管理你的账号信息与平台配置</p>
-      </header>
+    <Page layout={section === "apikeys" ? "fill" : "flow"}>
+      <PageHeader title={NAV.settings.label} description="管理你的账号信息与平台配置" />
 
-      <div className="grid grid-cols-[200px_1fr] gap-4 max-[760px]:grid-cols-1">
-        <nav>
-          <Card>
-            <ul className="m-0 list-none p-1.5">
-              {sections.map((s) => {
-                const active = section === s.key;
-                return (
-                  <li key={s.key}>
-                    <button
-                      onClick={() => {
-                        if (active) return;
-                        const params = new URLSearchParams(searchParams);
-                        params.set("section", s.key);
-                        setSearchParams(params, { replace: true });
-                      }}
-                      className={clsx(
-                        "flex w-full cursor-pointer appearance-none items-center gap-2 rounded-md border-0 bg-transparent px-3 py-2.5 text-left text-sm font-medium max-[760px]:whitespace-nowrap",
-                        active ? "bg-muted font-semibold text-foreground" : "text-muted-foreground",
-                      )}
-                    >
-                      <Icon name={s.icon} size={13} />
-                      {s.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
-        </nav>
-
-        <div className="min-w-0">
+      <Tabs
+        className={clsx(section === "apikeys" && listStyles.pane)}
+        activation="manual"
+        value={section}
+        onValueChange={(next) => {
+          if (!next || next === section) return;
+          const params = new URLSearchParams(searchParams);
+          params.set("section", next);
+          setSearchParams(params, { replace: true });
+        }}
+      >
+        <PageTabsList aria-label="设置分类">
+          {sections.map((s) => (
+            <PageTab key={s.key} value={s.key} icon={s.icon}>
+              {s.label}
+            </PageTab>
+          ))}
+        </PageTabsList>
+        <div className={clsx("min-w-0", section === "apikeys" && listStyles.pane)}>
           {section === "profile" && <ProfileSection />}
           {section === "workbench" && <WorkbenchPreferencesSection />}
           {section === "apikeys" && <ApiKeysSection />}
@@ -135,8 +124,8 @@ export function SettingsPage() {
             </div>
           )}
         </div>
-      </div>
-    </PageContainer>
+      </Tabs>
+    </Page>
   );
 }
 
@@ -212,7 +201,7 @@ function ProfileSection() {
             <button
               type="submit"
               disabled={!name.trim() || name === user.name || updateProfile.isPending}
-              className={primaryButtonClassName(updateProfile.isPending)}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {updateProfile.isPending ? "保存中..." : "保存"}
             </button>
@@ -226,7 +215,7 @@ function ProfileSection() {
           {requiresPasswordChange && (
             <div
               role="alert"
-              className="rounded-md border border-status-warning/40 bg-status-warning-soft px-3 py-2 text-sm text-foreground"
+              className="border-l-2 border-status-warning px-3 py-2 text-sm text-foreground"
             >
               管理员为你生成了临时密码，请先设置个人密码。
             </div>
@@ -275,7 +264,7 @@ function ProfileSection() {
               disabled={
                 !oldPwd || !passwordValid || !newPwd2 || !passwordsMatch || changePwd.isPending
               }
-              className={primaryButtonClassName(changePwd.isPending)}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {changePwd.isPending ? "提交中..." : "修改密码"}
             </button>
@@ -380,7 +369,7 @@ function DangerZoneCard() {
                   type="button"
                   onClick={cancel}
                   disabled={cancelMut.isPending}
-                  className={primaryButtonClassName(cancelMut.isPending)}
+                  className={PRIMARY_BUTTON_CLASS}
                 >
                   {cancelMut.isPending ? "撤销中..." : "撤销注销申请"}
                 </button>
@@ -427,13 +416,7 @@ function DangerZoneCard() {
                   type="button"
                   disabled={!acknowledged || requestMut.isPending}
                   onClick={submit}
-                  className={clsx(
-                    "cursor-pointer rounded-md border-0 px-4 py-2 text-sm font-medium",
-                    acknowledged
-                      ? "bg-rose-500 text-white"
-                      : "cursor-not-allowed bg-muted text-muted-foreground",
-                    "disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
-                  )}
+                  className="cursor-pointer rounded-md border-0 bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground enabled:hover:bg-destructive/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                 >
                   {requestMut.isPending ? "提交中..." : "确认申请注销"}
                 </button>
@@ -542,10 +525,10 @@ function WorkbenchPreferencesSection() {
 
 function ApiKeysSection() {
   return (
-    <Card>
+    <section className={listStyles.pane}>
       <SectionHeader title="API 密钥" />
       <ApiKeysPanel active />
-    </Card>
+    </section>
   );
 }
 
@@ -683,12 +666,7 @@ function ReadOnly({
     <div>
       <div className={LABEL_CLASS}>{label}</div>
       <div className="flex items-center gap-2">
-        <div
-          className={clsx(
-            "flex-1 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground",
-            mono && "mono",
-          )}
-        >
+        <div className={clsx("min-w-0 flex-1 break-words text-sm text-foreground", mono && "mono")}>
           {value}
         </div>
         {hint}
@@ -833,19 +811,15 @@ function AvatarField() {
 
 function ErrorBanner({ msg }: { msg: string }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border border-rose-500 bg-status-danger-soft px-3 py-2 text-sm text-status-danger">
+    <div className="flex items-center gap-2 border-l-2 border-status-danger px-3 py-2 text-sm text-status-danger">
       <Icon name="warning" size={13} />
       {msg}
     </div>
   );
 }
 
-const primaryButtonClassName = (pending: boolean) =>
-  clsx(
-    "cursor-pointer rounded-md border-0 bg-brand px-4 py-2 text-sm font-medium text-white",
-    "disabled:cursor-not-allowed disabled:bg-brand/60",
-    pending && "cursor-not-allowed bg-brand/60",
-  );
+const PRIMARY_BUTTON_CLASS =
+  "cursor-pointer rounded-md border-0 bg-primary px-4 py-2 text-sm font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
 
 function severityClassName(severity: string) {
   switch (severity) {

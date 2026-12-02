@@ -39,7 +39,7 @@ import {
   type DiscussionTarget,
 } from "../state/discussionTypes";
 
-const MENTION_CHIP = "mx-px rounded-[3px] bg-brand/15 px-1.5 py-px font-medium text-brand";
+const MENTION_CHIP = "mx-px rounded-[3px] bg-secondary px-1.5 py-px font-medium text-foreground";
 
 export interface CommentInputProps {
   annotationId?: string | null;
@@ -975,7 +975,7 @@ export function CommentInput({
           {onReturnToTask && (
             <button
               type="button"
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand underline"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               onClick={onReturnToTask}
             >
               返回任务留言
@@ -1098,7 +1098,7 @@ export function CommentInput({
               }
               className={cn(
                 "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs font-normal text-muted-foreground",
-                effectiveCanvasDrawing && "font-semibold text-brand",
+                effectiveCanvasDrawing && "font-semibold text-foreground",
                 !backgroundUrl && "cursor-default text-muted-foreground/60",
               )}
               title={
@@ -1128,7 +1128,7 @@ export function CommentInput({
                 Boolean(canvasModeRef.current)
               }
               className={cn(
-                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs font-normal text-brand",
+                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs font-normal text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground",
                 liveCanvas.active && "cursor-default text-muted-foreground/60",
               )}
               title="在题图上圈点说明，随评论发送，不修改标注；缩放和平移自动跟随"
@@ -1153,7 +1153,7 @@ export function CommentInput({
           {draft?.status === "error" && (
             <button
               type="button"
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-brand underline"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               onClick={() => void handleSubmit()}
               disabled={submitDisabled}
             >
@@ -1203,7 +1203,12 @@ export function renderCommentBody(
       <span
         key={i}
         onClick={() => onMentionClick?.(m.userId)}
-        className={cn(MENTION_CHIP, onMentionClick ? "cursor-pointer" : "cursor-default")}
+        className={cn(
+          MENTION_CHIP,
+          onMentionClick
+            ? "cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            : "cursor-default",
+        )}
       >
         @{m.displayName}
       </span>,

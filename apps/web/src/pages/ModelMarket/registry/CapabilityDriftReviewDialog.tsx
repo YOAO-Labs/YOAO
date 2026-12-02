@@ -121,7 +121,7 @@ export function CapabilityDriftReviewDialog({
               {differingFields.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {differingFields.map((field) => (
-                    <Badge key={field} variant="warning" className="font-mono text-2xs">
+                    <Badge key={field} variant="warning" className="font-mono">
                       {field}
                     </Badge>
                   ))}

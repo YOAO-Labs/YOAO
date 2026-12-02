@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { storageApi, type StorageFaultFilter } from "@/api/storage";
 import type {
   StorageFaultOut,
@@ -209,21 +210,22 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
         只读已保存观测，不探测原件。没有记录不代表实时健康；恢复仅证明同一范围曾实际成功。
       </p>
       {data && <ObservationRates value={data.rates} />}
-      <div role="group" aria-label="故障状态" className="flex flex-wrap items-center gap-2">
-        {FILTERS.map(([value, label]) => (
-          <Button
-            key={value}
-            size="sm"
-            variant={state === value ? "primary" : "default"}
-            aria-pressed={state === value}
-            onClick={() => {
-              setState(value);
-              setOffset(0);
-            }}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          aria-label="故障状态"
+          value={state}
+          onValueChange={(next) => {
+            setState(next as StorageFaultFilter);
+            setOffset(0);
+          }}
+          className="flex-wrap"
+        >
+          {FILTERS.map(([value, label]) => (
+            <SegmentedControlItem key={value} value={value}>
+              {label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
         {data && (
           <span className="text-xs text-muted-foreground">
             未恢复 {data.counts.active} · 已恢复 {data.counts.recovered}
@@ -247,9 +249,9 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
               {state === "active" ? "暂无未恢复的故障观测。" : "此页暂无匹配的故障观测。"}
             </p>
           )}
-          <ul className="m-0 list-none space-y-3 p-0">
+          <ul className="m-0 list-none divide-y divide-border p-0">
             {data.items.map((fault) => (
-              <li key={fault.id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
+              <li key={fault.id} className="min-w-0 space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-sm font-semibold">{CATEGORIES[fault.category]}</h4>
                   <Badge variant={fault.state === "recovered" ? "success" : "warning"}>
@@ -286,7 +288,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
                 <div className="flex flex-wrap items-center gap-3">
                   {fault.dataset_id && fault.source_id && (
                     <Link
-                      className="text-xs text-brand underline"
+                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                       to={sourceHref(fault.dataset_id, fault.source_id, returnTo)}
                     >
                       查看来源
@@ -303,7 +305,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
                   )}
                   {role === "super_admin" && (
                     <Link
-                      className="text-xs text-brand underline"
+                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                       to={`/audit?${new URLSearchParams({ target_type: "storage_location", detail_key: "fault_id", detail_value: fault.id })}`}
                     >
                       查看故障转换记录

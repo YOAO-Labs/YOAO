@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Modal } from "@/components/ui/Modal";
+import { cn } from "@/lib/utils";
 import { PreannotateConfigForm } from "@/pages/AIPreAnnotate/components/PreannotateConfigForm";
 import { usePreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
 
@@ -89,6 +90,25 @@ export interface DataManagerTaskActionsProps {
   canManage?: boolean;
   canExport?: boolean;
 }
+
+export interface UseDataManagerTaskActionsOptions extends DataManagerTaskActionsProps {
+  enabled?: boolean;
+  ownerKey?: string;
+}
+
+type ExportJobRecord = {
+  id: string;
+  request: DataManagerTaskExportPayload;
+};
+
+type PreannotateJobRequest = Omit<TriggerPreannotationPayload, "task_ids" | "batch_id"> & {
+  task_ids: string[];
+};
+
+type PreannotateJobRecord = {
+  id: string;
+  request: PreannotateJobRequest;
+};
 
 function toExportPayload(
   taskIds: string[],
@@ -234,7 +254,7 @@ function ActionError({ message }: { message: string | null }) {
   ) : null;
 }
 
-export function DataManagerTaskActions({
+export function useDataManagerTaskActions({
   projectId,
   taskIds,
   onCompleted,
@@ -242,12 +262,17 @@ export function DataManagerTaskActions({
   exportOptions = { targets: ["coco"] },
   canManage = true,
   canExport = true,
-}: DataManagerTaskActionsProps) {
+  enabled = true,
+  ownerKey,
+}: UseDataManagerTaskActionsOptions) {
+  const ownerScope = ownerKey ?? projectId;
   const ids = useMemo(() => [...new Set(taskIds)], [taskIds]);
-  const projectQ = useProject(projectId);
+  const projectQ = useProject(enabled ? projectId : "");
   const queryClient = useQueryClient();
-  const backendsQ = useMLBackends(projectId);
-  const { data: members = [], isLoading: membersLoading } = useProjectMembers(projectId);
+  const backendsQ = useMLBackends(enabled ? projectId : undefined);
+  const { data: members = [], isLoading: membersLoading } = useProjectMembers(
+    enabled ? projectId : "",
+  );
   const [selectedBackendId, setSelectedBackendId] = useState<string | null>(null);
   const [assignmentOpen, setAssignmentOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -261,16 +286,14 @@ export function DataManagerTaskActions({
     useState<DataManagerTaskAssignmentResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"preview" | "apply" | "export" | "preannotate" | null>(null);
-  const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [preannotateJobId, setPreannotateJobId] = useState<string | null>(null);
-  const exportJobRequestRef = useRef<DataManagerTaskExportPayload | null>(null);
-  const preannotateJobRequestRef = useRef<
-    (Omit<TriggerPreannotationPayload, "task_ids" | "batch_id"> & { task_ids: string[] }) | null
-  >(null);
+  const [exportJob, setExportJob] = useState<ExportJobRecord | null>(null);
+  const [preannotateJob, setPreannotateJob] = useState<PreannotateJobRecord | null>(null);
   const exportKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const preannotateKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
-  const scopeRef = useRef<string>(projectId);
+  const scopeRef = useRef<string>(ownerScope);
 
+  const exportJobId = exportJob?.id ?? null;
+  const preannotateJobId = preannotateJob?.id ?? null;
   const dataType = projectQ.data?.data_type ?? "image";
   const availableExportTargets = useMemo(() => exportTargetsForDataType(dataType), [dataType]);
   const backends = useMemo(
@@ -280,19 +303,11 @@ export function DataManagerTaskActions({
   const firstBackendId = backends[0]?.id ?? null;
   useEffect(() => {
     setSelectedBackendId(projectQ.data?.ml_backend_id ?? firstBackendId);
-  }, [firstBackendId, projectQ.data?.ml_backend_id, projectId]);
+  }, [firstBackendId, ownerScope, projectQ.data?.ml_backend_id]);
 
-  const cfg = usePreannotateConfig({
-    projectId,
-    backendId: selectedBackendId,
-    executionUnit: dataType === "video" ? "video" : undefined,
-  });
-  const exportJobQ = useAsyncJob(exportJobId, true);
-  const preannotateJobQ = useAsyncJob(preannotateJobId, true);
+  const exportJobQ = useAsyncJob(enabled ? exportJobId : null, enabled);
+  const preannotateJobQ = useAsyncJob(enabled ? preannotateJobId : null, enabled);
   const invalidatedJobIdsRef = useRef(new Set<string>());
-  useEffect(() => {
-    invalidatedJobIdsRef.current.clear();
-  }, [projectId]);
   useEffect(() => {
     const completedJobs = [
       exportJobQ.data?.status === "completed" ? exportJobId : null,
@@ -328,22 +343,37 @@ export function DataManagerTaskActions({
   const hasSelection = ids.length > 0 && !tooMany;
   const hasAssignmentChange = annotatorChoice !== KEEP || reviewerChoice !== KEEP;
   const selectionFingerprint = ids.join(",");
-  const scopeToken = `${projectId}:${selectionFingerprint}`;
+  const scopeToken = `${ownerScope}:${selectionFingerprint}`;
   scopeRef.current = scopeToken;
+
+  const prevOwnerScopeRef = useRef(ownerScope);
+  useEffect(() => {
+    if (prevOwnerScopeRef.current === ownerScope) return;
+    prevOwnerScopeRef.current = ownerScope;
+    setAssignmentOpen(false);
+    setExportOpen(false);
+    setPreannotateOpen(false);
+    setSelectedExportTargets(["coco"]);
+    setAnnotatorChoice(KEEP);
+    setReviewerChoice(KEEP);
+    setAssignmentPreview(null);
+    setAssignmentResult(null);
+    setActionError(null);
+    setBusy(null);
+    setExportJob(null);
+    setPreannotateJob(null);
+    exportKeyRef.current = null;
+    preannotateKeyRef.current = null;
+    invalidatedJobIdsRef.current.clear();
+  }, [ownerScope]);
+
   useEffect(() => {
     setAssignmentPreview(null);
     if (selectionFingerprint) setAssignmentResult(null);
     setActionError(null);
     setBusy(null);
-  }, [projectId, selectionFingerprint]);
-  useEffect(() => {
-    setExportJobId(null);
-    setPreannotateJobId(null);
-    exportKeyRef.current = null;
-    preannotateKeyRef.current = null;
-    exportJobRequestRef.current = null;
-    preannotateJobRequestRef.current = null;
-  }, [projectId]);
+  }, [ownerScope, selectionFingerprint]);
+
   const memberById = useMemo(
     () =>
       new Map(
@@ -390,6 +420,11 @@ export function DataManagerTaskActions({
     setAssignmentOpen(true);
   };
 
+  const clearAssignmentPreview = () => {
+    setAssignmentPreview(null);
+    setActionError(null);
+  };
+
   const openExport = () => {
     const allowed = new Set(availableExportTargets.map((option) => option.id));
     const initial = exportOptions.targets.filter((target) => allowed.has(target));
@@ -398,12 +433,31 @@ export function DataManagerTaskActions({
     setExportOpen(true);
   };
 
+  const closeExport = () => {
+    if (busy) return;
+    setExportOpen(false);
+  };
+
+  const toggleExportTarget = (targetId: ExportTarget) => {
+    setSelectedExportTargets((current) =>
+      current.includes(targetId)
+        ? current.filter((target) => target !== targetId)
+        : [...current, targetId],
+    );
+    exportKeyRef.current = null;
+  };
+
+  const closePreannotate = () => {
+    if (busy) return;
+    setPreannotateOpen(false);
+  };
+
   const runPreannotate = async (
     configured: Omit<TriggerPreannotationPayload, "task_ids" | "batch_id">,
     capturedTaskIds?: string[],
   ) => {
     const requestScope = scopeRef.current;
-    const payload = structuredClone({
+    const payload: PreannotateJobRequest = structuredClone({
       ...configured,
       task_ids: capturedTaskIds ?? ids,
       predict_mode: configured.predict_mode ?? "skip_predicted",
@@ -421,8 +475,7 @@ export function DataManagerTaskActions({
       const result = await dataManagerTaskActionsApi.preannotate(projectId, payload, actionOptions);
       if (scopeRef.current !== requestScope) return;
       preannotateKeyRef.current = null;
-      preannotateJobRequestRef.current = payload;
-      setPreannotateJobId(result.job_id);
+      setPreannotateJob({ id: result.job_id, request: payload });
       setPreannotateOpen(false);
       if (!capturedTaskIds) onCompleted?.();
     } catch (error) {
@@ -510,8 +563,7 @@ export function DataManagerTaskActions({
       const result = await dataManagerTaskActionsApi.exportTasks(projectId, payload, actionOptions);
       if (scopeRef.current !== requestScope) return;
       exportKeyRef.current = null;
-      exportJobRequestRef.current = payload;
-      setExportJobId(result.job_id);
+      setExportJob({ id: result.job_id, request: payload });
       setExportOpen(false);
       if (!capturedPayload) onCompleted?.();
     } catch {
@@ -522,141 +574,291 @@ export function DataManagerTaskActions({
     }
   };
 
+  const rerunExport = () => {
+    if (exportJob) void runExport(exportJob.request);
+  };
+
+  const rerunPreannotate = () => {
+    if (preannotateJob)
+      void runPreannotate(preannotateJob.request, preannotateJob.request.task_ids);
+  };
+
+  return {
+    projectId,
+    dataType,
+    projectMlBackendId: projectQ.data?.ml_backend_id,
+    selectedCount: ids.length,
+    tooMany,
+    hasSelection,
+    hasAssignmentChange,
+    canManage,
+    canExport,
+    busy,
+    actionError,
+    assignmentOpen,
+    exportOpen,
+    preannotateOpen,
+    assignmentPreview,
+    assignmentResult,
+    annotatorChoice,
+    setAnnotatorChoice,
+    reviewerChoice,
+    setReviewerChoice,
+    annotators,
+    reviewers,
+    memberById,
+    membersLoading,
+    availableExportTargets,
+    selectedExportTargets,
+    toggleExportTarget,
+    backends,
+    selectedBackendId,
+    setSelectedBackendId,
+    exportJob,
+    exportJobQ,
+    preannotateJob,
+    preannotateJobQ,
+    openAssignment,
+    closeAssignment,
+    clearAssignmentPreview,
+    previewAssignment,
+    applyAssignment,
+    openExport,
+    closeExport,
+    runExport,
+    rerunExport,
+    openPreannotate,
+    closePreannotate,
+    runPreannotate,
+    rerunPreannotate,
+  };
+}
+
+export type DataManagerTaskActionsController = ReturnType<typeof useDataManagerTaskActions>;
+
+export function DataManagerTaskActionButtons({
+  controller,
+  className,
+}: {
+  controller: DataManagerTaskActionsController;
+  className?: string;
+}) {
   return (
     <>
+      {controller.tooMany && (
+        <span className="text-xs text-status-danger">最多支持 {MAX_TASK_IDS} 个任务</span>
+      )}
       <div
         data-testid="data-manager-task-actions"
-        className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2"
+        className={cn("flex flex-wrap items-center gap-1.5", className)}
       >
-        <Badge variant={hasSelection ? "accent" : "outline"}>已选 {ids.length} 个任务</Badge>
-        {tooMany && <span className="text-xs text-status-danger">最多支持 200 个任务</span>}
-        <div className="ml-auto flex flex-wrap gap-2">
-          <Button
-            data-testid="data-manager-assign"
-            size="sm"
-            disabled={!hasSelection || busy !== null || !canManage}
-            title={canManage ? undefined : "需要项目成员管理权限"}
-            onClick={openAssignment}
-          >
-            分派
-          </Button>
-          <Button
-            data-testid="data-manager-export"
-            size="sm"
-            disabled={!hasSelection || busy !== null || !canExport}
-            title={canExport ? undefined : "需要项目导出权限"}
-            onClick={openExport}
-          >
-            导出
-          </Button>
-          <Button
-            data-testid="data-manager-preannotate"
-            size="sm"
-            variant="ai"
-            disabled={!hasSelection || busy !== null || !canManage}
-            title={canManage ? undefined : "需要项目成员管理权限"}
-            onClick={openPreannotate}
-          >
-            {busy === "preannotate" ? "创建预标…" : "运行预标"}
-          </Button>
-        </div>
-        {assignmentResult && (
-          <div role="status" className="basis-full flex flex-wrap items-center gap-2 text-xs">
-            <Badge variant="success">已更新 {assignmentResult.succeeded.length} 个任务</Badge>
-            {assignmentResult.failed_count > 0 && (
-              <span className="text-status-danger">失败 {assignmentResult.failed_count}</span>
-            )}
-            {assignmentResult.skipped_count > 0 && (
-              <span className="text-muted-foreground">未变化 {assignmentResult.skipped_count}</span>
-            )}
-            <span className="text-muted-foreground">分派结果已保存</span>
-          </div>
-        )}
-        {actionError && !assignmentOpen && !exportOpen && !preannotateOpen && (
-          <div role="alert" className="basis-full text-xs text-status-danger">
-            <CopyableError message={actionError} />
-          </div>
-        )}
-        {(exportJobId || preannotateJobId) && (
-          <div className="basis-full flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            {exportJobId && (
-              <ActionJobStatus
-                label="导出作业"
-                jobId={exportJobId}
-                taskIds={exportJobRequestRef.current?.task_ids ?? []}
-                query={exportJobQ}
-                busy={busy !== null}
-                onRerun={() => {
-                  if (exportJobRequestRef.current) void runExport(exportJobRequestRef.current);
-                }}
-              />
-            )}
-            {preannotateJobId && (
-              <ActionJobStatus
-                label="预标作业"
-                jobId={preannotateJobId}
-                taskIds={preannotateJobRequestRef.current?.task_ids ?? []}
-                query={preannotateJobQ}
-                busy={busy !== null}
-                onRerun={() => {
-                  const request = preannotateJobRequestRef.current;
-                  if (request) void runPreannotate(request, request.task_ids);
-                }}
-              />
-            )}
-          </div>
-        )}
+        <Button
+          data-testid="data-manager-assign"
+          size="sm"
+          disabled={!controller.hasSelection || controller.busy !== null || !controller.canManage}
+          title={controller.canManage ? undefined : "需要项目成员管理权限"}
+          onClick={controller.openAssignment}
+        >
+          分派
+        </Button>
+        <Button
+          data-testid="data-manager-export"
+          size="sm"
+          disabled={!controller.hasSelection || controller.busy !== null || !controller.canExport}
+          title={controller.canExport ? undefined : "需要项目导出权限"}
+          onClick={controller.openExport}
+        >
+          导出
+        </Button>
+        <Button
+          data-testid="data-manager-preannotate"
+          size="sm"
+          disabled={!controller.hasSelection || controller.busy !== null || !controller.canManage}
+          title={controller.canManage ? undefined : "需要项目成员管理权限"}
+          onClick={controller.openPreannotate}
+        >
+          {controller.busy === "preannotate" ? "创建预标…" : "运行预标"}
+        </Button>
       </div>
+    </>
+  );
+}
 
+export function DataManagerTaskActionStatus({
+  controller,
+  className,
+}: {
+  controller: DataManagerTaskActionsController;
+  className?: string;
+}) {
+  const showInlineError = Boolean(
+    controller.actionError &&
+    !controller.assignmentOpen &&
+    !controller.exportOpen &&
+    !controller.preannotateOpen,
+  );
+  const showJobs = Boolean(controller.exportJob || controller.preannotateJob);
+  if (!controller.assignmentResult && !showInlineError && !showJobs) {
+    return null;
+  }
+
+  return (
+    <div className={cn("flex flex-col gap-1.5 text-xs", className)}>
+      {controller.assignmentResult && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge variant="success">
+            已更新 {controller.assignmentResult.succeeded.length} 个任务
+          </Badge>
+          {controller.assignmentResult.failed_count > 0 && (
+            <span className="text-status-danger">
+              失败 {controller.assignmentResult.failed_count}
+            </span>
+          )}
+          {controller.assignmentResult.skipped_count > 0 && (
+            <span className="text-muted-foreground">
+              未变化 {controller.assignmentResult.skipped_count}
+            </span>
+          )}
+          <span className="text-muted-foreground">分派结果已保存</span>
+        </div>
+      )}
+      {showInlineError && controller.actionError && (
+        <div role="alert" className="text-xs text-status-danger">
+          <CopyableError message={controller.actionError} />
+        </div>
+      )}
+      {showJobs && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {controller.exportJob && (
+            <ActionJobStatus
+              label="导出作业"
+              jobId={controller.exportJob.id}
+              taskIds={controller.exportJob.request.task_ids}
+              query={controller.exportJobQ}
+              busy={controller.busy !== null}
+              onRerun={controller.rerunExport}
+            />
+          )}
+          {controller.preannotateJob && (
+            <ActionJobStatus
+              label="预标作业"
+              jobId={controller.preannotateJob.id}
+              taskIds={controller.preannotateJob.request.task_ids}
+              query={controller.preannotateJobQ}
+              busy={controller.busy !== null}
+              onRerun={controller.rerunPreannotate}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PreannotateModalContent({ controller }: { controller: DataManagerTaskActionsController }) {
+  const cfg = usePreannotateConfig({
+    projectId: controller.projectId,
+    backendId: controller.selectedBackendId,
+    executionUnit: controller.dataType === "video" ? "video" : undefined,
+  });
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ActionError message={controller.actionError} />
+      <p className="text-sm text-muted-foreground">
+        使用项目当前启用的模型服务和预标注配置；运行范围固定为当前选择。
+      </p>
+      <PreannotateConfigForm
+        cfg={cfg}
+        backends={controller.backends}
+        selectedBackendId={controller.selectedBackendId}
+        onSelectBackend={controller.setSelectedBackendId}
+        projectMlBackendId={controller.projectMlBackendId}
+      />
+      <div className="flex justify-end gap-2">
+        <Button onClick={controller.closePreannotate} disabled={controller.busy !== null}>
+          取消
+        </Button>
+        <Button
+          variant="primary"
+          disabled={
+            !controller.hasSelection ||
+            !cfg.configReady ||
+            !!cfg.sourceBatchableWarning ||
+            controller.busy !== null
+          }
+          onClick={() => {
+            const configured = cfg.buildArgs("skip_predicted");
+            if (configured) void controller.runPreannotate(configured);
+          }}
+        >
+          {controller.busy === "preannotate" ? "创建预标…" : "创建预标作业"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function DataManagerTaskActionModals({
+  controller,
+}: {
+  controller: DataManagerTaskActionsController;
+}) {
+  return (
+    <>
       <Modal
-        open={assignmentOpen}
-        onClose={closeAssignment}
-        title={`分派已选任务（${ids.length}）`}
+        open={controller.assignmentOpen}
+        onClose={controller.closeAssignment}
+        title={`分派已选任务（${controller.selectedCount}）`}
       >
         <div className="flex flex-col gap-4">
-          <ActionError message={actionError} />
-          {!assignmentPreview ? (
+          <ActionError message={controller.actionError} />
+          {!controller.assignmentPreview ? (
             <div className="flex flex-col gap-4">
               <p className="text-sm text-muted-foreground">
                 只会更新这组任务；已完成、锁定或状态不适用的任务会在预览中标出。
               </p>
               <AssignmentSelect
                 label="标注员"
-                value={annotatorChoice}
-                members={annotators}
-                loading={membersLoading}
-                onChange={setAnnotatorChoice}
+                value={controller.annotatorChoice}
+                members={controller.annotators}
+                loading={controller.membersLoading}
+                onChange={controller.setAnnotatorChoice}
               />
               <AssignmentSelect
                 label="审核员"
-                value={reviewerChoice}
-                members={reviewers}
-                loading={membersLoading}
-                onChange={setReviewerChoice}
+                value={controller.reviewerChoice}
+                members={controller.reviewers}
+                loading={controller.membersLoading}
+                onChange={controller.setReviewerChoice}
               />
               <div className="flex justify-end gap-2">
-                <Button onClick={closeAssignment}>取消</Button>
+                <Button onClick={controller.closeAssignment}>取消</Button>
                 <Button
                   variant="primary"
-                  disabled={!hasAssignmentChange || !hasSelection || busy !== null}
-                  onClick={previewAssignment}
+                  disabled={
+                    !controller.hasAssignmentChange ||
+                    !controller.hasSelection ||
+                    controller.busy !== null
+                  }
+                  onClick={controller.previewAssignment}
                 >
-                  {busy === "preview" ? "预览中…" : "预览分派"}
+                  {controller.busy === "preview" ? "预览中…" : "预览分派"}
                 </Button>
               </div>
             </div>
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap gap-2 text-sm">
-                <Badge variant="accent">可更新 {assignmentPreview.eligible_count}</Badge>
-                <Badge variant="outline">未变化 {assignmentPreview.skipped_count}</Badge>
-                <Badge variant={assignmentPreview.failed_count ? "warning" : "outline"}>
-                  不可用 {assignmentPreview.failed_count}
+                <Badge>可更新 {controller.assignmentPreview.eligible_count}</Badge>
+                <Badge variant="outline">未变化 {controller.assignmentPreview.skipped_count}</Badge>
+                <Badge variant={controller.assignmentPreview.failed_count ? "warning" : "outline"}>
+                  不可用 {controller.assignmentPreview.failed_count}
                 </Badge>
               </div>
               <ul className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted p-2 text-xs">
-                {assignmentPreview.items.map((item, index) => {
-                  const changes = assignmentChanges(item, memberById);
+                {controller.assignmentPreview.items.map((item, index) => {
+                  const changes = assignmentChanges(item, controller.memberById);
                   return (
                     <li
                       key={item.task_id}
@@ -686,20 +888,21 @@ export function DataManagerTaskActions({
               </ul>
               <div className="flex justify-end gap-2">
                 <Button
-                  onClick={() => {
-                    setAssignmentPreview(null);
-                    setActionError(null);
-                  }}
-                  disabled={busy !== null}
+                  onClick={controller.clearAssignmentPreview}
+                  disabled={controller.busy !== null}
                 >
                   返回修改
                 </Button>
                 <Button
                   variant="primary"
-                  disabled={!assignmentPreview.eligible_count || busy !== null}
-                  onClick={applyAssignment}
+                  disabled={
+                    !controller.assignmentPreview.eligible_count || controller.busy !== null
+                  }
+                  onClick={controller.applyAssignment}
                 >
-                  {busy === "apply" ? "应用中…" : `应用 ${assignmentPreview.eligible_count} 个任务`}
+                  {controller.busy === "apply"
+                    ? "应用中…"
+                    : `应用 ${controller.assignmentPreview.eligible_count} 个任务`}
                 </Button>
               </div>
             </div>
@@ -707,86 +910,62 @@ export function DataManagerTaskActions({
         </div>
       </Modal>
 
-      <Modal open={exportOpen} onClose={() => !busy && setExportOpen(false)} title="导出已选任务">
+      <Modal open={controller.exportOpen} onClose={controller.closeExport} title="导出已选任务">
         <div className="flex flex-col gap-4">
-          <ActionError message={actionError} />
+          <ActionError message={controller.actionError} />
           <p className="text-sm text-muted-foreground">
-            选择导出格式。导出作业只读取这 {ids.length} 个任务，完成后可在任务铃中下载。
+            选择导出格式。导出作业只读取这 {controller.selectedCount}{" "}
+            个任务，完成后可在任务铃中下载。
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {availableExportTargets.map((option) => (
+            {controller.availableExportTargets.map((option) => (
               <label
                 key={option.id}
                 className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
               >
                 <input
                   type="checkbox"
-                  checked={selectedExportTargets.includes(option.id)}
-                  onChange={() => {
-                    setSelectedExportTargets((current) =>
-                      current.includes(option.id)
-                        ? current.filter((target) => target !== option.id)
-                        : [...current, option.id],
-                    );
-                    exportKeyRef.current = null;
-                  }}
+                  checked={controller.selectedExportTargets.includes(option.id)}
+                  onChange={() => controller.toggleExportTarget(option.id)}
                 />
                 {option.label}
               </label>
             ))}
           </div>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setExportOpen(false)} disabled={busy !== null}>
+            <Button onClick={controller.closeExport} disabled={controller.busy !== null}>
               取消
             </Button>
             <Button
               variant="primary"
-              disabled={!selectedExportTargets.length || busy !== null}
-              onClick={() => void runExport()}
+              disabled={!controller.selectedExportTargets.length || controller.busy !== null}
+              onClick={() => void controller.runExport()}
             >
-              {busy === "export" ? "创建导出…" : "创建导出作业"}
+              {controller.busy === "export" ? "创建导出…" : "创建导出作业"}
             </Button>
           </div>
         </div>
       </Modal>
 
       <Modal
-        open={preannotateOpen}
-        onClose={() => !busy && setPreannotateOpen(false)}
-        title={`预标注已选任务（${ids.length}）`}
+        open={controller.preannotateOpen}
+        onClose={controller.closePreannotate}
+        title={`预标注已选任务（${controller.selectedCount}）`}
         width={680}
       >
-        <div className="flex flex-col gap-4">
-          <ActionError message={actionError} />
-          <p className="text-sm text-muted-foreground">
-            使用项目当前启用的模型服务和预标注配置；运行范围固定为当前选择。
-          </p>
-          <PreannotateConfigForm
-            cfg={cfg}
-            backends={backends}
-            selectedBackendId={selectedBackendId}
-            onSelectBackend={setSelectedBackendId}
-            projectMlBackendId={projectQ.data?.ml_backend_id}
-          />
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setPreannotateOpen(false)} disabled={busy !== null}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              disabled={
-                !hasSelection || !cfg.configReady || !!cfg.sourceBatchableWarning || busy !== null
-              }
-              onClick={() => {
-                const configured = cfg.buildArgs("skip_predicted");
-                if (configured) void runPreannotate(configured);
-              }}
-            >
-              {busy === "preannotate" ? "创建预标…" : "创建预标作业"}
-            </Button>
-          </div>
-        </div>
+        {controller.preannotateOpen ? <PreannotateModalContent controller={controller} /> : null}
       </Modal>
+    </>
+  );
+}
+
+export function DataManagerTaskActions(props: DataManagerTaskActionsProps) {
+  const controller = useDataManagerTaskActions(props);
+  return (
+    <>
+      <DataManagerTaskActionButtons controller={controller} className="ml-auto gap-2" />
+      <DataManagerTaskActionStatus controller={controller} className="basis-full" />
+      <DataManagerTaskActionModals controller={controller} />
     </>
   );
 }

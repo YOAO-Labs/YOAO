@@ -87,7 +87,7 @@ export function DirectorySourceControls({
       </p>
       <DirectorySourceRules source={source} act={act} />
       {impact && !source.unregistered_at && (
-        <div role="region" aria-label="来源操作影响" className="mt-2 border-t border-border pt-2">
+        <div role="region" aria-label="来源操作影响" className="mt-2">
           <p>
             关联样本 {impact.item_count} · 项目 {impact.project_count} · 任务 {impact.task_count} ·
             标注记录 {impact.annotation_count} · 活动尝试 {impact.active_attempt_count}

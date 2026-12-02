@@ -191,7 +191,7 @@ describe("ImportDatasetWizard", () => {
       scene_inference_notes: [],
     });
     renderUI({ datasetId: "existing-ds" });
-    fireEvent.click(screen.getByRole("button", { name: /ZIP 包/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /ZIP 包/ }));
     pickZipFile();
     fireEvent.click(screen.getByRole("button", { name: /上传 ZIP/ }));
 
@@ -239,14 +239,14 @@ describe("ImportDatasetWizard", () => {
 
   it("切换到 ZIP 模式显示 ZIP 相关文案", () => {
     renderUI({ datasetId: "ds1" });
-    fireEvent.click(screen.getByRole("button", { name: /ZIP 包/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /ZIP 包/ }));
     expect(screen.getByText(/拖入或/)).toBeInTheDocument();
     expect(screen.getByText(/整包 ≤ 200MB/)).toBeInTheDocument();
   });
 
   it("连接器模式: 选定 source_path 后按末段自动填充数据集名", async () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /连接器导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "c1" } });
     fireEvent.change(screen.getByPlaceholderText("batch-a/"), {
       target: { value: "root/dataset-A" },
@@ -257,7 +257,7 @@ describe("ImportDatasetWizard", () => {
   });
   it("keeps the selected connection ID while the available list is refreshed", () => {
     const view = renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /连接器导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "c1" } });
     mockStorage.connections = [
       { id: "c2", name: "Another connection", kind: "s3", scope: "global" },
@@ -275,7 +275,7 @@ describe("ImportDatasetWizard", () => {
     const datasetId = "11111111-1111-1111-1111-111111111111";
     const path = `/datasets/${datasetId}?tab=items&page=3&item=selected`;
     const view = renderUI({ datasetId }, path);
-    fireEvent.click(screen.getByRole("button", { name: /连接器导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "c1" } });
     fireEvent.change(screen.getByPlaceholderText("batch-a/"), { target: { value: "fleet/2026" } });
     fireEvent.change(screen.getByPlaceholderText("*.jpg, *.png"), { target: { value: "*.png" } });
@@ -295,7 +295,7 @@ describe("ImportDatasetWizard", () => {
 
   it("keeps unsaved form text in place when session storage rejects the handoff", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /连接器导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
     fireEvent.change(screen.getByPlaceholderText("batch-a/"), {
       target: { value: "unsaved/path" },
     });
@@ -371,7 +371,7 @@ describe("ImportDatasetWizard", () => {
       .mockRejectedValueOnce(new Error("response lost"))
       .mockResolvedValueOnce({ job_id: "job-1" });
     renderUI({ datasetId: "existing-ds" });
-    fireEvent.click(screen.getByRole("button", { name: /连接器导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "c1" } });
     fireEvent.change(screen.getByPlaceholderText("batch-a/"), {
       target: { value: "incoming/images" },
@@ -457,7 +457,7 @@ describe("ImportDatasetWizard", () => {
     fireEvent.change(screen.getByPlaceholderText(/商品检测训练集/), {
       target: { value: "点云时序集" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /3D 点云/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /3D 点云/ }));
     fireEvent.click(screen.getByLabelText(/声明为时序数据集/));
     fireEvent.click(screen.getByRole("button", { name: /开始上传/ }));
     await waitFor(() => {
@@ -515,9 +515,9 @@ describe("ImportDatasetWizard", () => {
     await waitFor(() => expect(screen.getByText(/已选 1 个文件/)).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
     expect(screen.getByLabelText(/声明为时序数据集/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /多模态/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /多模态/ }));
     expect(screen.queryByLabelText(/声明为时序数据集/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /其他/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /其他/ }));
     expect(screen.queryByLabelText(/声明为时序数据集/)).not.toBeInTheDocument();
   });
 
@@ -530,7 +530,7 @@ describe("ImportDatasetWizard", () => {
       target: { value: "重置测试集" },
     });
     fireEvent.click(screen.getByLabelText(/声明为时序数据集/));
-    fireEvent.click(screen.getByRole("button", { name: /视频/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /视频/ }));
     const checkbox = screen.getByLabelText(/声明为时序数据集/) as HTMLInputElement;
     expect(checkbox.checked).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /开始上传/ }));

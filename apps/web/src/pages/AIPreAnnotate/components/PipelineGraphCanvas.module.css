@@ -13,12 +13,12 @@
 }
 .canvas :global(.react-flow__edge.selected .react-flow__edge-path),
 .canvas :global(.react-flow__edge:hover .react-flow__edge-path) {
-  stroke: var(--sc-brand);
+  stroke: var(--sc-canvas-selection);
 }
 .canvas :global(.react-flow__handle) {
   width: 8px;
   height: 8px;
-  background: var(--sc-brand);
+  background: var(--sc-canvas-selection);
   border: 1px solid var(--sc-card);
 }
 .canvas :global(.react-flow__controls-button) {
@@ -75,10 +75,10 @@
   max-width: 100%;
   padding: 1px 7px;
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -163,8 +163,8 @@
   background: var(--sc-muted-foreground);
 }
 .dotRunning {
-  background: var(--sc-brand);
+  border: 2px solid var(--sc-status-positive);
 }
 .dotDone {
-  background: var(--sc-chart-2);
+  background: var(--sc-status-positive);
 }

@@ -29,8 +29,10 @@ export function TrainingLogViewer({
   const [earlierError, setEarlierError] = useState("");
   const box = useRef<HTMLPreElement>(null);
   const alive = useRef(true);
-  const request = useRef<AbortController>();
-  const anchor = useRef<{ sequence?: string; offset: number; top: number; height: number }>();
+  const request = useRef<AbortController>(undefined);
+  const anchor = useRef<{ sequence?: string; offset: number; top: number; height: number }>(
+    undefined,
+  );
   const stream = useRef(data?.stream_id);
   stream.current = data?.stream_id;
   useEffect(() => {
@@ -216,7 +218,7 @@ export function TrainingLogViewer({
             if (element.scrollHeight - element.scrollTop - element.clientHeight > 32)
               setFollowing(false);
           }}
-          className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-muted p-3 font-mono text-2xs leading-relaxed focus-visible:ring-2 focus-visible:ring-ring"
+          className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-muted p-3 font-mono text-2xs leading-relaxed"
         >
           {window?.items.map((item) => (
             <span key={item.sequence} data-sequence={item.sequence}>

@@ -17,7 +17,7 @@ import {
   type MaskPrediction,
 } from "@/api/activeLearning";
 import { useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
@@ -313,7 +313,7 @@ export function RoundContent({
     );
   const locked = decide.isPending || !!pendingDecision;
   return (
-    <PageContainer>
+    <Page>
       <Link
         className="inline-flex items-center gap-2 text-xs text-muted-foreground"
         to={`/projects/${projectId}/learning/active-learning`}
@@ -474,7 +474,7 @@ export function RoundContent({
                               <div className="flex min-w-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  className="text-left text-primary hover:underline"
+                                  className="text-left text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                                   onClick={() => setFocused(item.ordinal)}
                                 >
                                   #{item.rank} · {activeLearningReason(item.reason, task)}
@@ -521,10 +521,7 @@ export function RoundContent({
                 ))}
               </div>
               {focus && sample && (
-                <section
-                  className="mt-5 rounded-lg border border-border bg-card p-4"
-                  aria-label="候选证据"
-                >
+                <section className="mt-5" aria-label="候选证据">
                   <h2 className="mb-3 text-sm font-semibold">
                     候选 #{focus.ordinal + 1} · {armLabel[sample.arm]}
                   </h2>
@@ -662,7 +659,7 @@ export function RoundContent({
                         ·{" "}
                         {decision.accepted_batch_id ? (
                           <Link
-                            className="text-primary hover:underline"
+                            className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                             to={`/projects/${projectId}/settings?section=batches`}
                           >
                             {decision.snapshot.batch.display_id} {decision.snapshot.batch.name}
@@ -694,7 +691,7 @@ export function RoundContent({
               }}
             />
             <Link
-              className="text-xs text-primary hover:underline"
+              className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               to={`/projects/${projectId}/settings?section=batches`}
             >
               前往批次分派与正常标注
@@ -712,7 +709,7 @@ export function RoundContent({
               <details className="mb-3 text-xs">
                 <summary className="cursor-pointer">关联两份后续逐样本评估（可选）</summary>
                 <Link
-                  className="mt-2 block text-primary hover:underline"
+                  className="mt-2 block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   to={`/projects/${projectId}/learning/evaluations`}
                 >
                   查看逐样本评估及执行尝试
@@ -865,7 +862,7 @@ export function RoundContent({
           {storageError}
         </p>
       )}
-    </PageContainer>
+    </Page>
   );
 }
 function recordedMinutes(milliseconds: number | null) {

@@ -1,4 +1,5 @@
 import { ListPagination } from "@/components/ui/ListPagination";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useRef, useState } from "react";
@@ -152,7 +153,7 @@ export function TrainingRecipeSave({
   const [targetHead, setTargetHead] = useState(0);
   const [conflict, setConflict] = useState<TrainingRecipeOut | null>(null);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
+  const pageSize = 20;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<{ body: TrainingRecipeWrite; recipe?: string } | null>(null);
@@ -265,46 +266,40 @@ export function TrainingRecipeSave({
               </div>
             )}
             <fieldset disabled={busy || !!request.current} className="space-y-3">
-              <label className="block">
-                保存位置
-                <select
-                  aria-label="配方保存位置"
-                  className={`${trainingInputClass} mt-1`}
-                  value={target}
-                  onChange={(event) => {
-                    setTarget(event.target.value);
+              <div className="block space-y-1">
+                <span>保存位置</span>
+                <AsyncPaginatedCombobox
+                  label="配方保存位置"
+                  value={target || null}
+                  onValueChange={(next) => {
+                    const id = next ?? "";
+                    setTarget(id);
                     setTargetHead(
-                      recipes.data?.items.find((item) => item.id === event.target.value)
-                        ?.head_revision ?? 0,
+                      recipes.data?.items.find((item) => item.id === id)?.head_revision ?? 0,
                     );
                   }}
-                >
-                  <option value="">新建项目配方</option>
-                  {recipes.data?.items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.revision.name}（当前修订 {item.head_revision}）
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <ListPagination
-                label="配方"
-                page={page}
-                pageSize={pageSize}
-                total={recipes.data?.total ?? 0}
-                loading={recipes.isFetching}
-                previousLabel="上一页配方"
-                nextLabel="下一页配方"
-                onPageChange={(next) => {
-                  setPage(next);
-                  setTarget("");
-                }}
-                onPageSizeChange={(size) => {
-                  setPageSize(size);
-                  setPage(0);
-                  setTarget("");
-                }}
-              />
+                  staticOptions={[{ value: "", label: "新建项目配方" }]}
+                  options={(recipes.data?.items ?? []).map((item) => ({
+                    value: item.id,
+                    label: `${item.revision.name}（当前修订 ${item.head_revision}）`,
+                  }))}
+                  selectedFallbackLabel={
+                    target ? `${name || target}（当前修订 ${targetHead}）` : undefined
+                  }
+                  placeholder="新建项目配方"
+                  emptyText="没有匹配的配方"
+                  disabled={busy || !!request.current}
+                  clearable
+                  clearLabel="改回新建项目配方"
+                  loading={recipes.isFetching}
+                  page={page}
+                  pageCount={Math.max(1, Math.ceil((recipes.data?.total ?? 0) / pageSize))}
+                  total={recipes.data?.total ?? 0}
+                  onPageChange={(next) => setPage(next)}
+                  previousPageLabel="上一页配方"
+                  nextPageLabel="下一页配方"
+                />
+              </div>
               <label className="block">
                 配方名称
                 <input
@@ -422,7 +417,7 @@ export function TrainingRecipeLibrary({
   };
   const items = selected ? history.data?.items : recipes.data?.items;
   return (
-    <details className="mb-4 rounded-lg border border-border bg-card p-4 text-xs">
+    <details className="mb-4 text-xs">
       <summary className="cursor-pointer font-medium">
         项目训练配方（{recipes.data?.total ?? 0}）
       </summary>

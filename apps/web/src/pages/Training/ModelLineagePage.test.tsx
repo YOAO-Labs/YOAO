@@ -226,7 +226,7 @@ describe("Model lineage", () => {
     const user = userEvent.setup();
     mount("/projects/project/learning/lineage/model/candidate?trail=model%3Acandidate");
     await screen.findByText(/已回到之前查看过的记录/);
-    await user.click(await screen.findByRole("button", { name: "使用此模型的预标注" }));
+    await user.click(await screen.findByRole("radio", { name: "使用此模型的预标注" }));
     await screen.findByText(/0 条记录不代表从未使用/);
     expect(modelLineageApi.get).toHaveBeenLastCalledWith(
       "project",

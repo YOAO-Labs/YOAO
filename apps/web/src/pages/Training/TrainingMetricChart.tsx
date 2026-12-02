@@ -11,9 +11,9 @@ import { metricLabel } from "./trainingPresentation";
 
 const chartColors = [
   "var(--sc-status-info)",
-  "var(--sc-status-info-alt)",
-  "var(--sc-status-positive)",
-  "var(--sc-status-caution)",
+  "var(--sc-chart-sky)",
+  "var(--sc-chart-emerald)",
+  "var(--sc-chart-amber)",
 ];
 
 export function TrainingMetricChart({

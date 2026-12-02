@@ -723,14 +723,16 @@ export function VideoTrackSidebar({
               const hidden = hiddenTrackIds.has(annotation.geometry.track_id);
               const locked = lockedTrackIds.has(annotation.geometry.track_id);
               const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
+              const selected = selectedId === annotation.id || selectedIds.includes(annotation.id);
               return (
                 <div
                   key={annotation.id}
-                  className={`flex items-center gap-1.5 rounded border px-2 py-1.5 ${selectedId === annotation.id || selectedIds.includes(annotation.id) ? "border-brand/40 bg-brand/10" : "border-border bg-card"}`}
+                  className={`flex items-center gap-1.5 rounded border border-border px-2 py-1.5 ${selected ? "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]" : "bg-card"}`}
                 >
                   <button
                     type="button"
                     data-testid={`video-mask-track-${annotation.id}`}
+                    aria-pressed={selected}
                     data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
                     className="min-w-0 flex-1 text-left"
                     onClick={(event) =>

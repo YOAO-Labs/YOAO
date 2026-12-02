@@ -15,7 +15,7 @@ export function RadialProgress({
   max = 100,
   size = 56,
   thickness = 6,
-  color = "var(--sc-brand)",
+  color = "var(--sc-chart-1)",
   trackColor = "var(--sc-border)",
   label,
 }: RadialProgressProps) {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockUseCapabilityInstances = vi.fn();
@@ -134,6 +135,10 @@ describe("GlobalPipelineLibraryPage", () => {
                 supported_geometric_outputs: ["bbox"],
                 output_attribute_types: [],
                 output_attribute_schema: [],
+                classes: [
+                  { index: 4, name: "car" },
+                  { index: 7, name: "truck" },
+                ],
                 supported_variants: [
                   {
                     key: "size",
@@ -178,11 +183,34 @@ describe("GlobalPipelineLibraryPage", () => {
     fireEvent.change(screen.getByLabelText("源阶段模型"), {
       target: { value: "bk-global-det::det" },
     });
+    const user = userEvent.setup();
+    const classes = await screen.findByRole("combobox", { name: /^类别白名单/ });
+    await user.type(classes, "truck");
+    await user.click(await screen.findByRole("option", { name: "[7] truck" }));
+    await user.keyboard("{Escape}");
     fireEvent.click(screen.getByTestId("add-child-source"));
     fireEvent.click(screen.getByTestId("select-stage-1"));
     fireEvent.change(screen.getByLabelText("阶段 2 模型"), {
       target: { value: "bk-attr::attr" },
     });
+    const keys = screen.getByRole("combobox", { name: /^写回属性键/ });
+    await user.type(keys, "Color");
+    await user.click(await screen.findByRole("option", { name: "Color" }));
+    await user.type(keys, "临时键");
+    await user.click(await screen.findByRole("option", { name: "添加“临时键”" }));
+    await user.click(screen.getByRole("button", { name: "移除临时键" }));
+    await user.type(keys, "纹理");
+    await user.click(await screen.findByRole("option", { name: "添加“纹理”" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("add-child-source"));
+    fireEvent.change(screen.getByLabelText("阶段 3 模型"), { target: { value: "bk-attr::attr" } });
+    await user.type(screen.getByRole("combobox", { name: /^写回属性键/ }), "Color");
+    await user.click(await screen.findByRole("option", { name: "Color" }));
+    expect(screen.getByText(/多个阶段写同一属性键：color/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /保存公共编排/ }));
+    expect(mockCreateProjectPipelineMutateAsync).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    expect(screen.queryByText(/多个阶段写同一属性键/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /保存公共编排/ }));
 
     await waitFor(() => {
@@ -199,13 +227,20 @@ describe("GlobalPipelineLibraryPage", () => {
               ml_backend_id: "bk-global-det",
               model_id: "det",
               model_variants: { size: "m" },
+              class_filter: [7],
             }),
             expect.objectContaining({
               stage: 1,
               parent_stage: 0,
               ml_backend_id: "bk-attr",
               model_id: "attr",
-              write: expect.objectContaining({ target: "attributes" }),
+              write: { target: "attributes", keys: ["color", "纹理"] },
+            }),
+            expect.objectContaining({
+              stage: 2,
+              parent_stage: 0,
+              model_id: "attr",
+              write: { target: "attributes" },
             }),
           ],
         }),

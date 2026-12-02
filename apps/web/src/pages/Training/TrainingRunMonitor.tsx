@@ -141,8 +141,8 @@ export function TrainingRunMonitor({
   const stages = ["queued", "preparing", "training", "evaluating", "uploading", "succeeded"];
   const stage = stages.indexOf(run.status);
   return (
-    <article className="min-w-0 rounded-xl border border-border bg-card" aria-label="训练实验详情">
-      <header className="border-b border-border p-4 sm:p-5">
+    <article className="min-w-0" aria-label="训练实验详情">
+      <header className="mb-4 sm:mb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -233,7 +233,7 @@ export function TrainingRunMonitor({
         >
           <ProgressBar
             value={progress.percent}
-            color={run.status === "succeeded" ? "var(--sc-status-positive)" : "var(--sc-brand)"}
+            color={run.status === "succeeded" ? "var(--sc-chart-emerald)" : "var(--sc-chart-1)"}
           />
         </div>
         <ol className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="训练阶段">
@@ -312,7 +312,7 @@ export function TrainingRunMonitor({
           </p>
         )}
       </header>
-      <div className="p-4 sm:p-5">
+      <div className="pt-4 sm:pt-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             查看执行
@@ -320,7 +320,7 @@ export function TrainingRunMonitor({
               aria-label="查看执行记录"
               value={selectedAttemptId}
               onChange={(event) => onAttemptChange(event.target.value)}
-              className="min-w-0 max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-0 max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground"
             >
               {attempts.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -376,11 +376,7 @@ export function TrainingRunMonitor({
           </section>
         )}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList
-            variant="line"
-            aria-label="实验详情视图"
-            className="mb-4 w-full justify-start overflow-x-auto border-b border-border pb-2 [&>button]:flex-none [&>button]:text-xs"
-          >
+          <TabsList aria-label="实验详情视图" className="mb-4 [&>button]:text-xs">
             <TabsTrigger value="metrics">
               <Activity className="size-3.5" />
               指标曲线
@@ -409,13 +405,8 @@ export function TrainingRunMonitor({
               </p>
             )}
             <p className="mb-3 text-xs text-muted-foreground">{trainingTaskLabel(task)}</p>
-            <div
-              className={cn(
-                "mb-4 grid grid-cols-2 overflow-hidden rounded-lg border border-border",
-                segmentation && "sm:grid-cols-3",
-              )}
-            >
-              <div className="p-3 sm:p-4">
+            <div className={cn("mb-4 grid grid-cols-2 gap-4", segmentation && "sm:grid-cols-3")}>
+              <div>
                 <p className="text-xs text-muted-foreground">
                   {segmentation ? "最近掩码验证 mAP50–95" : "最近验证 mAP50–95"}
                 </p>
@@ -424,25 +415,18 @@ export function TrainingRunMonitor({
                 </p>
               </div>
               {segmentation && (
-                <div className="border-l border-border p-3 sm:p-4">
+                <div>
                   <p className="text-xs text-muted-foreground">最近框验证 mAP50–95</p>
                   <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
                     {boxMapKey && latest?.[boxMapKey] != null ? latest[boxMapKey].toFixed(4) : "—"}
                   </p>
                 </div>
               )}
-              <div
-                className={cn(
-                  "border-border p-3 sm:p-4",
-                  segmentation
-                    ? "col-span-2 border-t sm:col-span-1 sm:border-l sm:border-t-0"
-                    : "border-l",
-                )}
-              >
+              <div className={segmentation ? "col-span-2 sm:col-span-1" : undefined}>
                 <p className="text-xs text-muted-foreground">本次已上报轮次</p>
-                <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
+                <p className="mt-1 font-sans text-stat font-semibold tabular-nums tracking-tight">
                   {latest?.epoch ?? "—"}
-                  <span className="ml-1 text-xs text-muted-foreground">轮</span>
+                  <span className="ml-1 text-xs font-normal text-muted-foreground">轮</span>
                 </p>
               </div>
             </div>
@@ -560,7 +544,7 @@ export function TrainingRunMonitor({
               每次执行独立保存日志与产物。续训沿用原实验的数据、验证集和参数。
             </p>
             {attempts.map((item) => (
-              <section key={item.id} className="rounded-lg border border-border p-4">
+              <section key={item.id}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="flex items-center gap-2 text-sm font-medium">
                     <Layers className="size-3.5" />第 {item.ordinal} 次执行
@@ -600,7 +584,7 @@ export function TrainingRunMonitor({
                           onClick={() =>
                             onAction({ kind: "download", run, attemptId: item.id, filename })
                           }
-                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border p-3 text-left hover:bg-muted disabled:opacity-50"
                         >
                           <Download className="size-4 shrink-0 text-muted-foreground" />
                           <span className="min-w-0">

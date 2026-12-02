@@ -52,7 +52,7 @@ export function TrainingComparisonMetricTable({
         role="region"
         aria-label={`${label} 指标表`}
         tabIndex={0}
-        className="overflow-x-auto rounded-lg border border-border bg-card focus-visible:ring-2 focus-visible:ring-ring"
+        className="overflow-x-auto rounded-lg border border-border bg-card"
       >
         <table className={cn(listStyles.table, "min-w-xl")}>
           <caption className="sr-only">{label} 指标与同行最优差距</caption>

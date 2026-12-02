@@ -39,7 +39,7 @@ interface Props {
 }
 
 const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const CONFIDENCE_KEYS = new Set([
   "confidence",
   "conf",
@@ -257,7 +257,7 @@ export function SecondaryInferenceBar({
         </label>
       )}
       {compact && Object.keys(confidenceProperties).length > 0 && (
-        <div data-testid="secondary-quick-confidence" className="min-w-0 [&_input]:accent-brand">
+        <div data-testid="secondary-quick-confidence" className="min-w-0 [&_input]:accent-primary">
           <SchemaForm
             schema={{ type: "object", properties: confidenceProperties }}
             value={paramValues}
@@ -268,7 +268,7 @@ export function SecondaryInferenceBar({
       )}
       <Button
         size={compact ? "xs" : "sm"}
-        variant="ai"
+        variant="primary"
         className="w-full"
         disabled={busy || promptMissing}
         onClick={() => onRun(selected)}
@@ -421,7 +421,7 @@ export function SecondaryInferenceBar({
                 data-testid="secondary-params-toggle"
                 aria-expanded={paramsOpen}
                 aria-controls="secondary-params-panel"
-                className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40"
               >
                 <Icon name="settings" size={13} />
                 <span className="font-medium">推理参数</span>
@@ -433,7 +433,7 @@ export function SecondaryInferenceBar({
               {paramsOpen && (
                 <section
                   id="secondary-params-panel"
-                  className="min-w-0 [&_input]:accent-brand [&_select]:h-8 [&_select]:rounded-lg"
+                  className="min-w-0 [&_input]:accent-primary [&_select]:h-8 [&_select]:rounded-lg"
                   data-testid="secondary-params-panel"
                   aria-label="二次推理参数"
                 >

@@ -343,29 +343,6 @@ export class RasterMaskWorkerPool {
     this.diagnosticsTaskId = options.diagnosticsTaskId ?? null;
     this.resourceCoordinator = options.resourceCoordinator;
     this.resourceOwner = options.resourceOwner ?? "worker-compute";
-    this.unregisterResourceEvictor =
-      this.resourceCoordinator?.registerEvictor({
-        owner: this.resourceOwner,
-        evictableBytes: () =>
-          this.slots.some((slot) => slot.current)
-            ? 0
-            : [...this.computeResources.values()].reduce(
-                (total, resource) => total + resource.bytes,
-                0,
-              ),
-        evict: () => {
-          if (this.slots.some((slot) => slot.current)) return 0;
-          const freed = [...this.computeResources.values()].reduce(
-            (total, resource) => total + resource.bytes,
-            0,
-          );
-          this.releaseComputeResources(true);
-          return freed;
-        },
-      }) ?? null;
-    if (this.diagnosticsTaskId) {
-      activateRasterMaskComputeDiagnostics(this.diagnosticsTaskId);
-    }
   }
 
   getSnapshot(): RasterMaskWorkerPoolSnapshot {
@@ -746,7 +723,7 @@ export class RasterMaskWorkerPool {
     this.sessions.clear();
     this.releaseComputeResources(false);
     this.compute = initialComputeResources("closed");
-    if (this.diagnosticsTaskId) {
+    if (this.initialized && this.diagnosticsTaskId) {
       clearRasterMaskComputeDiagnostics(this.diagnosticsTaskId);
     }
   }
@@ -819,6 +796,29 @@ export class RasterMaskWorkerPool {
 
   private ensureWorkers(): void {
     if (this.initialized || this.disposed) return;
+    this.unregisterResourceEvictor =
+      this.resourceCoordinator?.registerEvictor({
+        owner: this.resourceOwner,
+        evictableBytes: () =>
+          this.slots.some((slot) => slot.current)
+            ? 0
+            : [...this.computeResources.values()].reduce(
+                (total, resource) => total + resource.bytes,
+                0,
+              ),
+        evict: () => {
+          if (this.slots.some((slot) => slot.current)) return 0;
+          const freed = [...this.computeResources.values()].reduce(
+            (total, resource) => total + resource.bytes,
+            0,
+          );
+          this.releaseComputeResources(true);
+          return freed;
+        },
+      }) ?? null;
+    if (this.diagnosticsTaskId) {
+      activateRasterMaskComputeDiagnostics(this.diagnosticsTaskId);
+    }
     this.initialized = true;
     for (let index = 0; index < this.size; index += 1) {
       const slot: WorkerSlot = { index, worker: null, current: null };

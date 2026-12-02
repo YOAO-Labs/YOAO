@@ -1,15 +1,31 @@
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@ui-sdk/react/accordion";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+} from "@ui-sdk/react/drawer";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
-import { FilterGroup, FilterToggle, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
-  type MouseEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -32,7 +48,8 @@ import { dashboardApi, type AdminPersonItem } from "@/api/dashboard";
 import { tasksApi } from "@/api/tasks";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import {
@@ -67,18 +84,19 @@ export function platformRoleBadgeVariant(role: string): BadgeVariant {
 }
 const PERIOD_OPTS = [
   { v: "today", label: "今日" },
-  { v: "7d", label: "最近 7 天" },
-  { v: "1m", label: "最近 30 天" },
-];
+  { v: "7d", label: "近 7 天" },
+  { v: "1m", label: "近 30 天" },
+] satisfies FilterOption<PeoplePeriod>[];
 const SORT_OPTS = [
-  { v: "throughput", label: "产能↓" },
-  { v: "quality", label: "质量↓" },
-  { v: "activity", label: "活跃↓" },
-  { v: "weekly_compare", label: "周环比↓" },
-];
+  { v: "throughput", label: "产能" },
+  { v: "quality", label: "质量" },
+  { v: "activity", label: "活跃" },
+  { v: "weekly_compare", label: "周环比" },
+] satisfies FilterOption<PeopleSort>[];
 
-const FIELD_CLASS =
-  "appearance-none rounded-md border border-border bg-card px-2.5 py-1.5 text-sm text-foreground";
+type FilterOption<Value extends string> = { v: Value; label: string };
+
+const FILTER_LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
 const SECTION_TITLE_CLASS = "border-b border-border px-3.5 py-2.5 text-xs font-semibold";
 const SECTION_TITLE_META_CLASS = "ml-2 text-xs font-normal text-muted-foreground";
 const DISTRIBUTION_ROW_CLASS = "flex justify-between px-3.5 py-1.5 text-sm";
@@ -86,6 +104,7 @@ const DISTRIBUTION_LINK_CLASS = `${DISTRIBUTION_ROW_CLASS} w-full cursor-pointer
 
 export function AdminPeoplePage() {
   const navigate = useNavigate();
+  const toolbarId = useId();
   const authOwnerId = useAuthStore((state) => state.user?.id);
   const urlState = useUrlFilterState({
     codec: adminPeopleUrlCodec,
@@ -182,115 +201,134 @@ export function AdminPeoplePage() {
   const pagination = useListPagination(items, JSON.stringify(peopleParams));
 
   return (
-    <PageContainer>
-      <div className="mb-4 flex items-end justify-between">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">成员绩效</h1>
-          <p className="text-sm text-muted-foreground">全员效率卡片网格 · 点击卡片查看详情</p>
-          {!!issues.length && (
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.adminPeople.label}
+        description="全员效率卡片网格 · 点击卡片查看详情"
+        notice={
+          !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
               URL 绩效筛选无法完整恢复，已使用安全默认值。
             </div>
-          )}
-        </div>
-        <div className="flex gap-2">
-          {project && (
-            <Button onClick={() => navigate(`/projects/${project}/data-manager?section=members`)}>
-              项目成员看板
+          )
+        }
+        actions={
+          <>
+            {project && (
+              <Button onClick={() => navigate(`/projects/${project}/data-manager?section=members`)}>
+                项目成员看板
+              </Button>
+            )}
+            <Button variant="ghost" onClick={handleExport} disabled={exporting}>
+              <Icon name="download" size={13} />
+              {exporting ? "导出中…" : "导出 CSV"}
             </Button>
-          )}
-          <Button variant="ghost" onClick={handleExport} disabled={exporting}>
-            <Icon name="download" size={13} />
-            {exporting ? "导出中…" : "导出 CSV"}
-          </Button>
-          <Button variant="ghost" onClick={() => navigate("/dashboard")}>
-            <Icon name="chevron-left" size={13} />
-            返回总览
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
-      <div className="sticky top-16 z-local-5 mb-4">
-        <Card>
-          <div className="flex flex-wrap items-center gap-2 p-3">
-            <FilterGroup label="角色" compact>
-              {ROLE_OPTS.map((option) => (
-                <FilterToggle
-                  key={option.v}
-                  active={role === option.v}
-                  onClick={() => patch({ role: option.v }, { replace: false })}
-                >
-                  {option.label}
-                </FilterToggle>
+      <FilterGroup
+        label="绩效筛选"
+        hideLabel
+        className="@container mb-4 block shrink-0 border-b border-border pb-4"
+      >
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3 @min-[22rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] @min-[39rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.25fr)] @min-[55rem]:grid-cols-[max-content_max-content_minmax(11rem,1fr)_8rem_minmax(11rem,1fr)] @min-[55rem]:gap-x-4">
+          <PeopleFilterOptions
+            label="角色"
+            options={ROLE_OPTS}
+            value={role}
+            onChange={(role) => patch({ role }, { replace: false })}
+          />
+          <PeopleFilterOptions
+            label="统计时间"
+            options={PERIOD_OPTS}
+            value={period}
+            onChange={(period) => patch({ period }, { replace: false })}
+          />
+          <div className="min-w-0">
+            <label htmlFor={`${toolbarId}-project`} className={FILTER_LABEL_CLASS}>
+              项目范围
+            </label>
+            <FilterSelect
+              id={`${toolbarId}-project`}
+              className="h-9 w-full truncate px-2.5"
+              value={project}
+              onChange={(e) => patch({ project: e.currentTarget.value }, { replace: false })}
+            >
+              {!isProjectAdmin && <option value="">全部项目</option>}
+              {projectOpts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
               ))}
-            </FilterGroup>
-            <FilterGroup label="时间" compact>
-              {PERIOD_OPTS.map((option) => (
-                <FilterToggle
-                  key={option.v}
-                  active={period === option.v}
-                  onClick={() => patch({ period: option.v as PeoplePeriod }, { replace: false })}
-                >
-                  {option.label}
-                </FilterToggle>
-              ))}
-            </FilterGroup>
-            <SortOptions
-              label="排序"
-              opts={SORT_OPTS}
-              value={sort}
-              onChange={(v: string) => patch({ sort: v as PeopleSort }, { replace: false })}
-            />
-            <FilterGroup label="项目" compact>
-              <FilterSelect
-                className="max-w-[200px]"
-                value={project}
-                onChange={(e) => patch({ project: e.target.value }, { replace: false })}
-                aria-label="项目范围"
-              >
-                {!isProjectAdmin && <option value="">全部项目（全局）</option>}
-                {projectOpts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </FilterSelect>
-            </FilterGroup>
-            <input
-              type="search"
-              placeholder="姓名 / 邮箱"
-              value={queryDraft}
-              onChange={(e) => {
-                syncingQueryDraft.current = false;
-                setQueryDraft(e.target.value);
-              }}
-              onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-                if (e.key === "Enter")
-                  patch({ q: e.currentTarget.value.trim() }, { replace: true });
-              }}
-              className={`${FIELD_CLASS} ml-auto min-w-[200px]`}
-            />
+            </FilterSelect>
           </div>
-        </Card>
-      </div>
+          <div className="min-w-0">
+            <label htmlFor={`${toolbarId}-sort`} className={FILTER_LABEL_CLASS}>
+              排序（降序）
+            </label>
+            <FilterSelect
+              id={`${toolbarId}-sort`}
+              className="h-9 w-full px-2.5"
+              value={sort}
+              onChange={(e) => {
+                const next = SORT_OPTS.find(({ v }) => v === e.currentTarget.value);
+                if (next) patch({ sort: next.v }, { replace: false });
+              }}
+            >
+              {SORT_OPTS.map(({ v, label }) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </FilterSelect>
+          </div>
+          <div className="col-span-full min-w-0 @min-[39rem]:col-span-2 @min-[55rem]:col-span-1">
+            <label htmlFor={`${toolbarId}-search`} className={FILTER_LABEL_CLASS}>
+              搜索成员
+            </label>
+            <div className="relative">
+              <Icon
+                name="search"
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <input
+                id={`${toolbarId}-search`}
+                type="search"
+                placeholder="姓名 / 邮箱"
+                value={queryDraft}
+                onChange={(e) => {
+                  syncingQueryDraft.current = false;
+                  setQueryDraft(e.target.value);
+                }}
+                onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                  if (e.key === "Enter")
+                    patch({ q: e.currentTarget.value.trim() }, { replace: true });
+                }}
+                className="h-9 w-full rounded-md border border-input bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground"
+              />
+            </div>
+          </div>
+        </div>
+      </FilterGroup>
 
-      {isLoading ? (
-        <div className="p-15 text-center text-muted-foreground">加载中...</div>
-      ) : items.length === 0 ? (
-        <Card>
+      <div className={listStyles.viewport}>
+        {isLoading ? (
+          <div className="p-15 text-center text-muted-foreground">加载中...</div>
+        ) : items.length === 0 ? (
           <div className="px-4 py-12 text-center text-muted-foreground">
             <Icon name="users" size={36} className="mb-2.5 opacity-25" />
             <div className="mb-1 text-sm">暂无成员数据</div>
             <div className="text-xs text-muted-foreground">调整筛选条件重试</div>
           </div>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-          {pagination.items.map((it) => (
-            <PersonCard key={it.user_id} item={it} onClick={() => setActiveUserId(it.user_id)} />
-          ))}
-        </div>
-      )}
+        ) : (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
+            {pagination.items.map((it) => (
+              <PersonCard key={it.user_id} item={it} onClick={() => setActiveUserId(it.user_id)} />
+            ))}
+          </div>
+        )}
+      </div>
 
       <ListPagination
         label="成员绩效"
@@ -310,40 +348,42 @@ export function AdminPeoplePage() {
           onClose={() => setActiveUserId(null)}
         />
       )}
-    </PageContainer>
+    </Page>
   );
 }
 
-function SortOptions({
+function PeopleFilterOptions<Value extends string>({
   label,
-  opts,
+  options,
   value,
   onChange,
 }: {
   label: string;
-  opts: Array<{ v: string; label: string }>;
+  options: FilterOption<Value>[];
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: Value) => void;
 }) {
+  const labelId = useId();
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <div className="flex gap-0.5">
-        {opts.map((o) => (
-          <button
-            key={o.v}
-            type="button"
-            onClick={() => onChange(o.v)}
-            className={`cursor-pointer appearance-none rounded-sm border border-border px-2.5 py-1 text-xs ${
-              value === o.v
-                ? "bg-brand/10 font-semibold text-brand"
-                : "bg-card font-normal text-foreground"
-            }`}
-          >
-            {o.label}
-          </button>
+    <div className="col-span-full min-w-0 @min-[22rem]:col-span-1">
+      <span id={labelId} className={FILTER_LABEL_CLASS}>
+        {label}
+      </span>
+      <SegmentedControl
+        aria-labelledby={labelId}
+        value={value}
+        onValueChange={(next) => {
+          const option = options.find(({ v }) => v === next);
+          if (option) onChange(option.v);
+        }}
+        className="w-full min-w-0"
+      >
+        {options.map(({ v, label }) => (
+          <SegmentedControlItem key={v} value={v} className="h-7 flex-1 px-2">
+            {label}
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
     </div>
   );
 }
@@ -407,7 +447,7 @@ function PersonCard({ item, onClick }: { item: AdminPersonItem; onClick: () => v
           ]}
         />
 
-        <Sparkline values={item.sparkline_7d} color="var(--sc-brand)" width={252} height={24} />
+        <Sparkline values={item.sparkline_7d} color="var(--sc-chart-1)" width={252} height={24} />
 
         {item.alerts.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -445,7 +485,7 @@ function PercentBars({ rows }: { rows: Array<{ label: string; value: number }> }
 function PercentBarFill({ value }: { value: number }) {
   const width = Math.min(100, Math.max(0, value));
   const ref = useElementStyle<HTMLDivElement>({ "--bar-width": `${width}%` } as CSSProperties);
-  return <div ref={ref} className="h-full w-[var(--bar-width)] bg-brand" />;
+  return <div ref={ref} className="h-full w-[var(--bar-width)] bg-chart-1" />;
 }
 
 function PersonDrawer({
@@ -463,9 +503,6 @@ function PersonDrawer({
   const { data, isLoading } = useAdminPersonDetail(userId, period, project);
 
   const [drill, setDrill] = useState<{ type: "reject" | "class"; value: string } | null>(null);
-  const toggleDrill = (type: "reject" | "class", value: string) => {
-    setDrill((cur) => (cur && cur.type === type && cur.value === value ? null : { type, value }));
-  };
 
   const drillToProject = (projectId: string) => {
     navigate(`/review?project=${projectId}&assignee=${userId}`);
@@ -481,24 +518,28 @@ function PersonDrawer({
   );
 
   return (
-    <div onClick={onClose} className="fixed inset-0 z-modal flex justify-end bg-black/40">
-      <div
-        onClick={(e: MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-        className="flex w-[min(540px,100%)] flex-col border-l border-border bg-card"
-      >
+    <Drawer
+      open
+      side="right"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DrawerBackdrop className="bg-black/40" />
+      <DrawerContent className="flex h-full w-[min(540px,100%)] flex-col border-l border-border bg-card shadow-lg outline-none">
         <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
-          <div className="text-sm font-semibold">{data?.name ?? "成员详情"}</div>
-          <button
-            type="button"
-            onClick={onClose}
+          <DrawerTitle className="m-0 text-sm font-semibold">
+            {data?.name ?? "成员详情"}
+          </DrawerTitle>
+          <DrawerClose
             aria-label="关闭"
             className="cursor-pointer appearance-none border-0 bg-transparent text-muted-foreground"
           >
             <Icon name="x" size={16} />
-          </button>
+          </DrawerClose>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {isLoading || !data ? (
             <div className="p-8 text-center text-muted-foreground">加载中...</div>
           ) : (
@@ -520,14 +561,14 @@ function PersonDrawer({
                     values={data.trend_throughput}
                     width={480}
                     height={48}
-                    color="var(--sc-brand)"
+                    color="var(--sc-chart-1)"
                   />
                   <div className="mb-1.5 mt-3 text-xs text-muted-foreground">质量分</div>
                   <Sparkline
                     values={data.trend_quality}
                     width={480}
                     height={48}
-                    color="var(--sc-positive)"
+                    color="var(--sc-chart-2)"
                   />
                 </div>
               </Card>
@@ -581,43 +622,56 @@ function PersonDrawer({
                     )}
                   </div>
                   <div className="py-2">
-                    {data.reject_reason_breakdown.map((r) => {
-                      const label =
-                        REJECT_REASON_TYPE_LABELS[
-                          r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
-                        ] ?? r.reason_type;
-                      const active = drill?.type === "reject" && drill.value === r.reason_type;
-                      const rowBody = (
-                        <>
-                          <span>{label}</span>
-                          <span className="tabular-nums text-muted-foreground">
-                            {r.count} · {r.pct}%
-                          </span>
-                        </>
-                      );
-                      return project ? (
-                        <div key={r.reason_type}>
-                          <button
-                            type="button"
-                            className={DISTRIBUTION_LINK_CLASS}
-                            onClick={() => toggleDrill("reject", r.reason_type)}
-                          >
-                            {rowBody}
-                          </button>
-                          {active && (
-                            <DrillTaskList
-                              projectId={project}
-                              assigneeId={userId}
-                              rejectReasonType={r.reason_type}
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        <div key={r.reason_type} className={DISTRIBUTION_ROW_CLASS}>
-                          {rowBody}
-                        </div>
-                      );
-                    })}
+                    {project ? (
+                      <Accordion
+                        aria-label="Reject 原因下钻"
+                        value={drill?.type === "reject" ? [drill.value] : []}
+                        onValueChange={(values) =>
+                          setDrill(values[0] ? { type: "reject", value: values[0] } : null)
+                        }
+                      >
+                        {data.reject_reason_breakdown.map((r) => {
+                          const label =
+                            REJECT_REASON_TYPE_LABELS[
+                              r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
+                            ] ?? r.reason_type;
+                          return (
+                            <AccordionItem key={r.reason_type} value={r.reason_type}>
+                              <AccordionHeader className="m-0 font-normal">
+                                <AccordionTrigger className={DISTRIBUTION_LINK_CLASS}>
+                                  <span>{label}</span>
+                                  <span className="tabular-nums text-muted-foreground">
+                                    {r.count} · {r.pct}%
+                                  </span>
+                                </AccordionTrigger>
+                              </AccordionHeader>
+                              <AccordionPanel>
+                                <DrillTaskList
+                                  projectId={project}
+                                  assigneeId={userId}
+                                  rejectReasonType={r.reason_type}
+                                />
+                              </AccordionPanel>
+                            </AccordionItem>
+                          );
+                        })}
+                      </Accordion>
+                    ) : (
+                      data.reject_reason_breakdown.map((r) => {
+                        const label =
+                          REJECT_REASON_TYPE_LABELS[
+                            r.reason_type as keyof typeof REJECT_REASON_TYPE_LABELS
+                          ] ?? r.reason_type;
+                        return (
+                          <div key={r.reason_type} className={DISTRIBUTION_ROW_CLASS}>
+                            <span>{label}</span>
+                            <span className="tabular-nums text-muted-foreground">
+                              {r.count} · {r.pct}%
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </Card>
               )}
@@ -631,39 +685,44 @@ function PersonDrawer({
                     )}
                   </div>
                   <div className="py-2">
-                    {data.class_distribution.map((c) => {
-                      const active = drill?.type === "class" && drill.value === c.class_name;
-                      const rowBody = (
-                        <>
+                    {project ? (
+                      <Accordion
+                        aria-label="类别覆盖下钻"
+                        value={drill?.type === "class" ? [drill.value] : []}
+                        onValueChange={(values) =>
+                          setDrill(values[0] ? { type: "class", value: values[0] } : null)
+                        }
+                      >
+                        {data.class_distribution.map((c) => (
+                          <AccordionItem key={c.class_name} value={c.class_name}>
+                            <AccordionHeader className="m-0 font-normal">
+                              <AccordionTrigger className={DISTRIBUTION_LINK_CLASS}>
+                                <span>{c.class_name}</span>
+                                <span className="tabular-nums text-muted-foreground">
+                                  {c.count} · {c.pct}%
+                                </span>
+                              </AccordionTrigger>
+                            </AccordionHeader>
+                            <AccordionPanel>
+                              <DrillTaskList
+                                projectId={project}
+                                assigneeId={userId}
+                                classNameFilter={c.class_name}
+                              />
+                            </AccordionPanel>
+                          </AccordionItem>
+                        ))}
+                      </Accordion>
+                    ) : (
+                      data.class_distribution.map((c) => (
+                        <div key={c.class_name} className={DISTRIBUTION_ROW_CLASS}>
                           <span>{c.class_name}</span>
                           <span className="tabular-nums text-muted-foreground">
                             {c.count} · {c.pct}%
                           </span>
-                        </>
-                      );
-                      return project ? (
-                        <div key={c.class_name}>
-                          <button
-                            type="button"
-                            className={DISTRIBUTION_LINK_CLASS}
-                            onClick={() => toggleDrill("class", c.class_name)}
-                          >
-                            {rowBody}
-                          </button>
-                          {active && (
-                            <DrillTaskList
-                              projectId={project}
-                              assigneeId={userId}
-                              classNameFilter={c.class_name}
-                            />
-                          )}
                         </div>
-                      ) : (
-                        <div key={c.class_name} className={DISTRIBUTION_ROW_CLASS}>
-                          {rowBody}
-                        </div>
-                      );
-                    })}
+                      ))
+                    )}
                     {(() => {
                       const sum = data.class_distribution.reduce((s, c) => s + c.pct, 0);
                       const other = Math.max(0, 100 - sum);
@@ -689,7 +748,7 @@ function PersonDrawer({
                       >
                         <Badge variant="outline">{t.action}</Badge>
                         {t.task_display_id && (
-                          <span className="mono text-xs text-brand">{t.task_display_id}</span>
+                          <span className="mono text-xs text-foreground">{t.task_display_id}</span>
                         )}
                         <span className="ml-auto text-xs text-muted-foreground">
                           {t.at ? new Date(t.at).toLocaleString("zh-CN") : "—"}
@@ -702,8 +761,8 @@ function PersonDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DrawerContent>
+    </Drawer>
   );
 }
 
@@ -761,10 +820,7 @@ function DrillTaskList({
         <div className="py-1 text-xs text-muted-foreground">该项目内无匹配任务</div>
       ) : (
         tasks.map((t) => (
-          <div
-            key={t.id}
-            className="flex items-center justify-between rounded-md bg-muted px-2 py-1 text-xs"
-          >
+          <div key={t.id} className="flex items-center justify-between px-2 py-1 text-xs">
             <span className="mono">{t.display_id}</span>
             <span className="text-muted-foreground">{t.status}</span>
           </div>

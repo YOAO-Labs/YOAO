@@ -15,7 +15,7 @@ export function StorageSourceUsage({ value }: { value?: Usage }) {
       ? `${evidenceDate(value.observed_from)} 至 ${evidenceDate(value.observed_through)}`
       : "暂无记录";
   return (
-    <section aria-label="当前已采纳源索引规模" className="rounded-md border border-border p-3">
+    <section aria-label="当前已采纳源索引规模">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">当前已采纳源索引规模</h3>
         <p className="text-sm font-medium tabular-nums">

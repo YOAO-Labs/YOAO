@@ -38,8 +38,9 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
           [describedBy, active && descriptionId].filter(Boolean).join(" ") || undefined
         }
         className={cn(
-          "gap-1.5 hover:translate-y-0 active:scale-100 data-[state=open]:bg-accent data-[state=open]:border-ring/40",
-          active && "border-brand/30 bg-brand/5 text-brand hover:bg-brand/10 hover:text-brand",
+          "relative gap-1.5 hover:translate-y-0 active:scale-100 enabled:data-[state=open]:bg-accent enabled:data-[state=open]:border-strong",
+          active &&
+            "enabled:bg-selected enabled:text-foreground enabled:hover:bg-selected enabled:after:absolute enabled:after:inset-x-2 enabled:after:bottom-0 enabled:after:h-px enabled:after:bg-foreground enabled:after:content-['']",
           className,
         )}
         {...props}
@@ -50,7 +51,7 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
           <>
             <span
               aria-hidden="true"
-              className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-brand/10 px-1 text-2xs tabular-nums text-brand"
+              className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-secondary px-1 text-2xs tabular-nums text-secondary-foreground"
             >
               {count}
             </span>

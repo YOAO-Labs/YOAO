@@ -1,6 +1,6 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { lineageReturn } from "@/api/modelLineage";
 import { ProjectModelsPanel } from "../Projects/ProjectModelsPanel";
@@ -16,10 +16,10 @@ export function TrainingModelPage() {
     ? lineageReturn(id, params.get("returnTo"))
     : trainingListPath(id, "models", params);
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={back}
-        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         {back.split("?")[0] === `/projects/${id}/learning` ? "返回模型列表" : "返回来源页面"}
@@ -62,6 +62,6 @@ export function TrainingModelPage() {
           <ModelLineagePanel projectId={id} modelId={modelId} view="notes" />
         </TabsContent>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

@@ -34,19 +34,19 @@ import { VideoKeyframeControls } from "./VideoKeyframeControls";
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
 
 const FRAME_CHIP_BASE =
-  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-2xs font-medium tabular-nums whitespace-nowrap";
-const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-brand/10 text-brand`;
+  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium tabular-nums whitespace-nowrap";
+const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-secondary text-secondary-foreground`;
 const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-status-danger`;
 
 const SECTION_CLASS = "grid gap-2";
-const SECTION_DIVIDED_CLASS = "border-t border-border pt-2.5";
 const SECTION_HEADER_CLASS = "flex items-center justify-between gap-2";
 const SECTION_TITLE_CLASS = "text-xs font-semibold tracking-[0.02em] text-muted-foreground";
 const SECTION_COUNT_CLASS = "text-xs text-muted-foreground";
 
 const ACTION_GRID_CLASS = "grid grid-cols-2 gap-1";
 const ACTION_BUTTON_CLASS = "min-h-[30px]! justify-start! rounded-lg! px-2! py-1! text-xs!";
-const ACTION_BUTTON_PRESSED_CLASS = "border-brand/55! bg-brand/10! text-brand!";
+const ACTION_BUTTON_PRESSED_CLASS =
+  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 
 const SEMANTIC_ROW_CLASS = "flex items-center gap-1.5";
 const SEMANTIC_LABEL_CLASS =
@@ -59,8 +59,7 @@ const TRACKER_JOB_ROW_CLASS = "flex items-center gap-1.5";
 const HEADER_ACTIONS_CLASS = "flex items-center gap-1";
 const ICON_BUTTON_CLASS = "size-7! p-0! justify-center! rounded-lg!";
 
-const KF_TABLE_CLASS =
-  "border border-border rounded-lg overflow-x-clip overflow-y-auto max-h-[232px] bg-background";
+const KF_TABLE_CLASS = "max-h-[232px] overflow-x-clip overflow-y-auto";
 const KF_HEADER_CLASS =
   "sticky top-0 z-local-1 grid grid-cols-[44px_max-content_1fr] gap-2 min-h-[30px] px-2 py-1.5 border-b border-border bg-background text-2xs font-semibold text-muted-foreground [&_span:last-child]:text-right";
 const KF_ROW_CLASS =
@@ -74,7 +73,7 @@ const KF_ACTION_ROW_CLASS = "flex min-w-0 flex-wrap justify-end gap-1";
 const KF_BUTTON_CLASS = "size-7! min-w-7! justify-center! rounded-lg! p-0!";
 const SUCCESS_BUTTON_CLASS = "text-status-positive!";
 const DANGER_BUTTON_CLASS = "text-status-danger!";
-const COMPACT_BADGE_CLASS = "[&_span]:text-2xs! [&_span]:px-1.5!";
+const COMPACT_BADGE_CLASS = "[&_span]:px-1.5!";
 
 export interface VideoTrackCardContentProps {
   selectedTrack: VideoTrackAnnotation;
@@ -435,7 +434,7 @@ export function VideoTrackCardContent({
         </div>
       </div>
 
-      <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)}>
+      <div className={SECTION_CLASS}>
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>当前帧</span>
           {frameChip}
@@ -513,7 +512,7 @@ export function VideoTrackCardContent({
         </div>
       </div>
 
-      <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)}>
+      <div className={SECTION_CLASS}>
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>关键帧</span>
           <span className={cn("mono", SECTION_COUNT_CLASS)}>{geom.keyframes.length}</span>
@@ -649,7 +648,7 @@ export function VideoTrackCardContent({
       </div>
 
       {hasAttributes && (
-        <div className={cn(SECTION_CLASS, SECTION_DIVIDED_CLASS)} data-floating-panel-no-drag>
+        <div className={SECTION_CLASS} data-floating-panel-no-drag>
           <VideoAttributesEditor
             schema={attributeSchema}
             className={selectedTrack.class_name}

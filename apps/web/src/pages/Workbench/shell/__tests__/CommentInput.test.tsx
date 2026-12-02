@@ -128,8 +128,7 @@ describe("CommentInput.serialize", () => {
         ])}
       </div>,
     );
-    expect(view.getByText("@alice")).toBeInTheDocument();
-    expect(view.getByText("@alice")).toHaveClass("text-brand");
+    expect(view.getByText("@alice", { exact: true })).toBeInTheDocument();
   });
 });
 

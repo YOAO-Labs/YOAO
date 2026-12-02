@@ -132,6 +132,7 @@ for (const surface of ["shell", "workbench"] as const) {
     const long = await geometry(panel);
     expect(long.clientWidth).toBe(before.clientWidth);
     expect(long.scrollHeight).toBeGreaterThan(long.clientHeight);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
     if (canvasBefore) expect(await geometry(page.getByTestId("canvas"))).toEqual(canvasBefore);
     await page.getByRole("button", { name: "打开弹窗", exact: true }).click();
     await expect(page.locator("body")).toHaveAttribute("data-scroll-locked", "1");

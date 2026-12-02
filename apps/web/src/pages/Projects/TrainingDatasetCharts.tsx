@@ -1,9 +1,9 @@
 import { useId, useState } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
   TrainingDatasetClassPage,
   TrainingDatasetInsightOverview,
 } from "@/api/trainingDatasets";
-import { Button } from "@/components/ui/Button";
 
 type Split = "train" | "val";
 
@@ -88,7 +88,7 @@ export function TrainingDatasetSplitChart({
               <button
                 key={split}
                 aria-label={`查看${split === "train" ? "训练" : "验证"}集 ${splits[split].images} 张图片`}
-                className="group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                className="group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted disabled:cursor-default"
                 disabled={!splits[split].images}
                 onPointerEnter={() => setActive(split)}
                 onPointerLeave={() => setActive(null)}
@@ -124,7 +124,7 @@ export function TrainingDatasetSplitChart({
         <p className="my-6 text-xs text-muted-foreground">没有入包图片。</p>
       )}
       {unknown > 0 && (
-        <p className="mt-3 rounded-md bg-muted p-2 text-2xs text-muted-foreground">
+        <p className="mt-3 text-2xs text-muted-foreground">
           划分未知 {unknown} 张 · {((unknown / total) * 100).toFixed(1)}%；比例以全部 {total}{" "}
           张入包图片项为分母。
         </p>
@@ -153,14 +153,14 @@ export function TrainingDatasetClassChart({
   const hovered = shown.find((row) => row.index === active);
   const label = unit === "images" ? "张图片" : "个实例";
   return (
-    <figure aria-label="冻结类别数量图" className="rounded-lg bg-muted/30 p-3">
+    <figure aria-label="冻结类别数量图">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-2xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
         <div className="flex flex-wrap gap-2">
-          <div
-            role="group"
+          <SegmentedControl
             aria-label="类别图计数单位"
-            className="flex rounded-md border border-border p-0.5"
+            value={unit}
+            onValueChange={(next) => setUnit(next as "images" | "instances")}
           >
             {(
               [
@@ -168,29 +168,18 @@ export function TrainingDatasetClassChart({
                 ["images", "图片"],
               ] as const
             ).map(([value, name]) => (
-              <Button
-                key={value}
-                size="xs"
-                variant="ghost"
-                className={
-                  unit === value
-                    ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
-                    : "text-muted-foreground"
-                }
-                aria-pressed={unit === value}
-                onClick={() => setUnit(value)}
-              >
+              <SegmentedControlItem key={value} value={value} className="h-7">
                 {name}
-              </Button>
+              </SegmentedControlItem>
             ))}
-          </div>
+          </SegmentedControl>
           <label className="sr-only" htmlFor={`${id}-split`}>
             类别图划分
           </label>
           <select
             id={`${id}-split`}
             value={split}
-            className="rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="rounded-md border border-border bg-background px-2 text-xs text-foreground"
             onChange={(event) => setSplit(event.target.value as typeof split)}
           >
             <option value="all">全部划分</option>
@@ -213,7 +202,7 @@ export function TrainingDatasetClassChart({
         {shown.map((row) => (
           <li key={row.index}>
             <button
-              className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted"
               aria-label={`按类别图查看 ${row.name} ${count(row)} ${label}`}
               onPointerEnter={() => setActive(row.index)}
               onPointerLeave={() => setActive(null)}
@@ -250,10 +239,7 @@ export function TrainingDatasetClassChart({
       {!shown.length && (
         <p className="mt-4 text-xs text-muted-foreground">没有可展示的冻结类别。</p>
       )}
-      <p
-        role="status"
-        className="mt-3 min-h-8 border-t border-border pt-2 text-2xs leading-relaxed text-muted-foreground"
-      >
+      <p role="status" className="mt-3 min-h-8 text-2xs leading-relaxed text-muted-foreground">
         {hovered
           ? `${hovered.name}：训练 ${hovered[`train_${unit}`]} ${label} · 验证 ${hovered[`val_${unit}`]} ${label}。点击查看对应冻结图片。`
           : "悬停或聚焦查看分区数量，点击类别柱查看冻结样本；完整类别可继续翻页。"}

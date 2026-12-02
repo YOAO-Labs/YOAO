@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -15,6 +16,7 @@ import type { QueueState, TrainingQueuePage } from "@/api/trainingHub";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 import {
   trainingProgress,
@@ -68,44 +70,34 @@ export function TrainingQueuePanel({
 }) {
   const hasFilter = state !== "all" || Boolean(framework);
   return (
-    <div className="space-y-5">
-      <dl
-        aria-label="训练概况"
-        className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-card lg:grid-cols-4"
-      >
-        {(
-          [
-            ["执行与恢复中", query.data?.counts.running, Server, "text-status-caution"],
-            ["等待执行", query.data?.counts.queued, Clock3, "text-muted-foreground"],
-            ["训练完成", query.data?.counts.succeeded, CheckCircle2, "text-status-positive"],
-            ["训练失败", query.data?.counts.failed, CircleAlert, "text-status-danger"],
-          ] as const
-        ).map(([label, count, Icon, color], index) => (
-          <div
-            key={label}
-            className={cn(
-              "px-4 py-3 sm:px-5 sm:py-4",
-              index % 2 === 1 && "border-l border-border",
-              index > 1 && "border-t border-border lg:border-t-0",
-              index === 2 && "lg:border-l",
-            )}
-          >
-            <dt className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", color)} />
-              {label}
-            </dt>
-            <dd className="mt-2 font-mono text-stat font-medium tabular-nums tracking-tight">
-              {count ?? "—"}
-            </dd>
-          </div>
-        ))}
-      </dl>
+    <div className={listStyles.pane}>
+      <section aria-label="训练实验" className={listStyles.viewport}>
+        <dl aria-label="训练概况" className="grid grid-cols-2 gap-x-4 gap-y-2 lg:grid-cols-4">
+          {(
+            [
+              ["执行与恢复中", query.data?.counts.running, Server, "text-status-caution"],
+              ["等待执行", query.data?.counts.queued, Clock3, "text-muted-foreground"],
+              ["训练完成", query.data?.counts.succeeded, CheckCircle2, "text-status-positive"],
+              ["训练失败", query.data?.counts.failed, CircleAlert, "text-status-danger"],
+            ] as const
+          ).map(([label, count, Icon, color]) => (
+            <div key={label}>
+              <dt className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", color)} />
+                {label}
+              </dt>
+              <dd className="mt-2 font-sans text-stat font-semibold tabular-nums tracking-tight">
+                {count ?? "—"}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="my-3 flex items-start gap-1.5 text-2xs leading-relaxed text-muted-foreground">
+          <Server aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+          统计覆盖当前管理范围，并随训练器筛选更新；失联与停止中的实验仍可能占用资源。
+        </p>
 
-      <section
-        aria-label="训练实验"
-        className="overflow-hidden rounded-xl border border-border bg-card"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
           <div className="flex items-baseline gap-2.5">
             <h2 className="text-sm font-semibold">实验记录</h2>
             <span className="text-xs tabular-nums text-muted-foreground">
@@ -126,11 +118,12 @@ export function TrainingQueuePanel({
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-          <div
-            className="flex flex-wrap gap-0.5 rounded-md bg-muted/60 p-1"
-            role="group"
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+          <SegmentedControl
+            className="flex-wrap"
             aria-label="筛选训练状态"
+            value={state}
+            onValueChange={(next) => onFilter({ state: next as QueueState })}
           >
             {(
               [
@@ -140,26 +133,16 @@ export function TrainingQueuePanel({
                 ["all", "全部实验"],
               ] as const
             ).map(([key, label]) => (
-              <Button
-                key={key}
-                size="sm"
-                variant="ghost"
-                aria-pressed={state === key}
-                className={cn(
-                  "h-7 px-2.5 text-xs hover:translate-y-0",
-                  state === key && "bg-background text-foreground shadow-sm hover:bg-background",
-                )}
-                onClick={() => onFilter({ state: key })}
-              >
+              <SegmentedControlItem key={key} value={key} className="h-7">
                 {label}
-              </Button>
+              </SegmentedControlItem>
             ))}
-          </div>
+          </SegmentedControl>
           <select
             aria-label="筛选训练器"
             value={framework}
             onChange={(event) => onFilter({ framework: event.target.value })}
-            className="min-h-8 max-w-full rounded-md border border-border bg-background px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-8 max-w-full rounded-md border border-border bg-background px-2.5 text-xs"
           >
             <option value="">全部训练器</option>
             <option value="ultralytics">Ultralytics</option>
@@ -264,10 +247,10 @@ export function TrainingQueuePanel({
                               value={progress.percent}
                               color={
                                 run.status === "succeeded"
-                                  ? "var(--sc-status-positive)"
+                                  ? "var(--sc-chart-emerald)"
                                   : run.status === "failed"
-                                    ? "var(--sc-status-danger)"
-                                    : "var(--sc-brand)"
+                                    ? "var(--sc-chart-rose)"
+                                    : "var(--sc-chart-1)"
                               }
                             />
                           </div>
@@ -338,12 +321,8 @@ export function TrainingQueuePanel({
             </div>
           </div>
         )}
-        {pagination}
       </section>
-      <p className="flex items-start gap-1.5 text-2xs leading-relaxed text-muted-foreground">
-        <Server aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-        统计覆盖当前管理范围，并随训练器筛选更新；失联与停止中的实验仍可能占用资源。
-      </p>
+      {pagination}
     </div>
   );
 }

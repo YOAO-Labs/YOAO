@@ -35,7 +35,7 @@ test("point-mask visibility removes and restores painted points without changing
     const row = page.getByTestId(`box-list-item-${annotation.id}`);
     await expect(row).toBeVisible();
     await row.click({ position: { x: 20, y: 16 } });
-    await expect(row).toHaveClass(/!border-brand/);
+    await expect(row).toHaveAttribute("data-selected", "true");
     const canvas = page.locator("[data-workbench-render-surface] > canvas");
     await expect(canvas).toHaveCount(1);
     const renderer = await canvas.evaluate((node) => {

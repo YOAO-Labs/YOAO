@@ -3493,6 +3493,7 @@ async def seed_project_roles(
 
 class SeedFilteringRequest(SeedOwnedRequest):
     video_ready: bool = False
+    simple_accounts: bool = False
 
 
 @router.post(
@@ -3522,6 +3523,7 @@ async def seed_filtering(
             run_id=payload.run_id,
             admission_id=admission_id,
             stage_video_outputs=stage_video_outputs if payload.video_ready else None,
+            simple_accounts=payload.simple_accounts,
         )
 
     return await _run_owned_seed(db, payload, "filtering_seed", build, request)

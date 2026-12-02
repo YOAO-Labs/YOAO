@@ -183,7 +183,6 @@ export function VideoMaskCorrectionDialog({
             <FieldLegend variant="label">保存后动作</FieldLegend>
             <ToggleGroup
               type="single"
-              variant="outline"
               value={mode}
               onValueChange={(value) => value && setMode(value as CorrectionMode)}
               className="flex w-full flex-wrap justify-start"

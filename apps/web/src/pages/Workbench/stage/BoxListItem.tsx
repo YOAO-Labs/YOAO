@@ -248,10 +248,10 @@ export function BoxListItem({
   return (
     <div
       data-testid={`box-list-item-${b.id}`}
+      data-selected={selected}
       onClick={(e) => onSelect({ shiftKey: e.shiftKey })}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center mb-2 p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none",
-        selected && "!border-brand bg-brand/10",
+        "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center mb-2 p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]",
         dimmed && "opacity-55",
       )}
     >
@@ -266,7 +266,7 @@ export function BoxListItem({
           {isAi ? (
             <span
               className={cn(
-                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
+                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
                 predictionSource === "external_import"
                   ? "bg-status-caution-soft text-status-caution"
                   : "bg-status-info-soft text-status-info",
@@ -278,10 +278,10 @@ export function BoxListItem({
           ) : (
             <span
               className={cn(
-                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
+                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
                 b.source === "prediction_based"
                   ? "bg-muted text-muted-foreground"
-                  : "bg-brand/10 text-brand",
+                  : "bg-secondary text-secondary-foreground",
               )}
             >
               {b.source === "prediction_based" ? "AI 采纳" : "手动"}
@@ -289,7 +289,7 @@ export function BoxListItem({
           )}
           {layoutBadge && (
             <span
-              className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap border border-border bg-background text-muted-foreground"
+              className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap border border-border bg-background text-muted-foreground"
               title="版面类别"
             >
               {layoutBadge}
@@ -297,7 +297,7 @@ export function BoxListItem({
           )}
           {dimmed && (
             <span
-              className="px-1.5 py-px border border-border rounded-md bg-muted text-muted-foreground text-2xs"
+              className="px-1.5 py-px border border-border rounded-full bg-muted text-muted-foreground text-xs"
               title="已被同类用户框（IoU > 0.7）覆盖"
             >
               已被覆盖
@@ -305,7 +305,7 @@ export function BoxListItem({
           )}
           {orphan && !isAi && (
             <span
-              className="inline-flex items-center gap-1 px-1.5 py-px border border-amber-500 rounded-md bg-status-caution-soft text-status-caution text-2xs whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-1.5 py-px border border-status-caution rounded-full bg-status-caution-soft text-status-caution text-xs whitespace-nowrap"
               title="当前项目类别配置中已不存在该类别"
             >
               <Icon name="warning" size={9} />
@@ -354,7 +354,7 @@ export function BoxListItem({
             {attrSummary.map((value, i) => (
               <span
                 key={i}
-                className="inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-2xs whitespace-nowrap"
+                className="inline-flex items-center px-1.5 py-px border border-border rounded-full bg-muted text-muted-foreground text-xs whitespace-nowrap"
               >
                 {value}
               </span>

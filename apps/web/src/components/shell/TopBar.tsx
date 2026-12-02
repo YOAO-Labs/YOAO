@@ -1,10 +1,9 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { Link } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
-import { SearchInput } from "@/components/ui/SearchInput";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
 import { useLogout } from "@/hooks/useAuth";
@@ -23,7 +22,6 @@ import {
 import { PreannotateJobsBadge } from "./PreannotateJobsBadge";
 import { JobsBell } from "./JobsBell";
 import { useWhatsNewStore } from "./WhatsNewDialog";
-import { CommandPalette } from "@/components/CommandPalette";
 import { usePerfHudStore } from "@/components/PerfHud";
 import { appVersion } from "@/utils/releaseNotes";
 import { ROLE_LABELS } from "@/constants/roles";
@@ -32,9 +30,12 @@ import type { UserRole } from "@/types";
 const NotificationsPopover = lazy(() =>
   import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
 );
+const CommandPalette = lazy(() =>
+  import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
+);
 
 const ICON_BTN_CLASS =
-  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96] focus-visible:ring-[3px] focus-visible:ring-ring/20";
+  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96]";
 
 interface TopBarProps {
   workspace: string;
@@ -54,17 +55,32 @@ export function TopBar({
   const logout = useLogout();
   const qc = useQueryClient();
   const isFetching = useIsFetching();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const [searchOpener, setSearchOpener] = useState<HTMLElement | null>(null);
   const { resolved, setTheme } = useTheme();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-        if (tag === "input" || tag === "textarea") return;
-        e.preventDefault();
-        setPaletteOpen(true);
-      }
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.key.toLowerCase() !== "k"
+      )
+        return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active.isContentEditable ||
+          active.closest(
+            'input, textarea, select, [role="dialog"], [role="alertdialog"], [role="menu"]',
+          ))
+      )
+        return;
+      e.preventDefault();
+      setSearchOpener(
+        active instanceof HTMLElement && active !== document.body ? active : searchTrigger.current,
+      );
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -81,8 +97,8 @@ export function TopBar({
 
   return (
     <>
-      <header className="surface-shadow-sm z-base col-[1/-1] flex items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85">
-        <div className="flex min-w-0 shrink-0 items-center gap-6">
+      <header className="surface-shadow-sm z-base col-[1/-1] flex items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-sm:px-1">
+        <div className="flex min-w-0 shrink-0 items-center gap-6 max-sm:gap-1">
           {showHamburger && (
             <button
               type="button"
@@ -101,13 +117,13 @@ export function TopBar({
               aria-hidden="true"
               className="size-[22px] shrink-0 rounded-md"
             />
-            <span>YOAO</span>
+            <span className="max-sm:sr-only">YOAO</span>
             <button
               type="button"
               title="查看本次更新内容"
               aria-label={`查看 v${appVersion} 更新内容`}
               onClick={() => useWhatsNewStore.getState().openManually()}
-              className="ml-1 cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="ml-1 cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors duration-200 hover:text-foreground"
             >
               v{appVersion}
             </button>
@@ -125,17 +141,35 @@ export function TopBar({
           </div>
         </div>
 
-        <div className={clsx("flex min-w-0 flex-1 justify-center px-3", showHamburger && "hidden")}>
-          <SearchInput
-            placeholder="搜索项目、任务、数据集、成员..."
-            width={360}
-            kbd="⌘K"
-            onClick={() => setPaletteOpen(true)}
-            readOnly
-          />
+        <div className={showHamburger ? "shrink-0" : "flex min-w-0 flex-1 justify-center px-3"}>
+          <button
+            ref={searchTrigger}
+            type="button"
+            aria-label="全局搜索"
+            aria-haspopup="dialog"
+            aria-expanded={searchOpener !== null}
+            aria-keyshortcuts="Control+K Meta+K"
+            title="全局搜索 (Ctrl+K / ⌘K)"
+            onClick={(event) => setSearchOpener(event.currentTarget)}
+            className={
+              showHamburger
+                ? ICON_BTN_CLASS
+                : "surface-shadow-sm flex w-full max-w-[360px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-card px-2.5 py-1.5 text-sm text-muted-foreground hover:border-strong hover:bg-accent"
+            }
+          >
+            <Icon name="search" size={showHamburger ? 16 : 13} />
+            {!showHamburger && (
+              <>
+                <span className="flex-1 truncate text-left">搜索项目、任务、数据集、成员…</span>
+                <kbd className="rounded border border-border bg-muted px-1.5 font-mono text-2xs">
+                  Ctrl/⌘ K
+                </kbd>
+              </>
+            )}
+          </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-sm:gap-0.5">
           <button type="button" title="刷新" onClick={handleRefresh} className={ICON_BTN_CLASS}>
             <Icon
               name="refresh"
@@ -188,7 +222,7 @@ export function TopBar({
             to="/settings?section=profile"
             aria-label="个人资料设置"
             title="个人资料设置"
-            className="flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 text-foreground no-underline transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-accent active:translate-y-0 active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 text-foreground no-underline transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-accent active:translate-y-0 active:scale-[0.98]"
           >
             <UserAvatar user={user ?? { name: "?" }} size="sm" />
             <div
@@ -214,7 +248,11 @@ export function TopBar({
           </button>
         </div>
       </header>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {searchOpener && (
+        <Suspense fallback={null}>
+          <CommandPalette opener={searchOpener} onClose={() => setSearchOpener(null)} />
+        </Suspense>
+      )}
       <AlertDialog
         open={logout.prompt !== null}
         onOpenChange={(open) => {
