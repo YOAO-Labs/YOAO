@@ -76,6 +76,28 @@ export interface TrackerStoreState {
   activeReview: TrackerReviewProjection | null;
 }
 
+export interface TrackerWsPayload {
+  type?: string;
+  status?: VideoTrackerJobStatus;
+  error_message?: string;
+  current?: number;
+  total?: number;
+}
+
+export interface TrackerJobEntry {
+  job: VideoTrackerJobState;
+  candidate: VideoTrackerJobPreview | null;
+  submitting: boolean;
+  reviewScope: TrackerReviewScope | null;
+  generation: number;
+  readRequest: number | null;
+  socket: WebSocket | null;
+  removeTimer: ReturnType<typeof setTimeout> | null;
+  pollTimer: ReturnType<typeof setTimeout> | null;
+  pollFailures: number;
+  pendingWsEvents: TrackerWsPayload[];
+}
+
 type Listener = (state: TrackerStoreState) => void;
 interface JobOwner {
   taskId: string;
@@ -84,23 +106,54 @@ interface JobOwner {
   generation: number;
 }
 
+function isTerminalWsEventType(type: string | undefined): boolean {
+  return type === "job_completed" || type === "job_cancelled" || type === "job_failed";
+}
+
+function parseWsPayload(evt: MessageEvent): TrackerWsPayload | null {
+  try {
+    const data = JSON.parse(evt.data);
+    if (!data || data.type === "ping") return null;
+    return data as TrackerWsPayload;
+  } catch {
+    return null;
+  }
+}
+
+function createJobEntry(job: VideoTrackerJobState, generation = 0): TrackerJobEntry {
+  return {
+    job,
+    candidate: null,
+    submitting: false,
+    reviewScope: null,
+    generation,
+    readRequest: null,
+    socket: null,
+    removeTimer: null,
+    pollTimer: null,
+    pollFailures: 0,
+    pendingWsEvents: [],
+  };
+}
+
+function closeSocketSafely(socket: WebSocket | null): void {
+  if (!socket) return;
+  try {
+    socket.close();
+  } catch {
+    /* noop */
+  }
+}
+
 export class TrackerJobStore {
-  private jobs: Record<string, VideoTrackerJobState> = {};
-  private candidates: Record<string, VideoTrackerJobPreview> = {};
-  private submitting: Record<string, boolean> = {};
+  private entries = new Map<string, TrackerJobEntry>();
   private activeReviewJobId: string | null = null;
-  private reviewScopes: Record<string, TrackerReviewScope> = {};
   private intentRevision = 0;
   private taskEpoch = 0;
   private requestSequence = 0;
-  private readRequests = new Map<string, number>();
   private listeners = new Set<Listener>();
-  private sockets = new Map<string, WebSocket>();
-  private removeTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private pollFailures = new Map<string, number>();
-  private jobGenerations = new Map<string, number>();
   private hydrationTasks = new Map<string, Promise<void>>();
+  private taskRefCounts = new Map<string, number>();
   private currentTaskId: string | null = null;
   private hydratedTaskId: string | null = null;
   private invalidateAnnotations: (taskId: string) => void = () => {};
@@ -109,84 +162,141 @@ export class TrackerJobStore {
     this.invalidateAnnotations = fn;
   }
 
+  activeTaskRefCount(): number {
+    let total = 0;
+    for (const count of this.taskRefCounts.values()) total += count;
+    return total;
+  }
+
+  retainTask(taskId: string): () => void {
+    this.taskRefCounts.set(taskId, (this.taskRefCounts.get(taskId) ?? 0) + 1);
+    if (this.currentTaskId !== taskId) {
+      this.scopeToTask(taskId);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.taskRefCounts.get(taskId) ?? 0) - 1;
+      if (next > 0) {
+        this.taskRefCounts.set(taskId, next);
+        return;
+      }
+      this.taskRefCounts.delete(taskId);
+      if (this.currentTaskId === taskId) {
+        const remainingTaskId = this.taskRefCounts.keys().next().value ?? null;
+        this.scopeToTask(remainingTaskId);
+      }
+    };
+  }
+
+  private disposeEntryResources(entry: TrackerJobEntry): void {
+    closeSocketSafely(entry.socket);
+    entry.socket = null;
+    if (entry.removeTimer !== null) {
+      clearTimeout(entry.removeTimer);
+      entry.removeTimer = null;
+    }
+    if (entry.pollTimer !== null) {
+      clearTimeout(entry.pollTimer);
+      entry.pollTimer = null;
+    }
+    entry.pendingWsEvents.length = 0;
+  }
+
   private snapshot(): TrackerStoreState {
+    const jobs: Record<string, VideoTrackerJobState> = {};
+    const candidates: Record<string, VideoTrackerJobPreview> = {};
+    const submitting: Record<string, boolean> = {};
+    const reviewScopes: Record<string, TrackerReviewScope> = {};
+    for (const [jobId, entry] of this.entries) {
+      jobs[jobId] = entry.job;
+      if (entry.candidate) candidates[jobId] = entry.candidate;
+      if (entry.submitting) submitting[jobId] = true;
+      if (entry.reviewScope) reviewScopes[jobId] = entry.reviewScope;
+    }
     return {
-      jobs: this.jobs,
-      candidates: this.candidates,
-      submitting: this.submitting,
+      jobs,
+      candidates,
+      submitting,
       activeReviewJobId: this.activeReviewJobId,
-      reviewScopes: this.reviewScopes,
+      reviewScopes,
       activeReview: this.activeReview(),
     };
   }
 
   private activeReview(): TrackerReviewProjection | null {
     const jobId = this.activeReviewJobId;
-    const preview = jobId ? this.candidates[jobId] : undefined;
-    const scope = jobId ? this.reviewScopes[jobId] : undefined;
-    return preview && scope ? projectTrackerReview(preview, scope, this.taskEpoch) : null;
+    const entry = jobId ? this.entries.get(jobId) : undefined;
+    return entry?.candidate && entry.reviewScope
+      ? projectTrackerReview(entry.candidate, entry.reviewScope, this.taskEpoch)
+      : null;
   }
 
   private reconcileReviewScopes(): void {
-    const scopes: Record<string, TrackerReviewScope> = {};
-    for (const jobId of Object.keys(this.candidates).sort()) {
-      if (!this.jobs[jobId]) continue;
-      const preview = this.candidates[jobId];
+    const scopedJobIds: string[] = [];
+    for (const jobId of Array.from(this.entries.keys()).sort()) {
+      const entry = this.entries.get(jobId);
+      if (!entry) continue;
+      if (!entry.candidate) {
+        entry.reviewScope = null;
+        continue;
+      }
+      const preview = entry.candidate;
       const available = reviewInstanceIds(preview);
-      const previous = this.reviewScopes[jobId];
+      const previous = entry.reviewScope;
       if (previous) {
         const instanceIds = previous.instanceIds.filter((id) => available.includes(id));
-        scopes[jobId] =
+        entry.reviewScope =
           instanceIds.length === previous.instanceIds.length
             ? previous
             : { ...previous, instanceIds, intentRevision: ++this.intentRevision };
       } else {
         const frames = preview.results.map((result) => result.frame_index);
-        scopes[jobId] = {
+        entry.reviewScope = {
           instanceIds: available,
           fromFrame: Math.min(...frames),
           toFrame: Math.max(...frames),
           intentRevision: ++this.intentRevision,
         };
       }
+      scopedJobIds.push(jobId);
     }
-    this.reviewScopes = scopes;
-    if (!this.activeReviewJobId || !scopes[this.activeReviewJobId]) {
-      this.activeReviewJobId = Object.keys(scopes).sort()[0] ?? null;
+    if (!this.activeReviewJobId || !this.entries.get(this.activeReviewJobId)?.reviewScope) {
+      this.activeReviewJobId = scopedJobIds[0] ?? null;
       if (this.activeReviewJobId) {
-        scopes[this.activeReviewJobId] = {
-          ...scopes[this.activeReviewJobId],
-          intentRevision: ++this.intentRevision,
-        };
+        const activeEntry = this.entries.get(this.activeReviewJobId);
+        if (activeEntry?.reviewScope) {
+          activeEntry.reviewScope = {
+            ...activeEntry.reviewScope,
+            intentRevision: ++this.intentRevision,
+          };
+        }
       }
     }
   }
 
   chooseReviewJob(jobId: string): void {
-    const scope = this.reviewScopes[jobId];
-    if (!scope || this.activeReviewJobId === jobId) return;
+    const entry = this.entries.get(jobId);
+    if (!entry?.reviewScope || this.activeReviewJobId === jobId) return;
     this.activeReviewJobId = jobId;
-    this.reviewScopes = {
-      ...this.reviewScopes,
-      [jobId]: { ...scope, intentRevision: ++this.intentRevision },
-    };
+    entry.reviewScope = { ...entry.reviewScope, intentRevision: ++this.intentRevision };
     this.emit();
   }
 
   setReviewInstances(instanceIds: string[]): void {
     const review = this.activeReview();
     if (!review) return;
+    const entry = this.entries.get(review.jobId);
+    if (!entry) return;
     const selected = [...new Set(instanceIds)]
       .filter((id) => review.availableInstanceIds.includes(id))
       .sort();
     if (JSON.stringify(selected) === JSON.stringify(review.scope.instanceIds)) return;
-    this.reviewScopes = {
-      ...this.reviewScopes,
-      [review.jobId]: {
-        ...review.scope,
-        instanceIds: selected,
-        intentRevision: ++this.intentRevision,
-      },
+    entry.reviewScope = {
+      ...review.scope,
+      instanceIds: selected,
+      intentRevision: ++this.intentRevision,
     };
     this.emit();
   }
@@ -194,21 +304,18 @@ export class TrackerJobStore {
   setReviewWindow(fromFrame: number, toFrame: number): void {
     const review = this.activeReview();
     if (!review || !Number.isFinite(fromFrame) || !Number.isFinite(toFrame)) return;
-    const job = this.jobs[review.jobId];
-    if (!job) return;
+    const entry = this.entries.get(review.jobId);
+    if (!entry) return;
     const clamp = (frame: number) =>
-      Math.min(job.toFrame, Math.max(job.fromFrame, Math.trunc(frame)));
+      Math.min(entry.job.toFrame, Math.max(entry.job.fromFrame, Math.trunc(frame)));
     const from = clamp(fromFrame);
     const to = clamp(toFrame);
     if (review.scope.fromFrame === from && review.scope.toFrame === to) return;
-    this.reviewScopes = {
-      ...this.reviewScopes,
-      [review.jobId]: {
-        ...review.scope,
-        fromFrame: from,
-        toFrame: to,
-        intentRevision: ++this.intentRevision,
-      },
+    entry.reviewScope = {
+      ...review.scope,
+      fromFrame: from,
+      toFrame: to,
+      intentRevision: ++this.intentRevision,
     };
     this.emit();
   }
@@ -226,58 +333,88 @@ export class TrackerJobStore {
   }
 
   private owner(jobId: string): JobOwner | null {
-    const job = this.jobs[jobId];
-    return job && this.currentTaskId === job.taskId
+    const entry = this.entries.get(jobId);
+    return entry && this.currentTaskId === entry.job.taskId
       ? {
-          taskId: job.taskId,
+          taskId: entry.job.taskId,
           taskEpoch: this.taskEpoch,
           jobId,
-          generation: this.jobGenerations.get(jobId) ?? 0,
+          generation: entry.generation,
         }
       : null;
   }
 
   private owns(owner: JobOwner): boolean {
+    const entry = this.entries.get(owner.jobId);
     return (
       this.isTaskEpochCurrent(owner.taskId, owner.taskEpoch) &&
-      this.jobs[owner.jobId]?.taskId === owner.taskId &&
-      (this.jobGenerations.get(owner.jobId) ?? 0) === owner.generation
+      entry?.job.taskId === owner.taskId &&
+      entry.generation === owner.generation
     );
   }
 
   private beginRead(jobId: string): { owner: JobOwner; request: number } | null {
+    const entry = this.entries.get(jobId);
     const owner = this.owner(jobId);
-    if (!owner || this.removeTimers.has(jobId)) return null;
+    if (!entry || !owner || entry.removeTimer !== null) return null;
     const request = ++this.requestSequence;
-    this.readRequests.set(jobId, request);
+    entry.readRequest = request;
     return { owner, request };
   }
 
   private ownsRead(read: { owner: JobOwner; request: number }): boolean {
-    return this.owns(read.owner) && this.readRequests.get(read.owner.jobId) === read.request;
+    return (
+      this.owns(read.owner) && this.entries.get(read.owner.jobId)?.readRequest === read.request
+    );
   }
 
   private currentRevision(jobId: string): number {
-    return Math.max(this.jobs[jobId]?.revision ?? 1, this.candidates[jobId]?.job_revision ?? 1);
+    const entry = this.entries.get(jobId);
+    return Math.max(entry?.job.revision ?? 1, entry?.candidate?.job_revision ?? 1);
   }
 
   private admitPreview(jobId: string, preview: VideoTrackerJobPreview): boolean {
+    const entry = this.entries.get(jobId);
+    if (!entry) return false;
     const revision = preview.job_revision ?? 1;
     if (revision < this.currentRevision(jobId)) return false;
-    if (preview.results.length > 0) this.candidates = { ...this.candidates, [jobId]: preview };
-    else {
-      const { [jobId]: _drop, ...rest } = this.candidates;
-      this.candidates = rest;
-    }
+    entry.candidate = preview.results.length > 0 ? preview : null;
     return true;
   }
 
   private beginMutation(jobId: string): JobOwner | null {
-    if (!this.owner(jobId) || this.submitting[jobId] || this.removeTimers.has(jobId)) return null;
+    const entry = this.entries.get(jobId);
+    if (!entry || !this.owner(jobId) || entry.submitting || entry.removeTimer !== null) return null;
     this.bumpGeneration(jobId);
     this.resetPoll(jobId);
-    this.setSubmitting(jobId, true);
+    entry.submitting = true;
+    this.emit();
     return this.owner(jobId);
+  }
+
+  private finishSubmitting(jobId: string, owner: JobOwner): void {
+    if (!this.owns(owner)) return;
+    const entry = this.entries.get(jobId);
+    if (!entry) return;
+    entry.submitting = false;
+    const queued = entry.pendingWsEvents.splice(0);
+    this.emit();
+    if (queued.length === 0 || entry.removeTimer !== null) return;
+    for (const payload of queued) {
+      const current = this.entries.get(jobId);
+      if (!current || current.removeTimer !== null || current.submitting) break;
+      const nextStatus = payload.status ?? mapEventToStatus(payload.type, current.job.status);
+      if (
+        current.job.status === "accepted" ||
+        current.job.status === "discarded" ||
+        current.job.status === "failed" ||
+        (current.job.status === "cancelled" && nextStatus === "cancelled") ||
+        (current.job.status === "pending_review" && nextStatus === "pending_review")
+      ) {
+        continue;
+      }
+      this.applyWsPayload(jobId, payload);
+    }
   }
 
   subscribe(listener: Listener): () => void {
@@ -296,9 +433,14 @@ export class TrackerJobStore {
 
   addJob(job: VideoTrackerJob, token?: string | null): void {
     if (this.currentTaskId !== job.task_id) this.scopeToTask(job.task_id);
-    this.jobGenerations.set(job.id, (this.jobGenerations.get(job.id) ?? 0) + 1);
-    this.pollFailures.delete(job.id);
-    this.jobs = { ...this.jobs, [job.id]: toJobState(job) };
+    const existing = this.entries.get(job.id);
+    if (existing) {
+      existing.generation += 1;
+      existing.pollFailures = 0;
+      existing.job = toJobState(job);
+    } else {
+      this.entries.set(job.id, createJobEntry(toJobState(job), 1));
+    }
     this.emit();
     useToastStore.getState().push({
       msg: job.job_kind === "correction" ? "Mask 纠错传播已开始" : "AI 追踪已开始",
@@ -345,55 +487,15 @@ export class TrackerJobStore {
     this.currentTaskId = taskId;
     this.taskEpoch += 1;
     this.hydratedTaskId = null;
-    const keptJobs: Record<string, VideoTrackerJobState> = {};
-    for (const [jobId, job] of Object.entries(this.jobs)) {
-      if (job.taskId === taskId) keptJobs[jobId] = job;
-    }
-    const keptCandidates: Record<string, VideoTrackerJobPreview> = {};
-    for (const [jobId, preview] of Object.entries(this.candidates)) {
-      if (keptJobs[jobId]) keptCandidates[jobId] = preview;
-    }
-    const keptSubmitting: Record<string, boolean> = {};
-    for (const [jobId, on] of Object.entries(this.submitting)) {
-      if (keptJobs[jobId]) keptSubmitting[jobId] = on;
-    }
-    for (const [jobId, socket] of this.sockets) {
-      if (!keptJobs[jobId]) {
-        try {
-          socket.close();
-        } catch {
-          /* noop */
-        }
-        this.sockets.delete(jobId);
+    let changed = false;
+    for (const [jobId, entry] of Array.from(this.entries.entries())) {
+      if (entry.job.taskId !== taskId) {
+        this.disposeEntryResources(entry);
+        this.entries.delete(jobId);
+        changed = true;
       }
     }
-    for (const [jobId, timer] of this.removeTimers) {
-      if (!keptJobs[jobId]) {
-        clearTimeout(timer);
-        this.removeTimers.delete(jobId);
-      }
-    }
-    for (const [jobId, timer] of this.pollTimers) {
-      if (!keptJobs[jobId]) {
-        clearTimeout(timer);
-        this.pollTimers.delete(jobId);
-      }
-    }
-    for (const jobId of this.jobGenerations.keys()) {
-      if (!keptJobs[jobId]) {
-        this.jobGenerations.delete(jobId);
-        this.pollFailures.delete(jobId);
-        this.readRequests.delete(jobId);
-      }
-    }
-    const changed =
-      Object.keys(keptJobs).length !== Object.keys(this.jobs).length ||
-      Object.keys(keptCandidates).length !== Object.keys(this.candidates).length ||
-      Object.keys(keptSubmitting).length !== Object.keys(this.submitting).length;
     if (!changed) return;
-    this.jobs = keptJobs;
-    this.candidates = keptCandidates;
-    this.submitting = keptSubmitting;
     this.emit();
   }
 
@@ -402,8 +504,12 @@ export class TrackerJobStore {
     epoch: number,
     token?: string | null,
   ): Promise<boolean> {
-    const generations = new Map(this.jobGenerations);
-    const reads = new Map(this.readRequests);
+    const generations = new Map<string, number>();
+    const reads = new Map<string, number | null>();
+    for (const [jobId, entry] of this.entries) {
+      generations.set(jobId, entry.generation);
+      reads.set(jobId, entry.readRequest);
+    }
     let listingsLoaded = true;
     let reviewable: VideoTrackerJob[] = [];
     try {
@@ -430,29 +536,34 @@ export class TrackerJobStore {
       }),
     );
     if (!this.isTaskEpochCurrent(taskId, epoch)) return false;
-    const canRestore = (job: VideoTrackerJob) =>
-      job.task_id === taskId &&
-      !this.removeTimers.has(job.id) &&
-      (this.jobGenerations.get(job.id) ?? 0) === (generations.get(job.id) ?? 0) &&
-      this.readRequests.get(job.id) === reads.get(job.id);
-    for (const entry of restored) {
-      if (!entry || !canRestore(entry.job)) continue;
-      const { job, preview } = entry;
-      this.jobGenerations.set(job.id, this.jobGenerations.get(job.id) ?? 0);
-      if ((job.revision ?? 1) >= this.currentRevision(job.id)) {
-        this.jobs = { ...this.jobs, [job.id]: toJobState(job) };
+    const canRestore = (job: VideoTrackerJob) => {
+      const existing = this.entries.get(job.id);
+      return (
+        job.task_id === taskId &&
+        (existing?.removeTimer ?? null) === null &&
+        (existing?.generation ?? 0) === (generations.get(job.id) ?? 0) &&
+        (existing?.readRequest ?? null) === (reads.get(job.id) ?? null)
+      );
+    };
+    for (const item of restored) {
+      if (!item || !canRestore(item.job)) continue;
+      const { job, preview } = item;
+      const existing = this.entries.get(job.id);
+      if (!existing) {
+        this.entries.set(job.id, createJobEntry(toJobState(job), 0));
+      } else if ((job.revision ?? 1) >= this.currentRevision(job.id)) {
+        existing.job = toJobState(job);
       }
       if (preview) this.admitPreview(job.id, preview);
     }
     for (const job of active) {
-      if (canRestore(job) && !this.jobs[job.id]) {
-        this.jobGenerations.set(job.id, this.jobGenerations.get(job.id) ?? 0);
-        this.jobs = { ...this.jobs, [job.id]: toJobState(job) };
+      if (canRestore(job) && !this.entries.has(job.id)) {
+        this.entries.set(job.id, createJobEntry(toJobState(job), 0));
       }
     }
     this.emit();
-    for (const entry of restored) {
-      if (entry && !entry.preview) this.schedulePoll(entry.job.id);
+    for (const item of restored) {
+      if (item && !item.preview) this.schedulePoll(item.job.id);
     }
     if (token) {
       for (const job of active) this.connect(job.id, token);
@@ -463,25 +574,31 @@ export class TrackerJobStore {
   }
 
   private clearPoll(jobId: string): void {
-    const timer = this.pollTimers.get(jobId);
-    if (timer) clearTimeout(timer);
-    this.pollTimers.delete(jobId);
+    const entry = this.entries.get(jobId);
+    if (!entry || entry.pollTimer === null) return;
+    clearTimeout(entry.pollTimer);
+    entry.pollTimer = null;
   }
 
   private resetPoll(jobId: string): void {
+    const entry = this.entries.get(jobId);
+    if (!entry) return;
     this.clearPoll(jobId);
-    this.pollFailures.delete(jobId);
+    entry.pollFailures = 0;
   }
 
   private bumpGeneration(jobId: string): number {
-    const next = (this.jobGenerations.get(jobId) ?? 0) + 1;
-    this.jobGenerations.set(jobId, next);
-    return next;
+    const entry = this.entries.get(jobId);
+    if (!entry) return 0;
+    entry.generation += 1;
+    return entry.generation;
   }
 
   private schedulePollFailure(jobId: string): void {
-    const failures = (this.pollFailures.get(jobId) ?? 0) + 1;
-    this.pollFailures.set(jobId, failures);
+    const entry = this.entries.get(jobId);
+    if (!entry) return;
+    entry.pollFailures += 1;
+    const failures = entry.pollFailures;
     if (failures > MAX_POLL_FAILURES) {
       useToastStore.getState().push({
         msg: "AI 追踪状态自动恢复已暂停",
@@ -498,39 +615,38 @@ export class TrackerJobStore {
   }
 
   private schedulePoll(jobId: string, delay = POLL_AFTER_DISCONNECT_MS): void {
-    if (this.pollTimers.has(jobId)) return;
-    const current = this.jobs[jobId];
-    if (
-      !current ||
-      !["queued", "running", "pending_review", "partially_reviewed"].includes(current.status)
-    ) {
+    const entry = this.entries.get(jobId);
+    if (!entry || entry.pollTimer !== null) return;
+    if (!["queued", "running", "pending_review", "partially_reviewed"].includes(entry.job.status)) {
       return;
     }
-    this.pollTimers.set(
-      jobId,
-      setTimeout(() => {
-        this.pollTimers.delete(jobId);
-        void this.pollJob(jobId);
-      }, delay),
-    );
+    entry.pollTimer = setTimeout(() => {
+      const current = this.entries.get(jobId);
+      if (current) current.pollTimer = null;
+      void this.pollJob(jobId);
+    }, delay);
   }
 
   private async pollJob(jobId: string): Promise<void> {
-    const current = this.jobs[jobId];
-    if (!current || this.submitting[jobId]) return;
+    const entry = this.entries.get(jobId);
+    if (!entry || entry.submitting) return;
+    const jobKind = entry.job.jobKind;
     const read = this.beginRead(jobId);
     if (!read) return;
     try {
       const job = await videoTrackerApi.get(jobId);
-      if (!this.ownsRead(read) || (job.revision ?? 1) < this.currentRevision(jobId)) return;
-      this.jobs = { ...this.jobs, [jobId]: toJobState(job) };
+      const current = this.entries.get(jobId);
+      if (!current || !this.ownsRead(read) || (job.revision ?? 1) < this.currentRevision(jobId)) {
+        return;
+      }
+      current.job = toJobState(job);
       this.emit();
       if (job.status === "queued" || job.status === "running") {
-        this.pollFailures.delete(jobId);
+        current.pollFailures = 0;
         this.schedulePoll(jobId);
       } else if (job.status === "pending_review" || job.status === "partially_reviewed") {
         await this.enterReview(jobId);
-      } else if (job.status === "cancelled" && current.jobKind !== "correction") {
+      } else if (job.status === "cancelled" && jobKind !== "correction") {
         await this.enterReview(jobId);
       } else {
         this.scheduleTerminalCleanup(jobId);
@@ -543,8 +659,9 @@ export class TrackerJobStore {
   }
 
   private connect(jobId: string, token: string): void {
+    const entry = this.entries.get(jobId);
     const owner = this.owner(jobId);
-    if (!owner || this.removeTimers.has(jobId) || this.sockets.has(jobId)) return;
+    if (!entry || !owner || entry.removeTimer !== null || entry.socket !== null) return;
     const url = buildWsUrl(`/ws/video-tracker-jobs/${jobId}`, { token });
     let socket: WebSocket;
     try {
@@ -553,60 +670,60 @@ export class TrackerJobStore {
       this.schedulePoll(jobId);
       return;
     }
-    this.sockets.set(jobId, socket);
-    const ownsSocket = () =>
-      this.isTaskEpochCurrent(owner.taskId, owner.taskEpoch) &&
-      this.sockets.get(jobId) === socket &&
-      !!this.jobs[jobId] &&
-      !this.removeTimers.has(jobId);
+    entry.socket = socket;
+    const ownsSocket = () => {
+      const current = this.entries.get(jobId);
+      return (
+        this.isTaskEpochCurrent(owner.taskId, owner.taskEpoch) &&
+        current?.socket === socket &&
+        current.removeTimer === null
+      );
+    };
     this.schedulePoll(jobId, SOCKET_CONNECT_TIMEOUT_MS);
     socket.onopen = () => {
       if (ownsSocket()) this.resetPoll(jobId);
     };
     socket.onmessage = (evt) => {
-      if (ownsSocket() && !this.submitting[jobId]) this.handleMessage(jobId, evt);
+      if (!ownsSocket()) return;
+      const current = this.entries.get(jobId);
+      if (!current) return;
+      const payload = parseWsPayload(evt);
+      if (!payload) return;
+      if (current.submitting) {
+        if (isTerminalWsEventType(payload.type)) {
+          current.pendingWsEvents.push(payload);
+        }
+        return;
+      }
+      this.applyWsPayload(jobId, payload);
     };
     socket.onclose = () => {
       if (!ownsSocket()) return;
-      this.sockets.delete(jobId);
+      const current = this.entries.get(jobId);
+      if (current) current.socket = null;
       this.clearPoll(jobId);
       this.schedulePoll(jobId);
     };
     socket.onerror = () => {
-      try {
-        socket.close();
-      } catch {
-        /* noop */
-      }
+      closeSocketSafely(socket);
     };
   }
 
   private connectActiveJobs(taskId: string, token: string): void {
-    for (const job of Object.values(this.jobs)) {
-      if (job.taskId === taskId && (job.status === "queued" || job.status === "running")) {
-        this.connect(job.jobId, token);
+    for (const [jobId, entry] of this.entries) {
+      if (
+        entry.job.taskId === taskId &&
+        (entry.job.status === "queued" || entry.job.status === "running")
+      ) {
+        this.connect(jobId, token);
       }
     }
   }
 
-  private handleMessage(jobId: string, evt: MessageEvent): void {
-    let payload: {
-      type?: string;
-      status?: VideoTrackerJobStatus;
-      error_message?: string;
-      current?: number;
-      total?: number;
-    } | null = null;
-    try {
-      const data = JSON.parse(evt.data);
-      if (data?.type === "ping") return;
-      payload = data;
-    } catch {
-      return;
-    }
-    if (!payload) return;
-    const cur = this.jobs[jobId];
-    if (!cur) return;
+  private applyWsPayload(jobId: string, payload: TrackerWsPayload): void {
+    const entry = this.entries.get(jobId);
+    if (!entry) return;
+    const cur = entry.job;
     const status: VideoTrackerJobStatus =
       payload.status ?? mapEventToStatus(payload.type, cur.status);
     const next: VideoTrackerJobState = {
@@ -618,7 +735,7 @@ export class TrackerJobStore {
     if (typeof payload.current === "number" && typeof payload.total === "number") {
       next.windowProgress = { current: payload.current, total: payload.total };
     }
-    this.jobs = { ...this.jobs, [jobId]: next };
+    entry.job = next;
     this.emit();
 
     const range = `${cur.modelKey} · F${cur.fromFrame}-F${cur.toFrame}`;
@@ -629,8 +746,7 @@ export class TrackerJobStore {
     } else if (payload.type === "job_cancelled") {
       this.resetPoll(jobId);
       if (cur.jobKind === "correction") {
-        const { [jobId]: _dropCandidate, ...restCandidates } = this.candidates;
-        this.candidates = restCandidates;
+        entry.candidate = null;
         this.emit();
         useToastStore.getState().push({
           msg: "Mask 纠错传播已取消",
@@ -665,7 +781,8 @@ export class TrackerJobStore {
         this.scheduleTerminalCleanup(jobId);
         return;
       }
-      this.pollFailures.delete(jobId);
+      const entry = this.entries.get(jobId);
+      if (entry) entry.pollFailures = 0;
       this.emit();
     } catch {
       if (!this.ownsRead(read)) return;
@@ -676,16 +793,6 @@ export class TrackerJobStore {
       });
       this.schedulePollFailure(jobId);
     }
-  }
-
-  private setSubmitting(jobId: string, on: boolean): void {
-    if (on) {
-      this.submitting = { ...this.submitting, [jobId]: true };
-    } else {
-      const { [jobId]: _drop, ...rest } = this.submitting;
-      this.submitting = rest;
-    }
-    this.emit();
   }
 
   private pushActionError(action: string, err: unknown): void {
@@ -711,10 +818,11 @@ export class TrackerJobStore {
         videoTrackerApi.get(jobId),
         videoTrackerApi.preview(jobId),
       ]);
-      if (!this.ownsRead(read)) return;
+      const entry = this.entries.get(jobId);
+      if (!entry || !this.ownsRead(read)) return;
       const jobIsCurrent = (job.revision ?? 1) >= this.currentRevision(jobId);
       if (jobIsCurrent) {
-        this.jobs = { ...this.jobs, [jobId]: toJobState(job) };
+        entry.job = toJobState(job);
       }
       this.admitPreview(jobId, preview);
       if (jobIsCurrent && ["accepted", "discarded", "failed"].includes(job.status)) {
@@ -736,8 +844,9 @@ export class TrackerJobStore {
     jobId: string,
     selection: TrackerReviewDecision,
   ): Promise<TrackerReviewDecisionOutcome> {
-    const current = this.jobs[jobId];
-    const preview = this.candidates[jobId];
+    const entry = this.entries.get(jobId);
+    const current = entry?.job;
+    const preview = entry?.candidate;
     if (!current || !preview) return { ok: false, reason: "candidate_missing" };
     if (
       selection.instance_ids &&
@@ -792,7 +901,8 @@ export class TrackerJobStore {
       if (selection.decision === "accept") this.invalidateAnnotations(current.taskId);
       if ((updated.revision ?? 1) < this.currentRevision(jobId)) return { ok: true };
       if (updated.status === "partially_reviewed") {
-        this.jobs = { ...this.jobs, [jobId]: toJobState(updated) };
+        const liveEntry = this.entries.get(jobId);
+        if (liveEntry) liveEntry.job = toJobState(updated);
         await this.refreshReview(jobId);
         if (!this.owns(owner)) return { ok: false, reason: "stale_request" };
         useToastStore.getState().push({
@@ -809,7 +919,7 @@ export class TrackerJobStore {
       }
       return { ok: true };
     } finally {
-      if (this.owns(owner)) this.setSubmitting(jobId, false);
+      this.finishSubmitting(jobId, owner);
     }
   }
 
@@ -826,7 +936,7 @@ export class TrackerJobStore {
     } catch (err) {
       if (this.owns(owner)) this.pushActionError("接受", err);
     } finally {
-      if (this.owns(owner)) this.setSubmitting(jobId, false);
+      this.finishSubmitting(jobId, owner);
     }
   }
 
@@ -842,60 +952,76 @@ export class TrackerJobStore {
     } catch (err) {
       if (this.owns(owner)) this.pushActionError("丢弃", err);
     } finally {
-      if (this.owns(owner)) this.setSubmitting(jobId, false);
+      this.finishSubmitting(jobId, owner);
     }
   }
 
   private finishReview(jobId: string, status: VideoTrackerJobStatus): void {
-    const { [jobId]: _dropCand, ...restCand } = this.candidates;
-    this.candidates = restCand;
-    const cur = this.jobs[jobId];
-    if (cur) this.jobs = { ...this.jobs, [jobId]: { ...cur, status, receivedAt: Date.now() } };
+    const entry = this.entries.get(jobId);
+    if (entry) {
+      entry.candidate = null;
+      entry.job = { ...entry.job, status, receivedAt: Date.now() };
+    }
     this.emit();
     this.scheduleTerminalCleanup(jobId);
   }
 
   private scheduleTerminalCleanup(jobId: string): void {
+    const entry = this.entries.get(jobId);
+    if (!entry) return;
     this.bumpGeneration(jobId);
     this.resetPoll(jobId);
-    const { [jobId]: _candidate, ...candidates } = this.candidates;
-    const { [jobId]: _submitting, ...submitting } = this.submitting;
-    this.candidates = candidates;
-    this.submitting = submitting;
-    const timer = this.removeTimers.get(jobId);
-    if (timer) clearTimeout(timer);
-    this.removeTimers.set(
-      jobId,
-      setTimeout(() => {
-        const { [jobId]: _drop, ...rest } = this.jobs;
-        this.jobs = rest;
-        const { [jobId]: _dropCand, ...restCand } = this.candidates;
-        this.candidates = restCand;
-        this.removeTimers.delete(jobId);
-        this.readRequests.delete(jobId);
-        this.pollFailures.delete(jobId);
-        const sock = this.sockets.get(jobId);
-        if (sock) {
-          try {
-            sock.close();
-          } catch {
-            /* noop */
-          }
-          this.sockets.delete(jobId);
-        }
-        this.emit();
-      }, REMOVE_AFTER_DONE_MS),
-    );
+    entry.candidate = null;
+    entry.submitting = false;
+    entry.pendingWsEvents.length = 0;
+    if (entry.removeTimer !== null) clearTimeout(entry.removeTimer);
+    entry.removeTimer = setTimeout(() => {
+      const current = this.entries.get(jobId);
+      if (current) {
+        this.disposeEntryResources(current);
+        this.entries.delete(jobId);
+      }
+      this.emit();
+    }, REMOVE_AFTER_DONE_MS);
     this.emit();
   }
 
   async cancel(jobId: string): Promise<void> {
-    const cur = this.jobs[jobId];
+    const entry = this.entries.get(jobId);
+    const cur = entry?.job;
     const owner = this.beginMutation(jobId);
     if (!cur || !owner) return;
-    let updated: VideoTrackerJob;
     try {
-      updated = await videoTrackerApi.cancel(jobId);
+      const updated = await videoTrackerApi.cancel(jobId);
+      if (!this.owns(owner) || (updated.revision ?? 1) < this.currentRevision(jobId)) return;
+      const liveEntry = this.entries.get(jobId);
+      if (!liveEntry) return;
+      liveEntry.job = {
+        ...cur,
+        status: updated.status,
+        errorMessage: updated.error_message ?? cur.errorMessage,
+        receivedAt: Date.now(),
+      };
+      this.emit();
+      if (updated.status === "cancelled" && cur.jobKind !== "correction") {
+        void this.enterReview(jobId);
+      } else if (updated.status === "cancelled") {
+        liveEntry.candidate = null;
+        if (liveEntry.socket) {
+          liveEntry.socket.onclose = null;
+          closeSocketSafely(liveEntry.socket);
+          liveEntry.socket = null;
+        }
+        this.emit();
+        useToastStore.getState().push({
+          msg: "Mask 纠错传播已取消",
+          sub: "人工纠错帧已保留，候选已清除",
+          kind: "warning",
+        });
+        this.scheduleTerminalCleanup(jobId);
+      } else if (updated.status === "failed") {
+        this.scheduleTerminalCleanup(jobId);
+      }
     } catch (error) {
       if (!this.owns(owner)) return;
       useToastStore.getState().push({
@@ -904,41 +1030,8 @@ export class TrackerJobStore {
         kind: "error",
       });
       this.schedulePoll(jobId);
-      return;
     } finally {
-      if (this.owns(owner)) this.setSubmitting(jobId, false);
-    }
-    if (!this.owns(owner) || (updated.revision ?? 1) < this.currentRevision(jobId)) return;
-    this.jobs = {
-      ...this.jobs,
-      [jobId]: {
-        ...cur,
-        status: updated.status,
-        errorMessage: updated.error_message ?? cur.errorMessage,
-        receivedAt: Date.now(),
-      },
-    };
-    this.emit();
-    if (updated.status === "cancelled" && cur.jobKind !== "correction") {
-      void this.enterReview(jobId);
-    } else if (updated.status === "cancelled") {
-      const { [jobId]: _dropCandidate, ...restCandidates } = this.candidates;
-      this.candidates = restCandidates;
-      const socket = this.sockets.get(jobId);
-      if (socket) {
-        socket.onclose = null;
-        socket.close();
-      }
-      this.sockets.delete(jobId);
-      this.emit();
-      useToastStore.getState().push({
-        msg: "Mask 纠错传播已取消",
-        sub: "人工纠错帧已保留，候选已清除",
-        kind: "warning",
-      });
-      this.scheduleTerminalCleanup(jobId);
-    } else if (updated.status === "failed") {
-      this.scheduleTerminalCleanup(jobId);
+      this.finishSubmitting(jobId, owner);
     }
   }
 }
@@ -995,8 +1088,8 @@ export function useVideoTrackerJobs(taskId?: string, enabled = true) {
   });
 
   useEffect(() => {
-    trackerStore.setAnnotationInvalidator((taskId: string) => {
-      qc.invalidateQueries({ queryKey: ["annotations", taskId] });
+    trackerStore.setAnnotationInvalidator((targetTaskId: string) => {
+      qc.invalidateQueries({ queryKey: ["annotations", targetTaskId] });
     });
   }, [qc]);
 
@@ -1006,8 +1099,13 @@ export function useVideoTrackerJobs(taskId?: string, enabled = true) {
   tokenRef.current = token;
 
   useEffect(() => {
-    trackerStore.scopeToTask(enabled && taskId ? taskId : null);
-    return () => trackerStore.scopeToTask(null);
+    if (!enabled || !taskId) {
+      if (trackerStore.activeTaskRefCount() === 0) {
+        trackerStore.scopeToTask(null);
+      }
+      return;
+    }
+    return trackerStore.retainTask(taskId);
   }, [taskId, enabled]);
 
   useEffect(() => {
@@ -1016,13 +1114,13 @@ export function useVideoTrackerJobs(taskId?: string, enabled = true) {
 
   const propagate = useCallback(
     async (
-      taskId: string,
+      targetTaskId: string,
       annotationId: string,
       payload: Parameters<typeof videoTrackerApi.propagate>[2],
     ) => {
-      const epoch = trackerStore.captureTaskEpoch(taskId);
-      const job = await videoTrackerApi.propagate(taskId, annotationId, payload);
-      if (trackerStore.isTaskEpochCurrent(taskId, epoch))
+      const epoch = trackerStore.captureTaskEpoch(targetTaskId);
+      const job = await videoTrackerApi.propagate(targetTaskId, annotationId, payload);
+      if (trackerStore.isTaskEpochCurrent(targetTaskId, epoch))
         trackerStore.addJob(job, tokenRef.current);
       return job;
     },
@@ -1030,10 +1128,10 @@ export function useVideoTrackerJobs(taskId?: string, enabled = true) {
   );
 
   const track = useCallback(
-    async (taskId: string, payload: Parameters<typeof videoTrackerApi.track>[1]) => {
-      const epoch = trackerStore.captureTaskEpoch(taskId);
-      const job = await videoTrackerApi.track(taskId, payload);
-      if (trackerStore.isTaskEpochCurrent(taskId, epoch))
+    async (targetTaskId: string, payload: Parameters<typeof videoTrackerApi.track>[1]) => {
+      const epoch = trackerStore.captureTaskEpoch(targetTaskId);
+      const job = await videoTrackerApi.track(targetTaskId, payload);
+      if (trackerStore.isTaskEpochCurrent(targetTaskId, epoch))
         trackerStore.addJob(job, tokenRef.current);
       return job;
     },
@@ -1042,13 +1140,13 @@ export function useVideoTrackerJobs(taskId?: string, enabled = true) {
 
   const correct = useCallback(
     async (
-      taskId: string,
+      targetTaskId: string,
       annotationId: string,
       payload: Parameters<typeof videoTrackerApi.correct>[2],
     ) => {
-      const epoch = trackerStore.captureTaskEpoch(taskId);
-      const job = await videoTrackerApi.correct(taskId, annotationId, payload);
-      if (trackerStore.isTaskEpochCurrent(taskId, epoch))
+      const epoch = trackerStore.captureTaskEpoch(targetTaskId);
+      const job = await videoTrackerApi.correct(targetTaskId, annotationId, payload);
+      if (trackerStore.isTaskEpochCurrent(targetTaskId, epoch))
         trackerStore.addJob(job, tokenRef.current);
       return job;
     },

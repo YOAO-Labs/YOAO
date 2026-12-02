@@ -79,6 +79,24 @@ export function relativeTaskTargetId(
   return taskIds[targetIndex] === baseTaskId ? null : taskIds[targetIndex];
 }
 
+export function smartNextTaskTargetId(
+  tasks: readonly Pick<TaskResponse, "id" | "status" | "total_annotations" | "total_predictions">[],
+  committedTaskId: string | undefined,
+  pendingTaskId: string | null,
+  mode: "open" | "uncertain",
+): string | null {
+  const baseTaskId = pendingTaskId ?? committedTaskId;
+  const idx = tasks.findIndex((t) => t.id === baseTaskId);
+  const after = tasks.slice(idx + 1);
+  const target =
+    mode === "open"
+      ? after.find((t) => t.status !== "completed" && t.total_annotations === 0)
+      : [...after]
+          .filter((t) => t.total_predictions > 0 && t.total_annotations === 0)
+          .sort((a, b) => b.total_predictions - a.total_predictions)[0];
+  return target?.id ?? null;
+}
+
 export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenchTaskFlowResult {
   const {
     taskId,
@@ -119,6 +137,22 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
     }
   }, [taskId, tasks]);
 
+  const dispatchTaskSelection = useCallback(
+    (targetTaskId: string) => {
+      pendingRelativeTaskIdRef.current = targetTaskId;
+      void Promise.resolve(setCurrentTaskId(targetTaskId)).then((allowed) => {
+        if (allowed === false) {
+          if (pendingRelativeTaskIdRef.current === targetTaskId) {
+            pendingRelativeTaskIdRef.current = null;
+          }
+          return;
+        }
+        setSelectedId(null);
+      });
+    },
+    [setCurrentTaskId, setSelectedId],
+  );
+
   const navigateTask = useCallback(
     (direction: "next" | "prev") => {
       if (tasks.length === 0) return;
@@ -138,37 +172,21 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
       ) {
         fetchNextPage();
       }
-      pendingRelativeTaskIdRef.current = targetTaskId;
-      void Promise.resolve(setCurrentTaskId(targetTaskId)).then((allowed) => {
-        if (allowed === false && pendingRelativeTaskIdRef.current === targetTaskId) {
-          pendingRelativeTaskIdRef.current = null;
-        }
-      });
-      setSelectedId(null);
+      dispatchTaskSelection(targetTaskId);
     },
-    [
-      tasks,
-      taskId,
-      hasNextPage,
-      isFetchingNextPage,
-      fetchNextPage,
-      setCurrentTaskId,
-      setSelectedId,
-    ],
+    [tasks, taskId, hasNextPage, isFetchingNextPage, fetchNextPage, dispatchTaskSelection],
   );
 
   const smartNext = useCallback(
     (mode: "open" | "uncertain") => {
       if (tasks.length === 0) return;
-      const idx = tasks.findIndex((t) => t.id === taskId);
-      const after = tasks.slice(idx + 1);
-      const target =
-        mode === "open"
-          ? after.find((t) => t.status !== "completed" && t.total_annotations === 0)
-          : [...after]
-              .filter((t) => t.total_predictions > 0 && t.total_annotations === 0)
-              .sort((a, b) => b.total_predictions - a.total_predictions)[0];
-      if (!target) {
+      const targetTaskId = smartNextTaskTargetId(
+        tasks,
+        taskId,
+        pendingRelativeTaskIdRef.current,
+        mode,
+      );
+      if (!targetTaskId) {
         if (hasNextPage && !isFetchingNextPage) {
           fetchNextPage();
           pushToast({ msg: "正在加载下一页任务…", kind: "warning" });
@@ -180,8 +198,7 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
         }
         return;
       }
-      setCurrentTaskId(target.id);
-      setSelectedId(null);
+      dispatchTaskSelection(targetTaskId);
     },
     [
       tasks,
@@ -189,8 +206,7 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
       hasNextPage,
       isFetchingNextPage,
       fetchNextPage,
-      setCurrentTaskId,
-      setSelectedId,
+      dispatchTaskSelection,
       pushToast,
     ],
   );

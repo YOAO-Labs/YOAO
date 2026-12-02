@@ -1,7 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Annotation } from "@/types";
-import { usePolygonSlice } from "./usePolygonSlice";
+import {
+  INITIAL_POLYGON_SLICE_STATE,
+  polygonSliceReducer,
+  usePolygonSlice,
+  type PolygonSliceSource,
+} from "./usePolygonSlice";
 
 const source = {
   id: "saved",
@@ -134,5 +139,97 @@ describe("Polygon Slice preview ownership", () => {
     act(() => h.result.current.keyDown(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(h.result.current.session).toBeNull();
     expect(h.commit).not.toHaveBeenCalled();
+  });
+
+  it("ISM-22: transient enabled=false while busy does not lose in-flight commit callback", async () => {
+    let rejectCommit!: (err: Error) => void;
+    const commit = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectCommit = reject;
+        }),
+    );
+    const h = setup(commit);
+    h.draw();
+    let request!: Promise<void>;
+    act(() => {
+      request = h.result.current.confirm();
+    });
+    expect(h.result.current.state.kind).toBe("committing");
+
+    h.rerender({ enabled: false, owner: "task-a", annotations: [source], commit });
+    expect(h.result.current.state.kind).toBe("committing");
+    h.rerender({ enabled: true, owner: "task-a", annotations: [source], commit });
+
+    await act(async () => {
+      rejectCommit(new Error("transient network error"));
+      await request;
+    });
+    expect(h.result.current.state.kind).toBe("commit_error");
+    expect(h.result.current.session?.error).toBe("transient network error");
+  });
+
+  it("ISM-22: polygonSliceReducer enforces all 6 explicit states and ignores stale commit settlements", () => {
+    const polySource = source as PolygonSliceSource;
+    let state = polygonSliceReducer(INITIAL_POLYGON_SLICE_STATE, {
+      type: "BEGIN",
+      owner: "task-a",
+      source: polySource,
+    });
+    expect(state.kind).toBe("drawing");
+
+    state = polygonSliceReducer(state, { type: "ADD_POINT", point: [0.5, 0] });
+    state = polygonSliceReducer(state, { type: "ADD_POINT", point: [0.5, 1] });
+    expect(state.kind === "drawing" && state.points).toHaveLength(2);
+
+    state = polygonSliceReducer(state, {
+      type: "PREVIEW_SUCCEEDED",
+      preview: [polySource.geometry, polySource.geometry],
+    });
+    expect(state.kind).toBe("preview");
+
+    const req = {
+      annotation_id: "saved",
+      expected_version: 1,
+      idempotency_key: "key-1",
+      cut_path: [[0.5, 0] as [number, number], [0.5, 1] as [number, number]],
+    };
+    state = polygonSliceReducer(state, { type: "COMMIT_STARTED", request: req });
+    expect(state.kind).toBe("committing");
+
+    expect(
+      polygonSliceReducer(state, {
+        type: "COMMIT_SUCCEEDED",
+        owner: "task-a",
+        idempotencyKey: "stale-key",
+      }),
+    ).toBe(state);
+
+    state = polygonSliceReducer(state, {
+      type: "COMMIT_FAILED",
+      owner: "task-a",
+      idempotencyKey: "key-1",
+      error: "timeout",
+    });
+    expect(state.kind).toBe("commit_error");
+
+    state = polygonSliceReducer(state, { type: "COMMIT_STARTED", request: req });
+    state = polygonSliceReducer(state, {
+      type: "COMMIT_SUCCEEDED",
+      owner: "task-a",
+      idempotencyKey: "key-1",
+    });
+    expect(state.kind).toBe("idle");
+
+    let invalidState = polygonSliceReducer(INITIAL_POLYGON_SLICE_STATE, {
+      type: "BEGIN",
+      owner: "task-a",
+      source: polySource,
+    });
+    invalidState = polygonSliceReducer(invalidState, {
+      type: "INVALIDATE",
+      error: "source deleted",
+    });
+    expect(invalidState.kind).toBe("invalid");
   });
 });

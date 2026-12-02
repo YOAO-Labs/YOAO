@@ -81,6 +81,26 @@ interface PendingFramePresentation {
 type VideoPlaybackRate = (typeof VIDEO_PLAYBACK_RATES)[number];
 type VideoJogPlayback = { direction: -1 | 0 | 1; rate: VideoPlaybackRate };
 
+export type PlaybackMode =
+  | { readonly kind: "paused"; readonly epoch: number }
+  | {
+      readonly kind: "seeking";
+      readonly epoch: number;
+      readonly seekId: number;
+      readonly targetFrame: number;
+    }
+  | { readonly kind: "playing"; readonly epoch: number; readonly rate: VideoPlaybackRate }
+  | {
+      readonly kind: "jogging";
+      readonly epoch: number;
+      readonly direction: -1 | 1;
+      readonly rate: VideoPlaybackRate;
+    };
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
 const DEFAULT_PAUSED_JOG_PLAYBACK: VideoJogPlayback = {
   direction: 0,
   rate: DEFAULT_VIDEO_PLAYBACK_RATE,
@@ -130,6 +150,7 @@ export interface UseVideoPlaybackControllerOptions {
 
 export interface UseVideoPlaybackControllerResult {
   frameIndex: number;
+  playbackMode: PlaybackMode;
   isPlaybackActive: boolean;
   isJogPlaying: boolean;
   jogPlayback: VideoJogPlayback;
@@ -235,6 +256,7 @@ export function useVideoPlaybackController({
   const jogPlaybackRef = useRef<VideoJogPlayback>(DEFAULT_PAUSED_JOG_PLAYBACK);
   const onSelectRef = useRef(onSelect);
   const mountedRef = useRef(true);
+  const playAttemptRef = useRef(0);
   const navigationGenerationRef = useRef(0);
   const presentationSequenceRef = useRef(0);
   const pendingPresentationRef = useRef<PendingFramePresentation | null>(null);
@@ -870,6 +892,7 @@ export function useVideoPlaybackController({
   const pausePlayback = useCallback(
     (options?: { snapToGrid?: boolean }) => {
       onPauseIntent?.();
+      playAttemptRef.current += 1;
       const video = videoRef.current;
       if (video) {
         video.pause();
@@ -900,6 +923,8 @@ export function useVideoPlaybackController({
     if (loopRegion && (frameIndex < loopRegion.startFrame || frameIndex > loopRegion.endFrame)) {
       void seekFrameAsync(loopRegion.startFrame, { recordHistory: true });
     }
+    const playEpoch = sourceOwnerRef.current.epoch;
+    const playAttempt = ++playAttemptRef.current;
     setPlaybackError(null);
     setJogPlayback(pausedJogPlaybackRef.current);
     video.playbackRate = defaultPlaybackRate;
@@ -907,7 +932,15 @@ export function useVideoPlaybackController({
     const playResult = video.play();
     if (playResult && typeof playResult.catch === "function") {
       void playResult.catch((err: unknown) => {
+        if (
+          !mountedRef.current ||
+          sourceOwnerRef.current.epoch !== playEpoch ||
+          playAttemptRef.current !== playAttempt
+        ) {
+          return;
+        }
         setIsPlaying(false);
+        if (isAbortError(err)) return;
         setPlaybackError(err instanceof Error ? err.message : "视频无法播放");
       });
     }
@@ -1116,13 +1149,23 @@ export function useVideoPlaybackController({
     ) {
       void seekFrameAsyncRef.current(loopRegion.startFrame, { recordHistory: true });
     }
+    const playEpoch = sourceOwnerRef.current.epoch;
+    const playAttempt = ++playAttemptRef.current;
     video.playbackRate = jogPlayback.rate;
     setIsPlaying(true);
     const playResult = video.play();
     if (playResult && typeof playResult.catch === "function") {
       void playResult.catch((err: unknown) => {
+        if (
+          !mountedRef.current ||
+          sourceOwnerRef.current.epoch !== playEpoch ||
+          playAttemptRef.current !== playAttempt
+        ) {
+          return;
+        }
         setIsPlaying(false);
         setJogPlayback(pausedJogPlaybackRef.current);
+        if (isAbortError(err)) return;
         setPlaybackError(err instanceof Error ? err.message : "视频无法播放");
       });
     }
@@ -1321,6 +1364,7 @@ export function useVideoPlaybackController({
     if (!taskId || lastResetTaskIdRef.current === taskId) return;
     const previousTaskId = lastResetTaskIdRef.current;
     lastResetTaskIdRef.current = taskId;
+    playAttemptRef.current += 1;
     setFrameIndex(0);
     setIsPlaying(false);
     setJogPlayback(pausedJogPlaybackRef.current);
@@ -1504,8 +1548,41 @@ export function useVideoPlaybackController({
     ],
   );
 
+  const playbackMode = useMemo<PlaybackMode>(() => {
+    if (jogPlayback.direction !== 0) {
+      return {
+        kind: "jogging",
+        epoch: sourceEpoch,
+        direction: jogPlayback.direction,
+        rate: jogPlayback.rate,
+      };
+    }
+    if (isPlaying) {
+      return { kind: "playing", epoch: sourceEpoch, rate: defaultPlaybackRate };
+    }
+    if (frameClock.isSeeking && frameClock.activeSeekId !== null) {
+      return {
+        kind: "seeking",
+        epoch: sourceEpoch,
+        seekId: frameClock.activeSeekId,
+        targetFrame: frameIndex,
+      };
+    }
+    return { kind: "paused", epoch: sourceEpoch };
+  }, [
+    defaultPlaybackRate,
+    frameClock.activeSeekId,
+    frameClock.isSeeking,
+    frameIndex,
+    isPlaying,
+    jogPlayback.direction,
+    jogPlayback.rate,
+    sourceEpoch,
+  ]);
+
   return {
     frameIndex,
+    playbackMode,
     isPlaybackActive,
     isJogPlaying,
     jogPlayback,

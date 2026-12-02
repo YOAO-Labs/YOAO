@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { tasksApi } from "@/api/tasks";
@@ -35,6 +35,81 @@ const OFFLINE_REVOKED_MESSAGE =
   "项目权限已变更，已暂停离线同步；本机草稿仍保留，可切换账号或恢复权限后重试";
 
 const OFFLINE_INDETERMINATE_MESSAGE = "网络不稳定，离线同步已暂停，将在恢复后自动重试";
+const OFFLINE_STORAGE_WRITE_ERROR_MESSAGE = "无法保存到本机，请保留当前页面并检查浏览器存储";
+
+export type OfflineQueueState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "flushing" }
+  | {
+      readonly kind: "storage_error";
+      readonly message: string;
+      readonly retryFallback: (() => void | Promise<void>) | null;
+    }
+  | {
+      readonly kind: "sync_error";
+      readonly reason: "revoked" | "indeterminate" | "failed";
+      readonly message: string;
+    };
+
+export type OfflineQueueAction =
+  | { readonly type: "RESET" }
+  | { readonly type: "QUEUE_EMPTIED" }
+  | {
+      readonly type: "STORAGE_WRITE_FAILED";
+      readonly message: string;
+      readonly retryFallback: (() => void | Promise<void>) | null;
+    }
+  | { readonly type: "STORAGE_WRITE_SUCCEEDED" }
+  | { readonly type: "FLUSH_STARTED" }
+  | { readonly type: "FLUSH_SUCCEEDED" }
+  | {
+      readonly type: "FLUSH_FAILED";
+      readonly reason: "revoked" | "indeterminate" | "failed";
+      readonly message: string;
+    };
+
+export const INITIAL_OFFLINE_QUEUE_STATE: OfflineQueueState = { kind: "idle" };
+
+export function offlineQueueReducer(
+  state: OfflineQueueState,
+  action: OfflineQueueAction,
+): OfflineQueueState {
+  switch (action.type) {
+    case "RESET":
+      return state.kind === "idle" ? state : INITIAL_OFFLINE_QUEUE_STATE;
+    case "QUEUE_EMPTIED":
+      return state.kind === "sync_error" ? INITIAL_OFFLINE_QUEUE_STATE : state;
+    case "STORAGE_WRITE_FAILED":
+      return {
+        kind: "storage_error",
+        message: action.message,
+        retryFallback: action.retryFallback,
+      };
+    case "STORAGE_WRITE_SUCCEEDED":
+      return state.kind === "storage_error" ? INITIAL_OFFLINE_QUEUE_STATE : state;
+    case "FLUSH_STARTED":
+      return state.kind === "flushing" ? state : { kind: "flushing" };
+    case "FLUSH_SUCCEEDED":
+      return state.kind === "idle" ? state : INITIAL_OFFLINE_QUEUE_STATE;
+    case "FLUSH_FAILED":
+      return {
+        kind: "sync_error",
+        reason: action.reason,
+        message: action.message,
+      };
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
+
+export function offlineQueueErrorOf(state: OfflineQueueState): string | null {
+  if (state.kind === "storage_error" || state.kind === "sync_error") {
+    return state.message;
+  }
+  return null;
+}
 
 export interface FlushAuthorizationOutcome {
   outcome: "authorized" | "denied" | "indeterminate";
@@ -78,7 +153,10 @@ export interface UseWorkbenchOfflineQueueReturn {
   queueCount: number;
   queueReady: boolean;
   queueScope?: OfflineQueueScope;
+  queueState: OfflineQueueState;
   syncError: string | null;
+  clearSyncError: () => void;
+  retrySyncError: () => Promise<boolean>;
   enqueueOnError: (err: unknown, fallback: () => void | Promise<void>) => Promise<void>;
   flushOne: (op: OfflineOp) => Promise<void>;
   flushAll: () => Promise<void>;
@@ -104,17 +182,19 @@ export function useWorkbenchOfflineQueue({
   }, [userId]);
   const { online, queueCount, queueReady, queueReadError } = useOnlineStatus(queueScope);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const [queueState, dispatchQueue] = useReducer(offlineQueueReducer, INITIAL_OFFLINE_QUEUE_STATE);
+  const queueStateRef = useRef<OfflineQueueState>(queueState);
+  queueStateRef.current = queueState;
   const currentTaskRef = useRef<string | undefined>(taskId);
   currentTaskRef.current = taskId;
   const authorizeFlushRef = useRef(authorizeFlush);
   authorizeFlushRef.current = authorizeFlush;
 
   useEffect(() => {
-    setSyncError(null);
+    dispatchQueue({ type: "RESET" });
   }, [userId]);
   useEffect(() => {
-    if (queueCount === 0) setSyncError(null);
+    if (queueCount === 0) dispatchQueue({ type: "QUEUE_EMPTIED" });
   }, [queueCount]);
 
   const assertCurrentOwner = useCallback(() => {
@@ -131,10 +211,15 @@ export function useWorkbenchOfflineQueue({
         try {
           await fallback();
           if (!ownsUi()) return;
+          dispatchQueue({ type: "STORAGE_WRITE_SUCCEEDED" });
           pushToast({ msg: "已暂存到离线队列", sub: "恢复连接后将自动同步", kind: "warning" });
         } catch {
           if (!ownsUi()) return;
-          setSyncError("无法保存到本机，请保留当前页面并检查浏览器存储");
+          dispatchQueue({
+            type: "STORAGE_WRITE_FAILED",
+            message: OFFLINE_STORAGE_WRITE_ERROR_MESSAGE,
+            retryFallback: fallback,
+          });
           pushToast({ msg: "本机保存失败，修改尚未保存", kind: "error" });
         }
       } else {
@@ -192,12 +277,16 @@ export function useWorkbenchOfflineQueue({
           userId &&
           isCurrentAuthOwner(userId)
         ) {
-          setSyncError("离线操作同步失败，请检查网络或任务权限后重试");
+          dispatchQueue({
+            type: "FLUSH_FAILED",
+            reason: "failed",
+            message: "离线操作同步失败，请检查网络或任务权限后重试",
+          });
         }
         throw error;
       }
     },
-    [assertCurrentOwner, currentTaskRef, history, queryClient, queueScope, userId],
+    [assertCurrentOwner, currentTaskRef, history, queryClient, userId],
   );
 
   const runFlushAll = useCallback(async (): Promise<{
@@ -207,6 +296,7 @@ export function useWorkbenchOfflineQueue({
     deferred?: number;
   } | null> => {
     if (!queueScope) return null;
+    dispatchQueue({ type: "FLUSH_STARTED" });
     const result = await drain(
       flushOne,
       queueScope,
@@ -218,18 +308,31 @@ export function useWorkbenchOfflineQueue({
     );
     if (!queueScope.isCurrent?.()) return null;
     if (result.ok > 0) {
-      setSyncError(null);
       queryClient.invalidateQueries({ queryKey: ["annotations"] });
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       pushToast({ msg: `已同步 ${result.ok} 条离线操作`, kind: "success" });
     }
     if ((result.denied ?? 0) > 0) {
-      setSyncError(OFFLINE_REVOKED_MESSAGE);
+      dispatchQueue({
+        type: "FLUSH_FAILED",
+        reason: "revoked",
+        message: OFFLINE_REVOKED_MESSAGE,
+      });
     } else if ((result.deferred ?? 0) > 0) {
-      setSyncError(OFFLINE_INDETERMINATE_MESSAGE);
+      dispatchQueue({
+        type: "FLUSH_FAILED",
+        reason: "indeterminate",
+        message: OFFLINE_INDETERMINATE_MESSAGE,
+      });
     } else if (result.failed > 0) {
-      setSyncError("部分离线操作同步失败");
+      dispatchQueue({
+        type: "FLUSH_FAILED",
+        reason: "failed",
+        message: "部分离线操作同步失败",
+      });
       pushToast({ msg: "部分操作仍未能同步", sub: "请检查网络后重试", kind: "warning" });
+    } else {
+      dispatchQueue({ type: "FLUSH_SUCCEEDED" });
     }
     return result;
   }, [flushOne, pushToast, queryClient, queueScope]);
@@ -253,7 +356,35 @@ export function useWorkbenchOfflineQueue({
   }, [online, queueCount, clearRetryTimer]);
   useEffect(() => clearRetryTimer, [clearRetryTimer]);
 
+  const clearSyncError = useCallback(() => {
+    clearRetryTimer();
+    retryAttemptRef.current = 0;
+    dispatchQueue({ type: "RESET" });
+  }, [clearRetryTimer]);
+
   const flushAllWithRetry = useCallback(async () => {
+    if (queueCount === 0 && queueStateRef.current.kind === "storage_error") {
+      const retryFallback = queueStateRef.current.retryFallback;
+      if (retryFallback) {
+        try {
+          await retryFallback();
+          if (userId && isCurrentAuthOwner(userId)) {
+            dispatchQueue({ type: "STORAGE_WRITE_SUCCEEDED" });
+            pushToast({ msg: "已重新暂存到离线队列", kind: "success" });
+          }
+        } catch {
+          if (userId && isCurrentAuthOwner(userId)) {
+            dispatchQueue({
+              type: "STORAGE_WRITE_FAILED",
+              message: OFFLINE_STORAGE_WRITE_ERROR_MESSAGE,
+              retryFallback,
+            });
+            pushToast({ msg: "本机保存失败，修改尚未保存", kind: "error" });
+          }
+        }
+      }
+      return;
+    }
     let result: Awaited<ReturnType<typeof runFlushAllRef.current>> = null;
     try {
       result = await runFlushAllRef.current();
@@ -273,7 +404,40 @@ export function useWorkbenchOfflineQueue({
     } else {
       retryAttemptRef.current = 0;
     }
-  }, [clearRetryTimer]);
+  }, [clearRetryTimer, pushToast, queueCount, userId]);
+
+  const retrySyncError = useCallback(async (): Promise<boolean> => {
+    const current = queueStateRef.current;
+    if (current.kind === "storage_error") {
+      if (!current.retryFallback) {
+        dispatchQueue({ type: "RESET" });
+        return true;
+      }
+      try {
+        await current.retryFallback();
+        if (!userId || !isCurrentAuthOwner(userId)) return false;
+        dispatchQueue({ type: "STORAGE_WRITE_SUCCEEDED" });
+        pushToast({ msg: "已重新暂存到离线队列", kind: "success" });
+        return true;
+      } catch {
+        if (userId && isCurrentAuthOwner(userId)) {
+          dispatchQueue({
+            type: "STORAGE_WRITE_FAILED",
+            message: OFFLINE_STORAGE_WRITE_ERROR_MESSAGE,
+            retryFallback: current.retryFallback,
+          });
+          pushToast({ msg: "本机保存失败，修改尚未保存", kind: "error" });
+        }
+        return false;
+      }
+    }
+    if (queueCount > 0) {
+      await flushAllWithRetry();
+      return queueStateRef.current.kind === "idle";
+    }
+    dispatchQueue({ type: "RESET" });
+    return true;
+  }, [flushAllWithRetry, pushToast, queueCount, userId]);
 
   const flushAllWithRetryRef = useRef(flushAllWithRetry);
   flushAllWithRetryRef.current = flushAllWithRetry;
@@ -289,7 +453,10 @@ export function useWorkbenchOfflineQueue({
     queueCount,
     queueReady,
     queueScope,
-    syncError: queueReadError ?? syncError,
+    queueState,
+    syncError: queueReadError ?? offlineQueueErrorOf(queueState),
+    clearSyncError,
+    retrySyncError,
     enqueueOnError,
     flushOne,
     flushAll: flushAllWithRetry,

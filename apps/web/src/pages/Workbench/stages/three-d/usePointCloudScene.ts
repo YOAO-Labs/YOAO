@@ -214,6 +214,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     sceneRef.current?.retirePointCloud();
     sceneRef.current?.setViewChangeHandler(scheduleCameraViewSave);
     cancelActivePointCloudFrameLoad();
+    setLoadError(null);
     setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: !!pointCloudUrl });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [originalOwner, sceneRef, scheduleCameraViewSave]);
@@ -225,6 +226,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     let ro: ResizeObserver | null = null;
     setRendererStatus(null);
     setRendererError(null);
+    setLoadError(null);
     setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: !!pointCloudUrl });
     const effectiveMode = rendererCircuitReason ? "legacy" : rendererMode;
     void PointCloudScene.create(container, {

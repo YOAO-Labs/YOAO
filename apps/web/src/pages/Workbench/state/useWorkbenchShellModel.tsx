@@ -1116,16 +1116,36 @@ export function useWorkbenchShellModel({
     }
     if (requestedTaskId && tasks.some((t) => t.id === requestedTaskId)) {
       if (currentTaskId !== requestedTaskId) {
-        setCurrentTaskId(requestedTaskId);
-        setSelectedId(null);
+        if (!currentTaskId) {
+          setCurrentTaskId(requestedTaskId);
+          setSelectedId(null);
+          taskNavigationScheduler.syncCommittedTask(requestedTaskId);
+        } else {
+          const previousTaskId = currentTaskId;
+          void selectTask(requestedTaskId, { fromUrl: true }).then((allowed) => {
+            if (!allowed && navigationIdentityRef.current.currentTaskId === previousTaskId) {
+              updateUrl({ taskId: previousTaskId, replace: true, maskGuardApproved: true });
+            }
+          });
+        }
       }
       return;
     }
     if (requestedTaskId) {
       if (directTaskQuery.data?.id === requestedTaskId) {
         if (currentTaskId !== requestedTaskId) {
-          setCurrentTaskId(requestedTaskId);
-          setSelectedId(null);
+          if (!currentTaskId) {
+            setCurrentTaskId(requestedTaskId);
+            setSelectedId(null);
+            taskNavigationScheduler.syncCommittedTask(requestedTaskId);
+          } else {
+            const previousTaskId = currentTaskId;
+            void selectTask(requestedTaskId, { fromUrl: true }).then((allowed) => {
+              if (!allowed && navigationIdentityRef.current.currentTaskId === previousTaskId) {
+                updateUrl({ taskId: previousTaskId, replace: true, maskGuardApproved: true });
+              }
+            });
+          }
         }
       }
       return;
@@ -1156,6 +1176,8 @@ export function useWorkbenchShellModel({
     mode,
     meUserId,
     directTaskQuery.data,
+    taskNavigationScheduler,
+    updateUrl,
   ]);
 
   useEffect(() => {
@@ -2784,67 +2806,11 @@ export function useWorkbenchShellModel({
       maskSessionAnnotationVersion,
     ],
   );
-  const maskPhaseStateRef = useRef<"idle" | "loading" | "ready" | "dirty" | "saving" | "error">(
-    "idle",
-  );
   const commitCurrentMaskRef = useRef<() => Promise<boolean>>(async () => false);
   const maskPrimaryBusyRef = useRef(false);
-  const handleMaskLeaveDirty = useCallback(
-    async (previous: MaskSessionKey, next: MaskSessionKey) => {
-      const applyContext = (key: MaskSessionKey) => {
-        if (key.taskId) setCurrentTaskId(key.taskId);
-        setVideoFrameIndex(key.frameIndex);
-        setSelectedId(key.selectionKey === "blank" ? null : key.selectionKey);
-        const [toolScope, targetTool] = (key.toolKey ?? "").split(":", 2);
-        if (toolScope === "video" && targetTool) setVideoTool(targetTool as VideoTool);
-        if (toolScope === "image" && targetTool) s.setTool(targetTool as ToolId);
-        if (key.routeKey && key.routeKey !== currentPath) navigate(key.routeKey, { replace: true });
-      };
-      pushToast({
-        msg: "有未保存的 Mask 稿件",
-        sub: "确认可丢弃；取消将继续编辑",
-        kind: "warning",
-      });
-      if (
-        maskPhaseStateRef.current === "saving" ||
-        maskInstanceTransitionInFlightRef.current ||
-        maskPrimaryBusyRef.current
-      ) {
-        pushToast({ msg: "Mask 正在保存", sub: "保存完成后再离开", kind: "warning" });
-        applyContext(previous);
-        return "continue" as const;
-      }
-      const choice = await promptMaskLeaveChoice();
-      if (choice === "save") {
-        applyContext(previous);
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-        const saved = await commitCurrentMaskRef.current();
-        if (saved) {
-          applyContext(next);
-          return "save" as const;
-        }
-      }
-      if (choice === "discard") return "discard" as const;
-
-      applyContext(previous);
-      return "continue" as const;
-    },
-    [
-      currentPath,
-      navigate,
-      pushToast,
-      s,
-      setCurrentTaskId,
-      setSelectedId,
-      setVideoFrameIndex,
-      setVideoTool,
-      maskInstanceTransitionInFlightRef,
-    ],
-  );
   const maskEditor = useMaskEditorSession({
     ...maskEditorSize,
     sessionKey: maskSessionKey,
-    onLeaveDirty: handleMaskLeaveDirty,
     workerPool: rasterMaskWorkerPool,
     resourceCoordinator: rasterResources,
   });
@@ -2856,7 +2822,6 @@ export function useWorkbenchShellModel({
     key: maskSessionKey,
     generation: maskEditor.generation,
   };
-  maskPhaseStateRef.current = maskEditor.phase;
   const hasPendingMaskDraft =
     maskEditor.dirty ||
     maskEditor.operationPreview !== null ||
@@ -2914,24 +2879,51 @@ export function useWorkbenchShellModel({
     maskEditorSize,
     transitionInFlightRef: maskInstanceTransitionInFlightRef,
   });
+  const needsMaskLeaveGuard =
+    maskInstanceTransitionInFlightRef.current ||
+    maskPrimaryBusyRef.current ||
+    (maskEditor.active &&
+      (hasPendingMaskDraft || maskEditor.phase === "saving" || maskEditor.phase === "error"));
   maskNavigationGuardRef.current = async () => {
     if (maskInstanceTransitionInFlightRef.current || maskPrimaryBusyRef.current) {
       pushToast({ msg: "Mask 正在处理", sub: "完成后再离开", kind: "warning" });
       return false;
     }
-    if (!maskEditor.active || !hasPendingMaskDraft) return true;
+    if (
+      !maskEditor.active ||
+      (!hasPendingMaskDraft && maskEditor.phase !== "saving" && maskEditor.phase !== "error")
+    ) {
+      return true;
+    }
     if (maskEditor.phase === "saving") {
       pushToast({ msg: "Mask 正在保存", sub: "保存完成后再离开", kind: "warning" });
       return false;
     }
+    const startGeneration = maskEditor.generation;
     const choice = await promptMaskLeaveChoice();
-    if (maskSessionContextRef.current.generation !== maskEditor.generation) return false;
+    if (maskSessionContextRef.current.generation !== startGeneration) return false;
     if (choice === "continue") return false;
     if (choice === "save") return commitCurrentMaskRef.current();
-    if (maskInstanceTransitionInFlightRef.current) return false;
+    if (maskInstanceTransitionInFlightRef.current || maskPrimaryBusyRef.current) return false;
     maskEditor.cancel();
     return true;
   };
+  const requestImageTool = useCallback(
+    (nextTool: ToolId) => {
+      if (nextTool === s.tool) return;
+      if (!needsMaskLeaveGuard) {
+        s.setTool(nextTool);
+        return;
+      }
+      const startGeneration = maskSessionContextRef.current.generation;
+      void maskNavigationGuardRef.current().then((allowed) => {
+        if (!allowed) return;
+        if (maskSessionContextRef.current.generation !== startGeneration) return;
+        s.setTool(nextTool);
+      });
+    },
+    [needsMaskLeaveGuard, s],
+  );
   const {
     requestTool: requestVideoTool,
     requestScope: requestVideoToolScope,
@@ -3222,30 +3214,54 @@ export function useWorkbenchShellModel({
         requestVideoSelection(id, opts);
         return;
       }
-      if (!id) {
-        s.setSelectedId(null);
+      const applySelection = () => {
+        if (!id) {
+          s.setSelectedId(null);
+          return;
+        }
+        const isUserBox = annotationsRef.current.some((a) => a.id === id);
+        if (opts?.shift && isUserBox) {
+          s.toggleSelected(id);
+        } else {
+          s.setSelectedId(id);
+        }
+      };
+      if (opts?.source !== "task-reset" && needsMaskLeaveGuard && id !== s.selectedId) {
+        const startGeneration = maskSessionContextRef.current.generation;
+        void maskNavigationGuardRef.current().then((allowed) => {
+          if (!allowed) return;
+          if (maskSessionContextRef.current.generation !== startGeneration) return;
+          applySelection();
+        });
         return;
       }
-      const isUserBox = annotationsRef.current.some((a) => a.id === id);
-      if (opts?.shift && isUserBox) {
-        s.toggleSelected(id);
-      } else {
-        s.setSelectedId(id);
-      }
+      applySelection();
     },
-    [isVideoTask, seedCollecting, s, requestVideoSelection],
+    [isVideoTask, needsMaskLeaveGuard, seedCollecting, s, requestVideoSelection],
   );
 
   const enterImageRasterMaskEdit = useCallback(
     (id: string) => {
-      if (!s.selectedIds.includes(id)) {
-        s.setSelectedId(id);
-      } else if (s.selectedId !== id) {
-        s.replaceSelected([...s.selectedIds.filter((selectedId) => selectedId !== id), id]);
+      const enter = () => {
+        if (!s.selectedIds.includes(id)) {
+          s.setSelectedId(id);
+        } else if (s.selectedId !== id) {
+          s.replaceSelected([...s.selectedIds.filter((selectedId) => selectedId !== id), id]);
+        }
+        s.setTool("mask");
+      };
+      if (needsMaskLeaveGuard && (s.selectedId !== id || s.tool !== "mask")) {
+        const startGeneration = maskSessionContextRef.current.generation;
+        void maskNavigationGuardRef.current().then((allowed) => {
+          if (!allowed) return;
+          if (maskSessionContextRef.current.generation !== startGeneration) return;
+          enter();
+        });
+        return;
       }
-      s.setTool("mask");
+      enter();
     },
-    [s],
+    [needsMaskLeaveGuard, s],
   );
 
   const handleRunAi = useCallback(() => {
@@ -3735,38 +3751,6 @@ export function useWorkbenchShellModel({
     trackerJobs,
     pushToast,
   });
-  const maskPrimaryPending = maskPrimaryBusyRef.current;
-  const stageMaskEditor = useMemo<UseMaskEditorReturn>(
-    () => ({
-      ...maskEditor,
-      phase: maskInstanceTransitionBusy || maskPrimaryPending ? "saving" : maskEditor.phase,
-      runInstanceOperation: runMaskInstanceOperation,
-      cancelOperation: () => {
-        if (
-          !maskInstanceTransitionInFlightRef.current &&
-          !maskPrimaryBusyRef.current &&
-          maskEditor.phase !== "saving"
-        )
-          maskEditor.cancelOperation();
-      },
-      cancel: () => {
-        if (
-          !maskInstanceTransitionInFlightRef.current &&
-          !maskPrimaryBusyRef.current &&
-          maskEditor.phase !== "saving"
-        )
-          maskEditor.cancel();
-      },
-    }),
-    [
-      maskEditor,
-      maskInstanceTransitionBusy,
-      maskInstanceTransitionInFlightRef,
-      maskPrimaryPending,
-      runMaskInstanceOperation,
-    ],
-  );
-
   const maskToolbarSelection = s.selectedId
     ? visibleAnnotationsData.find((annotation) => annotation.id === s.selectedId)
     : null;
@@ -3782,7 +3766,7 @@ export function useWorkbenchShellModel({
     annotationLocked: !!maskToolbarSelection?.is_locked,
     trackLocked: maskToolbarTrackLocked,
     segmentLocked: !!lockConflict || !!lockError,
-    editorPhase: maskInstanceTransitionBusy || maskPrimaryPending ? "saving" : maskEditor.phase,
+    editorPhase: maskInstanceTransitionBusy ? "saving" : maskEditor.phase,
   };
   const maskToolbarBaseBlockReason = maskEditBlockReason(maskToolbarEditContext);
   const maskToolbarBlockReason = maskEditor.tiledReadOnly
@@ -3838,6 +3822,37 @@ export function useWorkbenchShellModel({
     onError: (error) => pushToast({ msg: "Mask 操作失败", sub: String(error), kind: "error" }),
   });
   commitCurrentMaskRef.current = maskPrimary.saveBeforeLeave;
+  const maskPrimaryPending = maskPrimary.pending;
+  const stageMaskEditor = useMemo<UseMaskEditorReturn>(
+    () => ({
+      ...maskEditor,
+      phase: maskInstanceTransitionBusy || maskPrimaryPending ? "saving" : maskEditor.phase,
+      runInstanceOperation: runMaskInstanceOperation,
+      cancelOperation: () => {
+        if (
+          !maskInstanceTransitionInFlightRef.current &&
+          !maskPrimaryBusyRef.current &&
+          maskEditor.phase !== "saving"
+        )
+          maskEditor.cancelOperation();
+      },
+      cancel: () => {
+        if (
+          !maskInstanceTransitionInFlightRef.current &&
+          !maskPrimaryBusyRef.current &&
+          maskEditor.phase !== "saving"
+        )
+          maskEditor.cancel();
+      },
+    }),
+    [
+      maskEditor,
+      maskInstanceTransitionBusy,
+      maskInstanceTransitionInFlightRef,
+      maskPrimaryPending,
+      runMaskInstanceOperation,
+    ],
+  );
 
   const [videoSamPendingAccept, setVideoSamPendingAccept] = useState<{
     idx: number;
@@ -5463,7 +5478,7 @@ export function useWorkbenchShellModel({
     },
     toolDock: {
       tool: s.tool,
-      onSetTool: s.setTool,
+      onSetTool: requestImageTool,
       videoTool: s.videoTool,
       onSetVideoTool: requestVideoTool,
       videoToolScope: s.videoToolScope,
@@ -6272,6 +6287,9 @@ export function useWorkbenchShellModel({
       onClose: closeOfflineDrawer,
       currentTaskId: taskId,
       queueScope,
+      syncError,
+      onRetrySyncError: offlineQ.retrySyncError,
+      onClearSyncError: offlineQ.clearSyncError,
       onFlushOne: executeOp,
       onFlushAll: flushOffline,
       classifyError: offlineQ.classifyError,

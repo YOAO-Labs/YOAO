@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api";
 import { tasksApi } from "@/api/tasks";
 import type { TaskLockResponse } from "@/types";
-import { useTaskLock } from "./useTaskLock";
+import { INITIAL_TASK_LOCK_STATE, taskLockReducer, useTaskLock } from "./useTaskLock";
 
 vi.mock("@/api/tasks", () => ({
   tasksApi: {
@@ -196,5 +196,52 @@ describe("useTaskLock", () => {
     await act(async () => heartbeat.reject(new Error("lost")));
     expect(result.current.isLocked).toBe(false);
     expect(result.current.lockConflict?.user_id).toBe("other");
+    expect(result.current.lockState.kind).toBe("conflict");
+  });
+
+  it("ISM-22: non-409 acquire failure enters error state and stops useless heartbeats", async () => {
+    vi.mocked(tasksApi.acquireLock)
+      .mockRejectedValueOnce(new ApiError(500, "db timeout"))
+      .mockRejectedValueOnce(new ApiError(500, "db timeout"));
+    const { result } = renderHook(() => useTaskLock("a"));
+    await settle();
+    expect(tasksApi.acquireLock).toHaveBeenCalledTimes(2);
+    expect(result.current.isLocked).toBe(false);
+    expect(result.current.lockState.kind).toBe("error");
+    expect(result.current.lockError).toBeTruthy();
+
+    await act(async () => vi.advanceTimersByTimeAsync(180_000));
+    expect(tasksApi.heartbeatLock).not.toHaveBeenCalled();
+  });
+
+  it("ISM-22: taskLockReducer transitions cleanly across all 6 explicit states", () => {
+    let state = INITIAL_TASK_LOCK_STATE;
+    state = taskLockReducer(state, { type: "ACQUIRE_STARTED", taskId: "a" });
+    expect(state).toEqual({ kind: "acquiring", taskId: "a" });
+
+    const lock = lockFor("a");
+    state = taskLockReducer(state, { type: "ACQUIRE_SUCCEEDED", taskId: "a", lock });
+    expect(state).toEqual({ kind: "held", taskId: "a", lock });
+
+    state = taskLockReducer(state, { type: "PAUSE", taskId: "a" });
+    expect(state).toEqual({ kind: "paused", taskId: "a" });
+
+    state = taskLockReducer(state, {
+      type: "ACQUIRE_CONFLICT",
+      taskId: "a",
+      conflict: { reason: "task_locked_by_other", user_id: "u2" },
+      message: "Task is locked by another user",
+    });
+    expect(state.kind).toBe("conflict");
+
+    state = taskLockReducer(state, {
+      type: "ACQUIRE_FAILED",
+      taskId: "a",
+      message: "network down",
+    });
+    expect(state).toEqual({ kind: "error", taskId: "a", message: "network down" });
+
+    state = taskLockReducer(state, { type: "RESET" });
+    expect(state).toBe(INITIAL_TASK_LOCK_STATE);
   });
 });

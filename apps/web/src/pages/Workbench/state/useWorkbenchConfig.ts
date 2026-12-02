@@ -81,6 +81,7 @@ interface ConfigSession {
   hydrated: boolean;
   active: boolean;
   saving: boolean;
+  savingRevision: number | null;
   pending: { timer: number; save: ConfigSave } | null;
 }
 
@@ -551,6 +552,7 @@ export function useWorkbenchConfig(
       hydrated: false,
       active: false,
       saving: false,
+      savingRevision: null,
       pending: null,
     };
   }, [userId, sessionId]);
@@ -578,6 +580,7 @@ export function useWorkbenchConfig(
     ) => {
       if (!isCurrentSave(save)) return;
       if (session.active) {
+        session.savingRevision = save.revision;
         session.saving = true;
         refresh();
       }
@@ -611,9 +614,10 @@ export function useWorkbenchConfig(
         });
         if (previous) throw err;
       } finally {
-        if (session.active && isCurrentSave(save)) {
+        if (session.savingRevision === save.revision) {
+          session.savingRevision = null;
           session.saving = false;
-          refresh();
+          if (session.active) refresh();
         }
       }
     },
@@ -635,6 +639,7 @@ export function useWorkbenchConfig(
       }
       cancelPending(session);
       session.config = config;
+      session.savingRevision = null;
       session.saving = false;
       refresh();
     };
@@ -659,6 +664,7 @@ export function useWorkbenchConfig(
   const prepareSave = useCallback(
     (config: WorkbenchPreferences, owner: AuthSessionOwner): ConfigSave => {
       cancelPending(session);
+      session.savingRevision = null;
       session.saving = false;
       const save = {
         owner,

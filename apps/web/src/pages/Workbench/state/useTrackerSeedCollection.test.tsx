@@ -66,4 +66,55 @@ describe("tracker entry admission", () => {
     expect(params.trackerJobs.propagate).not.toHaveBeenCalled();
     expect(result.current.dialog?.submitting).toBe(false);
   });
+
+  it("clears seeds, dialog, and cached previous tool when taskId changes", () => {
+    const show = vi.fn();
+    const setVideoToolSelection = vi.fn();
+    const requestTemporaryTool = vi.fn(
+      (_tool: string, onAdmitted: (prev: { tool: string; scope: string }) => void) => {
+        onAdmitted({ tool: "box", scope: "frame" });
+      },
+    );
+    const makeParams = (taskId: string): UseTrackerSeedCollectionParams => ({
+      taskId,
+      isVideoTask: true,
+      videoTool: "box",
+      isVideoToolEnabled: () => true,
+      setVideoTool: vi.fn(),
+      setVideoToolSelection,
+      requestTemporaryToolRef: {
+        current: requestTemporaryTool as unknown as NonNullable<
+          UseTrackerSeedCollectionParams["requestTemporaryToolRef"]["current"]
+        >,
+      },
+      panelCommandsRef: {
+        current: { show, hide: vi.fn() } as unknown as NonNullable<
+          UseTrackerSeedCollectionParams["panelCommandsRef"]["current"]
+        >,
+      },
+      disarmChapterDraft: vi.fn(),
+      clearPropagateBrush: vi.fn(),
+      trackerJobs: { propagate: vi.fn(), track: vi.fn(), jobs: {}, candidates: {} },
+      onUnavailable: vi.fn(),
+    });
+    const { result, rerender } = renderHook(
+      ({ taskId }) => useTrackerSeedCollection(makeParams(taskId)),
+      { initialProps: { taskId: "task-a" } },
+    );
+
+    act(() => result.current.openDialog(null));
+    act(() => result.current.toggleCollecting());
+    act(() => result.current.collectPoint([0.3, 0.4], 1, 2));
+    expect(result.current.seeds).toHaveLength(1);
+    expect(result.current.seedCollecting).toBe(true);
+
+    rerender({ taskId: "task-b" });
+    expect(result.current.dialog).toBeNull();
+    expect(result.current.seeds).toEqual([]);
+    expect(result.current.boxes).toEqual([]);
+    expect(result.current.seedCollecting).toBe(false);
+
+    act(() => result.current.closeDialog());
+    expect(setVideoToolSelection).not.toHaveBeenCalled();
+  });
 });

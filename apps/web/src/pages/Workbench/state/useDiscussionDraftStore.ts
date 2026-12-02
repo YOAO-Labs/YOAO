@@ -444,8 +444,12 @@ export function createDiscussionDraftStore({
       const draft = ensure(target);
       draft.targetAvailable = available;
       draft.unavailableReason = available ? null : (reason ?? "此讨论目标已不可访问");
-      if (!available && draft.status === "submitting") {
-        draft.status = hasContent(draft) ? "dirty" : "idle";
+      if (!available) {
+        draft.inFlight = null;
+        draft.inFlightRequestId = null;
+        if (draft.status === "submitting") {
+          draft.status = hasContent(draft) ? "dirty" : "idle";
+        }
       }
       emit();
       return publicDraft(draft);

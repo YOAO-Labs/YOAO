@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { choiceDialog } from "@/components/ui/decisionDialog";
 import {
   useMaskEditor,
@@ -9,6 +9,15 @@ import type { CocoRle } from "../stage/shared/geometry/maskRle";
 import type { MaskOperationSpec } from "../stage/shared/geometry/maskOperations";
 import type { MaskInstanceOperationSpec } from "../stage/shared/geometry/maskInstanceOperations";
 import type { MaskEditorPhase } from "./canEditMask";
+import {
+  INITIAL_MASK_SESSION_STATE,
+  maskSessionReducer,
+  type MaskSessionAction,
+  type MaskSessionState,
+} from "./maskSessionState";
+
+export type { MaskSessionAction, MaskSessionState } from "./maskSessionState";
+export { INITIAL_MASK_SESSION_STATE, maskSessionReducer } from "./maskSessionState";
 
 export interface MaskSessionKey {
   taskId: string | undefined;
@@ -46,6 +55,7 @@ export interface MaskSaveResult {
 }
 
 export interface UseMaskEditorSessionReturn extends UseMaskEditorReturn {
+  sessionState: MaskSessionState;
   phase: MaskEditorPhase;
   sessionId: string;
   acceptedSessionId: string | null;
@@ -73,27 +83,25 @@ export function useMaskEditorSession({
   const editor = useMaskEditor(editorOpts);
   const editorBeginBlank = editor.beginBlank;
   const editorCancel = editor.cancel;
+  const editorClearDirty = editor.clearDirty;
   const editorInitFromPolygon = editor.initFromPolygon;
   const editorInitFromRle = editor.initFromRle;
   const editorMaterializeFromRle = editor.materializeFromRle;
   const editorRunOperation = editor.runOperation;
   const editorRunInstanceOperation = editor.runInstanceOperation;
-  const [phase, setPhase] = useState<MaskEditorPhase>("idle");
-  const [generation, setGeneration] = useState(0);
-  const [lastSaveError, setLastSaveError] = useState<unknown>(undefined);
-  const [saveInFlight, setSaveInFlight] = useState(false);
-  const [acceptedSessionId, setAcceptedSessionId] = useState<string | null>(null);
+  const [sessionState, rawDispatch] = useReducer(maskSessionReducer, INITIAL_MASK_SESSION_STATE);
+  const sessionStateRef = useRef<MaskSessionState>(sessionState);
+  const dispatch = useCallback((action: MaskSessionAction): MaskSessionState => {
+    const next = maskSessionReducer(sessionStateRef.current, action);
+    sessionStateRef.current = next;
+    rawDispatch(action);
+    return next;
+  }, []);
 
   const sessionId = useMemo(() => serializeKey(sessionKey), [sessionKey]);
-  const generationRef = useRef(0);
   const savePromiseRef = useRef<Promise<MaskSaveResult> | null>(null);
   const transitionTokenRef = useRef(0);
   const lastKeyRef = useRef<string | null>(null);
-  const phaseRef = useRef<MaskEditorPhase>(phase);
-  const updatePhase = useCallback((next: MaskEditorPhase) => {
-    phaseRef.current = next;
-    setPhase(next);
-  }, []);
   const onLeaveDirtyRef = useRef(onLeaveDirty);
   useEffect(() => {
     onLeaveDirtyRef.current = onLeaveDirty;
@@ -113,16 +121,11 @@ export function useMaskEditorSession({
   const acceptTransition = useCallback(
     (serialized: string, key: MaskSessionKey) => {
       lastKeyRef.current = serialized;
-      setAcceptedSessionId(serialized);
       acceptedKeyRef.current = key;
-      generationRef.current += 1;
-      setGeneration(generationRef.current);
-      setLastSaveError(undefined);
-      setSaveInFlight(false);
       savePromiseRef.current = null;
-      updatePhase("loading");
+      dispatch({ type: "ACCEPT_TRANSITION", sessionId: serialized });
     },
-    [updatePhase],
+    [dispatch],
   );
 
   useEffect(() => {
@@ -133,19 +136,19 @@ export function useMaskEditorSession({
       acceptTransition(serialized, nextKey);
       return;
     }
-    const previousPhase = phaseRef.current;
+    const previousPhase = sessionStateRef.current.kind;
     const needsGuard =
       editorActiveRef.current &&
       (editorDirtyRef.current || previousPhase === "saving" || previousPhase === "error");
-    if (!needsGuard) {
+    const guard = onLeaveDirtyRef.current;
+    if (!needsGuard || !guard) {
       acceptTransition(serialized, nextKey);
       return;
     }
 
     const token = ++transitionTokenRef.current;
     const previousKey = acceptedKeyRef.current ?? nextKey;
-    const guard = onLeaveDirtyRef.current;
-    void (guard ? guard(previousKey, nextKey) : Promise.resolve("discard" as const))
+    void guard(previousKey, nextKey)
       .catch(() => "continue" as const)
       .then((choice) => {
         if (token !== transitionTokenRef.current) return;
@@ -158,79 +161,76 @@ export function useMaskEditorSession({
 
   const loadRle = useCallback(
     (gen: number, rle: CocoRle) => {
-      if (gen !== generationRef.current) return;
+      if (gen !== sessionStateRef.current.generation) return;
       editorInitFromRle(rle);
-      updatePhase("ready");
+      dispatch({ type: "LOAD_SUCCEEDED", generation: gen });
     },
-    [editorInitFromRle, updatePhase],
+    [dispatch, editorInitFromRle],
   );
 
   const loadBlank = useCallback(
     (gen: number) => {
-      if (gen !== generationRef.current) return;
+      if (gen !== sessionStateRef.current.generation) return;
       editorBeginBlank();
-      updatePhase("ready");
+      dispatch({ type: "LOAD_SUCCEEDED", generation: gen });
     },
-    [editorBeginBlank, updatePhase],
+    [dispatch, editorBeginBlank],
   );
 
   const failLoad = useCallback(
     (gen: number, error: unknown) => {
-      if (gen !== generationRef.current) return;
-      setLastSaveError(error);
-      updatePhase("error");
+      if (gen !== sessionStateRef.current.generation) return;
+      dispatch({ type: "LOAD_FAILED", generation: gen, error });
     },
-    [updatePhase],
+    [dispatch],
   );
 
   const markReady = useCallback(
     (gen: number) => {
-      if (gen !== generationRef.current || !editorActiveRef.current) return;
-      updatePhase(editorDirtyRef.current ? "dirty" : "ready");
+      if (gen !== sessionStateRef.current.generation || !editorActiveRef.current) return;
+      dispatch({ type: "MARK_READY", generation: gen, dirty: editorDirtyRef.current });
     },
-    [updatePhase],
+    [dispatch],
   );
 
   useEffect(() => {
-    const cur = phaseRef.current;
-    if (cur === "idle" || cur === "loading" || cur === "saving" || cur === "error") return;
-    updatePhase(hasPendingDraft ? "dirty" : "ready");
-  }, [hasPendingDraft, updatePhase]);
+    dispatch({ type: "SYNC_DRAFT", hasPendingDraft });
+  }, [dispatch, hasPendingDraft]);
 
   const beginBlank = useCallback(() => {
     editorBeginBlank();
-    updatePhase("ready");
-  }, [editorBeginBlank, updatePhase]);
+    dispatch({ type: "BEGIN_EDIT", dirty: false });
+  }, [dispatch, editorBeginBlank]);
 
   const initFromPolygon = useCallback(
     (points: ReadonlyArray<readonly [number, number]>) => {
       editorInitFromPolygon(points);
-      updatePhase("ready");
+      dispatch({ type: "BEGIN_EDIT", dirty: false });
     },
-    [editorInitFromPolygon, updatePhase],
+    [dispatch, editorInitFromPolygon],
   );
 
   const initFromRle = useCallback(
     (rle: CocoRle) => {
       editorInitFromRle(rle);
-      updatePhase("ready");
+      dispatch({ type: "BEGIN_EDIT", dirty: false });
     },
-    [editorInitFromRle, updatePhase],
+    [dispatch, editorInitFromRle],
   );
 
   const materializeFromRle = useCallback(
     (rle: CocoRle) => {
       editorMaterializeFromRle(rle);
-      updatePhase("dirty");
+      dispatch({ type: "BEGIN_EDIT", dirty: true });
     },
-    [editorMaterializeFromRle, updatePhase],
+    [dispatch, editorMaterializeFromRle],
   );
 
   const runOperation = useCallback(
     (name: string, operation: MaskOperationSpec) =>
       editorRunOperation(name, operation, {
         sessionId: requestedSessionIdRef.current,
-        generation: generationRef.current,
+        generation: sessionStateRef.current.generation,
       }),
     [editorRunOperation],
   );
@@ -239,7 +239,7 @@ export function useMaskEditorSession({
     (name: string, operation: MaskInstanceOperationSpec) =>
       editorRunInstanceOperation(name, operation, {
         sessionId: requestedSessionIdRef.current,
-        generation: generationRef.current,
+        generation: sessionStateRef.current.generation,
       }),
     [editorRunInstanceOperation],
   );
@@ -247,18 +247,15 @@ export function useMaskEditorSession({
   const cancel = useCallback(() => {
     transitionTokenRef.current += 1;
     editorCancel();
-    setLastSaveError(undefined);
-    setSaveInFlight(false);
     savePromiseRef.current = null;
-    updatePhase("idle");
-  }, [editorCancel, updatePhase]);
+    dispatch({ type: "CANCEL" });
+  }, [dispatch, editorCancel]);
 
   const save = useCallback(
     (commit: () => Promise<MaskSaveResult>): Promise<MaskSaveResult> => {
       if (savePromiseRef.current) return savePromiseRef.current;
-      updatePhase("saving");
-      setSaveInFlight(true);
-      const gen = generationRef.current;
+      dispatch({ type: "SAVE_STARTED" });
+      const gen = sessionStateRef.current.generation;
       let commitPromise: Promise<MaskSaveResult>;
       try {
         commitPromise = commit();
@@ -267,42 +264,38 @@ export function useMaskEditorSession({
       }
       const promise = commitPromise
         .then((result) => {
-          if (gen !== generationRef.current) {
+          if (gen !== sessionStateRef.current.generation) {
             if (savePromiseRef.current === promise) savePromiseRef.current = null;
             return result;
           }
           if (savePromiseRef.current === promise) savePromiseRef.current = null;
-          setSaveInFlight(false);
           if (result.ok) {
-            setLastSaveError(undefined);
-            updatePhase(editorActiveRef.current ? "ready" : "idle");
+            editorClearDirty();
+            editorDirtyRef.current = false;
+            dispatch({ type: "SAVE_SUCCEEDED", generation: gen, active: editorActiveRef.current });
           } else {
-            setLastSaveError(result.error);
-            updatePhase("error");
+            dispatch({ type: "SAVE_FAILED", generation: gen, error: result.error });
           }
           return result;
         })
         .catch((error: unknown) => {
-          if (gen !== generationRef.current) {
+          if (gen !== sessionStateRef.current.generation) {
             if (savePromiseRef.current === promise) savePromiseRef.current = null;
             throw error;
           }
           if (savePromiseRef.current === promise) savePromiseRef.current = null;
-          setSaveInFlight(false);
-          setLastSaveError(error);
-          updatePhase("error");
+          dispatch({ type: "SAVE_FAILED", generation: gen, error });
           throw error;
         });
       savePromiseRef.current = promise;
       return promise;
     },
-    [updatePhase],
+    [dispatch, editorClearDirty],
   );
 
   const recoverFromError = useCallback(() => {
-    setLastSaveError(undefined);
-    updatePhase(hasPendingDraft ? "dirty" : "ready");
-  }, [hasPendingDraft, updatePhase]);
+    dispatch({ type: "RECOVER_ERROR", hasPendingDraft });
+  }, [dispatch, hasPendingDraft]);
 
   const rebaseSession = useCallback(
     (nextKey: MaskSessionKey) => {
@@ -311,12 +304,14 @@ export function useMaskEditorSession({
       if (lastKeyRef.current !== serialized) {
         acceptTransition(serialized, nextKey);
       }
-      return generationRef.current;
+      return sessionStateRef.current.generation;
     },
     [acceptTransition],
   );
 
-  const publicPhase: MaskEditorPhase = editor.commitInFlight ? "saving" : phase;
+  const publicPhase: MaskEditorPhase = editor.commitInFlight ? "saving" : sessionState.kind;
+  const lastSaveError = sessionState.kind === "error" ? sessionState.error : undefined;
+  const saveInFlight = sessionState.kind === "saving";
 
   return {
     ...editor,
@@ -327,10 +322,11 @@ export function useMaskEditorSession({
     runOperation,
     runInstanceOperation,
     cancel,
+    sessionState,
     phase: publicPhase,
     sessionId,
-    acceptedSessionId,
-    generation,
+    acceptedSessionId: sessionState.acceptedSessionId,
+    generation: sessionState.generation,
     lastSaveError,
     saveInFlight,
     loadRle,

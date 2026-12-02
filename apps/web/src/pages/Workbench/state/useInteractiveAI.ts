@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { ApiError } from "@/api/client";
 import {
   mlBackendsApi,
@@ -12,6 +12,138 @@ import { createSamCache, makeSamCacheKey, SAM_CACHE_TTL_MS } from "./useSamCache
 import { validateCocoRle, type CocoRle } from "../stage/shared/geometry/maskRle";
 
 export type TextOutputMode = "box" | "mask" | "both";
+
+export type SessionPoint = { pt: [number, number]; polarity: 1 | 0 };
+export type SessionScribble = { points: [number, number][]; polarity: 1 | 0; width: number };
+export type SessionExemplar = { bbox: [number, number, number, number]; polarity: 1 | 0 };
+
+export type PromptSession =
+  | { readonly kind: "empty" }
+  | { readonly kind: "point"; readonly points: SessionPoint[] }
+  | { readonly kind: "bbox" }
+  | { readonly kind: "scribble"; readonly strokes: SessionScribble[] }
+  | {
+      readonly kind: "exemplar";
+      readonly exemplars: SessionExemplar[];
+      readonly text: string;
+      readonly threshold: number | null;
+    };
+
+export type PromptSessionAction =
+  | { readonly type: "RESET" }
+  | { readonly type: "ADD_POINT"; readonly point: SessionPoint }
+  | { readonly type: "ENTER_BBOX" }
+  | { readonly type: "ADD_SCRIBBLE"; readonly stroke: SessionScribble }
+  | {
+      readonly type: "ADD_EXEMPLAR";
+      readonly exemplar: SessionExemplar;
+      readonly text: string;
+      readonly threshold: number | null;
+    }
+  | { readonly type: "SET_EXEMPLAR_TEXT"; readonly text: string }
+  | { readonly type: "SET_EXEMPLAR_THRESHOLD"; readonly threshold: number | null };
+
+export const INITIAL_PROMPT_SESSION: PromptSession = { kind: "empty" };
+
+export function promptSessionReducer(
+  state: PromptSession,
+  action: PromptSessionAction,
+): PromptSession {
+  switch (action.type) {
+    case "RESET":
+      return state.kind === "empty" ? state : INITIAL_PROMPT_SESSION;
+    case "ADD_POINT":
+      return {
+        kind: "point",
+        points: state.kind === "point" ? [...state.points, action.point] : [action.point],
+      };
+    case "ENTER_BBOX":
+      return state.kind === "bbox" ? state : { kind: "bbox" };
+    case "ADD_SCRIBBLE":
+      return {
+        kind: "scribble",
+        strokes: state.kind === "scribble" ? [...state.strokes, action.stroke] : [action.stroke],
+      };
+    case "ADD_EXEMPLAR":
+      return {
+        kind: "exemplar",
+        exemplars:
+          state.kind === "exemplar" ? [...state.exemplars, action.exemplar] : [action.exemplar],
+        text: action.text,
+        threshold: action.threshold,
+      };
+    case "SET_EXEMPLAR_TEXT":
+      return state.kind === "exemplar"
+        ? { ...state, text: action.text }
+        : { kind: "exemplar", exemplars: [], text: action.text, threshold: null };
+    case "SET_EXEMPLAR_THRESHOLD":
+      return state.kind === "exemplar"
+        ? { ...state, threshold: action.threshold }
+        : { kind: "exemplar", exemplars: [], text: "", threshold: action.threshold };
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
+
+export type InferencePhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running"; readonly requestId: number }
+  | { readonly kind: "ready"; readonly candidates: PendingCandidate[]; readonly activeIdx: number }
+  | { readonly kind: "error"; readonly message: string; readonly canRetry: boolean };
+
+export type InferencePhaseAction =
+  | { readonly type: "RESET" }
+  | { readonly type: "START"; readonly requestId: number }
+  | { readonly type: "SUCCEED"; readonly candidates: PendingCandidate[] }
+  | { readonly type: "FAIL"; readonly message: string; readonly canRetry: boolean }
+  | { readonly type: "CYCLE"; readonly dir: 1 | -1 }
+  | { readonly type: "SELECT"; readonly idx: number }
+  | { readonly type: "CONSUME"; readonly idx: number };
+
+export const INITIAL_INFERENCE_PHASE: InferencePhase = { kind: "idle" };
+
+export function inferencePhaseReducer(
+  state: InferencePhase,
+  action: InferencePhaseAction,
+): InferencePhase {
+  switch (action.type) {
+    case "RESET":
+      return state.kind === "idle" ? state : INITIAL_INFERENCE_PHASE;
+    case "START":
+      return { kind: "running", requestId: action.requestId };
+    case "SUCCEED":
+      if (action.candidates.length === 0) return INITIAL_INFERENCE_PHASE;
+      return { kind: "ready", candidates: action.candidates, activeIdx: 0 };
+    case "FAIL":
+      return { kind: "error", message: action.message, canRetry: action.canRetry };
+    case "CYCLE": {
+      if (state.kind !== "ready" || state.candidates.length === 0) return state;
+      const n = state.candidates.length;
+      return { ...state, activeIdx: (((state.activeIdx + action.dir) % n) + n) % n };
+    }
+    case "SELECT": {
+      if (state.kind !== "ready" || state.candidates.length === 0) return state;
+      const nextIdx = Math.min(Math.max(0, action.idx), state.candidates.length - 1);
+      return nextIdx === state.activeIdx ? state : { ...state, activeIdx: nextIdx };
+    }
+    case "CONSUME": {
+      if (state.kind !== "ready") return state;
+      const remaining = state.candidates.filter((_, i) => i !== action.idx);
+      if (remaining.length === 0) return INITIAL_INFERENCE_PHASE;
+      const nextIdx = Math.max(
+        0,
+        state.activeIdx >= action.idx ? state.activeIdx - 1 : state.activeIdx,
+      );
+      return { kind: "ready", candidates: remaining, activeIdx: nextIdx };
+    }
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
 
 interface PendingCandidateBase {
   id: string;
@@ -85,6 +217,8 @@ export interface UseInteractiveAIArgs {
 }
 
 export interface UseInteractiveAIReturn {
+  promptSession: PromptSession;
+  inferencePhase: InferencePhase;
   candidates: PendingCandidate[];
   activeIdx: number;
   isRunning: boolean;
@@ -92,13 +226,9 @@ export interface UseInteractiveAIReturn {
   canRetry: boolean;
   canAcceptCandidates: boolean;
   retryLast: () => void;
-  sessionPoints: { pt: [number, number]; polarity: 1 | 0 }[];
-  sessionScribbles: {
-    points: [number, number][];
-    polarity: 1 | 0;
-    width: number;
-  }[];
-  sessionExemplars: { bbox: [number, number, number, number]; polarity: 1 | 0 }[];
+  sessionPoints: SessionPoint[];
+  sessionScribbles: SessionScribble[];
+  sessionExemplars: SessionExemplar[];
   exemplarText: string;
   setExemplarText: (text: string) => void;
   exemplarThreshold: number | null;
@@ -146,12 +276,11 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   requestContextDefaultsRef.current = args.requestContextDefaults ?? {};
   const pushToast = useToastStore((s) => s.push);
 
-  const [candidates, setCandidates] = useState<PendingCandidate[]>([]);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [isRunning, setIsRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [canRetry, setCanRetry] = useState(false);
-  const [canAcceptCandidates, setCanAcceptCandidates] = useState(false);
+  const [promptSession, dispatchPrompt] = useReducer(promptSessionReducer, INITIAL_PROMPT_SESSION);
+  const [inferencePhase, dispatchInference] = useReducer(
+    inferencePhaseReducer,
+    INITIAL_INFERENCE_PHASE,
+  );
   const lastFailedRequestRef = useRef<{
     context: Record<string, unknown>;
     source: PendingCandidate["source"];
@@ -161,38 +290,32 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const exemplarDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inflightRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const warmupAbortRef = useRef<AbortController | null>(null);
   const activeCacheKeyRef = useRef<string | null>(null);
   const candidateExpiryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const pointSessionRef = useRef<{ pt: [number, number]; polarity: 1 | 0 }[]>([]);
-  const [sessionPoints, setSessionPoints] = useState<{ pt: [number, number]; polarity: 1 | 0 }[]>(
-    [],
-  );
+  const pointSessionRef = useRef<SessionPoint[]>([]);
   const maskInputRef = useRef<string | null>(null);
   const maskInputVariantSigRef = useRef<string | null>(null);
   const activeRefinementFamilyRef = useRef<"point" | "bbox" | "scribble" | null>(null);
-  const scribbleSessionRef = useRef<
-    {
-      points: [number, number][];
-      polarity: 1 | 0;
-      width: number;
-    }[]
-  >([]);
-  const [sessionScribbles, setSessionScribbles] = useState<
-    {
-      points: [number, number][];
-      polarity: 1 | 0;
-      width: number;
-    }[]
-  >([]);
+  const scribbleSessionRef = useRef<SessionScribble[]>([]);
+
+  const cancelPendingTimers = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (exemplarDebounceRef.current) {
+      clearTimeout(exemplarDebounceRef.current);
+      exemplarDebounceRef.current = null;
+    }
+  }, []);
 
   const clearPointSession = useCallback(() => {
     pointSessionRef.current = [];
-    setSessionPoints([]);
   }, []);
   const clearScribbleSession = useCallback(() => {
     scribbleSessionRef.current = [];
-    setSessionScribbles([]);
   }, []);
   const resetRefinementSession = useCallback(() => {
     clearPointSession();
@@ -204,25 +327,20 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const enterRefinementFamily = useCallback(
     (family: "point" | "bbox" | "scribble") => {
       if (activeRefinementFamilyRef.current === family) return;
+      cancelPendingTimers();
+      abortRef.current?.abort();
       if (family !== "point") clearPointSession();
       if (family !== "scribble") clearScribbleSession();
       activeRefinementFamilyRef.current = family;
     },
-    [clearPointSession, clearScribbleSession],
+    [cancelPendingTimers, clearPointSession, clearScribbleSession],
   );
 
-  const exemplarSessionRef = useRef<{ bbox: [number, number, number, number]; polarity: 1 | 0 }[]>(
-    [],
-  );
+  const exemplarSessionRef = useRef<SessionExemplar[]>([]);
   const lastExemplarArgsRef = useRef<{
     outputMode: TextOutputMode;
     extra: Record<string, unknown>;
   }>({ outputMode: "mask", extra: {} });
-  const [sessionExemplars, setSessionExemplars] = useState<
-    { bbox: [number, number, number, number]; polarity: 1 | 0 }[]
-  >([]);
-  const [exemplarText, setExemplarTextState] = useState("");
-  const [exemplarThreshold, setExemplarThresholdState] = useState<number | null>(null);
   const exemplarTextRef = useRef("");
   const exemplarThresholdRef = useRef<number | null>(null);
   const resetExemplarSession = useCallback(() => {
@@ -230,9 +348,6 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     exemplarTextRef.current = "";
     exemplarThresholdRef.current = null;
     lastExemplarArgsRef.current = { outputMode: "mask", extra: {} };
-    setSessionExemplars([]);
-    setExemplarTextState("");
-    setExemplarThresholdState(null);
   }, []);
 
   const lastAppliedVariantRef = useRef<string | null>(null);
@@ -247,16 +362,16 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
 
   useEffect(() => {
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (exemplarDebounceRef.current) clearTimeout(exemplarDebounceRef.current);
+      cancelPendingTimers();
       if (candidateExpiryRef.current) clearTimeout(candidateExpiryRef.current);
       abortRef.current?.abort();
+      warmupAbortRef.current?.abort();
       cache.clearAll();
     };
-  }, [cache]);
+  }, [cache, cancelPendingTimers]);
 
   const retireCandidates = useCallback(
-    (deleteCached: boolean) => {
+    (deleteCached: boolean, resetPhase = true) => {
       if (candidateExpiryRef.current) {
         clearTimeout(candidateExpiryRef.current);
         candidateExpiryRef.current = null;
@@ -265,9 +380,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         cache.delete(activeCacheKeyRef.current);
       }
       activeCacheKeyRef.current = null;
-      setCandidates([]);
-      setActiveIdx(0);
-      setCanAcceptCandidates(false);
+      if (resetPhase) dispatchInference({ type: "RESET" });
     },
     [cache],
   );
@@ -276,19 +389,16 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     (next: PendingCandidate[], cacheKey: string, expiresAt: number) => {
       if (candidateExpiryRef.current) clearTimeout(candidateExpiryRef.current);
       activeCacheKeyRef.current = cacheKey;
-      setCandidates(next);
-      setActiveIdx(0);
-      setCanAcceptCandidates(true);
+      dispatchInference({ type: "SUCCEED", candidates: next });
       candidateExpiryRef.current = setTimeout(
         () => {
           if (activeCacheKeyRef.current !== cacheKey) return;
           cache.delete(cacheKey);
           activeCacheKeyRef.current = null;
-          setCandidates([]);
-          setActiveIdx(0);
-          setCanAcceptCandidates(false);
+          dispatchInference({ type: "RESET" });
           resetRefinementSession();
           resetExemplarSession();
+          dispatchPrompt({ type: "RESET" });
         },
         Math.max(0, expiresAt - Date.now()),
       );
@@ -314,7 +424,6 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       if (!projectId || !taskId || !mlBackendId) return;
       abortRef.current?.abort();
       const myInflight = ++inflightRef.current;
-      setError(null);
       const normalized = normalizePredictContext({
         ...requestContextDefaultsRef.current,
         ...context,
@@ -341,9 +450,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       const cached = bypassCache ? undefined : cache.get(cacheKey);
       if (cached) {
         lastFailedRequestRef.current = null;
-        setCanRetry(false);
         activateCandidates(cached.candidates, cacheKey, cached.expiresAt);
-        setIsRunning(false);
         return;
       }
       const isVariantSwitch = variantSig !== null && variantSig !== lastAppliedVariantRef.current;
@@ -353,9 +460,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       const controller = new AbortController();
       abortRef.current = controller;
       lastFailedRequestRef.current = null;
-      setCanRetry(false);
-      setCanAcceptCandidates(false);
-      setIsRunning(true);
+      dispatchInference({ type: "START", requestId: myInflight });
       try {
         const resp = await transportRef.current({
           projectId,
@@ -365,9 +470,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
           signal: controller.signal,
         });
         if (myInflight !== inflightRef.current) return;
-        setError(null);
         lastFailedRequestRef.current = null;
-        setCanRetry(false);
         maskInputRef.current = resp.mask_input_next ?? null;
         maskInputVariantSigRef.current = resp.mask_input_next ? variantSig : null;
         if (isVariantSwitch) {
@@ -397,9 +500,12 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         }
       } catch (err) {
         if (controller.signal.aborted || myInflight !== inflightRef.current) return;
+        retireCandidates(false, false);
         const formatted = formatPredictError(err);
         const msg = err instanceof Error ? err.message : String(err);
-        setError(formatted ? `${formatted.msg}${formatted.sub ? `：${formatted.sub}` : ""}` : msg);
+        const errorMessage = formatted
+          ? `${formatted.msg}${formatted.sub ? `：${formatted.sub}` : ""}`
+          : msg;
         const sessionReason = apiErrorReason(err);
         const invalidSession =
           sessionReason === "invalid_mask_session" ||
@@ -421,14 +527,16 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         lastFailedRequestRef.current = retryableWithoutSession
           ? { context: retryContext, source }
           : null;
-        setCanRetry(retryableWithoutSession);
+        dispatchInference({
+          type: "FAIL",
+          message: errorMessage,
+          canRetry: retryableWithoutSession,
+        });
         pushToast({
           msg: formatted?.msg ?? (isVariantSwitch ? "模型切换失败" : "SAM 推理失败"),
           sub: formatted?.sub ?? msg,
           kind: "error",
         });
-      } finally {
-        if (myInflight === inflightRef.current) setIsRunning(false);
       }
     },
     [
@@ -443,20 +551,36 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     ],
   );
 
+  const isRunning = inferencePhase.kind === "running";
+  const candidates = useMemo(
+    () => (inferencePhase.kind === "ready" ? inferencePhase.candidates : []),
+    [inferencePhase],
+  );
+  const activeIdx = inferencePhase.kind === "ready" ? inferencePhase.activeIdx : 0;
+  const error = inferencePhase.kind === "error" ? inferencePhase.message : null;
+  const canRetry = inferencePhase.kind === "error" ? inferencePhase.canRetry : false;
+  const canAcceptCandidates = inferencePhase.kind === "ready" && candidates.length > 0;
+
   const retryLast = useCallback(() => {
     const failed = lastFailedRequestRef.current;
     if (!failed || isRunning) return;
+    cancelPendingTimers();
     void dispatch(failed.context, failed.source);
-  }, [dispatch, isRunning]);
+  }, [cancelPendingTimers, dispatch, isRunning]);
 
   const runPoint = useCallback(
     (pt: [number, number], polarity: 1 | 0, extraParams?: Record<string, unknown>) => {
       if (!guard()) return;
+      if (exemplarDebounceRef.current) {
+        clearTimeout(exemplarDebounceRef.current);
+        exemplarDebounceRef.current = null;
+      }
       resetExemplarSession();
       enterRefinementFamily("point");
-      pointSessionRef.current = [...pointSessionRef.current, { pt, polarity }];
+      const point: SessionPoint = { pt, polarity };
+      pointSessionRef.current = [...pointSessionRef.current, point];
+      dispatchPrompt({ type: "ADD_POINT", point });
       const session = pointSessionRef.current;
-      setSessionPoints(session);
       const points = session.map((s) => s.pt);
       const labels = session.map((s) => s.polarity);
       const hasMaskPrompt = isRecord(requestContextDefaultsRef.current.mask_prompt_source);
@@ -464,6 +588,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       const refeed = !multimask && maskInputRef.current ? maskInputRef.current : undefined;
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
+        debounceRef.current = null;
         dispatch(
           {
             ...(extraParams ?? {}),
@@ -483,8 +608,10 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const runBbox = useCallback(
     (bbox: [number, number, number, number], extraParams?: Record<string, unknown>) => {
       if (!guard()) return;
+      cancelPendingTimers();
       enterRefinementFamily("bbox");
       resetExemplarSession();
+      dispatchPrompt({ type: "ENTER_BBOX" });
       dispatch(
         {
           ...(extraParams ?? {}),
@@ -496,7 +623,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         "bbox",
       );
     },
-    [guard, dispatch, enterRefinementFamily, resetExemplarSession],
+    [cancelPendingTimers, guard, dispatch, enterRefinementFamily, resetExemplarSession],
   );
 
   const runScribble = useCallback(
@@ -519,11 +646,12 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         });
         return;
       }
+      cancelPendingTimers();
       resetExemplarSession();
       enterRefinementFamily("scribble");
-      const stroke = { points, polarity, width };
+      const stroke: SessionScribble = { points, polarity, width };
       scribbleSessionRef.current = [...scribbleSessionRef.current, stroke];
-      setSessionScribbles(scribbleSessionRef.current);
+      dispatchPrompt({ type: "ADD_SCRIBBLE", stroke });
       dispatch(
         {
           ...(extraParams ?? {}),
@@ -535,7 +663,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         "scribble",
       );
     },
-    [dispatch, enterRefinementFamily, guard, pushToast, resetExemplarSession],
+    [cancelPendingTimers, dispatch, enterRefinementFamily, guard, pushToast, resetExemplarSession],
   );
 
   const dispatchExemplar = useCallback(() => {
@@ -562,6 +690,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const dispatchExemplarDebounced = useCallback(() => {
     if (exemplarDebounceRef.current) clearTimeout(exemplarDebounceRef.current);
     exemplarDebounceRef.current = setTimeout(() => {
+      exemplarDebounceRef.current = null;
       dispatchExemplar();
     }, EXEMPLAR_DEBOUNCE_MS);
   }, [dispatchExemplar]);
@@ -574,32 +703,41 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       extraParams?: Record<string, unknown>,
     ) => {
       if (!guard()) return;
+      cancelPendingTimers();
+      abortRef.current?.abort();
       resetRefinementSession();
-      exemplarSessionRef.current = [...exemplarSessionRef.current, { bbox, polarity }];
-      setSessionExemplars(exemplarSessionRef.current);
+      const exemplar: SessionExemplar = { bbox, polarity };
+      exemplarSessionRef.current = [...exemplarSessionRef.current, exemplar];
+      dispatchPrompt({
+        type: "ADD_EXEMPLAR",
+        exemplar,
+        text: exemplarTextRef.current,
+        threshold: exemplarThresholdRef.current,
+      });
       lastExemplarArgsRef.current = { outputMode, extra: extraParams ?? {} };
       dispatchExemplar();
     },
-    [guard, resetRefinementSession, dispatchExemplar],
+    [cancelPendingTimers, guard, resetRefinementSession, dispatchExemplar],
   );
 
   const rerunExemplar = useCallback(
     (outputMode?: TextOutputMode, extraParams?: Record<string, unknown>) => {
       if (!guard()) return;
       if (exemplarSessionRef.current.length === 0) return;
+      cancelPendingTimers();
       lastExemplarArgsRef.current = {
         outputMode: outputMode ?? lastExemplarArgsRef.current.outputMode,
         extra: extraParams ?? lastExemplarArgsRef.current.extra,
       };
       dispatchExemplar();
     },
-    [guard, dispatchExemplar],
+    [cancelPendingTimers, guard, dispatchExemplar],
   );
 
   const setExemplarText = useCallback(
     (text: string) => {
       exemplarTextRef.current = text;
-      setExemplarTextState(text);
+      dispatchPrompt({ type: "SET_EXEMPLAR_TEXT", text });
       if (exemplarSessionRef.current.length > 0) dispatchExemplarDebounced();
     },
     [dispatchExemplarDebounced],
@@ -608,29 +746,19 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const setExemplarThreshold = useCallback(
     (thr: number | null) => {
       exemplarThresholdRef.current = thr;
-      setExemplarThresholdState(thr);
+      dispatchPrompt({ type: "SET_EXEMPLAR_THRESHOLD", threshold: thr });
       if (exemplarSessionRef.current.length > 0) dispatchExemplarDebounced();
     },
     [dispatchExemplarDebounced],
   );
 
-  const cycleStable = useCallback(
-    (dir: 1 | -1) => {
-      setActiveIdx((i) => {
-        const n = candidates.length;
-        if (n === 0) return 0;
-        return (((i + dir) % n) + n) % n;
-      });
-    },
-    [candidates.length],
-  );
+  const cycleStable = useCallback((dir: 1 | -1) => {
+    dispatchInference({ type: "CYCLE", dir });
+  }, []);
 
-  const select = useCallback(
-    (idx: number) => {
-      setActiveIdx(candidates.length === 0 ? 0 : Math.min(Math.max(0, idx), candidates.length - 1));
-    },
-    [candidates.length],
-  );
+  const select = useCallback((idx: number) => {
+    dispatchInference({ type: "SELECT", idx });
+  }, []);
 
   const consume = useCallback(
     (idx: number) => {
@@ -639,6 +767,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       if (activeCacheKey) cache.delete(activeCacheKey);
       if (c && (c.source === "point" || c.source === "bbox" || c.source === "scribble")) {
         resetRefinementSession();
+        dispatchPrompt({ type: "RESET" });
         retireCandidates(false);
         return;
       }
@@ -648,46 +777,54 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       } else {
         const stored = activeCacheKey ? cache.set(activeCacheKey, remaining) : undefined;
         if (activeCacheKey) {
-          activateCandidates(
-            remaining,
-            activeCacheKey,
-            stored?.expiresAt ?? Date.now() + SAM_CACHE_TTL_MS,
+          if (candidateExpiryRef.current) clearTimeout(candidateExpiryRef.current);
+          activeCacheKeyRef.current = activeCacheKey;
+          candidateExpiryRef.current = setTimeout(
+            () => {
+              if (activeCacheKeyRef.current !== activeCacheKey) return;
+              cache.delete(activeCacheKey);
+              activeCacheKeyRef.current = null;
+              dispatchInference({ type: "RESET" });
+              resetRefinementSession();
+              resetExemplarSession();
+              dispatchPrompt({ type: "RESET" });
+            },
+            Math.max(0, (stored?.expiresAt ?? Date.now() + SAM_CACHE_TTL_MS) - Date.now()),
           );
-        } else {
-          setCandidates(remaining);
         }
+        dispatchInference({ type: "CONSUME", idx });
       }
-      setActiveIdx((i) => Math.max(0, i >= idx ? i - 1 : i));
     },
-    [candidates, resetRefinementSession, cache, activateCandidates, retireCandidates],
+    [candidates, resetRefinementSession, resetExemplarSession, cache, retireCandidates],
   );
+
+  const warmedRef = useRef<string | null>(null);
 
   const cancel = useCallback(() => {
     resetRefinementSession();
     resetExemplarSession();
+    dispatchPrompt({ type: "RESET" });
     retireCandidates(false);
     cache.clearAll();
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    if (exemplarDebounceRef.current) {
-      clearTimeout(exemplarDebounceRef.current);
-      exemplarDebounceRef.current = null;
-    }
+    cancelPendingTimers();
     abortRef.current?.abort();
+    if (warmupAbortRef.current) {
+      warmupAbortRef.current.abort();
+      warmupAbortRef.current = null;
+      warmedRef.current = null;
+    }
     inflightRef.current++;
     lastFailedRequestRef.current = null;
-    setError(null);
-    setCanRetry(false);
-    setIsRunning(false);
-  }, [resetRefinementSession, resetExemplarSession, cache, retireCandidates]);
+    dispatchInference({ type: "RESET" });
+  }, [cancelPendingTimers, resetRefinementSession, resetExemplarSession, cache, retireCandidates]);
 
-  const warmedRef = useRef<string | null>(null);
   const warmup = useCallback(() => {
     if (!projectId || !taskId || !mlBackendId) return;
-    const key = `${taskId}|${mlBackendId}`;
+    const key = `${projectId}|${taskId}|${mlBackendId}`;
     if (warmedRef.current === key) return;
+    warmupAbortRef.current?.abort();
+    const controller = new AbortController();
+    warmupAbortRef.current = controller;
     warmedRef.current = key;
     const ctx = { type: "point", points: [[0.5, 0.5]], labels: [1] };
     transportRef
@@ -696,20 +833,38 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         mlBackendId,
         taskId,
         context: ctx,
-        signal: new AbortController().signal,
+        signal: controller.signal,
       })
-      .then(() => undefined)
+      .then(() => {
+        if (warmupAbortRef.current === controller) warmupAbortRef.current = null;
+      })
       .catch(() => {
-        warmedRef.current = null;
+        if (warmupAbortRef.current === controller) warmupAbortRef.current = null;
+        if (warmedRef.current === key) {
+          warmedRef.current = null;
+        }
       });
   }, [projectId, taskId, mlBackendId]);
 
   useEffect(() => {
     warmedRef.current = null;
     cancel();
+    return () => {
+      cancel();
+    };
   }, [projectId, taskId, mlBackendId, cacheScope, cancel]);
 
+  const sessionPoints = promptSession.kind === "point" ? promptSession.points : [];
+  const sessionScribbles = promptSession.kind === "scribble" ? promptSession.strokes : [];
+  const sessionExemplars = promptSession.kind === "exemplar" ? promptSession.exemplars : [];
+  const exemplarText =
+    promptSession.kind === "exemplar" ? promptSession.text : exemplarTextRef.current;
+  const exemplarThreshold =
+    promptSession.kind === "exemplar" ? promptSession.threshold : exemplarThresholdRef.current;
+
   return {
+    promptSession,
+    inferencePhase,
     candidates,
     activeIdx,
     isRunning,

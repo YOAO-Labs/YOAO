@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { resolveMaskPrimaryActions, type MaskPrimaryActionsInput } from "./maskPrimaryActions";
+import { INITIAL_MASK_PRIMARY_OWNER_STATE, maskPrimaryOwnerReducer } from "./maskSessionState";
 
 interface MaskPrimaryActionOwnerOptions {
   owner: object;
@@ -16,12 +17,12 @@ interface MaskPrimaryActionOwnerOptions {
 }
 
 export function useMaskPrimaryActionOwner(options: MaskPrimaryActionOwnerOptions) {
-  const [pending, setPending] = useState(false);
-  const [emptyConfirmation, setEmptyConfirmation] = useState<{
-    owner: object;
-    previewId: number;
-    revision: number;
-  } | null>(null);
+  const [ownerState, dispatch] = useReducer(
+    maskPrimaryOwnerReducer,
+    INITIAL_MASK_PRIMARY_OWNER_STATE,
+  );
+  const pending = ownerState.kind === "running";
+  const emptyConfirmation = ownerState.kind === "confirming_empty" ? ownerState : null;
   const latest = useRef(options);
   latest.current = options;
   const mounted = useRef(true);
@@ -39,7 +40,8 @@ export function useMaskPrimaryActionOwner(options: MaskPrimaryActionOwnerOptions
     const action = resolveMaskPrimaryActions(current.state).primary;
     if (action.disabled) return false;
     if (action.kind === "apply_region" && current.state.operationPreview?.report.afterArea === 0) {
-      setEmptyConfirmation({
+      dispatch({
+        type: "REQUEST_EMPTY_CONFIRM",
         owner: current.owner,
         previewId: current.state.operationPreview.id,
         revision: current.state.revision,
@@ -47,7 +49,7 @@ export function useMaskPrimaryActionOwner(options: MaskPrimaryActionOwnerOptions
       return false;
     }
     current.busyRef.current = true;
-    setPending(true);
+    dispatch({ type: "START" });
     try {
       switch (action.kind) {
         case "save":
@@ -76,7 +78,7 @@ export function useMaskPrimaryActionOwner(options: MaskPrimaryActionOwnerOptions
       return false;
     } finally {
       current.busyRef.current = false;
-      if (mounted.current) setPending(false);
+      if (mounted.current) dispatch({ type: "FINISH" });
     }
   }, []);
 
@@ -119,16 +121,21 @@ export function useMaskPrimaryActionOwner(options: MaskPrimaryActionOwnerOptions
     ) {
       current.onApplyRegion();
     }
-    setEmptyConfirmation(null);
+    dispatch({ type: "CLOSE_EMPTY_CONFIRM" });
   }, [emptyConfirmation]);
 
+  const closeEmptyConfirmation = useCallback(() => {
+    dispatch({ type: "CLOSE_EMPTY_CONFIRM" });
+  }, []);
+
   return {
+    pending,
     actions,
     runPrimary,
     runSecondary,
     saveBeforeLeave,
     emptyConfirmationOpen,
     confirmEmptyRegion,
-    closeEmptyConfirmation: () => setEmptyConfirmation(null),
+    closeEmptyConfirmation,
   };
 }

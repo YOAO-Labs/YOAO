@@ -1025,4 +1025,62 @@ describe("useVideoTrackerJobs launch ownership", () => {
     unmount();
     queryClient.clear();
   });
+
+  it("uses component ref-counting so one consumer unmounting does not disconnect another on the same task", async () => {
+    vi.mocked(videoTrackerApi.active).mockResolvedValue([runningJob]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+
+    const first = renderHook(() => useVideoTrackerJobs("task-1", true), { wrapper });
+    const second = renderHook(() => useVideoTrackerJobs("task-1", true), { wrapper });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(first.result.current.jobs[runningJob.id]?.status).toBe("running");
+    expect(second.result.current.jobs[runningJob.id]?.status).toBe("running");
+
+    second.unmount();
+    expect(first.result.current.jobs[runningJob.id]?.status).toBe("running");
+
+    first.unmount();
+    queryClient.clear();
+  });
+});
+
+describe("ISM-21 · TrackerJobStore WS buffering during submitting", () => {
+  it("buffers a terminal WS event arriving during submitting and merges it once the request settles", async () => {
+    const store = createStore();
+    let snapshot = emptySnapshot();
+    store.subscribe((next) => {
+      snapshot = next;
+    });
+    store.addJob(runningJob, "tok-ws");
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    const cancelGate = deferred<VideoTrackerJob>();
+    vi.mocked(videoTrackerApi.cancel).mockReturnValueOnce(cancelGate.promise);
+    vi.mocked(videoTrackerApi.preview).mockResolvedValue({
+      ...stagedPreview,
+      job_id: runningJob.id,
+      annotation_id: runningJob.annotation_id,
+    });
+
+    const cancelPromise = store.cancel(runningJob.id);
+    expect(snapshot.submitting[runningJob.id]).toBe(true);
+
+    MockWebSocket.instances[0].onmessage?.({
+      data: JSON.stringify({ type: "job_completed" }),
+    } as MessageEvent);
+    expect(snapshot.jobs[runningJob.id]?.status).toBe("running");
+
+    cancelGate.reject(new Error("network glitch"));
+    await cancelPromise;
+    await vi.waitFor(() => {
+      expect(snapshot.jobs[runningJob.id]?.status).toBe("pending_review");
+      expect(snapshot.candidates[runningJob.id]?.results).toHaveLength(1);
+    });
+    expect(snapshot.submitting).toEqual({});
+  });
 });
