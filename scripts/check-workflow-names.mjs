@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const scriptPath = fileURLToPath(import.meta.url);
+const repoRoot = resolve(dirname(scriptPath), "..");
 const PROPER_NOUNS = new Set(["Claude", "Code", "Python", "Playwright", "VitePress", "MinIO"]);
 const RE_FILE = /^(?:ci|[a-z0-9]+(?:-[a-z0-9]+)+)\.yml$/;
+const RE_MATRIX_ID = /(^| )\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}(?= |$)/;
 const isAcronym = (word) => /^[A-Z][A-Z0-9]{1,4}$/.test(word);
 
 function checkWord(word, index) {
-  if (isAcronym(word) || PROPER_NOUNS.has(word)) return null;
+  if (isAcronym(word) || PROPER_NOUNS.has(word) || /^\d+$/.test(word)) return null;
   const lower = word.toLowerCase();
   const capitalized = word[0] === word[0].toUpperCase() && word.slice(1) === lower.slice(1);
   if (capitalized) return index === 0 ? null : `"${word}" should be lowercase in sentence case`;
@@ -26,11 +28,13 @@ function scalar(raw) {
 export function checkWorkflows(files) {
   const findings = [];
   const seen = new Map();
+  const localCalls = new Map();
   for (const { file, text } of files) {
     const path = `.github/workflows/${file}`;
     const report = (line, msg) => findings.push({ path, line, msg });
-    const sentence = (name, line) => {
-      if (!/^[A-Za-z][A-Za-z0-9-]*(?: [A-Za-z][A-Za-z0-9-]*)*$/.test(name)) {
+    const sentence = (name, line, maxLength) => {
+      if (name.length > maxLength) report(line, `name must be at most ${maxLength} characters`);
+      if (!/^[A-Za-z][A-Za-z0-9-]*(?: (?:[A-Za-z][A-Za-z0-9-]*|[0-9]+))*$/.test(name)) {
         report(line, "name must be static words in sentence case");
         return;
       }
@@ -42,8 +46,9 @@ export function checkWorkflows(files) {
     if (!RE_FILE.test(file)) report(1, "file name should be `<domain>-<action>.yml` (or ci.yml)");
     const lines = text.split(/\r?\n/);
     const top = lines.findIndex((line) => /^name:/.test(line));
+    const workflowName = top < 0 ? "" : scalar(lines[top].slice(5).trim());
     if (top < 0) report(1, "missing top-level `name:`");
-    else sentence(scalar(lines[top].slice(5).trim()), top + 1);
+    else sentence(workflowName, top + 1, 20);
 
     const start = lines.findIndex((line) => /^jobs:\s*(?:#.*)?$/.test(line));
     if (start < 0) {
@@ -52,8 +57,33 @@ export function checkWorkflows(files) {
     }
     let job = null;
     let count = 0;
+    let inStrategy = false;
     const finish = () => {
-      if (job && !job.named) report(job.line, `job "${job.id}" must set an explicit name`);
+      if (!job) return;
+      if (!job.name) {
+        report(job.line, `job "${job.id}" must set an explicit name`);
+        return;
+      }
+      const { name, line } = job.name;
+      const matrixId = RE_MATRIX_ID.test(name);
+      if (job.matrix && !matrixId) {
+        report(line, "matrix job name must contain a short `${{ matrix.<key> }}` ID");
+      } else if (!job.matrix && matrixId) {
+        report(line, "matrix ID expression requires a matrix job");
+      }
+      const staticName = name.replace(RE_MATRIX_ID, "").trim();
+      sentence(staticName, line, 24);
+      if (
+        workflowName &&
+        (staticName === workflowName || staticName.startsWith(`${workflowName} `))
+      ) {
+        report(line, "job name must omit the workflow name prefix");
+      }
+      if (!name) return;
+      const template = name.replace(RE_MATRIX_ID, "$1${{ matrix.$2 }}");
+      if (seen.has(template))
+        report(line, `duplicate job name "${template}"; already used at ${seen.get(template)}`);
+      else seen.set(template, `${path}:${line}`);
     };
     for (let i = start + 1; i < lines.length; i++) {
       const line = lines[i];
@@ -62,7 +92,8 @@ export function checkWorkflows(files) {
       const key = line.match(/^  ([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?$/);
       if (key) {
         finish();
-        job = { id: key[1], line: i + 1, named: false };
+        job = { id: key[1], line: i + 1, name: null, matrix: false };
+        inStrategy = false;
         count++;
         continue;
       }
@@ -70,23 +101,44 @@ export function checkWorkflows(files) {
         report(i + 1, "use block-style jobs with two-space keys and four-space properties");
         continue;
       }
-      const property = line.match(/^    name:\s*(.*)$/);
-      if (!property) continue;
-      if (job.named) report(i + 1, `job "${job.id}" has duplicate name properties`);
-      job.named = true;
-      const name = scalar(property[1]);
-      if (!name.includes(" ")) {
-        report(i + 1, `job "${job.id}" name must include a domain and responsibility`);
-      }
-      sentence(name, i + 1);
-      if (name) {
-        if (seen.has(name))
-          report(i + 1, `duplicate job name "${name}"; already used at ${seen.get(name)}`);
-        else seen.set(name, `${path}:${i + 1}`);
+      const property = line.match(/^ {4}(\S+?)\s*:\s*(.*)$/);
+      if (property) {
+        const field = scalar(property[1]);
+        inStrategy = field === "strategy";
+        if (inStrategy && !/^(?:#.*)?$/.test(property[2])) {
+          report(i + 1, "use a block-style strategy mapping");
+        }
+        if (field === "name") {
+          if (job.name) report(i + 1, `job "${job.id}" has duplicate name properties`);
+          job.name = { name: scalar(property[2]), line: i + 1 };
+        }
+        if (field === "uses") {
+          if (file === "ci.yml") {
+            report(i + 1, "CI jobs must run inline to keep check names at two levels");
+          }
+          const callee = scalar(property[2]).match(
+            /^\.\/\.github\/workflows\/([^/]+\.ya?ml)$/,
+          )?.[1];
+          if (callee) {
+            if (!localCalls.has(callee)) localCalls.set(callee, new Map());
+            localCalls.get(callee).set(path, i + 1);
+          }
+        }
+      } else if (inStrategy && /^ {5,}(?:matrix|"matrix"|'matrix')\s*:/.test(line)) {
+        job.matrix = true;
       }
     }
     finish();
     if (!count) report(start + 1, "jobs must contain block-style job entries");
+  }
+  for (const [callee, callers] of localCalls) {
+    if (callers.size !== 1) continue;
+    const [[path, line]] = callers;
+    findings.push({
+      path,
+      line,
+      msg: `inline \`${callee}\` because it has only one calling workflow`,
+    });
   }
   return findings;
 }
@@ -112,6 +164,10 @@ export function main(args = process.argv.slice(2)) {
   return strict && findings.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === scriptPath
+) {
   process.exitCode = main();
 }

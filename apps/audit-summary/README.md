@@ -47,7 +47,7 @@ go test -race ./...
 go vet ./...
 ```
 
-From `apps/api`, explicitly run `.venv/bin/python -m pytest experiments/tests` for the HTTP adapter, lost-response and process restart checks. The manual GitHub workflow is `Backend audit experiment`; it has no push or pull-request trigger.
+From `apps/api`, explicitly run `.venv/bin/python -m pytest experiments/tests` for the HTTP adapter, lost-response and process restart checks. Run the `Audit experiment` workflow manually in GitHub Actions.
 
 ## Local cost breakdown
 
