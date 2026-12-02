@@ -42,12 +42,11 @@ describe("BoxListItem", () => {
       annotation_type: "bbox",
       geometry: { type: "bbox", x: 0.1, y: 0.2, w: 0.3, h: 0.4 },
     };
-    const { getByText } = render(
+    const { getByTitle } = render(
       <BoxListItem b={b} selected={false} imageWidth={1000} imageHeight={500} onSelect={vi.fn()} />,
     );
 
-    expect(getByText("矩形框")).toBeInTheDocument();
-    expect(getByText("(100, 100) · 300×200")).toBeInTheDocument();
+    expect(getByTitle("矩形框 · (100, 100) · 300×200")).toBeInTheDocument();
   });
 
   it("渲染 onRefine 按钮并触发回调（AI 行）", () => {
@@ -108,7 +107,7 @@ describe("BoxListItem", () => {
   });
 
   it("marks orphan user annotations", () => {
-    const { getByText } = render(
+    const { getByText, getByTitle } = render(
       <BoxListItem
         b={base}
         selected={false}
@@ -119,7 +118,8 @@ describe("BoxListItem", () => {
       />,
     );
 
-    expect(getByText("已删除")).toBeInTheDocument();
+    expect(getByText(/已删除$/)).toBeInTheDocument();
+    expect(getByTitle("当前项目类别配置中已不存在该类别")).toBeInTheDocument();
   });
 
   it("渲染 onRefine 按钮并触发回调（user polygon 行）", () => {
@@ -170,13 +170,12 @@ describe("BoxListItem", () => {
         outside: [{ from: 12, to: 12 }],
       },
     };
-    const { getByText } = render(
+    const { getByTitle } = render(
       <BoxListItem b={b} selected={false} imageWidth={1000} imageHeight={500} onSelect={vi.fn()} />,
     );
 
-    expect(getByText("轨迹")).toBeInTheDocument();
-    expect(getByText(/3 关键帧/)).toHaveTextContent("F0-F12");
-    expect(getByText(/3 关键帧/)).toHaveTextContent("1 消失");
-    expect(getByText(/3 关键帧/)).toHaveTextContent("1 遮挡");
+    expect(
+      getByTitle("轨迹 · trk_abcdefgh12345678 · 3 关键帧 · F0-F12 · 1 消失 · 1 遮挡"),
+    ).toBeInTheDocument();
   });
 });

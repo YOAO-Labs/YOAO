@@ -5,15 +5,12 @@ import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import type { Annotation } from "@/types";
 import { predictionSourceLabel, type AiBox } from "../state/transforms";
+import { QueueRow, QueueText } from "../components/QueueRow";
 import { classColor, displayClassName } from "./colors";
 import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
 
 function pct(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
-}
-
-function shortId(value: string): string {
-  return value.length > 10 ? `${value.slice(0, 4)}...${value.slice(-4)}` : value;
 }
 
 function frameRange(frames: number[]): string {
@@ -68,7 +65,7 @@ function annotationToolMeta(
     const occluded = geometry.keyframes.filter((kf) => kf.occluded).length;
     return {
       label: "轨迹",
-      detail: `${shortId(geometry.track_id)} · ${geometry.keyframes.length} 关键帧 · ${frameRange(frames)}${outsideFrames ? ` · ${outsideFrames} 消失` : ""}${occluded ? ` · ${occluded} 遮挡` : ""}`,
+      detail: `${geometry.track_id} · ${geometry.keyframes.length} 关键帧 · ${frameRange(frames)}${outsideFrames ? ` · ${outsideFrames} 消失` : ""}${occluded ? ` · ${occluded} 遮挡` : ""}`,
     };
   }
   if (geometry.type === "polygon") {
@@ -162,25 +159,6 @@ const DOC_LAYOUT_LABELS: Record<string, string> = {
   footer: "页脚",
 };
 
-function ocrTextSummary(b: Annotation | AiBox): string | null {
-  if (!("attributes" in b) || !b.attributes) return null;
-  const text = b.attributes.text;
-  if (typeof text !== "string" || text.trim() === "") return null;
-  const trimmed = text.trim();
-  return trimmed.length > 48 ? `${trimmed.slice(0, 48)}…` : trimmed;
-}
-
-function attributesSummary(b: Annotation | AiBox): string[] {
-  if (!("attributes" in b) || !b.attributes) return [];
-  const out: string[] = [];
-  for (const [key, val] of Object.entries(b.attributes)) {
-    if (key === "text" || key.startsWith("_")) continue;
-    if (val == null || val === "" || typeof val === "object") continue;
-    out.push(String(val));
-  }
-  return out;
-}
-
 function docLayoutBadge(b: Annotation | AiBox): string | null {
   const key = b.cls?.toLowerCase?.();
   return key && key in DOC_LAYOUT_LABELS ? DOC_LAYOUT_LABELS[key] : null;
@@ -247,124 +225,101 @@ export function BoxListItem({
       ? rasterMaskStatus
       : null;
   const predictionSource = isAi ? getPredictionSource(b) : null;
-  const ocrText = isAi ? ocrTextSummary(b) : null;
-  const layoutBadge = isAi ? docLayoutBadge(b) : null;
-  const attrSummary = isAi ? attributesSummary(b) : [];
+  const details = [toolMeta.label];
+  if (toolMeta.detail) details.push(toolMeta.detail);
+  if (isAi) {
+    const layout = docLayoutBadge(b);
+    const text = b.attributes?.text;
+    const ocr = typeof text === "string" ? text.trim() : "";
+    if (layout) details.push(layout);
+    if (ocr) details.push(ocr);
+    if (b.attributes) {
+      for (const [key, value] of Object.entries(b.attributes)) {
+        if (
+          key === "text" ||
+          key.startsWith("_") ||
+          value == null ||
+          value === "" ||
+          typeof value === "object"
+        )
+          continue;
+        details.push(String(value));
+      }
+    }
+  }
+  if (dimmed) details.push("已被覆盖");
+  if (orphan && !isAi) details.push("已删除");
+  const sourceLabel = isAi
+    ? `${predictionSourceLabel(predictionSource)} · ${(b.conf * 100).toFixed(0)}%`
+    : b.source === "prediction_based"
+      ? "AI 采纳"
+      : "手动";
   return (
-    <div
+    <QueueRow
       data-testid={`box-list-item-${b.id}`}
       data-selected={selected}
       onClick={(e) => onSelect({ shiftKey: e.shiftKey })}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center mb-2 p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]",
+        "select-none data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]",
         dimmed && "opacity-55",
       )}
     >
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1 gap-x-2 items-center min-w-0">
-        <svg className="row-span-2 w-2.5 h-2.5 rounded-full" viewBox="0 0 10 10" aria-hidden="true">
-          <circle cx="5" cy="5" r="5" fill={color} />
-        </svg>
-        <div className="flex flex-wrap items-center gap-[7px] min-w-0">
-          <b className="min-w-0 break-all text-sm">{displayClassName(b.cls)}</b>
-          {isAi ? (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
-                predictionSource === "external_import"
-                  ? "bg-status-caution-soft text-status-caution"
-                  : "bg-status-info-soft text-status-info",
-              )}
-            >
-              <Icon name={predictionSource === "external_import" ? "upload" : "sparkle"} size={8} />
-              {predictionSourceLabel(predictionSource)} · {(b.conf * 100).toFixed(0)}%
-            </span>
-          ) : (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
-                b.source === "prediction_based"
-                  ? "bg-muted text-muted-foreground"
-                  : "bg-secondary text-secondary-foreground",
-              )}
-            >
-              {b.source === "prediction_based" ? "AI 采纳" : "手动"}
-            </span>
-          )}
-          {layoutBadge && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap border border-border bg-background text-muted-foreground"
-              title="版面类别"
-            >
-              {layoutBadge}
-            </span>
-          )}
-          {dimmed && (
-            <span
-              className="px-1.5 py-px border border-border rounded-full bg-muted text-muted-foreground text-xs"
-              title="已被同类用户框（IoU > 0.7）覆盖"
-            >
-              已被覆盖
-            </span>
-          )}
-          {orphan && !isAi && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 py-px border border-status-caution rounded-full bg-status-caution-soft text-status-caution text-xs whitespace-nowrap"
-              title="当前项目类别配置中已不存在该类别"
-            >
-              <Icon name="warning" size={9} />
-              已删除
-            </span>
-          )}
-        </div>
-        <div className="flex gap-1.5 items-center min-w-0 text-muted-foreground text-xs">
-          <span className="shrink-0 px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-sm">
-            {toolMeta.label}
-          </span>
-          <span className={cn("min-w-0 truncate", rasterMaskIssue && "text-sm")}>
-            {rasterMaskIssue ? (
-              <CopyableError message={toolMeta.detail} truncate />
-            ) : (
-              toolMeta.detail
-            )}
-          </span>
-          {rasterMaskIssue?.retryable && onRetryRasterMask && (
-            <button
-              type="button"
-              className="shrink-0 rounded border border-border px-1.5 py-px text-sm hover:bg-muted"
-              onClick={(event) => {
-                event.stopPropagation();
-                onRetryRasterMask();
-              }}
-              aria-label={`重试 Mask ${b.id}`}
-            >
-              重试
-            </button>
-          )}
-        </div>
-        {ocrText && (
-          <div
-            className="col-start-2 flex items-center gap-1 min-w-0 mt-0.5 text-muted-foreground text-xs"
-            title={ocrText}
-          >
-            <Icon name="type" size={11} />
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{ocrText}</span>
-          </div>
-        )}
-        {attrSummary.length > 0 && (
-          <div className="col-start-2 flex flex-wrap gap-1 min-w-0 mt-0.5">
-            {attrSummary.map((value, i) => (
-              <span
-                key={i}
-                className="inline-flex items-center px-1.5 py-px border border-border rounded-full bg-muted text-muted-foreground text-xs whitespace-nowrap"
-              >
-                {value}
-              </span>
-            ))}
-          </div>
-        )}
+      <svg className="size-2 shrink-0" viewBox="0 0 10 10" aria-hidden="true">
+        <circle cx="5" cy="5" r="5" fill={color} />
+      </svg>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <QueueText
+          text={displayClassName(b.cls)}
+          className="max-w-3/5 shrink-0 text-sm font-semibold"
+        />
+        <QueueText text={details.join(" · ")} className="flex-1 text-xs text-muted-foreground" />
       </div>
-      <div className="flex gap-1.5 items-center">
-        <div className="relative flex items-center justify-end group/act">
+      <span
+        className={cn(
+          "shrink-0 text-xs tabular-nums",
+          !isAi
+            ? "text-muted-foreground"
+            : predictionSource === "external_import"
+              ? "text-status-caution"
+              : "text-status-info",
+        )}
+      >
+        {sourceLabel}
+      </span>
+      {dimmed && (
+        <span
+          className="shrink-0 text-xs text-muted-foreground"
+          title="已被同类用户框（IoU > 0.7）覆盖"
+        >
+          <Icon name="layers" size={12} />
+        </span>
+      )}
+      {orphan && !isAi && (
+        <span
+          className="shrink-0 text-xs text-status-caution"
+          title="当前项目类别配置中已不存在该类别"
+        >
+          <Icon name="warning" size={12} />
+        </span>
+      )}
+      <div className="flex shrink-0 items-center gap-1">
+        {rasterMaskIssue && (
+          <CopyableError message={toolMeta.detail} iconOnly className="shrink-0" />
+        )}
+        {rasterMaskIssue?.retryable && onRetryRasterMask && (
+          <button
+            type="button"
+            className="shrink-0 rounded border border-border px-1 text-xs hover:bg-muted"
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetryRasterMask();
+            }}
+            aria-label={`重试 Mask ${b.id}`}
+          >
+            重试
+          </button>
+        )}
+        <div className="group/act relative flex items-center justify-end">
           <div
             className={cn(
               "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-lg border border-border bg-card py-0.5 pl-1.5 pr-1 shadow-md",
@@ -528,6 +483,6 @@ export function BoxListItem({
           </Button>
         </div>
       </div>
-    </div>
+    </QueueRow>
   );
 }

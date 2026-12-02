@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { Icon } from "@/components/ui/Icon";
 import type { AnnotationResponse, VideoTrackKeyframe } from "@/types";
+import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import type { VideoSelectionCommand } from "../state/videoSelectionCommand";
 import {
@@ -711,45 +712,47 @@ export function VideoTrackSidebar({
         onToggleCollapsed={onToggleTrackSection}
       />
       {maskTracks.length > 0 && (
-        <section className="border-t border-border px-2 py-2" aria-label="Mask 轨迹">
-          <div className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
+        <section className="border-t border-border py-2" aria-label="Mask 轨迹">
+          <div className="mb-1.5 flex items-center justify-between px-1 text-sm font-semibold text-foreground">
             <span>Mask 轨迹</span>
             <span className="text-xs font-normal text-muted-foreground">
               {maskTracks.length} 条 · 帧间保持
             </span>
           </div>
-          <div className="space-y-1">
+          <div className="grid min-w-0">
             {maskTracks.map((annotation) => {
               const hidden = hiddenTrackIds.has(annotation.geometry.track_id);
               const locked = lockedTrackIds.has(annotation.geometry.track_id);
               const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
               const selected = selectedId === annotation.id || selectedIds.includes(annotation.id);
               return (
-                <div
+                <QueueRow
                   key={annotation.id}
-                  className={`flex items-center gap-1.5 rounded border border-border px-2 py-1.5 ${selected ? "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]" : "bg-card"}`}
+                  data-selected={selected}
+                  className="cursor-default gap-0.5 data-[selected=true]:bg-selected data-[selected=true]:shadow-[inset_2px_0_0_var(--sc-foreground)]"
                 >
                   <button
                     type="button"
                     data-testid={`video-mask-track-${annotation.id}`}
                     aria-pressed={selected}
                     data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex h-full min-w-0 flex-1 items-center gap-1 text-left"
                     onClick={(event) =>
                       (onSelectVideoObject ?? onSelect)(annotation.id, { shift: event.shiftKey })
                     }
                   >
-                    <span className="block break-all text-sm font-medium text-foreground">
-                      {annotation.class_name}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {annotation.geometry.keyframes.length} 关键帧 ·{" "}
-                      {resolved ? `保持 F${resolved.keyframeFrame}` : "当前 outside"}
-                    </span>
+                    <QueueText
+                      text={annotation.class_name}
+                      className="max-w-3/5 shrink-0 text-sm font-medium"
+                    />
+                    <QueueText
+                      text={`${annotation.geometry.keyframes.length} 关键帧 · ${resolved ? `保持 F${resolved.keyframeFrame}` : "当前 outside"}`}
+                      className="text-xs text-muted-foreground"
+                    />
                   </button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     title={hidden ? "显示轨迹" : "隐藏轨迹"}
                     onClick={() => onToggleHiddenTrack(annotation.geometry.track_id)}
                   >
@@ -757,7 +760,7 @@ export function VideoTrackSidebar({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     title={locked ? "解锁轨迹" : "锁定轨迹"}
                     onClick={() => onToggleLockedTrack(annotation.geometry.track_id)}
                   >
@@ -765,7 +768,7 @@ export function VideoTrackSidebar({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     title="AI 延展 Mask 轨迹"
                     disabled={readOnly || locked || !onPropagateTrack}
                     onClick={() => onPropagateTrack?.(annotation)}
@@ -774,7 +777,7 @@ export function VideoTrackSidebar({
                   </Button>
                   <Button
                     variant="danger"
-                    size="sm"
+                    size="xs"
                     title="删除 Mask 轨迹"
                     disabled={readOnly || locked || !onDeleteTracks}
                     onClick={() => {
@@ -792,7 +795,7 @@ export function VideoTrackSidebar({
                   >
                     <Icon name="trash" size={13} />
                   </Button>
-                </div>
+                </QueueRow>
               );
             })}
           </div>

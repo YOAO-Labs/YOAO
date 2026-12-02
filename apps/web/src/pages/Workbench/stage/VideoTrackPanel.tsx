@@ -4,9 +4,10 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useInspectorDockHost } from "../shell/inspectorDockHost";
+import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import { displayClassName, getTrackColor } from "./colors";
-import { deriveTrackNumber, resolveTrackAtFrame, shortTrackId } from "./videoStageGeometry";
+import { deriveTrackNumber, resolveTrackAtFrame } from "./videoStageGeometry";
 import { isFrameOutside } from "./videoTrackOutside";
 import { VideoTrackColorPicker } from "./VideoTrackColorPicker";
 import { VideoTrackComposeDialog, type VideoTrackGapMode } from "./VideoTrackComposeDialog";
@@ -69,9 +70,9 @@ function cn(...classes: Array<string | false | null | undefined>): string {
 }
 
 function sourceChipClass(source: VideoFrameEntry["source"] | null): string | null {
-  if (source === "prediction") return "text-status-info border-violet-500/40";
-  if (source === "interpolated") return "text-chart-amber border-amber-500/45";
-  if (source === "manual" || source === "legacy") return "text-chart-emerald border-emerald-500/40";
+  if (source === "prediction") return "text-status-info";
+  if (source === "interpolated") return "text-status-caution";
+  if (source === "manual" || source === "legacy") return "text-status-positive";
   return null;
 }
 
@@ -91,8 +92,8 @@ function KeyframeSourceStrip({ keyframes }: { keyframes: readonly VideoTrackKeyf
   return (
     <div
       data-testid="track-keyframe-source-strip"
-      title="关键帧来源: 紫=AI 追出 · 灰=人工"
-      className="col-start-2 flex h-1.5 mt-1 rounded-full bg-muted overflow-hidden"
+      title="关键帧来源：高亮为 AI 追出，灰色为人工"
+      className="absolute inset-x-0 bottom-px flex h-0.5 overflow-hidden rounded-full bg-muted"
     >
       {buckets.map((weight, i) => (
         <div
@@ -100,7 +101,7 @@ function KeyframeSourceStrip({ keyframes }: { keyframes: readonly VideoTrackKeyf
           className={cn(
             "flex-1",
             weight === 2
-              ? "bg-violet-500"
+              ? "bg-status-info"
               : weight === 1
                 ? "bg-muted-foreground"
                 : "bg-transparent",
@@ -342,7 +343,7 @@ export function VideoTrackPanel({
       </div>
       {!collapsed && (
         <div className={cn("grid gap-2", selectedTrack && "order-2")}>
-          <div className="grid gap-2">
+          <div className="grid min-w-0">
             {filteredVideoTracks.map((ann) => {
               const track = ann.geometry;
               const color = getTrackColor(track.track_id, ann.class_name, trackColorOverrides);
@@ -357,7 +358,7 @@ export function VideoTrackPanel({
               const sourceLabel = ann.source === "prediction_based" ? "AI 采纳" : "手动";
               const frames = track.keyframes.map((kf) => kf.frame_index);
               return (
-                <div
+                <QueueRow
                   key={ann.render_key ?? ann.id}
                   data-testid="video-track-row"
                   data-annotation-id={ann.id}
@@ -379,17 +380,17 @@ export function VideoTrackPanel({
                     onSelect(ann.id, { toggle });
                   }}
                   className={cn(
-                    "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none",
+                    "select-none",
                     selected && "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
                     primarySelected &&
                       batchCount > 1 &&
                       "shadow-[inset_4px_0_0_var(--sc-foreground)]!",
                   )}
                 >
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1 gap-x-2 items-center min-w-0">
+                  <div className="relative flex h-full min-w-0 flex-1 items-center gap-1">
                     <button
                       type="button"
-                      className="row-span-2 relative inline-flex items-center p-0 border-0 bg-transparent cursor-pointer disabled:cursor-default"
+                      className="relative inline-flex shrink-0 items-center p-0 border-0 bg-transparent cursor-pointer disabled:cursor-default"
                       data-testid="video-track-color-dot"
                       title={canEditColor ? "修改轨迹颜色" : undefined}
                       disabled={!canEditColor}
@@ -401,7 +402,7 @@ export function VideoTrackPanel({
                       }}
                     >
                       <svg
-                        className="row-span-2 w-2.5 h-2.5 overflow-visible"
+                        className="size-2.5 overflow-visible"
                         aria-hidden="true"
                         viewBox="0 0 10 10"
                       >
@@ -428,60 +429,30 @@ export function VideoTrackPanel({
                         </div>
                       )}
                     </button>
-                    <div className="flex flex-wrap items-center gap-[7px] min-w-0">
-                      <span
-                        className={cn(
-                          "mono",
-                          "shrink-0 inline-flex items-center text-xs font-semibold px-1.5 py-px rounded text-secondary-foreground bg-secondary",
-                        )}
-                      >
-                        #{trackNumbers.get(ann.id) ?? "?"}
-                      </span>
-                      <b className="min-w-0 break-all text-sm">
-                        {displayClassName(ann.class_name)}
-                      </b>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
-                          ann.source === "prediction_based"
-                            ? "bg-muted text-muted-foreground"
-                            : "bg-secondary text-secondary-foreground",
-                        )}
-                      >
-                        {sourceLabel}
-                      </span>
-                      <span className={cn("mono", "text-xs text-muted-foreground")}>
-                        {shortTrackId(track.track_id)}
-                      </span>
-                    </div>
-                    <div
+                    <span className="shrink-0 font-mono text-xs font-medium">
+                      #{trackNumbers.get(ann.id) ?? "?"}
+                    </span>
+                    <QueueText
+                      text={displayClassName(ann.class_name)}
+                      className="max-w-1/3 shrink-0 text-sm font-semibold"
+                    />
+                    <QueueText
+                      text={`${track.track_id} · ${sourceLabel} · ${track.keyframes.length} 关键帧 · ${frameRange(frames)} · ${statusChipText(exact, outside)}`}
                       className={cn(
-                        "mono",
-                        "text-xs text-muted-foreground min-w-0 overflow-hidden text-ellipsis whitespace-nowrap",
+                        "flex-1 text-xs text-muted-foreground",
+                        outside && "text-status-danger",
+                      )}
+                    />
+                    <span
+                      data-testid="video-track-current-source"
+                      className={cn(
+                        "min-w-0 max-w-1/4 text-xs text-muted-foreground",
+                        sourceChipClass(currentSource),
                       )}
                     >
-                      {track.keyframes.length} 关键帧 · {frameRange(frames)}
-                    </div>
+                      <QueueText text={sourceChipText(currentSource)} />
+                    </span>
                     <KeyframeSourceStrip keyframes={track.keyframes} />
-                    <div className="col-start-2 flex flex-wrap gap-1 min-w-0 mt-0.5">
-                      <span
-                        className={cn(
-                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-xs whitespace-nowrap",
-                          outside && "text-status-danger",
-                        )}
-                      >
-                        {statusChipText(exact, outside)}
-                      </span>
-                      <span
-                        data-testid="video-track-current-source"
-                        className={cn(
-                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-xs whitespace-nowrap",
-                          sourceChipClass(currentSource),
-                        )}
-                      >
-                        {sourceChipText(currentSource)}
-                      </span>
-                    </div>
                   </div>
                   <div className="flex gap-1.5 items-center">
                     <div className="relative flex items-center justify-end group/act">
@@ -578,7 +549,7 @@ export function VideoTrackPanel({
                       </Button>
                     </div>
                   </div>
-                </div>
+                </QueueRow>
               );
             })}
             {videoTracks.length === 0 && (

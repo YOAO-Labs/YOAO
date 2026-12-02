@@ -26,6 +26,7 @@ import {
   type PredictionSourceVisibility,
 } from "../state/transforms";
 import { BoxListItem } from "../stage/BoxListItem";
+import { QUEUE_ROW_HEIGHT } from "../components/QueueRow";
 import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
 import { displayClassName } from "../stage/colors";
@@ -1327,7 +1328,7 @@ function BoxesList({
       if (row?.kind === "sourceFilter") return 48;
       if (row?.kind === "header") return 36;
       if (row?.kind === "videoTracks") return 420;
-      return 68;
+      return QUEUE_ROW_HEIGHT;
     },
     overscan: 8,
   });
@@ -1399,7 +1400,7 @@ function BoxesList({
       <InspectorDockHostContext.Provider value={dockSlot}>
         <div
           ref={parentRef}
-          className={cn("flex-1 overflow-y-auto px-2 py-1", hasSelectionBar && "pb-16")}
+          className={cn("flex-1 overflow-y-auto p-1", hasSelectionBar && "pb-16")}
         >
           <div
             className="relative h-[var(--ai-inspector-list-height)]"

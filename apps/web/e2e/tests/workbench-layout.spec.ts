@@ -539,9 +539,9 @@ test("任务队列突出当前任务，切换工作台主题后保留任务", as
   await expect(queue.getByText("1 / 5", { exact: true })).toBeVisible();
   const currentTask = queue
     .locator('[aria-current="true"]')
-    .getByText(taskDisplayId, { exact: true });
+    .getByTitle(taskDisplayId, { exact: true });
   await expect(currentTask).toBeVisible();
-  await expect(queue.getByText("task-1.png", { exact: true })).toBeVisible();
+  await expect(queue.getByTitle("task-1.png", { exact: true })).toBeVisible();
 
   const theme = page.locator("html");
   await expect(theme).toHaveAttribute("data-theme", /^(light|dark)$/);

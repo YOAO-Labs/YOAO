@@ -26,6 +26,7 @@ import {
 } from "./ContinuousCreationControls";
 import { ResizeHandle } from "./ResizeHandle";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
+import { QUEUE_ROW_HEIGHT, QueueRow, QueueText } from "../components/QueueRow";
 
 const PALETTE_HEIGHT_KEY = "workbench.leftPalette.height";
 const PALETTE_HEIGHT_DEFAULT = 220;
@@ -119,64 +120,48 @@ function TaskItem({
               ? "AI 已预标"
               : "未开始";
   const markerClassName = cn(
-    "absolute left-0.5 top-2 bottom-2 w-[3px] rounded-[2px]",
+    "absolute inset-y-1 left-0 w-0.5 rounded-full",
     isActive ? "bg-foreground" : isRejected && "bg-status-danger",
   );
 
   return (
-    <div
+    <QueueRow
       aria-current={isActive || undefined}
       onClick={onSelect}
       className={cn(
-        "relative flex items-center gap-2.5 my-[3px] px-3 py-2.5 rounded-[var(--radius-md)] cursor-pointer transition-[background,border-color] duration-[0.12s] aria-[current=true]:bg-selected",
-        isActive
-          ? "border border-strong"
-          : isRejected
-            ? "border border-status-danger/25 bg-status-danger-soft"
-            : "border border-transparent bg-transparent",
-        !isActive && "hover:bg-muted",
+        "aria-[current=true]:bg-selected",
+        isRejected && !isActive && "bg-status-danger-soft",
       )}
     >
       {(isActive || isRejected) && <span aria-hidden className={markerClassName} />}
-      <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-1">
-          <span
-            className="mono min-w-0 truncate text-sm font-semibold text-foreground"
-            title={task.display_id}
-          >
-            {task.display_id}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            {isLocked && (
-              <span
-                title={task.status === "review" ? "已提交质检 · 已锁定" : "已通过审核 · 已锁定"}
-                className="inline-flex text-muted-foreground"
-              >
-                <Icon name="lock" size={11} />
-              </span>
-            )}
-            {task.total_annotations > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-xs font-medium whitespace-nowrap">
-                {task.total_annotations}
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="mt-0.5 truncate text-sm text-muted-foreground" title={task.file_name}>
-          {task.file_name}
-        </div>
-        <div
-          className={cn(
-            "inline-flex items-center gap-1 mt-[3px] text-xs font-medium",
-            statusClassName(task),
-          )}
-        >
-          <span className="w-[5px] h-[5px] rounded-full bg-current" />
-          {statusLabel}
-        </div>
+      <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={16} height={16} />
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        <QueueText
+          text={task.display_id}
+          className="max-w-3/8 shrink-0 font-mono text-xs font-medium"
+        />
+        <QueueText text={task.file_name} className="text-sm text-foreground" />
       </div>
-    </div>
+      {task.total_annotations > 0 && (
+        <span
+          className="shrink-0 text-xs tabular-nums text-secondary-foreground"
+          title={`${task.total_annotations} 个标注`}
+        >
+          {task.total_annotations}
+        </span>
+      )}
+      <span
+        className={cn("inline-flex shrink-0 items-center gap-0.5 text-xs", statusClassName(task))}
+        title={isLocked ? `${statusLabel} · 已锁定` : statusLabel}
+      >
+        {isLocked ? (
+          <Icon name="lock" size={11} />
+        ) : (
+          <span className="size-1 rounded-full bg-current" />
+        )}
+        {statusLabel}
+      </span>
+    </QueueRow>
   );
 }
 
@@ -194,29 +179,18 @@ function VirtualInner({ height, children }: { height: number; children: ReactNod
   );
 }
 
-function VirtualRow({
-  start,
-  dataIndex,
-  measureElement,
-  children,
-}: {
-  start: number;
-  dataIndex?: number;
-  measureElement?: (node: HTMLDivElement | null) => void;
-  children: ReactNode;
-}) {
+function VirtualRow({ start, children }: { start: number; children: ReactNode }) {
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       if (node) {
         node.style.setProperty("transform", `translateY(${start}px)`);
       }
-      measureElement?.(node);
     },
-    [measureElement, start],
+    [start],
   );
 
   return (
-    <div ref={ref} data-index={dataIndex} className="absolute top-0 left-0 w-full">
+    <div ref={ref} className="absolute top-0 left-0 w-full">
       {children}
     </div>
   );
@@ -289,7 +263,7 @@ export function TaskQueuePanel({
   const virtualizer = useVirtualizer({
     count: sortedTasks.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 88,
+    estimateSize: () => QUEUE_ROW_HEIGHT,
     overscan: 5,
   });
 
@@ -439,18 +413,13 @@ export function TaskQueuePanel({
             </div>
           </div>
 
-          <div ref={parentRef} className="flex-1 overflow-y-auto px-2 pb-2.5 pt-0">
+          <div ref={parentRef} className="flex-1 overflow-y-auto pb-2.5">
             <VirtualInner height={virtualizer.getTotalSize()}>
               {virtualizer.getVirtualItems().map((vItem) => {
                 const t = sortedTasks[vItem.index];
                 if (!t) return null;
                 return (
-                  <VirtualRow
-                    key={vItem.key}
-                    start={vItem.start}
-                    dataIndex={vItem.index}
-                    measureElement={virtualizer.measureElement}
-                  >
+                  <VirtualRow key={vItem.key} start={vItem.start}>
                     <TaskItem
                       task={t}
                       isActive={t.id === taskId}
