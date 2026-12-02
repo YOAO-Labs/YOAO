@@ -6444,6 +6444,12 @@ export function useWorkbenchShellModel({
       collapsed: s.discussionCollapsed,
       onToggleCollapsed: () => s.setDiscussionCollapsed(!s.discussionCollapsed),
     },
+    historyPanel: {
+      annotationId: selectedAnnotationForPanel?.id ?? null,
+      taskId: taskId ?? null,
+      projectId: projectId ?? null,
+      annotationClassById: discussionAnnotationClassById,
+    },
   };
 
   const propagateDialogProps: ComponentProps<typeof VideoTrackerPropagateDialog> = {

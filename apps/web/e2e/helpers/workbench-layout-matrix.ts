@@ -223,7 +223,7 @@ export function registerWorkbenchLayoutMatrixTests(kinds: readonly LayoutMatrixK
               .poll(async () => (await savedContext(page, context))?.snapshot)
               .toEqual(latestSubmitted);
             const saved = await savedContext(page, context);
-            expect(saved.schemaVersion).toBe(5);
+            expect(saved.schemaVersion).toBe(6);
             expect(writes.length).toBeGreaterThan(0);
             expect(writes.every((keys) => keys.length === 1 && keys[0] === context)).toBe(true);
             const desktopGroups = await renderedGroups(page);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PANEL_IDS } from "./workbenchLayoutSnapshot";
+import { PANEL_IDS, WORKSPACE_CONTEXTS } from "./workbenchLayoutSnapshot";
 import {
   PERIPHERAL_PANELS,
   WORKBENCH_PANEL_REGISTRY,
@@ -17,6 +17,9 @@ describe("workbench panel contract", () => {
     });
     for (const id of ["canvas", "inspector", "discussion", "ai-task", "video-tracker"] as const)
       expect(WORKBENCH_PANEL_REGISTRY[id].renderer).toBe("always");
+    expect(WORKBENCH_PANEL_REGISTRY.history.renderer).toBe("onlyWhenVisible");
+    for (const context of WORKSPACE_CONTEXTS)
+      expect(panelSupportsContext("history", context)).toBe(true);
     for (const id of PERIPHERAL_PANELS) {
       expect(WORKBENCH_PANEL_REGISTRY[id].capabilities.hide).toBe(true);
       expect(WORKBENCH_PANEL_REGISTRY[id].closable).toBe(false);

@@ -117,6 +117,7 @@ function fixture(
           "class-palette": <p>类别</p>,
           inspector: <p>详情</p>,
           discussion: <Draft />,
+          history: <p>历史记录</p>,
           "ai-task": <input aria-label="AI 草稿" defaultValue="保留" />,
           "video-tracker": <input aria-label="追踪草稿" defaultValue="保留" />,
           "tri-view": null,
@@ -553,7 +554,7 @@ describe("stable Dockview React workspace", () => {
         p1: {
           name: "视频追踪自用",
           context: "annotate:video",
-          schemaVersion: 5,
+          schemaVersion: 6,
           snapshot: createWorkspacePreset("standard", bounds),
         },
       }),
@@ -595,7 +596,7 @@ describe("stable Dockview React workspace", () => {
     const preset = {
       name: "审核宽讨论",
       context: "review:image" as const,
-      schemaVersion: 5 as const,
+      schemaVersion: 6 as const,
       snapshot: createWorkspacePreset("review", bounds),
     };
     state.getPreferences.mockResolvedValue(preferences({ p1: preset }));
@@ -618,7 +619,7 @@ describe("stable Dockview React workspace", () => {
         {
           name: `布局 ${index}`,
           context: "review:image" as const,
-          schemaVersion: 5 as const,
+          schemaVersion: 6 as const,
           snapshot: createWorkspacePreset("review", bounds),
         },
       ]),
@@ -757,6 +758,24 @@ describe("stable Dockview React workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
     fireEvent.click(screen.getByText("面板与高级布局"));
     expect(screen.getByRole("button", { name: "重置为标准布局" })).toBeDisabled();
+    expect(mounts).toBe(1);
+  });
+
+  it("hides and restores the history tab independently of discussion without remounting canvas", async () => {
+    const commands = createRef<WorkbenchWorkspaceCommands>();
+    render(fixture("annotate:image", commands));
+    await screen.findByTestId("canvas-marker");
+    expect(state.api!.getPanel("history")!.group).toBe(state.api!.getPanel("discussion")!.group);
+    const hideHistory = await screen.findByRole("button", { name: "隐藏历史" });
+    fireEvent.click(hideHistory);
+    await waitFor(() => expect(state.api!.getPanel("history")!.group.id).toBe("parking"));
+    expect(state.api!.getPanel("discussion")!.group.id).not.toBe("parking");
+    expect(screen.getByLabelText("讨论草稿")).toBeVisible();
+    act(() => commands.current!.show("history"));
+    await waitFor(() =>
+      expect(state.api!.getPanel("history")!.group).toBe(state.api!.getPanel("discussion")!.group),
+    );
+    expect(await screen.findByText("历史记录")).toBeVisible();
     expect(mounts).toBe(1);
   });
 });

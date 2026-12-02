@@ -1106,7 +1106,7 @@ test.describe("video Issue persisted context", () => {
       .click();
     await expect(page).toHaveURL(new RegExp(`task=${other.task_id}(?:&|$)`));
     await expect(page.getByTestId("issue-open-count")).toHaveText("待处理 0");
-    await page.getByRole("tab", { name: "历史", exact: true }).click();
+    await page.getByRole("tab", { name: /^评论/ }).click();
     await page.getByRole("tab", { name: /^问题/ }).click();
     await page.evaluate(
       () =>

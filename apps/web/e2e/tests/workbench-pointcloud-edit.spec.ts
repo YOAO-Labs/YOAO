@@ -1329,7 +1329,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const sensorFusionLayout = (await sensorFusionSave).postDataJSON().workbench.layout;
     expect(sensorFusionLayout).not.toHaveProperty("cameraPanels");
     expect(sensorFusionLayout).not.toHaveProperty("triViewFloat");
-    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(5);
+    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(6);
     await expect(page.getByRole("button", { name: /布局菜单$/ }).first()).toBeVisible();
 
     await layoutCommand(page, "框体精修");

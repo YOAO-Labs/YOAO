@@ -6,6 +6,7 @@ export const PANEL_IDS = [
   "class-palette",
   "inspector",
   "discussion",
+  "history",
   "ai-task",
   "video-tracker",
   "tri-view",
@@ -21,6 +22,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   "class-palette": "类别面板",
   inspector: "标注详情",
   discussion: "讨论",
+  history: "历史",
   "ai-task": "单图 AI",
   "video-tracker": "视频追踪",
   "tri-view": "三视图精修",
@@ -75,9 +77,9 @@ export interface WorkspaceSnapshot {
   visibilityIntent: Record<ToolPanelId, "shown" | "hidden">;
   cameraPresentation: CameraPresentation;
 }
-export type WorkspaceEnvelope = { schemaVersion: 1 | 2 | 3 | 4 | 5; snapshot: unknown };
+export type WorkspaceEnvelope = { schemaVersion: 1 | 2 | 3 | 4 | 5 | 6; snapshot: unknown };
 export type WorkspaceReadOnlyReason = "invalid" | "newer-schema";
-export const WORKSPACE_SCHEMA_VERSION = 5 as const;
+export const WORKSPACE_SCHEMA_VERSION = 6 as const;
 
 const LIMIT = 64 * 1024;
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -162,7 +164,7 @@ export function sanitizeWorkspaceSnapshot(
     if (!Array.isArray(item.views) || item.views.some((p) => !isPanelId(p)))
       throw new Error("Unknown panel");
     const views = item.views as PanelId[];
-    if (views.length > 9) throw new Error("Too many group panels");
+    if (views.length > 10) throw new Error("Too many group panels");
     if (floating && views.includes("camera-view"))
       throw new Error("Camera gallery must remain docked");
     for (const panel of views) {
@@ -189,7 +191,7 @@ export function sanitizeWorkspaceSnapshot(
     };
   }
   function parseNode(value: unknown, path: number[] = [], parentVisible = true): WorkspaceNode {
-    if (++nodes > 40 || path.length >= 12) throw new Error("Layout tree exceeds limits");
+    if (++nodes > 44 || path.length >= 12) throw new Error("Layout tree exceeds limits");
     const node = record(value);
     if (node.visible !== undefined && typeof node.visible !== "boolean")
       throw new Error("Invalid visibility");
@@ -206,7 +208,7 @@ export function sanitizeWorkspaceSnapshot(
       node.type !== "branch" ||
       !Array.isArray(node.data) ||
       node.data.length === 0 ||
-      node.data.length > 10
+      node.data.length > 11
     )
       throw new Error("Invalid layout branch");
     return {
@@ -228,7 +230,7 @@ export function sanitizeWorkspaceSnapshot(
   };
   if (raw.floatingGroups !== undefined && !Array.isArray(raw.floatingGroups))
     throw new Error("Invalid floating groups");
-  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > 9)
+  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > 10)
     throw new Error("Too many floating groups");
   const floatingGroups = (raw.floatingGroups as unknown[] | undefined)?.map((entry) => {
     const group = record(entry);
@@ -237,9 +239,9 @@ export function sanitizeWorkspaceSnapshot(
   });
   if (!canvasPath || panels.size !== PANEL_IDS.length || PANEL_IDS.some((p) => !panels.has(p)))
     throw new Error("Missing core panel");
-  if (ids.size - (ids.has("parking") ? 1 : 0) > 9) throw new Error("Too many layout groups");
+  if (ids.size - (ids.has("parking") ? 1 : 0) > 10) throw new Error("Too many layout groups");
   const rawPanels = record(raw.panels);
-  if (Object.keys(rawPanels).length > 9) throw new Error("Too many panels");
+  if (Object.keys(rawPanels).length > 10) throw new Error("Too many panels");
   const cleanPanels = Object.fromEntries(
     PANEL_IDS.map((id) => {
       if (record(rawPanels[id]).id !== id) throw new Error("Invalid panel identity");
@@ -250,7 +252,7 @@ export function sanitizeWorkspaceSnapshot(
           contentComponent: "workbench-panel",
           title: PANEL_TITLES[id],
           renderer:
-            id === "task-queue" || id === "class-palette"
+            id === "task-queue" || id === "class-palette" || id === "history"
               ? ("onlyWhenVisible" as const)
               : ("always" as const),
         },
@@ -288,7 +290,7 @@ export function sanitizeWorkspaceSnapshot(
         throw new Error("Camera gallery cannot return to a native float");
       const group = groupId(entry.group);
       const index = finite(entry.index);
-      if (["canvas", "parking"].includes(group) || !Number.isInteger(index) || index > 8)
+      if (["canvas", "parking"].includes(group) || !Number.isInteger(index) || index > 9)
         throw new Error("Invalid return position");
       let dock: PanelReturn["dock"];
       if (entry.dock !== undefined) {
@@ -302,7 +304,7 @@ export function sanitizeWorkspaceSnapshot(
         if (
           !Array.isArray(destination.anchors) ||
           !destination.anchors.length ||
-          destination.anchors.length > 8 ||
+          destination.anchors.length > 9 ||
           destination.anchors.some((anchor) => !isPanelId(anchor) || anchor === id) ||
           new Set(destination.anchors).size !== destination.anchors.length ||
           !destination.anchors.includes(destination.reference)
@@ -381,58 +383,102 @@ function upgradeLegacySnapshot(value: unknown, version: number): unknown {
   const panels = record(layout.panels);
   const expected = PANEL_IDS.filter(
     (id) =>
-      id !== "tri-view" &&
-      id !== "camera-view" &&
+      id !== "history" &&
+      (version >= 5 || (id !== "tri-view" && id !== "camera-view")) &&
       (version >= 3 || (id !== "ai-task" && id !== "video-tracker")),
   );
   if (Object.keys(panels).length !== expected.length || expected.some((id) => !panels[id]))
     throw new Error("Panel set does not match schema version");
-  const toolIds: ToolPanelId[] = version >= 3 ? ["tri-view", "camera-view"] : [...TOOL_PANEL_IDS];
+  const toolIds: ToolPanelId[] =
+    version >= 5 ? [] : version >= 3 ? ["tri-view", "camera-view"] : [...TOOL_PANEL_IDS];
+  panels.history = { id: "history" };
   for (const id of toolIds) panels[id] = { id };
-  const parking = {
-    type: "leaf",
-    data: {
-      id: "parking",
-      views: toolIds,
-      activeView: toolIds[0],
-      locked: "no-drop-target",
-      hideHeader: true,
-    },
-    size: 0,
-    visible: false,
+
+  let discussionInParking = false;
+  const insertHistoryAfterDiscussion = (group: Record<string, unknown>): boolean => {
+    if (!Array.isArray(group.views)) return false;
+    const index = group.views.indexOf("discussion");
+    if (index === -1) return false;
+    group.views.splice(index + 1, 0, "history");
+    if (group.id === "parking") discussionInParking = true;
+    return true;
   };
-  const findParking = (node: unknown): Record<string, unknown> | null => {
+  const visitForDiscussion = (node: unknown): boolean => {
     const parsed = record(node);
-    if (parsed.type === "leaf") {
-      const data = record(parsed.data);
-      return data.id === "parking" ? data : null;
-    }
-    if (parsed.type !== "branch" || !Array.isArray(parsed.data)) return null;
+    if (parsed.type === "leaf") return insertHistoryAfterDiscussion(record(parsed.data));
+    if (parsed.type !== "branch" || !Array.isArray(parsed.data)) return false;
     for (const child of parsed.data) {
-      const found = findParking(child);
-      if (found) return found;
+      if (visitForDiscussion(child)) return true;
     }
-    return null;
+    return false;
   };
-  const existingParking = findParking(grid.root);
-  if (existingParking) {
-    if (!Array.isArray(existingParking.views)) throw new Error("Invalid parking group");
-    existingParking.views.push(...toolIds);
-    existingParking.activeView ??= toolIds[0];
-  } else {
-    const root = record(grid.root);
-    grid.root =
-      root.type === "branch" && Array.isArray(root.data)
-        ? { ...root, data: [...root.data, parking] }
-        : { type: "branch", data: [root, parking], size: root.size };
+  if (!visitForDiscussion(grid.root) && Array.isArray(layout.floatingGroups)) {
+    for (const entry of layout.floatingGroups) {
+      const group = record(entry);
+      if (insertHistoryAfterDiscussion(record(group.data))) break;
+    }
   }
-  snapshot.visibilityIntent = {
-    ...(version >= 3 && snapshot.visibilityIntent !== undefined
-      ? record(snapshot.visibilityIntent)
-      : {}),
-    ...Object.fromEntries(toolIds.map((id) => [id, "hidden"])),
-  };
-  snapshot.cameraPresentation = "floating";
+  if (
+    discussionInParking &&
+    snapshot.returns &&
+    typeof snapshot.returns === "object" &&
+    !Array.isArray(snapshot.returns)
+  ) {
+    const returns = snapshot.returns as Record<string, unknown>;
+    if ("discussion" in returns && !("history" in returns)) {
+      returns.history = { group: "history", index: 0 };
+    }
+  }
+
+  if (toolIds.length > 0) {
+    const parking = {
+      type: "leaf",
+      data: {
+        id: "parking",
+        views: toolIds,
+        activeView: toolIds[0],
+        locked: "no-drop-target",
+        hideHeader: true,
+      },
+      size: 0,
+      visible: false,
+    };
+    const findParking = (node: unknown): Record<string, unknown> | null => {
+      const parsed = record(node);
+      if (parsed.type === "leaf") {
+        const data = record(parsed.data);
+        return data.id === "parking" ? data : null;
+      }
+      if (parsed.type !== "branch" || !Array.isArray(parsed.data)) return null;
+      for (const child of parsed.data) {
+        const found = findParking(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const existingParking = findParking(grid.root);
+    if (existingParking) {
+      if (!Array.isArray(existingParking.views)) throw new Error("Invalid parking group");
+      existingParking.views.push(...toolIds);
+      existingParking.activeView ??= toolIds[0];
+    } else {
+      const root = record(grid.root);
+      grid.root =
+        root.type === "branch" && Array.isArray(root.data)
+          ? { ...root, data: [...root.data, parking] }
+          : { type: "branch", data: [root, parking], size: root.size };
+    }
+  }
+
+  if (version < 5) {
+    snapshot.visibilityIntent = {
+      ...(version >= 3 && snapshot.visibilityIntent !== undefined
+        ? record(snapshot.visibilityIntent)
+        : {}),
+      ...Object.fromEntries(toolIds.map((id) => [id, "hidden"])),
+    };
+    snapshot.cameraPresentation = "floating";
+  }
   return snapshot;
 }
 
@@ -456,21 +502,22 @@ export function readWorkspaceEnvelope(
       envelope.schemaVersion !== 2 &&
       envelope.schemaVersion !== 3 &&
       envelope.schemaVersion !== 4 &&
-      envelope.schemaVersion !== 5
+      envelope.schemaVersion !== 5 &&
+      envelope.schemaVersion !== 6
     )
       throw new Error("Unsupported layout schema");
-    if (envelope.schemaVersion === 5) {
+    if (envelope.schemaVersion >= 5) {
       const snapshot = record(envelope.snapshot);
       const intent = record(snapshot.visibilityIntent);
       if (
         snapshot.cameraPresentation === undefined ||
         TOOL_PANEL_IDS.some((id) => intent[id] === undefined)
       )
-        throw new Error("Schema 5 requires camera presentation and visibility intent");
+        throw new Error("Schema 5+ requires camera presentation and visibility intent");
     }
     return {
       snapshot: sanitizeWorkspaceSnapshot(
-        envelope.schemaVersion === 5
+        envelope.schemaVersion === WORKSPACE_SCHEMA_VERSION
           ? envelope.snapshot
           : upgradeLegacySnapshot(envelope.snapshot, envelope.schemaVersion),
         bounds,

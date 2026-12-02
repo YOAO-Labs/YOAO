@@ -77,6 +77,9 @@ vi.mock("./DiscussionPanel", () => ({
     <div data-testid={floating ? "floating-discussion-panel" : "discussion-panel"} />
   ),
 }));
+vi.mock("./HistoryPanel", () => ({
+  HistoryPanel: () => <div data-testid="history-panel" />,
+}));
 vi.mock("./HotkeyCheatSheet", () => ({
   HotkeyCheatSheet: () => <div data-testid="hotkeys" />,
 }));
@@ -118,6 +121,7 @@ const baseProps = {
   workbenchSettings: {} as never,
   conflict: {} as never,
   discussionPanel: {} as never,
+  historyPanel: {} as never,
 };
 
 describe("WorkbenchLayout", () => {
@@ -149,6 +153,8 @@ describe("WorkbenchLayout", () => {
     expect(screen.getByTestId("stage-host")).toBeTruthy();
     expect(screen.getByTestId("status-bar")).toBeTruthy();
     expect(screen.getByTestId("floating-inspector")).toBeTruthy();
+    expect(screen.getByTestId("floating-discussion-panel")).toBeTruthy();
+    expect(screen.getByTestId("history-panel")).toBeTruthy();
     expect(screen.getByTestId("ai-popover")).toBeTruthy();
     expect(screen.getByTestId("video-tracker")).toBeTruthy();
     expect(screen.getByTestId("hotkeys")).toBeTruthy();

@@ -15,6 +15,7 @@ import { userPreferencesQueryKey } from "./useUserPreferences";
 import { migrateThreeDWorkspace } from "../layout/workbenchLayoutPresets";
 
 type ReadOnlyReason = "invalid" | "newer-schema" | "restore-failed" | null;
+const THREE_D_MIGRATION_SCHEMA_VERSION = 5;
 
 interface WorkspaceSession {
   userId: string | undefined;
@@ -109,7 +110,8 @@ function createSession(
       !cached ||
       typeof cached !== "object" ||
       !("schemaVersion" in cached) ||
-      cached.schemaVersion !== WORKSPACE_SCHEMA_VERSION,
+      typeof cached.schemaVersion !== "number" ||
+      cached.schemaVersion < THREE_D_MIGRATION_SCHEMA_VERSION,
   };
 }
 
@@ -314,7 +316,7 @@ export function useWorkbenchWorkspaceLayout(
           envelope !== null &&
           "schemaVersion" in envelope &&
           typeof envelope.schemaVersion === "number" &&
-          envelope.schemaVersion < WORKSPACE_SCHEMA_VERSION);
+          envelope.schemaVersion < THREE_D_MIGRATION_SCHEMA_VERSION);
       if (remote.readOnlyReason) {
         session.readOnlyReason = remote.readOnlyReason;
         session.snapshot = session.standard;

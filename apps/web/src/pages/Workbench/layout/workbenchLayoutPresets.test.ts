@@ -57,7 +57,7 @@ describe("workspace presets", () => {
     ).toBe("hidden");
     expect(legacy.layout.triViewFloat.x).toBe(4000);
   });
-  it("provides all nine panels once in every context without business params", () => {
+  it("provides all ten panels once in every context without business params", () => {
     for (const context of WORKSPACE_CONTEXTS)
       for (const preset of WORKSPACE_PRESETS) {
         const snapshot = createWorkspacePreset(preset.id, { width: 1600, height: 900 }, context);
@@ -111,5 +111,44 @@ describe("workspace presets", () => {
     });
     expect(snapshot.returns["task-queue"]).toEqual({ group: "task-queue", index: 0 });
     expect(legacy).toEqual(previous);
+  });
+
+  it("keeps all ten panels valid when migrating collapsed or floating legacy discussion", () => {
+    const collapsed = migrateLegacyWorkspace(
+      { layout: { discussionCollapsed: true } },
+      { width: 1600, height: 900 },
+    );
+    expect(
+      groups(collapsed.layout.grid.root)
+        .flatMap((g) => g.views)
+        .sort(),
+    ).toEqual([...PANEL_IDS].sort());
+    expect(groups(collapsed.layout.grid.root).find((g) => g.id === "parking")?.views).toEqual([
+      "ai-task",
+      "video-tracker",
+      "tri-view",
+      "camera-view",
+      "discussion",
+      "history",
+    ]);
+    expect(collapsed.returns.history).toEqual({ group: "history", index: 0 });
+
+    const floating = migrateLegacyWorkspace(
+      { layout: { floatingDiscussion: { detached: true, x: 48, y: 64, w: 380, h: 460 } } },
+      { width: 1600, height: 900 },
+    );
+    expect(
+      [
+        ...groups(floating.layout.grid.root).flatMap((g) => g.views),
+        ...(floating.layout.floatingGroups ?? []).flatMap((g) => g.data?.views ?? []),
+      ].sort(),
+    ).toEqual([...PANEL_IDS].sort());
+    expect(floating.layout.floatingGroups?.[0]).toEqual({
+      data: { id: "discussion", views: ["discussion"], activeView: "discussion" },
+      position: { left: 48, top: 64, width: 380, height: 460 },
+    });
+    expect(groups(floating.layout.grid.root).find((g) => g.views.includes("history"))?.id).toBe(
+      "history",
+    );
   });
 });

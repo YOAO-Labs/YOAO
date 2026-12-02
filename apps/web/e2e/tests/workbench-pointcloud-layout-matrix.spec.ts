@@ -156,7 +156,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
     const { state } = JSON.parse(localStorage.getItem("auth-storage")!);
     return JSON.parse(localStorage.getItem(`workbench.${state.user.id}.workspace.annotate:3d`)!);
   });
-  expect(local.schemaVersion).toBe(5);
+  expect(local.schemaVersion).toBe(6);
   expect(local.snapshot.cameraPresentation).toBe("docked");
   await expect.poll(() => savedContext(page, "annotate:3d")).toEqual(local);
   await page.reload();

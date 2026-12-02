@@ -58,6 +58,7 @@ export const PANEL_DEFAULT_POSITION = {
   "class-palette": "left",
   inspector: "right",
   discussion: "below",
+  history: "below",
   "ai-task": "right",
   "video-tracker": "right",
   "tri-view": "right",
@@ -95,7 +96,7 @@ export function createWorkspacePreset(
       : preset === "ai-review"
         ? ["video-tracker"]
         : preset === "video-tracking"
-          ? ["discussion", "ai-task"]
+          ? ["discussion", "history", "ai-task"]
           : ["ai-task", "video-tracker"];
   parked.push("tri-view", "camera-view");
   const parking = leaf("parking", parked, 0, true);
@@ -111,7 +112,7 @@ export function createWorkspacePreset(
               ],
               height * 0.72,
             ),
-            leaf("discussion", ["discussion"], height * 0.28),
+            leaf("discussion", ["discussion", "history"], height * 0.28),
             parking,
           ],
           width,
@@ -142,7 +143,7 @@ export function createWorkspacePreset(
                   ],
                   height * 0.7,
                 ),
-                leaf("discussion", ["discussion"], height * 0.3),
+                leaf("discussion", ["discussion", "history"], height * 0.3),
                 parking,
               ],
               width,
@@ -160,7 +161,7 @@ export function createWorkspacePreset(
                 branch(
                   [
                     leaf("inspector", ["inspector"], height * 0.5),
-                    leaf("discussion", ["discussion"], height * 0.5),
+                    leaf("discussion", ["discussion", "history"], height * 0.5),
                   ],
                   sidebarWidth,
                 ),
@@ -314,9 +315,23 @@ export function migrateLegacyWorkspace(
       source.floatingDiscussion,
       source.rightOpen !== false && source.discussionCollapsed !== true,
     ],
+    ["history", undefined, source.rightOpen !== false && source.discussionCollapsed !== true],
   ];
   function detach(node: WorkspaceNode, id: PanelId): WorkspaceNode | null {
-    if (node.type === "leaf") return node.data.views.includes(id) ? null : node;
+    if (node.type === "leaf") {
+      if (!node.data.views.includes(id)) return node;
+      const views = node.data.views.filter((view) => view !== id);
+      if (!views.length) return null;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          id: node.data.id === id ? views[0] : node.data.id,
+          views,
+          activeView: node.data.activeView === id ? views[0] : node.data.activeView,
+        },
+      };
+    }
     const children = node.data
       .map((n) => detach(n, id))
       .filter((n): n is WorkspaceNode => n !== null);

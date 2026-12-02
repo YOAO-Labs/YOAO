@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_WORKBENCH_PREFERENCES, type UserPreferences } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { createWorkspacePreset } from "../layout/workbenchLayoutPresets";
-import type {
-  WorkspaceContext,
-  WorkspaceEnvelope,
-  WorkspaceGroup,
-  WorkspaceNode,
-  WorkspaceSnapshot,
+import {
+  sanitizeWorkspaceSnapshot,
+  type WorkspaceContext,
+  type WorkspaceEnvelope,
+  type WorkspaceGroup,
+  type WorkspaceNode,
+  type WorkspaceSnapshot,
 } from "../layout/workbenchLayoutSnapshot";
 import { userPreferencesQueryKey } from "./useUserPreferences";
 import { useWorkbenchWorkspaceLayout, workspaceStorageKey } from "./useWorkbenchWorkspaceLayout";
@@ -48,16 +49,18 @@ const latest = createWorkspacePreset("focus");
 function legacySnapshot(snapshot: WorkspaceSnapshot, version = 1): unknown {
   const legacy = structuredClone(snapshot);
   const removed =
-    version >= 3
-      ? ["tri-view", "camera-view"]
-      : ["ai-task", "video-tracker", "tri-view", "camera-view"];
+    version >= 5
+      ? ["history"]
+      : version >= 3
+        ? ["history", "tri-view", "camera-view"]
+        : ["history", "ai-task", "video-tracker", "tri-view", "camera-view"];
   for (const id of removed) {
     delete legacy.layout.panels[id];
     delete legacy.returns[id as keyof typeof legacy.returns];
   }
-  delete (legacy as Partial<WorkspaceSnapshot>).cameraPresentation;
+  if (version < 5) delete (legacy as Partial<WorkspaceSnapshot>).cameraPresentation;
   if (version < 3) delete (legacy as Partial<WorkspaceSnapshot>).visibilityIntent;
-  else {
+  else if (version < 5) {
     delete (legacy.visibilityIntent as Partial<WorkspaceSnapshot["visibilityIntent"]>)["tri-view"];
     delete (legacy.visibilityIntent as Partial<WorkspaceSnapshot["visibilityIntent"]>)[
       "camera-view"
@@ -79,9 +82,13 @@ const v1 = (snapshot = initial): WorkspaceEnvelope => ({
 });
 const v2 = (snapshot = initial): WorkspaceEnvelope => ({
   schemaVersion: 2,
-  snapshot: legacySnapshot(snapshot),
+  snapshot: legacySnapshot(snapshot, 2),
 });
-const v5 = (snapshot = initial): WorkspaceEnvelope => ({ schemaVersion: 5, snapshot });
+const v5 = (snapshot = initial): WorkspaceEnvelope => ({
+  schemaVersion: 5,
+  snapshot: legacySnapshot(snapshot, 5),
+});
+const v6 = (snapshot = initial): WorkspaceEnvelope => ({ schemaVersion: 6, snapshot });
 
 function preferences(
   envelope: WorkspaceEnvelope | undefined = v1(),
@@ -161,10 +168,57 @@ describe("workspace layout owner", () => {
     expect(mocks.patch.mock.calls[0][0].workbench.layout).not.toHaveProperty("cameraPanels");
     expect(
       mocks.patch.mock.calls[0][0].workbench.layout.workspace.contexts["annotate:3d"].schemaVersion,
-    ).toBe(5);
+    ).toBe(6);
     act(() => client.setQueryData(userPreferencesQueryKey("u1"), preferences(v1(), "annotate:3d")));
     expect(result.current.snapshot.visibilityIntent["tri-view"]).toBe("hidden");
     expect(window.localStorage.getItem("workbench.u1.triViewFloat")).toContain("9000");
+  });
+
+  it("upgrades a saved v5 3D docked snapshot to v6 without re-running 3D migration or PATCHing", async () => {
+    const docked = createWorkspacePreset("standard");
+    const root = docked.layout.grid.root;
+    if (root.type !== "branch") throw new Error("Expected columns");
+    const parking = root.data.find((node) => node.type === "leaf" && node.data.id === "parking");
+    if (parking?.type !== "leaf") throw new Error("Expected parking");
+    parking.data.views = parking.data.views.filter(
+      (id) => id !== "tri-view" && id !== "camera-view",
+    );
+    root.data.splice(
+      2,
+      0,
+      {
+        type: "leaf",
+        data: { id: "tri-view", views: ["tri-view"], activeView: "tri-view" },
+        size: 240,
+      },
+      {
+        type: "leaf",
+        data: { id: "camera-view", views: ["camera-view"], activeView: "camera-view" },
+        size: 240,
+      },
+    );
+    docked.cameraPresentation = "docked";
+    docked.visibilityIntent["tri-view"] = "shown";
+    docked.visibilityIntent["camera-view"] = "shown";
+    const expected = sanitizeWorkspaceSnapshot(docked);
+
+    const remote = preferences(v5(expected), "annotate:3d");
+    remote.workbench.layout.triViewFloat = { collapsed: true, x: 30, y: 20, w: 250, h: 600 };
+    mocks.get.mockResolvedValue(remote);
+    const { result } = setup("annotate:3d");
+    await waitFor(() => expect(result.current.initialized).toBe(true));
+
+    expect(result.current.snapshot).toEqual(expected);
+    expect(result.current.snapshot.cameraPresentation).toBe("docked");
+    expect(result.current.snapshot.visibilityIntent["tri-view"]).toBe("shown");
+    expect(result.current.snapshot.visibilityIntent["camera-view"]).toBe("shown");
+    expect(result.current.dirty).toBe(false);
+    expect(
+      JSON.parse(window.localStorage.getItem(workspaceStorageKey("u1", "annotate:3d"))!),
+    ).toEqual(v6(expected));
+    vi.useFakeTimers();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(mocks.patch).not.toHaveBeenCalled();
   });
   it("renders the account cache, blocks every write until initial GET, then hydrates once", async () => {
     window.localStorage.setItem(
@@ -235,7 +289,7 @@ describe("workspace layout owner", () => {
     expect(result.current.restoreRevision).toBe(0);
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     expect(mocks.patch.mock.calls[0][0].workbench.layout.workspace.contexts).toEqual({
-      "annotate:image": v5(),
+      "annotate:image": v6(),
     });
     expect(window.localStorage.getItem("wb:ai-popover-position")).toBe('{"left":48,"top":36}');
     expect(window.localStorage.getItem("wb:video-tracker-panel-size")).toBe('{"w":420,"h":560}');
@@ -262,7 +316,7 @@ describe("workspace layout owner", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(2);
     expect(mocks.patch.mock.calls[1][0]).toEqual({
       workbench: {
-        layout: { workspace: { engine: "dockview@8", contexts: { "annotate:image": v5(latest) } } },
+        layout: { workspace: { engine: "dockview@8", contexts: { "annotate:image": v6(latest) } } },
       },
     });
     expect(result.current.snapshot).toEqual(initial);
@@ -283,7 +337,7 @@ describe("workspace layout owner", () => {
     expect(result.current.readOnly).toBe(false);
     expect(
       JSON.parse(window.localStorage.getItem(workspaceStorageKey("u1", "annotate:image"))!),
-    ).toEqual(v5(changed));
+    ).toEqual(v6(changed));
     act(() => result.current.save(latest));
     await act(async () => vi.advanceTimersByTimeAsync(300));
     expect(result.current.dirty).toBe(false);
@@ -314,7 +368,7 @@ describe("workspace layout owner", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(1);
   });
 
-  it.each([6, 7] as const)(
+  it.each([7, 8] as const)(
     "does not interpret a future schema %s as v1 or permit resetting it",
     async (schemaVersion) => {
       mocks.get.mockResolvedValue(
@@ -373,7 +427,7 @@ describe("workspace layout owner", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(1);
     expect(
       mocks.patch.mock.calls[0][0].workbench.layout.workspace.contexts["annotate:image"],
-    ).toEqual(v5());
+    ).toEqual(v6());
   });
 
   it("waits for a previous context save and keeps its cache authoritative when returning", async () => {
@@ -400,7 +454,7 @@ describe("workspace layout owner", () => {
     expect(
       client.getQueryData<UserPreferences>(userPreferencesQueryKey("u1"))?.workbench.layout
         .workspace?.contexts?.["annotate:image"],
-    ).toEqual(v5(latest));
+    ).toEqual(v6(latest));
   });
 
   it("flushes a pending layout before switching contexts", async () => {
@@ -416,12 +470,12 @@ describe("workspace layout owner", () => {
     rerender({ currentContext: "review:video" });
     expect(mocks.patch).toHaveBeenCalledTimes(1);
     expect(mocks.patch.mock.calls[0][0].workbench.layout.workspace.contexts).toEqual({
-      "annotate:image": v5(latest),
+      "annotate:image": v6(latest),
     });
 
     rerender({ currentContext: "annotate:image" });
     await act(async () => {
-      patch.resolve(preferences(v5(latest)));
+      patch.resolve(preferences(v6(latest)));
       await patch.promise;
     });
     await waitFor(() => expect(result.current.initialized).toBe(true));
@@ -456,7 +510,7 @@ describe("workspace layout owner", () => {
     remote.workbench.layout.workspace = {
       engine: "dockview@8",
       namedPresets: {
-        p1: { schemaVersion: 5, snapshot: initial, name: "审核宽讨论", context: "review:image" },
+        p1: { schemaVersion: 6, snapshot: initial, name: "审核宽讨论", context: "review:image" },
       },
     };
     mocks.get.mockResolvedValue(remote);
@@ -469,7 +523,7 @@ describe("workspace layout owner", () => {
 
   it("keeps saved named presets in the shared cache after a layout write", async () => {
     const preset = {
-      schemaVersion: 5 as const,
+      schemaVersion: 6 as const,
       snapshot: initial,
       name: "审核宽讨论",
       context: "review:image" as const,
@@ -506,7 +560,7 @@ describe("workspace layout owner", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(1);
     expect(
       JSON.parse(window.localStorage.getItem(workspaceStorageKey("u1", "annotate:image"))!),
-    ).toEqual(v5(changed));
+    ).toEqual(v6(changed));
   });
 
   it("isolates cache, initial hydration and in-flight callbacks when the account changes", async () => {

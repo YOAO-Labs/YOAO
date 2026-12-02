@@ -563,6 +563,8 @@ export function createWorkbenchLayoutExecutor(
   function defaultGroup(id: SidePanelId) {
     if (id === "ai-task" && panel("inspector").group.id !== "parking")
       return panel("inspector").group;
+    if (id === "history" && panel("discussion").group.id !== "parking")
+      return panel("discussion").group;
     const existing = getGroup(id);
     const group =
       existing && existing.id !== "canvas"
@@ -577,7 +579,7 @@ export function createWorkbenchLayoutExecutor(
     group.api.setVisible(true);
     group.api.setSize({
       width: defaultDockWidth(getBounds().width),
-      ...(id === "discussion" ? { height: spec.height } : {}),
+      ...(id === "discussion" || id === "history" ? { height: spec.height } : {}),
     });
     return group;
   }

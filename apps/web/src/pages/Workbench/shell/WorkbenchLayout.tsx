@@ -14,6 +14,7 @@ import { VideoTrackerPropagateDialog } from "../stage/VideoTrackerPropagateDialo
 import { AIInspectorPanel, AIPredictionPopover } from "./AIInspectorPanel";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
 import { DiscussionPanel } from "./DiscussionPanel";
+import { HistoryPanel } from "./HistoryPanel";
 import type { FloatingPanelRect } from "./FloatingPanelShell";
 import { clampFloatingPosition, type FloatingPanelPoint } from "./useDragMove";
 import { SelectedAnnotationCard, type SelectedAnnotationCardProps } from "./SelectedAnnotationCard";
@@ -62,6 +63,7 @@ interface WorkbenchLayoutProps {
   deleteConfirm?: ComponentProps<typeof DeleteConfirmModal>;
   guidePanel?: ComponentProps<typeof GuidePanel>;
   discussionPanel: ComponentProps<typeof DiscussionPanel>;
+  historyPanel: ComponentProps<typeof HistoryPanel>;
   floatingSelection?: SelectedAnnotationCardProps | null;
   pet?: ({ enabled: boolean } & WorkbenchPetProps) | null;
 }
@@ -109,6 +111,7 @@ export function WorkbenchLayout({
   deleteConfirm,
   guidePanel,
   discussionPanel,
+  historyPanel,
   floatingSelection,
   pet,
 }: WorkbenchLayoutProps) {
@@ -238,6 +241,7 @@ export function WorkbenchLayout({
           ),
           inspector: <AIInspectorPanel {...inspector} open floating onDetach={undefined} />,
           discussion: <DiscussionPanel {...discussionPanel} floating onDetach={undefined} />,
+          history: <HistoryPanel {...historyPanel} />,
           "ai-task": <AIPredictionPopover {...aiPopover} />,
           "video-tracker": <VideoTrackerPropagateDialog {...videoTracker} />,
           "tri-view": null,

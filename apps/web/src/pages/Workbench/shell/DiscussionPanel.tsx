@@ -52,12 +52,11 @@ function DiscussionCountBadge({
   );
 }
 
-type DiscussionTab = "comments" | "history" | "issues" | "mask_qc";
+type DiscussionTab = "comments" | "issues" | "mask_qc";
 
 const TABS: { key: DiscussionTab; label: string }[] = [
   { key: "comments", label: "评论" },
   { key: "issues", label: "问题" },
-  { key: "history", label: "历史" },
   { key: "mask_qc", label: "Mask 质检" },
 ];
 
@@ -430,7 +429,7 @@ export function DiscussionPanel({
                 )
               }
               hideTabs
-              forceTab={tab}
+              forceTab="comments"
             />
           )}
         </div>

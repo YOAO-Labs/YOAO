@@ -110,14 +110,14 @@ describe("DiscussionPanel Mask 质检", () => {
     expect(navigation.consume).toHaveBeenCalledOnce();
     expect(navigation.consume).toHaveBeenCalledWith("request");
     const tick = useActiveIssueStore.getState().detailRequestTick;
-    fireEvent.click(screen.getByRole("tab", { name: "历史" }));
+    fireEvent.click(screen.getByRole("tab", { name: "评论" }));
     view.rerender(
       <DiscussionPanel
         {...baseProps}
         navigation={{ ...navigation, state: { status: "complete", requestId: "request" } }}
       />,
     );
-    expect(screen.getByRole("tab", { name: "历史" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "评论" })).toHaveAttribute("aria-selected", "true");
     expect(useActiveIssueStore.getState().detailRequestTick).toBe(tick);
     expect(navigation.consume).toHaveBeenCalledTimes(1);
   });
@@ -191,7 +191,7 @@ describe("DiscussionPanel Mask 质检", () => {
       }),
     );
     fireEvent.click(screen.getByRole("tab", { name: "问题" }));
-    fireEvent.click(screen.getByRole("tab", { name: "历史" }));
+    fireEvent.click(screen.getByRole("tab", { name: "评论" }));
     expect(useActiveIssueStore.getState().detailTargetId).toBe("root-a");
     view.rerender(<DiscussionPanel {...baseProps} taskId="task-2" allowProjectIssueScope />);
     fireEvent.click(screen.getByRole("tab", { name: "问题" }));
@@ -206,7 +206,8 @@ describe("DiscussionPanel Mask 质检", () => {
         taskId: "another-task",
       }),
     );
-    fireEvent.click(screen.getByRole("tab", { name: "历史" }));
+    fireEvent.click(screen.getByRole("tab", { name: "问题" }));
+    fireEvent.click(screen.getByRole("tab", { name: "评论" }));
     fireEvent.click(screen.getByRole("tab", { name: "问题" }));
     expect(useActiveIssueStore.getState().detailTargetId).toBe("root-b");
     view.unmount();
@@ -308,8 +309,8 @@ describe("DiscussionPanel Mask 质检", () => {
     expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual([
       "评论",
       "问题",
-      "历史",
     ]);
+    expect(screen.queryByRole("tab", { name: "历史" })).toBeNull();
     const comments = screen.getByRole("tab", { name: "评论" });
     expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", comments.id);
     expect(comments).toHaveAttribute("aria-controls", screen.getByRole("tabpanel").id);
@@ -319,11 +320,12 @@ describe("DiscussionPanel Mask 质检", () => {
     expect(issues).toHaveFocus();
     expect(issues).toHaveAttribute("aria-selected", "true");
     expect(comments).toHaveAttribute("tabindex", "-1");
-    fireEvent.keyDown(issues, { key: "End" });
-    const history = screen.getByRole("tab", { name: "历史" });
-    expect(history).toHaveFocus();
-    fireEvent.keyDown(history, { key: "Home" });
+    fireEvent.keyDown(issues, { key: "Home" });
     expect(comments).toHaveFocus();
+    expect(comments).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(comments, { key: "End" });
+    expect(issues).toHaveFocus();
+    expect(issues).toHaveAttribute("aria-selected", "true");
   });
 
   it("将收起按钮放在页签列表外，并可通过键盘切换展开", () => {

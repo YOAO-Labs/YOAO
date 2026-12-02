@@ -61,3 +61,20 @@ export const discussionKeys = {
   feedbacks: (projectId: string) => ["feedbacks", projectId] as const,
   thread: (rootIssueId: string) => ["feedback-thread", rootIssueId] as const,
 };
+
+export function isPersistedAnnotationId(id: string | null | undefined): id is string {
+  if (!id) return false;
+  return !/^(?:pred(?:iction)?|temp(?:orary)?|candidate|ai)[-_:/]/i.test(id);
+}
+
+export function annotationIsKnown(
+  annotationId: string | null | undefined,
+  annotationClassById: Record<string, string | undefined> | undefined,
+): boolean {
+  return (
+    annotationClassById === undefined ||
+    (annotationId !== null &&
+      annotationId !== undefined &&
+      Object.prototype.hasOwnProperty.call(annotationClassById, annotationId))
+  );
+}

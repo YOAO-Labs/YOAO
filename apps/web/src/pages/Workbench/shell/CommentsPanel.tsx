@@ -45,7 +45,11 @@ import type {
   DiscussionReadScope,
   DiscussionTarget,
 } from "../state/discussionTypes";
-import { discussionTargetKey } from "../state/discussionTypes";
+import {
+  annotationIsKnown,
+  discussionTargetKey,
+  isPersistedAnnotationId,
+} from "../state/discussionTypes";
 import {
   useDiscussionDraftSnapshot,
   useDiscussionDraftStore,
@@ -103,23 +107,6 @@ function anchorLabel(anchor: AnnotationCommentAnchor): string {
   if (anchor.trackId) parts.push(anchor.trackId.slice(0, 8));
   if (anchor.source) parts.push(anchor.source);
   return parts.join(" · ");
-}
-
-function isPersistedAnnotationId(id: string | null | undefined): id is string {
-  if (!id) return false;
-  return !/^(?:pred(?:iction)?|temp(?:orary)?|candidate|ai)[-_:/]/i.test(id);
-}
-
-function annotationIsKnown(
-  annotationId: string | null | undefined,
-  annotationClassById: Record<string, string | undefined> | undefined,
-): boolean {
-  return (
-    annotationClassById === undefined ||
-    (annotationId !== null &&
-      annotationId !== undefined &&
-      Object.prototype.hasOwnProperty.call(annotationClassById, annotationId))
-  );
 }
 
 type CommentDiscussionTarget = Extract<DiscussionTarget, { kind: "task" | "annotation" }>;

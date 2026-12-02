@@ -347,6 +347,7 @@ describe("workspace executor with Dockview 8", () => {
     "class-palette",
     "inspector",
     "discussion",
+    "history",
     "ai-task",
     "video-tracker",
   ] as const)(
@@ -357,12 +358,12 @@ describe("workspace executor with Dockview 8", () => {
       const item = api.getPanel(id)!;
       const widths = api.panels
         .filter((panel) => panel.id !== id && panel.group.id !== "parking")
-        .map((panel) => [panel, panel.api.width] as const);
+        .map((panel) => [panel, panel.group.api.width] as const);
       const expectWidths = () => {
         expect(api.getPanel(id)).toBe(item);
         expect(item.api.location.type).toBe("floating");
         for (const [panel, width] of widths)
-          expect(panel.api.width, panel.id).toBeCloseTo(width, 0);
+          expect(panel.group.api.width, panel.id).toBeCloseTo(width, 0);
       };
       controller.float(id);
       expectWidths();
@@ -400,19 +401,23 @@ describe("workspace executor with Dockview 8", () => {
     },
   );
 
-  it.each(["task-queue", "class-palette", "inspector", "discussion", "video-tracker"] as const)(
-    "does not widen unrelated sidebars when showing %s",
-    (id) => {
-      const controller = createWorkbenchLayoutExecutor(api, () => bounds);
-      controller.hide(id);
-      const sidebars = ["task-queue", "class-palette", "inspector", "discussion"]
-        .filter((other) => other !== id)
-        .map((other) => api.getPanel(other)!);
-      const widths = sidebars.map((panel) => panel.group.api.width);
-      controller.show(id);
-      expect(sidebars.map((panel) => panel.group.api.width)).toEqual(widths);
-    },
-  );
+  it.each([
+    "task-queue",
+    "class-palette",
+    "inspector",
+    "discussion",
+    "history",
+    "video-tracker",
+  ] as const)("does not widen unrelated sidebars when showing %s", (id) => {
+    const controller = createWorkbenchLayoutExecutor(api, () => bounds);
+    controller.hide(id);
+    const sidebars = ["task-queue", "class-palette", "inspector", "discussion"]
+      .filter((other) => other !== id)
+      .map((other) => api.getPanel(other)!);
+    const widths = sidebars.map((panel) => panel.group.api.width);
+    controller.show(id);
+    expect(sidebars.map((panel) => panel.group.api.width)).toEqual(widths);
+  });
 
   it("gives the canvas freed space when hiding the last panel in a sidebar", () => {
     const controller = createWorkbenchLayoutExecutor(api, () => bounds);
@@ -695,7 +700,7 @@ describe("workspace executor with Dockview 8", () => {
       expect(root.data.filter((node) => node.visible !== false).map(views)).toEqual([
         ["task-queue", "class-palette"],
         ["canvas"],
-        ["inspector", "discussion"],
+        ["inspector", "discussion", "history"],
       ]);
       expect(PANEL_IDS.map((id) => api.getPanel(id))).toEqual(identities);
     },
@@ -873,7 +878,18 @@ describe("workspace executor with Dockview 8", () => {
                 {
                   type: "branch",
                   size: 1140,
-                  data: [leaf("canvas", 500), leaf("discussion", 200)],
+                  data: [
+                    leaf("canvas", 500),
+                    {
+                      type: "leaf",
+                      size: 200,
+                      data: {
+                        id: "discussion",
+                        views: ["discussion", "history"],
+                        activeView: "discussion",
+                      },
+                    },
+                  ],
                 },
               ],
             },
@@ -918,5 +934,28 @@ describe("workspace executor with Dockview 8", () => {
     expect(() => controller.exitCompact()).not.toThrow();
     expect(api.getPanel("canvas")!.group.api.width).toBeGreaterThanOrEqual(480);
     expect(api.getPanel("canvas")!.group.api.height).toBeGreaterThanOrEqual(320);
+  });
+
+  it("hides, shows, and floats history independently and rejoins discussion by default", () => {
+    const controller = createWorkbenchLayoutExecutor(api, () => bounds);
+    expect(api.getPanel("history")!.group).toBe(api.getPanel("discussion")!.group);
+    controller.hide("history");
+    expect(api.getPanel("history")!.group.id).toBe("parking");
+    expect(controller.isVisible("discussion")).toBe(true);
+    controller.show("history");
+    expect(api.getPanel("history")!.group).toBe(api.getPanel("discussion")!.group);
+    expect(api.getPanel("discussion")!.group.panels.map((p) => p.id)).toEqual([
+      "discussion",
+      "history",
+    ]);
+    controller.float("history");
+    expect(api.getPanel("history")!.api.location.type).toBe("floating");
+    expect(api.getPanel("discussion")!.api.location.type).toBe("grid");
+    controller.applyPreset("video-tracking");
+    expect(api.getPanel("history")!.group.id).toBe("parking");
+    expect(api.getPanel("discussion")!.group.id).toBe("parking");
+    controller.show("discussion");
+    controller.show("history");
+    expect(api.getPanel("history")!.group).toBe(api.getPanel("discussion")!.group);
   });
 });

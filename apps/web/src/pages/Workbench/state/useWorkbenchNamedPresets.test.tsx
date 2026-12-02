@@ -55,7 +55,7 @@ function currentPreset(name: string) {
   return {
     name,
     context: "review:image",
-    schemaVersion: 5,
+    schemaVersion: 6,
     snapshot: createWorkspacePreset("review", bounds, "review:image"),
   };
 }
@@ -80,7 +80,7 @@ describe("useWorkbenchNamedPresets", () => {
         snapshot: { future: true },
       },
       "future.id": { name: "新 ID", context: "review:image", schemaVersion: 99 },
-      damaged: { schemaVersion: 5, snapshot: { broken: true } },
+      damaged: { schemaVersion: 6, snapshot: { broken: true } },
       "damaged id": null,
     };
     remote = preferences("dockview@8", raw);
@@ -116,6 +116,7 @@ describe("useWorkbenchNamedPresets", () => {
     const [id] = Object.keys(presets);
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(presets[id].name).toBe("审核布局");
+    expect(presets[id].schemaVersion).toBe(6);
     unmount();
     const restored = setup();
     await waitFor(() => expect(restored.result.current.loaded).toBe(true));

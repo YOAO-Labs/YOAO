@@ -637,7 +637,7 @@ test("弹窗未保存笔触跨页签和工作台路由恢复，并提交到原�
     const points = await drawing.locator("polyline").getAttribute("points");
     await page.keyboard.press("Escape");
     await expect(popup).toHaveCount(0);
-    await discussion(page).getByRole("tab", { name: "历史", exact: true }).click();
+    await discussion(page).getByRole("tab", { name: /^问题/ }).click();
     await discussion(page).getByRole("tab", { name: /^评论/ }).click();
     await expect(popupButton).toContainText("1 条");
     await page
