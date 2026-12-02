@@ -1357,7 +1357,7 @@ function SmtpMeta({
           ? (data.smtp.user ?? "—")
           : (data.smtp.from_address ?? "—"));
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.7rem] leading-4 text-muted-foreground">
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
       <Badge variant={metadata.source === "override" ? "accent" : "outline"}>{sourceLabel}</Badge>
       <span>当前：{current}</span>
       {metadata.unit && <span>单位：{metadata.unit}</span>}
@@ -1370,7 +1370,7 @@ function SmtpMeta({
       <span>作用：{metadata.effect}</span>
       <button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[0.7rem] text-foreground underline-offset-2 underline decoration-border-strong hover:decoration-foreground disabled:cursor-not-allowed disabled:opacity-60"
+        className="cursor-pointer border-0 bg-transparent p-0 text-foreground underline-offset-2 underline decoration-border-strong hover:decoration-foreground disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => onReset(settingKey)}
         disabled={resetting}
       >

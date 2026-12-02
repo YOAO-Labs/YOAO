@@ -107,16 +107,14 @@
 }
 
 .progressCell {
-  min-width: 92px;
   display: grid;
-  grid-template-columns: minmax(52px, 1fr) 34px;
+  grid-template-columns: minmax(52px, 1fr) minmax(calc(3ch + 1em), max-content);
   align-items: center;
   gap: 6px;
 }
 
 .progressText {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }

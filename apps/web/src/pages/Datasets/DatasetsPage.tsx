@@ -242,7 +242,7 @@ function DatasetsList() {
                     <td className={cell}>
                       <Badge variant="outline">{typeLabels[ds.data_type] ?? ds.data_type}</Badge>
                       {ds.has_scenes && (
-                        <span className="ml-2 text-muted-foreground">含 Scene</span>
+                        <span className="ml-2 text-xs text-muted-foreground">含 Scene</span>
                       )}
                     </td>
                     <td className={`${cell} tabular-nums`}>{ds.file_count.toLocaleString()}</td>
