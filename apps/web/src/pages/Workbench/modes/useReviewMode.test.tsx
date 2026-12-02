@@ -526,4 +526,54 @@ describe("useReviewMode", () => {
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
     await waitFor(() => expect(mocks.approveMutate).toHaveBeenCalledTimes(1));
   });
+
+  it("ISM-22: resumes pausedTaskId in finally when claim is lost during lock release", async () => {
+    let finishRelease!: () => void;
+    const releasePending = new Promise<void>((resolve) => {
+      finishRelease = resolve;
+    });
+    let claimOwned = true;
+    const releaseTaskLock = vi.fn(() => releasePending);
+    const resumeTaskLock = vi.fn();
+    const { result } = renderReview(
+      "review",
+      {},
+      { releaseTaskLock, resumeTaskLock },
+      {
+        canDecide: true,
+        ownsClaim: () => claimOwned,
+        initialSettled: true,
+        message: null,
+        retry: undefined,
+      },
+    );
+    act(() => {
+      void result.current.topbarActions.onApprove?.();
+    });
+    expect(releaseTaskLock).toHaveBeenCalledWith("t1");
+    claimOwned = false;
+    await act(async () => {
+      finishRelease();
+      await releasePending;
+    });
+    expect(mocks.approveMutate).not.toHaveBeenCalled();
+    expect(resumeTaskLock).toHaveBeenCalledWith("t1");
+    expect(result.current.topbarActions.isApproving).toBe(false);
+  });
+
+  it("ISM-22: releases decisionRef after last task completes without taskId change", async () => {
+    const { result, rerender, initialProps } = renderReview();
+    await act(async () => {
+      void result.current.topbarActions.onApprove?.();
+    });
+    expect(mocks.approveMutate).toHaveBeenCalledTimes(1);
+    act(() => mocks.approveMutate.mock.calls[0][1].onSuccess());
+    rerender({ ...initialProps, task: task({ status: "completed" }) });
+    rerender({ ...initialProps, task: task({ status: "review" }) });
+    expect(result.current.topbarActions.canApprove).toBe(true);
+    await act(async () => {
+      void result.current.topbarActions.onApprove?.();
+    });
+    expect(mocks.approveMutate).toHaveBeenCalledTimes(2);
+  });
 });

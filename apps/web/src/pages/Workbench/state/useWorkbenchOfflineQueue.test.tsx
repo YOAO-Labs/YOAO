@@ -3,12 +3,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
 
-const state = vi.hoisted(() => ({ online: true, drain: vi.fn(), update: vi.fn() }));
+const state = vi.hoisted(() => ({ online: true, queueCount: 1, drain: vi.fn(), update: vi.fn() }));
 vi.mock("@/api/tasks", () => ({ tasksApi: { updateAnnotation: state.update } }));
 vi.mock("@/hooks/useOnlineStatus", () => ({
   useOnlineStatus: () => ({
     online: state.online,
-    queueCount: 1,
+    queueCount: state.queueCount,
     queueReady: true,
     queueReadError: null,
   }),
@@ -19,7 +19,12 @@ vi.mock("./offlineQueue", () => ({
   isOfflineCandidate: () => true,
   replaceAnnotationId: vi.fn(),
 }));
-import { useWorkbenchOfflineQueue } from "./useWorkbenchOfflineQueue";
+import {
+  INITIAL_OFFLINE_QUEUE_STATE,
+  offlineQueueErrorOf,
+  offlineQueueReducer,
+  useWorkbenchOfflineQueue,
+} from "./useWorkbenchOfflineQueue";
 
 it("keeps a failed operation without a render-driven retry loop and retries on reconnection", async () => {
   const client = new QueryClient();
@@ -180,4 +185,84 @@ it("replays a versioned offline update with its original precondition", async ()
     unmount();
     client.clear();
   }
+});
+
+it("provides explicit retry and clear recovery when IndexedDB write fails at queueCount === 0", async () => {
+  const client = new QueryClient();
+  const prevCount = state.queueCount;
+  state.queueCount = 0;
+  state.online = true;
+  state.drain.mockReset();
+
+  let failStorage = true;
+  const fallback = vi.fn(async () => {
+    if (failStorage) throw new Error("QuotaExceededError");
+  });
+
+  const { result, unmount } = renderHook(() =>
+    useWorkbenchOfflineQueue({
+      userId: "alice",
+      taskId: "task",
+      queryClient: client,
+      pushToast: vi.fn(),
+      history: { replaceAnnotationId: vi.fn() },
+    }),
+  );
+
+  try {
+    await act(async () => {
+      await result.current.enqueueOnError(new Error("offline"), fallback);
+    });
+    expect(result.current.queueState.kind).toBe("storage_error");
+    expect(result.current.syncError).toContain("无法保存到本机");
+
+    failStorage = false;
+    await act(async () => {
+      expect(await result.current.retrySyncError()).toBe(true);
+    });
+    expect(result.current.queueState.kind).toBe("idle");
+    expect(result.current.syncError).toBeNull();
+    expect(fallback).toHaveBeenCalledTimes(2);
+
+    failStorage = true;
+    await act(async () => {
+      await result.current.enqueueOnError(new Error("offline"), fallback);
+    });
+    expect(result.current.syncError).toContain("无法保存到本机");
+
+    act(() => {
+      result.current.clearSyncError();
+    });
+    expect(result.current.queueState.kind).toBe("idle");
+    expect(result.current.syncError).toBeNull();
+  } finally {
+    state.queueCount = prevCount;
+    unmount();
+    client.clear();
+  }
+});
+
+it("offlineQueueReducer transitions cleanly across storage_error, flushing, and sync_error", () => {
+  let s = offlineQueueReducer(INITIAL_OFFLINE_QUEUE_STATE, {
+    type: "STORAGE_WRITE_FAILED",
+    message: "disk full",
+    retryFallback: null,
+  });
+  expect(s.kind).toBe("storage_error");
+  expect(offlineQueueErrorOf(s)).toBe("disk full");
+
+  expect(offlineQueueReducer(s, { type: "QUEUE_EMPTIED" })).toBe(s);
+  s = offlineQueueReducer(s, { type: "STORAGE_WRITE_SUCCEEDED" });
+  expect(s.kind).toBe("idle");
+
+  s = offlineQueueReducer(s, { type: "FLUSH_STARTED" });
+  expect(s.kind).toBe("flushing");
+  s = offlineQueueReducer(s, {
+    type: "FLUSH_FAILED",
+    reason: "failed",
+    message: "partial failure",
+  });
+  expect(offlineQueueErrorOf(s)).toBe("partial failure");
+  s = offlineQueueReducer(s, { type: "QUEUE_EMPTIED" });
+  expect(s.kind).toBe("idle");
 });

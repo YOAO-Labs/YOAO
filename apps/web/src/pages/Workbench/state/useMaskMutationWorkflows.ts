@@ -865,10 +865,11 @@ export function useMaskMutationWorkflows({
     if (
       pendingVideoMaskIntent &&
       (pendingVideoMaskIntent.taskId !== taskId ||
-        pendingVideoMaskIntent.frameIndex !== s.videoFrameIndex)
+        pendingVideoMaskIntent.frameIndex !== s.videoFrameIndex ||
+        maskEditor.phase === "error")
     )
       setPendingVideoMaskIntent(null);
-  }, [pendingVideoMaskIntent, s.videoFrameIndex, taskId]);
+  }, [maskEditor.phase, pendingVideoMaskIntent, s.videoFrameIndex, taskId]);
 
   useEffect(() => {
     const intent = pendingVideoMaskIntent;
@@ -880,7 +881,8 @@ export function useMaskMutationWorkflows({
       maskEditor.acceptedSessionId !== maskEditor.sessionId ||
       maskEditor.phase === "loading" ||
       maskEditor.phase === "saving" ||
-      maskEditor.phase === "idle"
+      maskEditor.phase === "idle" ||
+      maskEditor.phase === "error"
     )
       return;
     setPendingVideoMaskIntent(null);

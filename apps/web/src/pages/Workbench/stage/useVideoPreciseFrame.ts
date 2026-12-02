@@ -633,42 +633,52 @@ export function useVideoPreciseFrame({
     setDecoding(true);
     setFallbackReason(null);
     void (async () => {
-      const decoded = await decoderRef.current.decodePlan({
-        plan,
-        identity: gopIdentity,
-        targetFrameIndex: frameIndex,
-        generation,
-        retainUncached: true,
-      });
-      if (cancelled) return;
-      setDecoding(false);
-      const latest = latestRef.current;
-      if (
-        latest.taskId !== taskId ||
-        latest.ownerKey !== ownerKey ||
-        latest.metadataGenerationId !== metadataGenerationId ||
-        latest.frameIndex !== frameIndex ||
-        !latest.enabled
-      ) {
-        return;
+      try {
+        const decoded = await decoderRef.current.decodePlan({
+          plan,
+          identity: gopIdentity,
+          targetFrameIndex: frameIndex,
+          generation,
+          retainUncached: true,
+        });
+        if (cancelled) return;
+        const latest = latestRef.current;
+        if (
+          latest.taskId !== taskId ||
+          latest.ownerKey !== ownerKey ||
+          latest.metadataGenerationId !== metadataGenerationId ||
+          latest.frameIndex !== frameIndex ||
+          !latest.enabled
+        ) {
+          return;
+        }
+        if (!decoded.bitmap) {
+          setFallbackReason(decoded.fallbackReason);
+          return;
+        }
+        const shown = decoderRef.current.showFrame(frameIndex);
+        if (!shown || shown.frameIndex !== frameIndex) {
+          setFallbackReason("decode_failed");
+          return;
+        }
+        if (prefetchedFramesRef.current.has(frameIndex)) {
+          setPrefetchHits((n) => n + 1);
+        }
+        const timing = visibleTimingRef.current;
+        if (timing && timing.taskId === taskId && timing.frameIndex === frameIndex) {
+          timing.readyAt =
+            typeof performance !== "undefined" ? performance.now() : timing.startedAt;
+        }
+        setFallbackReason(null);
+      } catch {
+        if (!cancelled) {
+          setFallbackReason("decode_failed");
+        }
+      } finally {
+        if (!cancelled) {
+          setDecoding(false);
+        }
       }
-      if (!decoded.bitmap) {
-        setFallbackReason(decoded.fallbackReason);
-        return;
-      }
-      const shown = decoderRef.current.showFrame(frameIndex);
-      if (!shown || shown.frameIndex !== frameIndex) {
-        setFallbackReason("decode_failed");
-        return;
-      }
-      if (prefetchedFramesRef.current.has(frameIndex)) {
-        setPrefetchHits((n) => n + 1);
-      }
-      const timing = visibleTimingRef.current;
-      if (timing && timing.taskId === taskId && timing.frameIndex === frameIndex) {
-        timing.readyAt = typeof performance !== "undefined" ? performance.now() : timing.startedAt;
-      }
-      setFallbackReason(null);
     })();
     return () => {
       cancelled = true;

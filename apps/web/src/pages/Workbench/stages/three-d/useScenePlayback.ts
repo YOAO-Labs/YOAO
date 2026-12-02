@@ -52,21 +52,26 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
   const session = useRef<PlaybackSession | null>(null);
   const activationConsumed = useRef(false);
   const navigationInFlight = useRef(false);
+  const navigationGeneration = useRef(0);
   const exhaustedTaskId = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [revision, setRevision] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wake = useCallback(() => setRevision((value) => value + 1), []);
-  const stop = useCallback((message: string | null = null) => {
+  const stop = useCallback((message: string | null = null, preserveNavigationInFlight = false) => {
     session.current?.controller.abort();
     session.current = null;
+    if (!preserveNavigationInFlight) {
+      navigationGeneration.current += 1;
+      navigationInFlight.current = false;
+    }
     clearTimeout(timerRef.current);
     setWaiting(false);
     setError(message);
     latest.current.onActiveChange(false);
   }, []);
-  const pause = useCallback(() => stop(), [stop]);
+  const pause = useCallback(() => stop(null, true), [stop]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -77,6 +82,8 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       session.current?.controller.abort();
       session.current = null;
+      navigationGeneration.current += 1;
+      navigationInFlight.current = false;
       clearTimeout(timerRef.current);
       activationConsumed.current = false;
     };
@@ -185,12 +192,15 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
             run.taskId = target.taskId;
             run.phase = "navigating";
             run.readyAt = null;
+            const navGen = ++navigationGeneration.current;
             navigationInFlight.current = true;
             let accepted: boolean;
             try {
               accepted = await latest.current.navigate(target);
             } finally {
-              navigationInFlight.current = false;
+              if (navigationGeneration.current === navGen) {
+                navigationInFlight.current = false;
+              }
             }
             if (!isCurrent()) return;
             if (!accepted) {

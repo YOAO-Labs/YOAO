@@ -1,5 +1,5 @@
 import { act, fireEvent, renderHook } from "@testing-library/react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const videoHookMocks = vi.hoisted(() => ({
@@ -317,5 +317,66 @@ describe("useVideoPlaybackController × useFrameClock stale-seek 交错", () => 
     const clickWrite = writes.indexOf(105);
     expect(writes.slice(clickWrite + 1)).not.toContain(105);
     expect(writes.slice(stepMark).every((frame) => frame >= 106)).toBe(true);
+  });
+
+  it("ISM-21: 切任务后旧 video.play() 的 AbortError 不得污染新任务的 playbackError", async () => {
+    const native = mediaElement();
+    let rejectPlay!: (err: unknown) => void;
+    native.video.play = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectPlay = reject;
+        }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ taskId }: { taskId: string }) => {
+        const videoRef = useRef<HTMLVideoElement | null>(native.video);
+        const [frameIndex, setFrameIndex] = useState(0);
+        const manifest = useMemo(
+          () =>
+            ({
+              task_id: taskId,
+              video_url: "http://x/v.mp4",
+              metadata: { fps: FPS, frame_count: FRAME_COUNT },
+            }) as never,
+          [taskId],
+        );
+        return useVideoPlaybackController({
+          manifest,
+          frameTimetable: TIMETABLE,
+          videoRef,
+          controlledFrameIndex: frameIndex,
+          onFrameIndexChange: setFrameIndex,
+          annotations: [],
+          selectedId: null,
+          selectedTrack: null,
+          hiddenTrackIds: new Set<string>(),
+          lockedTrackIds: new Set<string>(),
+          readOnly: false,
+          drag: null,
+          currentFrameEntries: [],
+          onUpdate: vi.fn(),
+        });
+      },
+      { initialProps: { taskId: "task-old" } },
+    );
+
+    act(() => native.present(0));
+    expect(result.current.playbackMode.kind).toBe("paused");
+    act(() => {
+      result.current.controls.togglePlayback();
+    });
+    expect(result.current.playbackMode.kind).toBe("playing");
+
+    rerender({ taskId: "task-new" });
+
+    await act(async () => {
+      rejectPlay(new DOMException("The play() request was interrupted.", "AbortError"));
+      await Promise.resolve();
+    });
+
+    expect(result.current.playbackError).toBeNull();
+    expect(result.current.playbackMode.kind).not.toBe("playing");
   });
 });

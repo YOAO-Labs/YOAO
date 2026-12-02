@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import type { Annotation, Keypoint } from "@/types";
 import type { CommentCanvasDrawing } from "@/api/comments";
+import { useAuthStore } from "@/stores/authStore";
 import { randomId } from "@/utils/id";
 import type { DiscussionOrigin } from "./discussionTypes";
 import type { TextOutputMode } from "./useInteractiveAI";
@@ -138,8 +139,11 @@ export function useWorkbenchState() {
     setFields: setWorkbenchFields,
     setLayout: setWorkbenchLayout,
   } = useWorkbenchConfig();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
-  const [tool, setTool] = useState<Tool>("select");
+  const [tool, setToolRaw] = useState<Tool>("select");
+  const toolRef = useRef<Tool>(tool);
+  toolRef.current = tool;
   const [videoToolSelection, setVideoToolSelectionRaw] = useState<VideoToolSelection>({
     tool: "select",
     scope: "frame",
@@ -180,9 +184,10 @@ export function useWorkbenchState() {
   );
   const [pendingDrawing, setPendingDrawing] = useState<PendingDrawing>(null);
   const [editingClass, setEditingClass] = useState<EditingClass>(null);
-  const [selectedId, setSelectedIdRaw] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedId = selectedIds[selectedIds.length - 1] ?? null;
   const [confThreshold, setConfThreshold] = useState(0.5);
+  const layoutUserIdRef = useRef<string | null>(userId);
   const layoutTouchedRef = useRef({
     leftOpen: false,
     rightOpen: false,
@@ -211,6 +216,18 @@ export function useWorkbenchState() {
   );
 
   useEffect(() => {
+    if (layoutUserIdRef.current !== userId) {
+      layoutUserIdRef.current = userId;
+      layoutTouchedRef.current = {
+        leftOpen: false,
+        rightOpen: false,
+        attrPanelCollapsed: false,
+        aiSectionCollapsed: false,
+        manualSectionCollapsed: false,
+        trackSectionCollapsed: false,
+        discussionCollapsed: false,
+      };
+    }
     if (!workbenchConfigLoaded) return;
     if (!layoutTouchedRef.current.leftOpen) setLeftOpenRaw(workbenchLayout.leftOpen);
     if (!layoutTouchedRef.current.rightOpen) setRightOpenRaw(workbenchLayout.rightOpen);
@@ -225,6 +242,7 @@ export function useWorkbenchState() {
     if (!layoutTouchedRef.current.discussionCollapsed)
       setDiscussionCollapsedRaw(workbenchLayout.discussionCollapsed);
   }, [
+    userId,
     workbenchLayout.leftOpen,
     workbenchLayout.rightOpen,
     workbenchLayout.attrPanelCollapsed,
@@ -341,6 +359,27 @@ export function useWorkbenchState() {
     pendingResult: null,
   });
 
+  const setTool = useCallback((nextTool: SetStateAction<Tool>) => {
+    const resolved = typeof nextTool === "function" ? nextTool(toolRef.current) : nextTool;
+    toolRef.current = resolved;
+    setToolRaw(resolved);
+    if (resolved !== "canvas") {
+      setCanvasDraft((d) =>
+        d.active
+          ? {
+              active: false,
+              annotationId: null,
+              shapes: [],
+              stroke: DEFAULT_CANVAS_STROKE,
+              pendingResult: null,
+              origin: null,
+              resultId: null,
+            }
+          : d,
+      );
+    }
+  }, []);
+
   const beginCanvasDraft = useCallback(
     (
       annotationId: string | null,
@@ -365,7 +404,8 @@ export function useWorkbenchState() {
         resultId: null,
         initialDrawing: initial ?? null,
       });
-      setTool("canvas");
+      toolRef.current = "canvas";
+      setToolRaw("canvas");
     },
     [],
   );
@@ -399,7 +439,8 @@ export function useWorkbenchState() {
           }
         : d,
     );
-    setTool("box");
+    toolRef.current = "box";
+    setToolRaw("box");
   }, []);
 
   const cancelCanvasDraft = useCallback(() => {
@@ -423,7 +464,8 @@ export function useWorkbenchState() {
             resultId: null,
           },
     );
-    setTool("box");
+    toolRef.current = "box";
+    setToolRaw("box");
   }, []);
 
   const releaseCanvasDraft = useCallback(() => {
@@ -436,7 +478,10 @@ export function useWorkbenchState() {
       origin: null,
       resultId: null,
     });
-    setTool((tool) => (tool === "canvas" ? "box" : tool));
+    if (toolRef.current === "canvas") {
+      toolRef.current = "box";
+    }
+    setToolRaw((currentTool) => (currentTool === "canvas" ? "box" : currentTool));
   }, []);
 
   const consumeCanvasResult = useCallback((resultId?: string) => {
@@ -448,26 +493,15 @@ export function useWorkbenchState() {
   }, []);
 
   const setSelectedId = useCallback((id: string | null) => {
-    setSelectedIdRaw(id);
     setSelectedIds(id ? [id] : []);
   }, []);
 
   const toggleSelected = useCallback((id: string) => {
-    setSelectedIds((prev) => {
-      if (prev.includes(id)) {
-        const next = prev.filter((x) => x !== id);
-        setSelectedIdRaw(next[next.length - 1] ?? null);
-        return next;
-      }
-      const next = [...prev, id];
-      setSelectedIdRaw(id);
-      return next;
-    });
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
   const replaceSelected = useCallback((ids: string[]) => {
     setSelectedIds(ids);
-    setSelectedIdRaw(ids[ids.length - 1] ?? null);
   }, []);
 
   return {

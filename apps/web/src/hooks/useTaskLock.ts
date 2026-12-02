@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "@/api";
 import { tasksApi } from "@/api/tasks";
 import type { TaskLockConflictDetail, TaskLockResponse } from "@/types";
@@ -25,9 +25,104 @@ function parseLockConflict(err: unknown): TaskLockConflictDetail | null {
   return typed.reason === "task_locked_by_other" ? typed : null;
 }
 
+export type TaskLockState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "paused"; readonly taskId: string }
+  | { readonly kind: "acquiring"; readonly taskId: string }
+  | { readonly kind: "held"; readonly taskId: string; readonly lock: TaskLockResponse }
+  | {
+      readonly kind: "conflict";
+      readonly taskId: string;
+      readonly conflict: TaskLockConflictDetail;
+      readonly message: string;
+    }
+  | { readonly kind: "error"; readonly taskId: string; readonly message: string };
+
+export type TaskLockAction =
+  | { readonly type: "RESET" }
+  | { readonly type: "PAUSE"; readonly taskId: string }
+  | { readonly type: "ACQUIRE_STARTED"; readonly taskId: string }
+  | { readonly type: "ACQUIRE_SUCCEEDED"; readonly taskId: string; readonly lock: TaskLockResponse }
+  | {
+      readonly type: "ACQUIRE_CONFLICT";
+      readonly taskId: string;
+      readonly conflict: TaskLockConflictDetail;
+      readonly message: string;
+    }
+  | { readonly type: "ACQUIRE_FAILED"; readonly taskId: string; readonly message: string };
+
+export const INITIAL_TASK_LOCK_STATE: TaskLockState = { kind: "idle" };
+
+export function taskLockReducer(state: TaskLockState, action: TaskLockAction): TaskLockState {
+  switch (action.type) {
+    case "RESET":
+      return state.kind === "idle" ? state : INITIAL_TASK_LOCK_STATE;
+    case "PAUSE":
+      return state.kind === "paused" && state.taskId === action.taskId
+        ? state
+        : { kind: "paused", taskId: action.taskId };
+    case "ACQUIRE_STARTED":
+      return state.kind === "acquiring" && state.taskId === action.taskId
+        ? state
+        : { kind: "acquiring", taskId: action.taskId };
+    case "ACQUIRE_SUCCEEDED":
+      return { kind: "held", taskId: action.taskId, lock: action.lock };
+    case "ACQUIRE_CONFLICT":
+      return {
+        kind: "conflict",
+        taskId: action.taskId,
+        conflict: action.conflict,
+        message: action.message,
+      };
+    case "ACQUIRE_FAILED":
+      return {
+        kind: "error",
+        taskId: action.taskId,
+        message: action.message,
+      };
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
+
+interface SessionBoundLockState {
+  session: { taskId: string | undefined };
+  lockState: TaskLockState;
+}
+
+type SessionBoundAction =
+  | {
+      readonly type: "BIND_SESSION";
+      readonly session: { taskId: string | undefined };
+      readonly action: TaskLockAction;
+    }
+  | {
+      readonly type: "SESSION_EVENT";
+      readonly session: { taskId: string | undefined };
+      readonly action: TaskLockAction;
+    };
+
+function sessionBoundReducer(
+  state: SessionBoundLockState,
+  event: SessionBoundAction,
+): SessionBoundLockState {
+  if (event.type === "BIND_SESSION") {
+    return {
+      session: event.session,
+      lockState: taskLockReducer(INITIAL_TASK_LOCK_STATE, event.action),
+    };
+  }
+  if (state.session !== event.session) return state;
+  const next = taskLockReducer(state.lockState, event.action);
+  return next === state.lockState ? state : { session: state.session, lockState: next };
+}
+
 export function useTaskLock(taskId: string | undefined, enabled = true) {
   const [pausedTaskId, setPausedTaskId] = useState<string | null>(null);
-  const sessionEnabled = enabled && taskId !== undefined && pausedTaskId !== taskId;
+  const isPaused = enabled && taskId !== undefined && pausedTaskId === taskId;
+  const sessionEnabled = enabled && taskId !== undefined && !isPaused;
   const session = useMemo(
     () => ({ taskId: sessionEnabled ? taskId : undefined }),
     [taskId, sessionEnabled],
@@ -37,12 +132,10 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
     session: typeof session;
     stop: () => Promise<void>;
   } | null>(null);
-  const [state, setState] = useState<{
-    session: typeof session;
-    lock: TaskLockResponse | null;
-    lockError: string | null;
-    lockConflict: TaskLockConflictDetail | null;
-  }>({ session, lock: null, lockError: null, lockConflict: null });
+  const [boundState, dispatchBound] = useReducer(sessionBoundReducer, {
+    session,
+    lockState: INITIAL_TASK_LOCK_STATE,
+  });
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
@@ -51,8 +144,19 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
 
   useEffect(() => {
     const tid = session.taskId;
-    setState({ session, lock: null, lockError: null, lockConflict: null });
-    if (!tid) return;
+    if (!tid) {
+      dispatchBound({
+        type: "BIND_SESSION",
+        session,
+        action: isPaused && taskId ? { type: "PAUSE", taskId } : { type: "RESET" },
+      });
+      return;
+    }
+    dispatchBound({
+      type: "BIND_SESSION",
+      session,
+      action: { type: "ACQUIRE_STARTED", taskId: tid },
+    });
 
     let cancelled = false;
     let requestPending = true;
@@ -60,11 +164,21 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
     let countdownTimer = 0;
     let releasePromise: Promise<void> | null = null;
 
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = 0;
+      }
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = 0;
+      }
+    };
+
     const stop = () => {
       if (releasePromise) return releasePromise;
       cancelled = true;
-      clearInterval(heartbeatTimer);
-      clearInterval(countdownTimer);
+      stopHeartbeat();
       releasePromise = enqueueLockOperation(tid, async () => {
         await tasksApi.releaseLockKeepalive(tid);
       });
@@ -77,7 +191,11 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       try {
         const lock = await tasksApi.acquireLock(tid);
         if (!cancelled) {
-          setState({ session, lock, lockError: null, lockConflict: null });
+          dispatchBound({
+            type: "SESSION_EVENT",
+            session,
+            action: { type: "ACQUIRE_SUCCEEDED", taskId: tid, lock },
+          });
           setNow(Date.now());
         }
       } catch (err: unknown) {
@@ -87,16 +205,30 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
           await acquire(false, recovering);
           return;
         }
-        setState({
-          session,
-          lock: null,
-          lockConflict,
-          lockError: lockConflict
-            ? "Task is locked by another user"
-            : recovering
-              ? "Lock expired"
-              : null,
-        });
+        stopHeartbeat();
+        if (lockConflict) {
+          dispatchBound({
+            type: "SESSION_EVENT",
+            session,
+            action: {
+              type: "ACQUIRE_CONFLICT",
+              taskId: tid,
+              conflict: lockConflict,
+              message: "Task is locked by another user",
+            },
+          });
+        } else {
+          const message = recovering
+            ? "Lock expired"
+            : err instanceof Error && err.message
+              ? err.message
+              : "Failed to acquire task lock";
+          dispatchBound({
+            type: "SESSION_EVENT",
+            session,
+            action: { type: "ACQUIRE_FAILED", taskId: tid, message },
+          });
+        }
       }
     };
 
@@ -114,7 +246,11 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
           await tasksApi.heartbeatLock(tid);
         } catch {
           if (cancelled) return;
-          setState({ session, lock: null, lockError: null, lockConflict: null });
+          dispatchBound({
+            type: "SESSION_EVENT",
+            session,
+            action: { type: "ACQUIRE_STARTED", taskId: tid },
+          });
           await acquire(false, true);
         } finally {
           requestPending = false;
@@ -128,31 +264,42 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       if (activeSessionRef.current?.session === session) activeSessionRef.current = null;
       void stop();
     };
-  }, [session]);
+  }, [session, isPaused, taskId]);
 
   const releaseForPhaseTransition = useCallback(async (ownerTaskId: string) => {
     const active = activeSessionRef.current;
     if (!active || active.taskId !== ownerTaskId) return;
     setPausedTaskId(ownerTaskId);
-    setState((current) =>
-      current.session === active.session
-        ? { session: current.session, lock: null, lockError: null, lockConflict: null }
-        : current,
-    );
+    dispatchBound({
+      type: "SESSION_EVENT",
+      session: active.session,
+      action: { type: "PAUSE", taskId: ownerTaskId },
+    });
     await active.stop();
   }, []);
+
   const resumeAfterPhaseTransitionFailure = useCallback((ownerTaskId: string) => {
     setPausedTaskId((paused) => (paused === ownerTaskId ? null : paused));
   }, []);
 
-  const current = state.session === session && !!session.taskId;
-  const lock = current ? state.lock : null;
+  const current = boundState.session === session && !!session.taskId;
+  const lockState: TaskLockState = current
+    ? boundState.lockState
+    : isPaused && taskId
+      ? { kind: "paused", taskId }
+      : INITIAL_TASK_LOCK_STATE;
+  const lock = lockState.kind === "held" ? lockState.lock : null;
+  const lockConflict = lockState.kind === "conflict" ? lockState.conflict : null;
+  const lockError =
+    lockState.kind === "conflict" || lockState.kind === "error" ? lockState.message : null;
+
   return {
+    lockState,
     lock,
-    lockError: current ? state.lockError : null,
-    lockConflict: current ? state.lockConflict : null,
+    lockError,
+    lockConflict,
     remainingMs: lock ? Math.max(0, new Date(lock.expire_at).getTime() - now) : 0,
-    isLocked: !!lock,
+    isLocked: lockState.kind === "held",
     releaseForPhaseTransition,
     resumeAfterPhaseTransitionFailure,
   };

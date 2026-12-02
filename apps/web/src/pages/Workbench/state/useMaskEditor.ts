@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { MaskBuffer, type MaskBrushShape } from "../stage/shared/geometry/maskBuffer";
 import { maskToPolygon } from "../stage/shared/geometry/maskToPolygon";
 import {
@@ -39,6 +39,15 @@ import {
   type MaskHistoryResources,
 } from "../stage/shared/maskHistory";
 import type { MaskEditorPhase } from "./canEditMask";
+import {
+  INITIAL_MASK_OPERATION_STATE,
+  maskInstancePreviewOf,
+  maskOperationErrorOf,
+  maskOperationReducer,
+  maskOperationStatusOf,
+  maskRegionPreviewOf,
+  type MaskOperationState,
+} from "./maskSessionState";
 import {
   LargeMaskFullScanRequiredError,
   sparseMaskCpuComputeBudgetBytes,
@@ -115,10 +124,13 @@ export interface UseMaskEditorReturn {
   canUndo: boolean;
   canRedo: boolean;
   historyResources: MaskHistoryResources;
+  operationState: MaskOperationState;
   operationPreview: MaskOperationPreview | null;
   instanceOperationPreview: MaskInstanceOperationPreview | null;
   operationStatus: MaskOperationStatus;
   operationError: unknown;
+  viewportError: unknown;
+  clearDirty: () => void;
   beginBlank: () => void;
   initFromPolygon: (points: ReadonlyArray<readonly [number, number]>) => void;
   initFromRle: (rle: CocoRle) => void;
@@ -253,12 +265,16 @@ export function useMaskEditor({
   const [dirty, setDirty] = useState(false);
   const [revision, setRevision] = useState(0);
   const [historyRevision, setHistoryRevision] = useState(0);
-  const [operationPreview, setOperationPreview] = useState<MaskOperationPreview | null>(null);
-  const [instanceOperationPreview, setInstanceOperationPreview] =
-    useState<MaskInstanceOperationPreview | null>(null);
-  const [operationStatus, setOperationStatus] = useState<MaskOperationStatus>("idle");
-  const [operationError, setOperationError] = useState<unknown>(undefined);
+  const [operationState, dispatchOperation] = useReducer(
+    maskOperationReducer,
+    INITIAL_MASK_OPERATION_STATE,
+  );
+  const [viewportError, setViewportError] = useState<unknown>(undefined);
   void historyRevision;
+
+  const clearDirty = useCallback(() => {
+    setDirty(false);
+  }, []);
 
   const shouldUseTiled =
     width > MAX_VIDEO_MASK_DIMENSION ||
@@ -275,15 +291,12 @@ export function useMaskEditor({
     previewResourceRef.current = null;
     operationPreviewRef.current = null;
     instanceOperationPreviewRef.current = null;
-    setOperationPreview(null);
-    setInstanceOperationPreview(null);
-    setOperationStatus("idle");
+    dispatchOperation({ type: "RESET" });
   }, []);
 
   const cancelActiveOperation = useCallback(() => {
     operationAbortRef.current?.abort();
     operationAbortRef.current = null;
-    setOperationError(undefined);
     clearOperationPreview();
   }, [clearOperationPreview]);
 
@@ -348,6 +361,7 @@ export function useMaskEditor({
     setTiledResources(null);
     setTiledReadOnly(false);
     setCommitInFlight(false);
+    setViewportError(undefined);
   }, [resetHistory]);
 
   const enqueueTiledAction = useCallback(
@@ -365,11 +379,10 @@ export function useMaskEditor({
         .catch((error: unknown) => {
           if (tiledStoreRef.current !== store) return;
           if (error instanceof RasterMaskWorkerCancelledError) {
-            setOperationStatus("idle");
+            dispatchOperation({ type: "RESET" });
             return;
           }
-          setOperationError(error);
-          setOperationStatus("error");
+          dispatchOperation({ type: "FAIL", error });
           refreshTiledState(store);
         });
       tiledQueueRef.current = next;
@@ -646,8 +659,10 @@ export function useMaskEditor({
     if (!historyRef.current.push(command)) {
       applyDenseHistoryBits(current, command);
       setDirty(stroke.wasDirty);
-      setOperationError(new Error(`${MASK_RESOURCE_BUDGET_MESSAGE}；已撤销本次笔划`));
-      setOperationStatus("error");
+      dispatchOperation({
+        type: "FAIL",
+        error: new Error(`${MASK_RESOURCE_BUDGET_MESSAGE}；已撤销本次笔划`),
+      });
       bump();
       return;
     }
@@ -729,8 +744,7 @@ export function useMaskEditor({
         });
         if (!resource || !resource.commit(result.alpha.byteLength)) {
           resource?.release();
-          setOperationError(new Error(MASK_RESOURCE_BUDGET_MESSAGE));
-          setOperationStatus("error");
+          dispatchOperation({ type: "FAIL", error: new Error(MASK_RESOURCE_BUDGET_MESSAGE) });
           return false;
         }
         previewResourceRef.current = resource;
@@ -744,9 +758,8 @@ export function useMaskEditor({
         report: result.report,
       };
       operationPreviewRef.current = preview;
-      setOperationPreview(preview);
-      setOperationError(undefined);
-      setOperationStatus("preview");
+      instanceOperationPreviewRef.current = null;
+      dispatchOperation({ type: "SET_REGION_PREVIEW", preview });
       return true;
     },
     [resourceCoordinator],
@@ -762,10 +775,11 @@ export function useMaskEditor({
       if (tiledStore) {
         cancelActiveOperation();
         const sourceRevision = revisionRef.current;
+        operationIdRef.current += 1;
+        const operationId = operationIdRef.current;
         const controller = new AbortController();
         operationAbortRef.current = controller;
-        setOperationStatus("computing");
-        setOperationError(undefined);
+        dispatchOperation({ type: "START_COMPUTING", operationId });
         let changedPixels = 0;
         const endForeground = resourceCoordinator?.beginForegroundOperation();
         let succeeded = false;
@@ -802,7 +816,7 @@ export function useMaskEditor({
           endForeground?.();
         }
         if (operationAbortRef.current === controller) operationAbortRef.current = null;
-        if (succeeded) setOperationStatus("idle");
+        if (succeeded) dispatchOperation({ type: "RESET" });
         return succeeded && changedPixels > 0;
       }
       const current = bufferRef.current;
@@ -814,8 +828,7 @@ export function useMaskEditor({
       const operationId = operationIdRef.current;
       const controller = new AbortController();
       operationAbortRef.current = controller;
-      setOperationStatus("computing");
-      setOperationError(undefined);
+      dispatchOperation({ type: "START_COMPUTING", operationId });
       const endForeground = resourceCoordinator?.beginForegroundOperation();
       try {
         const shouldUseWorker =
@@ -839,18 +852,17 @@ export function useMaskEditor({
         if (controller.signal.aborted || operationIdRef.current !== operationId) return false;
         operationAbortRef.current = null;
         const accepted = previewOperation(name, result, sourceRevision);
-        if (!accepted) setOperationStatus("idle");
+        if (!accepted) dispatchOperation({ type: "RESET" });
         return accepted;
       } catch (error) {
         if (operationAbortRef.current === controller) operationAbortRef.current = null;
         const isCurrent = operationIdRef.current === operationId;
         if (error instanceof RasterMaskWorkerCancelledError || controller.signal.aborted) {
-          if (isCurrent) setOperationStatus("idle");
+          if (isCurrent) dispatchOperation({ type: "RESET" });
           return false;
         }
         if (!isCurrent) return false;
-        setOperationError(error);
-        setOperationStatus("error");
+        dispatchOperation({ type: "FAIL", error });
         return false;
       } finally {
         endForeground?.();
@@ -894,8 +906,7 @@ export function useMaskEditor({
         });
         if (!resource || !resource.commit(previewBytes)) {
           resource?.release();
-          setOperationError(new Error(MASK_RESOURCE_BUDGET_MESSAGE));
-          setOperationStatus("error");
+          dispatchOperation({ type: "FAIL", error: new Error(MASK_RESOURCE_BUDGET_MESSAGE) });
           return false;
         }
         previewResourceRef.current = resource;
@@ -909,10 +920,7 @@ export function useMaskEditor({
       };
       operationPreviewRef.current = null;
       instanceOperationPreviewRef.current = preview;
-      setOperationPreview(null);
-      setInstanceOperationPreview(preview);
-      setOperationError(undefined);
-      setOperationStatus("preview");
+      dispatchOperation({ type: "SET_INSTANCE_PREVIEW", preview });
       return true;
     },
     [resourceCoordinator],
@@ -926,8 +934,7 @@ export function useMaskEditor({
     ): Promise<boolean> => {
       if (tiledStoreRef.current) {
         cancelActiveOperation();
-        setOperationError(new LargeMaskFullScanRequiredError());
-        setOperationStatus("error");
+        dispatchOperation({ type: "FAIL", error: new LargeMaskFullScanRequiredError() });
         return false;
       }
       const current = bufferRef.current;
@@ -939,8 +946,7 @@ export function useMaskEditor({
       const operationId = operationIdRef.current;
       const controller = new AbortController();
       operationAbortRef.current = controller;
-      setOperationStatus("computing");
-      setOperationError(undefined);
+      dispatchOperation({ type: "START_COMPUTING", operationId });
       const endForeground = resourceCoordinator?.beginForegroundOperation();
       try {
         const plan =
@@ -961,22 +967,21 @@ export function useMaskEditor({
         if (controller.signal.aborted || operationIdRef.current !== operationId) return false;
         operationAbortRef.current = null;
         if (!plan) {
-          setOperationStatus("idle");
+          dispatchOperation({ type: "RESET" });
           return false;
         }
         const accepted = previewInstanceOperation(name, plan, sourceRevision);
-        if (!accepted) setOperationStatus("idle");
+        if (!accepted) dispatchOperation({ type: "RESET" });
         return accepted;
       } catch (error) {
         if (operationAbortRef.current === controller) operationAbortRef.current = null;
         const isCurrent = operationIdRef.current === operationId;
         if (error instanceof RasterMaskWorkerCancelledError || controller.signal.aborted) {
-          if (isCurrent) setOperationStatus("idle");
+          if (isCurrent) dispatchOperation({ type: "RESET" });
           return false;
         }
         if (!isCurrent) return false;
-        setOperationError(error);
-        setOperationStatus("error");
+        dispatchOperation({ type: "FAIL", error });
         return false;
       } finally {
         endForeground?.();
@@ -1018,8 +1023,10 @@ export function useMaskEditor({
     }
     if (!historyRef.current.push(command)) {
       clearOperationPreview();
-      setOperationError(new Error(`${MASK_RESOURCE_BUDGET_MESSAGE}；本次操作未应用`));
-      setOperationStatus("error");
+      dispatchOperation({
+        type: "FAIL",
+        error: new Error(`${MASK_RESOURCE_BUDGET_MESSAGE}；本次操作未应用`),
+      });
       return false;
     }
     const change = current.replaceAlpha(preview.alpha);
@@ -1044,6 +1051,7 @@ export function useMaskEditor({
     setBackend("dense");
     setActive(false);
     setDirty(false);
+    setViewportError(undefined);
     cancelActiveOperation();
     bump();
   }, [bump, cancelActiveOperation, disposeTiledStore, resetHistory]);
@@ -1108,19 +1116,18 @@ export function useMaskEditor({
           .then(() => {
             if (tiledStoreRef.current !== store || viewportGenerationRef.current !== generation)
               return;
+            setViewportError(undefined);
             refreshTiledState(store);
             bump();
           })
           .catch((error: unknown) => {
             if (tiledStoreRef.current !== store || viewportGenerationRef.current !== generation)
               return;
-            setOperationError(error);
-            setOperationStatus("error");
+            setViewportError(error);
             refreshTiledState(store);
           });
       } catch (error: unknown) {
-        setOperationError(error);
-        setOperationStatus("error");
+        setViewportError(error);
       }
     },
     [bump, refreshTiledState],
@@ -1152,13 +1159,13 @@ export function useMaskEditor({
         .loadViewport()
         .then(() => {
           if (tiledStoreRef.current !== store) return;
+          setViewportError(undefined);
           refreshTiledState(store);
           bump();
         })
         .catch((error: unknown) => {
           if (tiledStoreRef.current !== store) return;
-          setOperationError(error);
-          setOperationStatus("error");
+          setViewportError(error);
         });
     };
     window.addEventListener("pagehide", onPageHide);
@@ -1170,6 +1177,10 @@ export function useMaskEditor({
   }, [bump, cancelActiveOperation, refreshTiledState]);
 
   const historyResources = historyRef.current.snapshot();
+  const operationPreview = maskRegionPreviewOf(operationState);
+  const instanceOperationPreview = maskInstancePreviewOf(operationState);
+  const operationStatus = maskOperationStatusOf(operationState);
+  const operationError = maskOperationErrorOf(operationState);
 
   return {
     active,
@@ -1189,10 +1200,13 @@ export function useMaskEditor({
     canUndo: historyRef.current.canUndo,
     canRedo: historyRef.current.canRedo,
     historyResources,
+    operationState,
     operationPreview,
     instanceOperationPreview,
     operationStatus,
     operationError,
+    viewportError,
+    clearDirty,
     beginBlank,
     initFromPolygon,
     initFromRle,

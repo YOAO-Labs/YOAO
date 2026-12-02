@@ -282,4 +282,22 @@ describe("useScenePlayback", () => {
     await act(async () => pending.resolve(nextFrame));
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it("ISM-22: stop() resets navigationInFlight on timeout so subsequent playback is not deadlocked", async () => {
+    const hung = deferred<boolean>();
+    const navigator = vi.fn().mockReturnValueOnce(hung.promise).mockResolvedValueOnce(true);
+    const { result, update } = setup({ navigate: navigator });
+
+    await advance(500);
+    expect(navigator).toHaveBeenCalledTimes(1);
+
+    await advance(15_000);
+    expect(result.current.error).toContain("超过 15 秒");
+
+    update({ active: false });
+    update({ active: true, frameState: { taskId: "task-1", status: "ready" } });
+    expect(result.current.error).toBeNull();
+    await advance(500);
+    expect(navigator).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,10 +1,43 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  INITIAL_NAVIGATION_STATE,
   LatestTaskNavigationScheduler,
   commitAfterNavigationGuard,
+  navigationStateReducer,
   resolveLocalTaskUrlSync,
   runWorkbenchLeaveGuards,
 } from "./taskNavigation";
+
+describe("navigationStateReducer", () => {
+  it("transitions explicitly across settled, guarding, and settling states", () => {
+    let state = navigationStateReducer(INITIAL_NAVIGATION_STATE, {
+      type: "SYNC_COMMITTED",
+      committedTaskId: "task-1",
+    });
+    expect(state).toEqual({ kind: "settled", committedTaskId: "task-1" });
+
+    state = navigationStateReducer(state, { type: "BEGIN_GUARD", targetTaskId: "task-2" });
+    expect(state).toEqual({
+      kind: "guarding",
+      committedTaskId: "task-1",
+      targetTaskId: "task-2",
+    });
+
+    state = navigationStateReducer(state, { type: "QUEUE_SETTLE", pendingTaskId: "task-3" });
+    expect(state).toEqual({
+      kind: "settling",
+      committedTaskId: "task-1",
+      pendingTaskId: "task-3",
+    });
+
+    state = navigationStateReducer(state, { type: "CANCEL_GUARD" });
+    expect(state).toEqual({ kind: "settled", committedTaskId: "task-1" });
+
+    state = navigationStateReducer(state, { type: "BEGIN_GUARD", targetTaskId: "task-3" });
+    state = navigationStateReducer(state, { type: "COMMIT_TARGET", committedTaskId: "task-3" });
+    expect(state).toEqual({ kind: "settled", committedTaskId: "task-3" });
+  });
+});
 
 describe("resolveLocalTaskUrlSync", () => {
   it("本地目标尚未写入 URL 时不允许旧 requestedTaskId 回退当前任务", () => {

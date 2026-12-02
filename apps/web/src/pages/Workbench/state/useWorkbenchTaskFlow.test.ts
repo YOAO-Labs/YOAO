@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import type { TaskResponse } from "@/types";
 
-import { relativeTaskTargetId, resolveSubmitBlockedReason } from "./useWorkbenchTaskFlow";
+import {
+  relativeTaskTargetId,
+  resolveSubmitBlockedReason,
+  smartNextTaskTargetId,
+  useWorkbenchTaskFlow,
+} from "./useWorkbenchTaskFlow";
 
 describe("relativeTaskTargetId", () => {
   it("高速连按时基于尚未提交的意图游标继续前进", () => {
@@ -51,5 +58,95 @@ describe("resolveSubmitBlockedReason", () => {
         syncError: "部分离线操作同步失败",
       }),
     ).toBe("部分离线操作同步失败");
+  });
+});
+
+describe("useWorkbenchTaskFlow navigation guards and shared pending cursor", () => {
+  const tasks = [
+    { id: "task-1", status: "in_progress", total_annotations: 1, total_predictions: 0 },
+    { id: "task-2", status: "pending", total_annotations: 0, total_predictions: 2 },
+    { id: "task-3", status: "pending", total_annotations: 0, total_predictions: 5 },
+  ] as unknown as TaskResponse[];
+
+  it("smartNextTaskTargetId advances from pending target when chained", () => {
+    const first = smartNextTaskTargetId(tasks, "task-1", null, "open");
+    const second = smartNextTaskTargetId(tasks, "task-1", first, "open");
+    expect([first, second]).toEqual(["task-2", "task-3"]);
+  });
+
+  it("preserves selectedId when leave guard rejects navigation and clears only after approval", async () => {
+    let resolveNav!: (allowed: boolean) => void;
+    const setCurrentTaskId = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveNav = resolve;
+        }),
+    );
+    const setSelectedId = vi.fn();
+    const { result } = renderHook(() =>
+      useWorkbenchTaskFlow({
+        taskId: "task-1",
+        task: tasks[0],
+        tasks,
+        hasNextPage: false,
+        isFetchingNextPage: false,
+        fetchNextPage: vi.fn(),
+        annotationsRef: { current: [] },
+        annotationsData: [],
+        currentProject: undefined,
+        userBoxesCount: 0,
+        setCurrentTaskId,
+        setSelectedId,
+        pushToast: vi.fn(),
+        submitTaskMut: { mutate: vi.fn() },
+      }),
+    );
+
+    act(() => result.current.navigateTask("next"));
+    expect(setSelectedId).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveNav(false);
+      await Promise.resolve();
+    });
+    expect(setSelectedId).not.toHaveBeenCalled();
+
+    act(() => result.current.smartNext("open"));
+    expect(setCurrentTaskId).toHaveBeenLastCalledWith("task-2");
+    expect(setSelectedId).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveNav(true);
+      await Promise.resolve();
+    });
+    expect(setSelectedId).toHaveBeenCalledWith(null);
+  });
+
+  it("shares pending target between navigateTask and smartNext", () => {
+    const setCurrentTaskId = vi.fn(() => new Promise<boolean>(() => {}));
+    const { result } = renderHook(() =>
+      useWorkbenchTaskFlow({
+        taskId: "task-1",
+        task: tasks[0],
+        tasks,
+        hasNextPage: false,
+        isFetchingNextPage: false,
+        fetchNextPage: vi.fn(),
+        annotationsRef: { current: [] },
+        annotationsData: [],
+        currentProject: undefined,
+        userBoxesCount: 0,
+        setCurrentTaskId,
+        setSelectedId: vi.fn(),
+        pushToast: vi.fn(),
+        submitTaskMut: { mutate: vi.fn() },
+      }),
+    );
+
+    act(() => {
+      result.current.navigateTask("next");
+      result.current.smartNext("open");
+    });
+    expect(setCurrentTaskId.mock.calls).toEqual([["task-2"], ["task-3"]]);
   });
 });

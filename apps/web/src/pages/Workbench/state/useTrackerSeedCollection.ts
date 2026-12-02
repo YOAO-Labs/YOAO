@@ -68,6 +68,7 @@ export function useTrackerSeedCollection({
   const [seedAnchorFrame, setSeedAnchorFrame] = useState<number | null>(null);
   const [seedCollecting, setSeedCollecting] = useState(false);
   const seedPrevToolRef = useRef<VideoToolSelection | null>(null);
+  const prevTaskIdRef = useRef<string | undefined>(taskId);
 
   useEffect(() => {
     if (!isVideoTask || seedCollecting) return;
@@ -82,6 +83,19 @@ export function useTrackerSeedCollection({
   } | null>(null);
   const propagateDialogRef = useRef(propagateDialog);
   propagateDialogRef.current = propagateDialog;
+
+  useEffect(() => {
+    if (prevTaskIdRef.current === taskId) return;
+    prevTaskIdRef.current = taskId;
+    setPropagateDialog(null);
+    setTrackerSeeds([]);
+    setTrackerSeedBoxes([]);
+    setSeedObj(1);
+    setSeedMode("point");
+    setSeedAnchorFrame(null);
+    setSeedCollecting(false);
+    seedPrevToolRef.current = null;
+  }, [taskId]);
 
   const startSeedCollecting = useCallback(() => {
     const sourceDialog = propagateDialog;
