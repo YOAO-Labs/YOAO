@@ -1,5 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { Switch } from "@/components/ui/Switch";
+import { useEffect, useId, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ClassPalette } from "./ClassPalette";
 import type { ClassesConfig } from "@/api/projects";
@@ -9,11 +8,9 @@ export interface ContinuousCreationControlsProps {
   toolUnitId: string;
   units: { id: string; label: string; classes: string[] }[];
   activeClass: string;
-  onEnabledChange: (enabled: boolean) => void;
   onSelectUnit: (unitId: string) => void;
   onPickClass: (cls: string) => void;
   readOnly?: boolean;
-  leadingControl?: ReactNode;
   legend?: {
     classes: string[];
     classesConfig?: ClassesConfig;
@@ -31,11 +28,9 @@ export function ContinuousCreationControls({
   toolUnitId,
   units,
   activeClass,
-  onEnabledChange,
   onSelectUnit,
   onPickClass,
   readOnly = false,
-  leadingControl,
   legend,
 }: ContinuousCreationControlsProps) {
   const unitInputId = useId();
@@ -52,21 +47,7 @@ export function ContinuousCreationControls({
   useEffect(() => setQuery(""), [toolUnitId, enabled]);
 
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="continuous-creation-controls">
-      <div className="flex items-end gap-1">
-        {leadingControl}
-        <div
-          className={cn("flex shrink-0 items-center whitespace-nowrap", !!leadingControl && "h-8")}
-        >
-          <Switch
-            label="连续创建"
-            checked={enabled}
-            onChange={onEnabledChange}
-            disabled={readOnly || (!enabled && units.length === 0)}
-            data-testid="continuous-creation-toggle"
-          />
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-col gap-2">
       {!enabled && (
         <ClassPalette classes={classes} activeClass={activeClass} {...legend} readOnly />
       )}

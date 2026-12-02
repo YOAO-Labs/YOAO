@@ -1,14 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import {
-  ContinuousCreationControls,
-  type ContinuousCreationControlsProps,
-} from "./ContinuousCreationControls";
+import type { ComponentProps } from "react";
+import { TaskQueuePanel } from "./TaskQueuePanel";
 
-function makeProps(
-  overrides: Partial<ContinuousCreationControlsProps> = {},
-): ContinuousCreationControlsProps {
+type ContinuousCreation = NonNullable<ComponentProps<typeof TaskQueuePanel>["continuousCreation"]>;
+
+function makeProps(overrides: Partial<ContinuousCreation> = {}): ContinuousCreation {
   return {
     enabled: false,
     toolUnitId: "bbox",
@@ -24,10 +22,35 @@ function makeProps(
   };
 }
 
+function palette(continuousCreation: ContinuousCreation) {
+  const unit = continuousCreation.units.find(({ id }) => id === continuousCreation.toolUnitId)!;
+  return (
+    <TaskQueuePanel
+      open
+      floatingSection="palette"
+      classes={unit.classes}
+      toolLabel={unit.label}
+      toolIcon={unit.id === "bbox" ? "rect" : "polygon"}
+      activeClass={continuousCreation.activeClass}
+      tasks={[]}
+      taskId={undefined}
+      taskIdx={0}
+      hasNextPage={false}
+      isFetchingNextPage={false}
+      onFetchNextPage={vi.fn()}
+      onSelectTask={vi.fn()}
+      selectedBatchId={null}
+      width={240}
+      onResize={vi.fn()}
+      continuousCreation={continuousCreation}
+    />
+  );
+}
+
 describe("ContinuousCreationControls", () => {
-  it("默认展示显式开关与只读图例，开启由 owner 决定", async () => {
-    const props = makeProps();
-    render(<ContinuousCreationControls {...props} />);
+  it("非矩形框工具也可从类别面板开启连续创建", async () => {
+    const props = makeProps({ toolUnitId: "region" });
+    render(palette(props));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     const toggle = screen.getByRole("switch", { name: "连续创建" });
     expect(toggle).not.toBeChecked();
@@ -43,13 +66,13 @@ describe("ContinuousCreationControls", () => {
   it("工具单元选择与类别选择分开回调，同名类别保持单位边界", async () => {
     const user = userEvent.setup();
     const props = makeProps({ enabled: true });
-    const { rerender } = render(<ContinuousCreationControls {...props} />);
+    const { rerender } = render(palette(props));
     await user.selectOptions(screen.getByRole("combobox", { name: "创建工具单元" }), "region");
     expect(props.onSelectUnit).toHaveBeenCalledTimes(1);
     expect(props.onSelectUnit).toHaveBeenCalledWith("region");
     expect(props.onPickClass).not.toHaveBeenCalled();
 
-    rerender(<ContinuousCreationControls {...props} toolUnitId="region" />);
+    rerender(palette({ ...props, toolUnitId: "region" }));
     expect(screen.queryByRole("button", { name: "行人" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "道路" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "车辆" }));
@@ -59,7 +82,7 @@ describe("ContinuousCreationControls", () => {
 
   it("类别使用原生按钮，键盘可选且报告当前类别", async () => {
     const props = makeProps({ enabled: true });
-    render(<ContinuousCreationControls {...props} />);
+    render(palette(props));
     const current = screen.getByRole("button", { name: "车辆" });
     expect(current).toHaveAttribute("aria-pressed", "true");
     const next = screen.getByRole("button", { name: "行人" });
@@ -71,7 +94,7 @@ describe("ContinuousCreationControls", () => {
 
   it("只读状态禁用模式、工具和类别入口", async () => {
     const props = makeProps({ enabled: true, readOnly: true });
-    render(<ContinuousCreationControls {...props} />);
+    render(palette(props));
     expect(screen.getByRole("switch")).toBeDisabled();
     expect(screen.getByRole("combobox")).toBeDisabled();
     const cls = screen.getByRole("button", { name: "车辆" });
@@ -91,10 +114,10 @@ describe("ContinuousCreationControls", () => {
         { id: "region", label: "多边形", classes: ["道路"] },
       ],
     });
-    const { rerender } = render(<ContinuousCreationControls {...props} />);
+    const { rerender } = render(palette(props));
     await user.type(screen.getByRole("textbox", { name: "搜索创建类别" }), "类别 9");
     expect(screen.getAllByRole("button")).toHaveLength(1);
-    rerender(<ContinuousCreationControls {...props} toolUnitId="region" />);
+    rerender(palette({ ...props, toolUnitId: "region" }));
     expect(screen.getByRole("button", { name: "道路" })).toBeInTheDocument();
   });
 });
