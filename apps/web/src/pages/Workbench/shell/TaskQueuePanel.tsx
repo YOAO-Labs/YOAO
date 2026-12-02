@@ -318,11 +318,7 @@ export function TaskQueuePanel({
       {showQueue && (
         <>
           {batches && batches.length > 0 && onSelectBatch && (
-            <FilterGroup
-              label="批次"
-              compact
-              className="grid grid-cols-[auto_minmax(0,1fr)] px-3.5 pt-1.5 pb-0"
-            >
+            <FilterGroup label="批次" compact hideLabel className="px-3 pt-2 pb-0">
               <FilterSelect
                 compact
                 aria-label="任务批次筛选"

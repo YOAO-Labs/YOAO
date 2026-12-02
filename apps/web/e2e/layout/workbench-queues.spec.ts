@@ -20,6 +20,11 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
   const file = page.getByTitle(/站台北侧_.*0042\.webp$/);
   const category = candidate.getByTitle("站台边缘等待区域中的通勤车辆");
   await expect(page.getByText("任务队列", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("批次", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("来源", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByTestId("section-header-ai").getByRole("group", { name: "预测来源筛选" }),
+  ).toBeVisible();
   for (const width of [1440, 640, 400, 1440]) {
     await page.setViewportSize({ width, height: width === 400 ? 240 : 540 });
     for (const row of [task, candidate, manual]) await expectSingleRow(row);

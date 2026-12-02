@@ -47,7 +47,7 @@ import {
 } from "./workbenchAiPanelChrome";
 
 const SECTION_HEADER_CLASS =
-  "flex h-8 w-full items-center justify-between gap-2 px-3 text-foreground";
+  "flex min-h-8 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1 text-foreground";
 
 interface AIInspectorPanelProps {
   open: boolean;
@@ -1039,7 +1039,6 @@ type Row =
       key: string;
       onFilterChange: (filter: FrameFilter) => void;
     }
-  | { kind: "sourceFilter"; filter: PredictionSourceFilterState; key: string }
   | {
       kind: "header";
       count: number;
@@ -1049,6 +1048,7 @@ type Row =
       sectionKey?: "ai" | "manual";
       collapsed?: boolean;
       onToggle?: () => void;
+      sourceFilter?: PredictionSourceFilterState;
     }
   | { kind: "videoTracks"; key: string }
   | { kind: "user"; box: Annotation; key: string; depth?: number };
@@ -1082,47 +1082,45 @@ function FrameFilterTabs({
   );
 }
 
-function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilterState }) {
+function PredictionSourceFilterInline({ filter }: { filter: PredictionSourceFilterState }) {
   return (
     <FilterGroup
-      label="来源"
+      label="预测来源筛选"
       compact
-      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-b border-border/60 px-3 py-1.5"
+      hideLabel
+      className="min-w-0 flex-wrap items-center justify-end gap-1"
       aria-label="预测来源筛选"
     >
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-        {PREDICTION_SOURCE_FILTERS.map((source) => {
-          const checked = filter.visibility[source];
-          const count = filter.counts[source];
-          const label = predictionSourceLabel(source);
-          const isImport = source === "external_import";
-          return (
-            <label
-              key={source}
-              className={cn(
-                "flex min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted px-2 py-1 text-sm text-muted-foreground",
-                checked &&
-                  !isImport &&
-                  "border-status-info/40 bg-status-info-soft text-status-info",
-                checked &&
-                  isImport &&
-                  "border-status-caution/40 bg-status-caution-soft text-status-caution",
-              )}
-            >
-              <input
-                type="checkbox"
-                checked={checked}
-                disabled={count === 0}
-                onChange={(e) => filter.onToggle(source, e.currentTarget.checked)}
-                className="size-3 accent-primary"
-              />
-              <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
-              <span>{label}</span>
-              <span className="mono text-xs text-inherit">{count}</span>
-            </label>
-          );
-        })}
-      </div>
+      {PREDICTION_SOURCE_FILTERS.map((source) => {
+        const checked = filter.visibility[source];
+        const count = filter.counts[source];
+        const label = predictionSourceLabel(source);
+        const isImport = source === "external_import";
+        return (
+          <label
+            key={source}
+            className={cn(
+              "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted px-1.5 text-xs text-muted-foreground transition-colors",
+              count === 0 && "cursor-not-allowed opacity-55",
+              checked && !isImport && "border-status-info/40 bg-status-info-soft text-status-info",
+              checked &&
+                isImport &&
+                "border-status-caution/40 bg-status-caution-soft text-status-caution",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={count === 0}
+              onChange={(e) => filter.onToggle(source, e.currentTarget.checked)}
+              className="size-3 accent-primary"
+            />
+            <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
+            <span>{label}</span>
+            <span className="tabular-nums text-inherit">{count}</span>
+          </label>
+        );
+      })}
     </FilterGroup>
   );
 }
@@ -1238,6 +1236,11 @@ function BoxesList({
     const hasKnownPredictionSources = predictionSourceFilter
       ? PREDICTION_SOURCE_FILTERS.some((source) => predictionSourceFilter.counts[source] > 0)
       : false;
+    const showSourceFilter =
+      !aiSectionCollapsed &&
+      aiReviewableCount > 0 &&
+      Boolean(predictionSourceFilter) &&
+      hasKnownPredictionSources;
     out.push({
       kind: "header",
       label: "AI 待审",
@@ -1247,15 +1250,9 @@ function BoxesList({
       sectionKey: "ai",
       collapsed: aiSectionCollapsed,
       onToggle: onToggleAiSection,
+      sourceFilter: showSourceFilter ? predictionSourceFilter : undefined,
     });
     if (!aiSectionCollapsed && aiReviewableCount > 0) {
-      if (predictionSourceFilter && hasKnownPredictionSources) {
-        out.push({
-          kind: "sourceFilter",
-          key: "prediction-source-filter",
-          filter: predictionSourceFilter,
-        });
-      }
       filteredAiBoxes.forEach((b) => out.push({ kind: "ai", box: b, key: `ai-${b.id}` }));
     }
     out.push({
@@ -1325,7 +1322,6 @@ function BoxesList({
     estimateSize: (i) => {
       const row = rows[i];
       if (row?.kind === "frameFilter") return 38;
-      if (row?.kind === "sourceFilter") return 48;
       if (row?.kind === "header") return i === 0 ? 32 : 36;
       if (row?.kind === "videoTracks") return 420;
       return QUEUE_ROW_HEIGHT;
@@ -1405,57 +1401,48 @@ function BoxesList({
                       }
                     />
                   )}
-                  {r.kind === "header" &&
-                    (r.onToggle ? (
-                      <button
-                        type="button"
-                        onClick={r.onToggle}
-                        aria-expanded={!r.collapsed}
-                        title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
-                        data-testid={`section-header-${r.sectionKey ?? "unknown"}`}
-                        className={cn(
-                          SECTION_HEADER_CLASS,
-                          "cursor-pointer appearance-none bg-transparent text-left transition-colors duration-150 hover:bg-muted/60",
-                          vItem.index > 0
-                            ? "mt-1 border-x-0 border-b-0 border-t border-border/60"
-                            : "border-0",
-                        )}
-                      >
-                        <span className="flex items-center gap-1">
+                  {r.kind === "header" && (
+                    <div
+                      data-testid={r.sectionKey ? `section-header-${r.sectionKey}` : undefined}
+                      className={cn(
+                        SECTION_HEADER_CLASS,
+                        vItem.index > 0 && "mt-1 border-t border-border/60",
+                        r.onToggle && "transition-colors duration-150 hover:bg-muted/60",
+                      )}
+                    >
+                      {r.onToggle ? (
+                        <button
+                          type="button"
+                          onClick={r.onToggle}
+                          aria-expanded={!r.collapsed}
+                          title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
+                          className="flex min-w-0 flex-1 cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-left text-foreground"
+                        >
                           <Icon
                             name={r.collapsed ? "chevRight" : "chevDown"}
                             size={12}
                             className="shrink-0 text-muted-foreground"
                           />
-                          <span className="text-sm font-semibold">{r.label}</span>
-                        </span>
-                        <span className="text-xs font-medium tabular-nums text-muted-foreground">
-                          {showFrameFilter && frameFilter === "current"
-                            ? `${r.count}/${r.totalCount}`
-                            : r.count}
-                        </span>
-                      </button>
-                    ) : (
-                      <div
-                        className={cn(
-                          SECTION_HEADER_CLASS,
-                          vItem.index > 0 && "mt-1 border-t border-border/60",
-                        )}
-                      >
-                        <span className="text-sm font-semibold">{r.label}</span>
-                        <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                          <span className="whitespace-nowrap text-sm font-semibold">{r.label}</span>
+                        </button>
+                      ) : (
+                        <span className="whitespace-nowrap text-sm font-semibold">{r.label}</span>
+                      )}
+                      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                        {r.sourceFilter && <PredictionSourceFilterInline filter={r.sourceFilter} />}
+                        <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
                           {showFrameFilter && frameFilter === "current"
                             ? `${r.count}/${r.totalCount}`
                             : r.count}
                         </span>
                       </div>
-                    ))}
+                    </div>
+                  )}
                   {r.kind === "frameFilter" && (
                     <FilterGroup label="显示范围" compact hideLabel className="grid px-3 py-1">
                       <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
                     </FilterGroup>
                   )}
-                  {r.kind === "sourceFilter" && <PredictionSourceFilterCard filter={r.filter} />}
                   {r.kind === "videoTracks" && (
                     <div data-testid="video-track-panel-row">{resolvedVideoTrackPanel}</div>
                   )}

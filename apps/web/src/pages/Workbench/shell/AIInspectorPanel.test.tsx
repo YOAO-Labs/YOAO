@@ -210,10 +210,12 @@ describe("AIInspectorPanel", () => {
     expect(screen.getByTestId("box-item-ai-1")).toBeInTheDocument();
   });
 
-  it("来源筛选开关触发 onToggle", () => {
+  it("来源筛选合并进 AI 待审标题行且不渲染来源标签，勾选不触发折叠", () => {
     const onToggle = vi.fn();
+    const onToggleAiSection = vi.fn();
     renderUI({
       aiBoxes: [],
+      onToggleAiSection,
       predictionSourceFilter: {
         visibility: { ml_backend: true, external_import: true },
         counts: { ml_backend: 2, external_import: 1 },
@@ -222,9 +224,14 @@ describe("AIInspectorPanel", () => {
       },
     });
 
-    expect(screen.getByText("AI 待审")).toBeInTheDocument();
+    const aiHeader = screen.getByTestId("section-header-ai");
+    expect(aiHeader).toHaveTextContent("AI 待审");
+    expect(screen.queryByText("来源")).not.toBeInTheDocument();
+    const sourceGroup = screen.getByRole("group", { name: "预测来源筛选" });
+    expect(aiHeader).toContainElement(sourceGroup);
     fireEvent.click(screen.getByRole("checkbox", { name: /导入/ }));
     expect(onToggle).toHaveBeenCalledWith("external_import", false);
+    expect(onToggleAiSection).not.toHaveBeenCalled();
   });
 
   it("有 user 框 → 渲染「人工」分组头 + box item", () => {

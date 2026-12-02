@@ -1,11 +1,47 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { BatchResponse } from "@/api/batches";
 import { AIInspectorPanel } from "@/pages/Workbench/shell/AIInspectorPanel";
 import { TaskQueuePanel } from "@/pages/Workbench/shell/TaskQueuePanel";
 import { VideoTrackSidebar } from "@/pages/Workbench/stage/VideoTrackSidebar";
-import type { AiBox } from "@/pages/Workbench/state/transforms";
+import type { AiBox, PredictionSourceVisibility } from "@/pages/Workbench/state/transforms";
 import type { Annotation, AnnotationResponse, TaskResponse } from "@/types";
 import "@/styles/shadcn.css";
+
+const batches: BatchResponse[] = [
+  {
+    id: "batch-1",
+    project_id: "queues",
+    dataset_id: null,
+    display_id: "B-1",
+    name: "第一批次",
+    description: "",
+    status: "annotating",
+    priority: 0,
+    deadline: null,
+    assigned_user_ids: [],
+    annotator_id: null,
+    reviewer_id: null,
+    annotator: null,
+    reviewer: null,
+    total_tasks: 2,
+    completed_tasks: 0,
+    review_tasks: 2,
+    approved_tasks: 0,
+    rejected_tasks: 0,
+    progress_pct: 0,
+    created_by: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: null,
+    review_feedback: null,
+    reviewed_at: null,
+    reviewed_by: null,
+    admin_locked: false,
+    admin_lock_reason: null,
+    admin_locked_at: null,
+    admin_locked_by: null,
+  },
+];
 
 const task: TaskResponse = {
   id: "t1",
@@ -126,10 +162,20 @@ const video = location.search === "?video";
 
 function Fixture() {
   const [taskId, selectTask] = useState(task.id);
+  const [selectedBatchId, selectBatch] = useState<string | null>(null);
   const [selected, select] = useState<string | null>(null);
   const [candidates, setCandidates] = useState([prediction]);
+  const [sourceVisibility, setSourceVisibility] = useState<PredictionSourceVisibility>({
+    ml_backend: true,
+    external_import: true,
+  });
   const [annotations, setAnnotations] = useState([manual]);
   const [hiddenId, setHiddenId] = useState<string | null>(null);
+  const visibleCandidates = candidates.filter((box) =>
+    box.predictionSource === "external_import"
+      ? sourceVisibility.external_import
+      : sourceVisibility.ml_backend,
+  );
   return (
     <div className="grid h-screen grid-cols-[minmax(0,9fr)_minmax(0,11fr)]">
       <TaskQueuePanel
@@ -147,7 +193,9 @@ function Fixture() {
         isFetchingNextPage={false}
         onFetchNextPage={() => {}}
         onSelectTask={selectTask}
-        selectedBatchId={null}
+        batches={batches}
+        selectedBatchId={selectedBatchId}
+        onSelectBatch={selectBatch}
         width={180}
         onResize={() => {}}
       />
@@ -158,7 +206,25 @@ function Fixture() {
         onResize={() => {}}
         imageWidth={1000}
         imageHeight={500}
-        aiBoxes={video ? [] : candidates}
+        aiBoxes={video ? [] : visibleCandidates}
+        predictionSourceFilter={
+          video
+            ? undefined
+            : {
+                visibility: sourceVisibility,
+                counts: {
+                  ml_backend: candidates.filter((b) => b.predictionSource !== "external_import")
+                    .length,
+                  external_import: candidates.filter(
+                    (b) => b.predictionSource === "external_import",
+                  ).length,
+                },
+                totalCount: candidates.length,
+                visibleCount: visibleCandidates.length,
+                onToggle: (source, visible) =>
+                  setSourceVisibility((prev) => ({ ...prev, [source]: visible })),
+              }
+        }
         userBoxes={video ? [] : annotations}
         videoTrackPanel={
           video && (
