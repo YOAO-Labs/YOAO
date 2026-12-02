@@ -33,15 +33,16 @@ const STATUS_META: Record<BatchStatus, StatusMeta> = {
 interface Props {
   status: BatchStatus | string;
   compact?: boolean;
+  className?: string;
 }
 
-export function BatchStatusBadge({ status, compact }: Props) {
+export function BatchStatusBadge({ status, compact, className }: Props) {
   const meta = STATUS_META[status as BatchStatus] ?? {
     label: status,
     variant: "default" as BadgeVariant,
   };
   return (
-    <Badge variant={meta.variant}>
+    <Badge variant={meta.variant} className={className}>
       {!compact && meta.icon && <Icon name={meta.icon} size={10} />}
       {meta.label}
     </Badge>

@@ -326,8 +326,10 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
 
 export function NotificationsPopover({
   navigate: navigateExternal,
+  compact = false,
 }: {
   navigate?: GuardedNavigate;
+  compact?: boolean;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -468,11 +470,12 @@ export function NotificationsPopover({
         data-testid="notifications-trigger"
         onClick={() => setOpen((value) => !value)}
         className={clsx(
-          "relative inline-flex h-[30px] w-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
+          "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
+          compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
           open && "bg-muted",
         )}
       >
-        <Icon name="bell" size={15} />
+        <Icon name="bell" size={compact ? 14 : 15} />
         {badgeText !== null && (
           <span
             data-testid="notifications-unread-badge"

@@ -78,6 +78,15 @@ function cn(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(" ");
 }
 
+const TOPBAR_BTN_CLASS = "h-7 px-2.5 text-sm has-[>svg]:px-2.5";
+const TOPBAR_GHOST_BTN_CLASS =
+  "h-7 px-2 text-sm text-muted-foreground hover:text-foreground has-[>svg]:px-2 @max-[1100px]:w-7 @max-[1100px]:p-0 @max-[1100px]:has-[>svg]:px-0";
+const TOPBAR_ICON_BTN_CLASS =
+  "h-7 w-7 justify-center p-0 has-[>svg]:px-0 border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
+const TOPBAR_NAV_BTN_CLASS = "h-7 w-7 justify-center p-0 has-[>svg]:px-0";
+const TOPBAR_AI_BTN_CLASS =
+  "h-7 px-2.5 text-sm has-[>svg]:px-2.5 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0 @max-[1100px]:has-[>svg]:px-0";
+
 export function Topbar({
   projectName,
   projectDisplayId,
@@ -182,7 +191,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-32 max-w-full shrink-0 rounded border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
+      className="h-7 w-32 max-w-full shrink-0 rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -213,7 +222,7 @@ export function Topbar({
       className="@container shrink-0 min-w-0 bg-card border-b border-border"
     >
       <div className="relative flex items-center gap-3 px-4 py-2 @max-[700px]:gap-1 @max-[700px]:px-2">
-        <div className="flex flex-initial items-center gap-2.5 min-w-0 max-w-[360px] @max-[1100px]:flex-none @max-[1100px]:gap-0">
+        <div className="flex flex-[0_2_auto] items-center gap-2.5 min-w-0 max-w-[360px] @max-[1100px]:flex-none @max-[1100px]:gap-0">
           <div className="flex shrink-0 items-center gap-0.5">
             {onBack && (
               <Button
@@ -222,7 +231,7 @@ export function Topbar({
                 onClick={onBack}
                 title="返回"
                 aria-label="返回"
-                className="px-2 py-1 text-muted-foreground @max-[1100px]:w-7 @max-[1100px]:p-0"
+                className={TOPBAR_GHOST_BTN_CLASS}
               >
                 <Icon name="chevLeft" size={13} />
                 <span className="@max-[1100px]:hidden">返回</span>
@@ -241,13 +250,16 @@ export function Topbar({
                 }
                 aria-label="左侧面板"
                 aria-expanded={sides.left === "open"}
-                className="justify-center w-7 h-7 p-0 border-transparent rounded-[var(--radius-sm)] bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+                className={cn(
+                  TOPBAR_ICON_BTN_CLASS,
+                  "aria-expanded:bg-muted aria-expanded:text-foreground",
+                )}
               >
                 <Icon name="panelLeft" size={14} />
               </Button>
             )}
           </div>
-          <span className="shrink-0 w-px h-[18px] bg-border @max-[1100px]:hidden" />
+          <span className="shrink-0 w-px h-4 bg-border @max-[1100px]:hidden" />
           <span
             className="flex-auto min-w-0 overflow-hidden text-sm font-semibold text-foreground truncate @max-[1100px]:hidden"
             title={projectName}
@@ -256,14 +268,14 @@ export function Topbar({
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:p-0 @max-[700px]:gap-0.5">
+        <div className="flex min-w-0 flex-auto items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:p-0 @max-[1000px]:[&>button]:has-[>svg]:px-0 @max-[700px]:gap-0.5">
           <div className="flex items-center gap-2.5 min-w-0 @max-[700px]:hidden">
-            <span className="mono shrink-0 text-xs text-muted-foreground @max-[1400px]:hidden">
+            <span className="mono font-mono shrink-0 text-sm text-muted-foreground @max-[1400px]:hidden">
               {projectDisplayId}
             </span>
             <span className="shrink-0 w-px h-4 bg-border @max-[1400px]:hidden" />
             <span
-              className="mono truncate text-sm font-semibold text-foreground"
+              className="mono font-mono truncate text-sm font-semibold text-foreground"
               title={task?.display_id}
             >
               {task?.display_id ?? "—"}
@@ -275,13 +287,13 @@ export function Topbar({
               {task?.file_name ?? "—"}
             </span>
             {indexLabel && (
-              <span className="mono shrink-0 px-2 py-0.5 text-xs font-medium text-muted-foreground tracking-[0.2px] bg-muted border border-border rounded-full @max-[900px]:hidden">
+              <span className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
                 {indexLabel}
               </span>
             )}
             {batchStatus === "pre_annotated" && (
-              <div className="shrink-0 @max-[1400px]:hidden">
-                <BatchStatusBadge status="pre_annotated" />
+              <div className="flex shrink-0 items-center @max-[1400px]:hidden">
+                <BatchStatusBadge status="pre_annotated" className="h-7 px-2 py-0 text-sm" />
               </div>
             )}
             {(task?.assignee || task?.reviewer) && (
@@ -298,7 +310,7 @@ export function Topbar({
             onClick={onPrev}
             title="上一个任务"
             aria-label="上一个任务"
-            className="w-7 p-0"
+            className={TOPBAR_NAV_BTN_CLASS}
           >
             <Icon name="chevLeft" size={13} />
           </Button>
@@ -312,6 +324,7 @@ export function Topbar({
                 aria-label="通过"
                 data-testid="review-approve"
                 title="通过 (A)"
+                className={TOPBAR_BTN_CLASS}
               >
                 <Icon name="check" size={13} />
                 <span className="@max-[1000px]:hidden">通过</span>
@@ -324,6 +337,7 @@ export function Topbar({
                 aria-label="退回"
                 data-testid="review-reject"
                 title="退回 (R)"
+                className={TOPBAR_BTN_CLASS}
               >
                 <Icon name="x" size={12} />
                 <span className="@max-[1000px]:hidden">退回</span>
@@ -337,6 +351,7 @@ export function Topbar({
               disabled={!canWithdraw || isWithdrawing || !onWithdraw}
               aria-label="撤回提交"
               title={canWithdraw ? "撤回提交，回到编辑态" : "审核员已介入，无法撤回"}
+              className={TOPBAR_BTN_CLASS}
             >
               <Icon name="chevLeft" size={13} />
               <span className="@max-[1000px]:hidden">撤回提交</span>
@@ -349,6 +364,7 @@ export function Topbar({
               disabled={!canReopen || isReopening || !onReopen}
               aria-label="继续编辑"
               title="重开任务，回到编辑态"
+              className={TOPBAR_BTN_CLASS}
             >
               <Icon name="edit" size={13} />
               <span className="@max-[1000px]:hidden">继续编辑</span>
@@ -363,6 +379,7 @@ export function Topbar({
                 title={submitLabel}
                 aria-label={submitLabel}
                 data-testid="workbench-submit"
+                className={TOPBAR_BTN_CLASS}
               >
                 <Icon name="check" size={13} />
                 <span className="@max-[1000px]:hidden">{submitLabel}</span>
@@ -375,6 +392,7 @@ export function Topbar({
                   title="图像损坏 / 无目标 / 不清晰时跳过本题"
                   aria-label="跳过"
                   data-testid="workbench-skip"
+                  className={TOPBAR_BTN_CLASS}
                 >
                   <Icon name="x" size={12} />
                   <span className="@max-[1000px]:hidden">跳过</span>
@@ -387,7 +405,7 @@ export function Topbar({
             onClick={onNext}
             title="下一个任务"
             aria-label="下一个任务"
-            className="w-7 p-0"
+            className={TOPBAR_NAV_BTN_CLASS}
           >
             <Icon name="chevRight" size={13} />
           </Button>
@@ -403,7 +421,7 @@ export function Topbar({
                     size="sm"
                     onClick={toggle}
                     title="智能切题 (N / U)"
-                    className={cn("px-1 py-1 text-muted-foreground ml-0.5", open && "bg-muted")}
+                    className={cn(TOPBAR_ICON_BTN_CLASS, open && "bg-muted")}
                   >
                     <Icon name="wandSparkles" size={13} />
                   </Button>
@@ -416,14 +434,14 @@ export function Topbar({
               onClick={onShowHotkeys}
               title="快捷键 (?)"
               aria-label="快捷键"
-              className="mono px-1 py-1 text-muted-foreground"
+              className={cn(TOPBAR_ICON_BTN_CLASS, "font-mono text-sm")}
             >
               ?
             </Button>
           </div>
         </div>
         <div className="relative flex shrink-0 items-center justify-end gap-1.5 [&>button]:shrink-0 [&>button]:whitespace-nowrap @max-[700px]:gap-0.5">
-          <div className="@max-[1100px]:hidden">{reviewInfoSlot}</div>
+          {reviewInfoSlot && <div className="@max-[1100px]:hidden">{reviewInfoSlot}</div>}
           {showThr && confThreshold !== undefined && (
             <span className="mono absolute top-[calc(100%+6px)] right-0 z-local-overlay inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-status-info pointer-events-none bg-status-info-soft border border-violet-500/30 rounded-full shadow-md">
               <span className="w-1.5 h-1.5 bg-violet-600 dark:bg-violet-400 rounded-full" />
@@ -447,7 +465,7 @@ export function Topbar({
                         ? "聚焦画布级多目标追踪"
                         : "打开追踪面板，发现或播种多个新目标"
                   }
-                  className="h-7 px-3 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
+                  className={TOPBAR_AI_BTN_CLASS}
                   data-testid="workbench-ai-tracker"
                 >
                   {trackerRunning ? (
@@ -477,7 +495,7 @@ export function Topbar({
                         ? `聚焦${aiLabel} AI 面板`
                         : `打开${aiLabel} AI 面板，对${isVideoTask ? "当前帧" : "当前图片"}运行 AI`
                   }
-                  className="h-7 px-3 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0"
+                  className={TOPBAR_AI_BTN_CLASS}
                   data-testid="workbench-ai-single"
                 >
                   {aiRunning ? (
@@ -497,7 +515,7 @@ export function Topbar({
           {guideSlot && <div className="flex shrink-0 items-center">{guideSlot}</div>}
           {onNotificationNavigate && (
             <Suspense fallback={null}>
-              <NotificationsPopover navigate={onNotificationNavigate} />
+              <NotificationsPopover navigate={onNotificationNavigate} compact />
             </Suspense>
           )}
           <div className="flex items-center gap-1.5 @max-[1000px]:hidden">
@@ -508,7 +526,7 @@ export function Topbar({
               title="报告 Bug / 提交反馈"
               aria-label="报告 Bug / 提交反馈"
               data-testid="workbench-report-bug"
-              className="justify-center w-7 h-7 p-0 text-muted-foreground bg-transparent border-transparent rounded-[var(--radius-sm)] shadow-none hover:text-foreground hover:bg-muted"
+              className={TOPBAR_ICON_BTN_CLASS}
             >
               <Icon name="bug" size={14} />
             </Button>
@@ -518,7 +536,7 @@ export function Topbar({
               onClick={() => setTheme(nextTheme)}
               title={themeTitle}
               aria-label={themeTitle}
-              className="justify-center w-7 h-7 p-0 text-muted-foreground bg-transparent border-transparent rounded-[var(--radius-sm)] shadow-none hover:text-foreground hover:bg-muted"
+              className={TOPBAR_ICON_BTN_CLASS}
             >
               <Icon name={themeIcon} size={14} />
             </Button>
@@ -530,7 +548,7 @@ export function Topbar({
                 onClick={onOpenWorkbenchSettings}
                 title="工作台设置"
                 aria-label="工作台设置"
-                className="justify-center w-7 h-7 p-0 text-muted-foreground bg-transparent border-transparent rounded-[var(--radius-sm)] shadow-none hover:text-foreground hover:bg-muted"
+                className={TOPBAR_ICON_BTN_CLASS}
               >
                 <Icon name="settings" size={14} />
               </Button>
@@ -553,7 +571,7 @@ export function Topbar({
                   ref={ref}
                   size="sm"
                   variant="ghost"
-                  className="w-7 p-0"
+                  className={cn(TOPBAR_ICON_BTN_CLASS, open && "bg-muted")}
                   title="更多工具"
                   aria-label="更多工具"
                   aria-haspopup="menu"
@@ -579,7 +597,10 @@ export function Topbar({
               }
               aria-label="右侧面板"
               aria-expanded={sides.right === "open"}
-              className="justify-center w-7 h-7 p-0 border-transparent rounded-[var(--radius-sm)] bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+              className={cn(
+                TOPBAR_ICON_BTN_CLASS,
+                "aria-expanded:bg-muted aria-expanded:text-foreground",
+              )}
             >
               <Icon name="panelRight" size={14} />
             </Button>

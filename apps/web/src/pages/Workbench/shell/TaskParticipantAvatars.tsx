@@ -24,9 +24,17 @@ function ParticipantAvatar({
   const label = `${role}：${name}${online ? "（在线）" : ""}`;
   const avatarUrl = resolveAvatarUrl(user.avatar_ref);
   return (
-    <Avatar size="sm" className="overflow-visible" role="img" aria-label={label} title={label}>
+    <Avatar
+      size="sm"
+      className="size-7 data-[size=sm]:size-7 overflow-visible"
+      role="img"
+      aria-label={label}
+      title={label}
+    >
       {avatarUrl && <AvatarImage src={avatarUrl} alt="" className="rounded-full object-cover" />}
-      <AvatarFallback>{avatarInitial(user.name, user.email, user.avatar_initial)}</AvatarFallback>
+      <AvatarFallback className="text-sm group-data-[size=sm]/avatar:text-sm">
+        {avatarInitial(user.name, user.email, user.avatar_initial)}
+      </AvatarFallback>
       {online && <AvatarBadge className="bg-status-positive ring-card" aria-hidden="true" />}
     </Avatar>
   );
