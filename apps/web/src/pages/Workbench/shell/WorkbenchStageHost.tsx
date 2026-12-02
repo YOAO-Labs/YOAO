@@ -49,10 +49,7 @@ import type {
 } from "../stage/VideoPlaybackOverlay";
 import type { VideoManagedTrackAnnotation, VideoSamPrompt } from "../stage/videoStageTypes";
 import type { VideoMaskCandidate } from "../stage/videoMaskFrames";
-import { ImageWorkbench } from "../stages/image/ImageWorkbench";
 import type { StageKind } from "../stages/types";
-const ThreeDWorkbench = lazy(() => import("../stages/three-d/ThreeDWorkbench"));
-import { VideoWorkbench } from "../stages/video/VideoWorkbench";
 import type { VideoSamCandidateShape } from "../stage/VideoSamCandidateOverlay";
 import type {
   VideoConvertOptions,
@@ -68,6 +65,45 @@ import type { WorkbenchImageSource } from "../stage/imagePyramid";
 import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCoordinator";
 import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
+
+import { VideoWorkbench } from "../stages/video/VideoWorkbench";
+import { stageModules } from "../stages/stageModules";
+
+const ImageWorkbench = lazy(stageModules.image);
+const ThreeDWorkbench = lazy(stageModules["3d"]);
+const stageLoadingText: Record<StageKind, string> = {
+  image: "加载图片画布…",
+  video: "加载视频画布…",
+  "3d": "加载点云查看器…",
+};
+
+function StageViewport({
+  kind,
+  children,
+  overlays,
+}: {
+  kind: StageKind;
+  children: ReactNode;
+  overlays: ReactNode;
+}) {
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col" data-workbench-stage>
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            className="flex flex-1 items-center justify-center text-sm text-muted-foreground"
+          >
+            {stageLoadingText[kind]}
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+      {kind === "3d" && overlays}
+    </div>
+  );
+}
 
 type Geom = { x: number; y: number; w: number; h: number };
 type StageGeometry = { imgW: number; imgH: number; vpSize: { w: number; h: number } };
@@ -121,6 +157,7 @@ interface WorkbenchStageHostCommonProps {
 }
 
 interface WorkbenchStageHostVideoProps {
+  originalIdentityPath?: string | null;
   videoManifest: TaskVideoManifestResponse | undefined;
   videoFrameTimetable?: TaskVideoFrameTimetableResponse;
   videoManifestLoading?: boolean;
@@ -380,6 +417,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
           ? editors
           : undefined;
     const {
+      originalIdentityPath,
       videoManifest,
       videoFrameTimetable,
       videoManifestLoading,
@@ -525,50 +563,43 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onOpenAnnotationComments,
     } = editorProps ?? ({} as WorkbenchStageHostEditorProps);
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col" data-workbench-stage>
+      <StageViewport kind={stageKind} overlays={overlays}>
         {stageKind === "3d" ? (
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                加载点云查看器…
-              </div>
-            }
-          >
-            <ThreeDWorkbench
-              taskId={taskId}
-              readOnly={readOnly}
-              selectedId={selectedId}
-              selectedIds={selectedIds}
-              onSelectBox={onSelectBox}
-              activeClass={activeClass}
-              threeDTool={threeDTool}
-              onSetThreeDTool={onSetThreeDTool}
-              onCrossFramePropagate={onCrossFramePropagate}
-              onCrossFramePropagateBatch={onCrossFramePropagateBatch}
-              onCrossFramePropagateToTask={onCrossFramePropagateToTask}
-              onCrossFrameInterpolate={onCrossFrameInterpolate}
-              onNavigateSceneFrame={onNavigateSceneFrame}
-              playbackActive={scenePlaybackActive}
-              onPlaybackActiveChange={onScenePlaybackActiveChange}
-              playbackBlockedReason={scenePlaybackBlockedReason}
-              rightSidebarOpen={rightSidebarOpen}
-              rightSidebarWidth={rightSidebarWidth}
-              triViewFloat={workbenchLayout.triViewFloat}
-              cameraPanels={workbenchLayout.cameraPanels}
-              pointcloudCamera={workbenchLayout.pointcloudCamera}
-              onWorkbenchLayoutChange={onWorkbenchLayoutChange}
-              workbenchCommon={workbenchCommon}
-              workbenchPointcloud={workbenchPointcloud}
-              workbenchConfigLoaded={workbenchConfigLoaded}
-              onWorkbenchConfigChange={onWorkbenchConfigChange}
-              onWorkbenchConfigUpdate={onWorkbenchConfigUpdate}
-              box3dDefaultSize={stageProjectRenderingConfig?.box3dDefaultSize ?? null}
-              petDock={petDock}
-            />
-          </Suspense>
+          <ThreeDWorkbench
+            taskId={taskId}
+            readOnly={readOnly}
+            selectedId={selectedId}
+            selectedIds={selectedIds}
+            onSelectBox={onSelectBox}
+            activeClass={activeClass}
+            threeDTool={threeDTool}
+            onSetThreeDTool={onSetThreeDTool}
+            onCrossFramePropagate={onCrossFramePropagate}
+            onCrossFramePropagateBatch={onCrossFramePropagateBatch}
+            onCrossFramePropagateToTask={onCrossFramePropagateToTask}
+            onCrossFrameInterpolate={onCrossFrameInterpolate}
+            onNavigateSceneFrame={onNavigateSceneFrame}
+            playbackActive={scenePlaybackActive}
+            onPlaybackActiveChange={onScenePlaybackActiveChange}
+            playbackBlockedReason={scenePlaybackBlockedReason}
+            rightSidebarOpen={rightSidebarOpen}
+            rightSidebarWidth={rightSidebarWidth}
+            triViewFloat={workbenchLayout.triViewFloat}
+            cameraPanels={workbenchLayout.cameraPanels}
+            pointcloudCamera={workbenchLayout.pointcloudCamera}
+            onWorkbenchLayoutChange={onWorkbenchLayoutChange}
+            workbenchCommon={workbenchCommon}
+            workbenchPointcloud={workbenchPointcloud}
+            workbenchConfigLoaded={workbenchConfigLoaded}
+            onWorkbenchConfigChange={onWorkbenchConfigChange}
+            onWorkbenchConfigUpdate={onWorkbenchConfigUpdate}
+            box3dDefaultSize={stageProjectRenderingConfig?.box3dDefaultSize ?? null}
+            petDock={petDock}
+          />
         ) : stageKind === "video" ? (
           <VideoWorkbench
             taskId={taskId}
+            originalIdentityPath={originalIdentityPath}
             overlays={overlays}
             maskCompareStore={maskCompareStore}
             ref={ref}
@@ -744,8 +775,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onOpenAnnotationComments={onOpenAnnotationComments}
           />
         )}
-        {stageKind === "3d" && overlays}
-      </div>
+      </StageViewport>
     );
   },
 );

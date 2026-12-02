@@ -19,6 +19,7 @@ import { randomId } from "@/utils/id";
 import { captureOriginalOwner, isOriginalOwnerCurrent, originalOwnerKey } from "@/api/originals";
 import { readOriginalImage } from "@/utils/originalImageCache";
 import { useProject, useUpdateProject } from "@/hooks/useProjects";
+import { workbenchQueueParams } from "@/hooks/workbenchOpeningQueries";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useProjectPipelines } from "@/hooks/useProjectPipelines";
 import {
@@ -516,10 +517,7 @@ export function useWorkbenchShellModel({
   }, [batchList, currentProject?.video_collaboration?.enabled, isOwner, meUserId, mode]);
 
   const taskListParams = useMemo(
-    () => ({
-      ...(mode === "review" ? { status: "review" as const } : {}),
-      ...(selectedBatchId ? { batch_id: selectedBatchId } : {}),
-    }),
+    () => workbenchQueueParams(mode, selectedBatchId),
     [mode, selectedBatchId],
   );
   const {
@@ -528,7 +526,7 @@ export function useWorkbenchShellModel({
     isFetchingNextPage,
     fetchNextPage,
     isLoading: isTaskListLoading,
-  } = useTaskList(projectId, taskListParams);
+  } = useTaskList(routeId, taskListParams);
   const taskPages = taskListData?.pages;
   const tasks = useMemo(() => taskPages?.flatMap((p) => p.items) ?? [], [taskPages]);
   const tasksTotal = taskListData?.pages[0]?.total ?? tasks.length;
@@ -539,6 +537,13 @@ export function useWorkbenchShellModel({
     requestedTaskId && !requestedTaskLoaded && discussionRequest.status !== "invalid",
   );
   const directTaskQuery = useTask(shouldLoadDirectTask ? requestedTaskId! : "");
+  const directTask =
+    shouldLoadDirectTask &&
+    directTaskQuery.isSuccess &&
+    directTaskQuery.data.id === requestedTaskId &&
+    directTaskQuery.data.project_id === projectId
+      ? directTaskQuery.data
+      : undefined;
 
   const discussionDraftStore = useDiscussionDraftStore();
   const is3DProject = currentProject?.type_key === "lidar";
@@ -633,30 +638,22 @@ export function useWorkbenchShellModel({
   }, [s.confThreshold]);
 
   const task: TaskResponse | undefined = useMemo(() => {
+    if (!projectId) return undefined;
     const loaded = tasks.find((t) => t.id === currentTaskId);
     if (loaded) return loaded;
     if (pendingDiscussionTaskSwitch && currentTaskId) {
       const admitted = queryClient.getQueryData<TaskResponse>(["task", currentTaskId]);
       return admitted?.project_id === projectId ? admitted : undefined;
     }
-    const directTask = shouldLoadDirectTask ? directTaskQuery.data : undefined;
-    if (
-      directTask &&
-      (discussionRequest.status === "none" || directTask.project_id === projectId) &&
-      (directTask.id === requestedTaskId || !currentTaskId || directTask.id === currentTaskId)
-    ) {
-      return directTask;
-    }
+    if (directTask) return directTask;
     if (requestedTaskId) return undefined;
     return tasks[0];
   }, [
     tasks,
     currentTaskId,
     requestedTaskId,
-    shouldLoadDirectTask,
-    directTaskQuery.data,
+    directTask,
     pendingDiscussionTaskSwitch,
-    discussionRequest.status,
     queryClient,
     projectId,
   ]);
@@ -1026,10 +1023,10 @@ export function useWorkbenchShellModel({
   }, [closePropagateDialog, taskId, resetVideoStageUi]);
 
   const discussionTaskAvailable =
+    !!projectId &&
     discussionRequest.status === "valid" &&
-    (tasks.some((item) => item.id === discussionRequest.taskId) ||
-      (directTaskQuery.data?.id === discussionRequest.taskId &&
-        directTaskQuery.data.project_id === projectId));
+    (directTask?.id === discussionRequest.taskId ||
+      tasks.some((item) => item.id === discussionRequest.taskId));
   const discussionTaskError =
     discussionRequest.status !== "valid" || !shouldLoadDirectTask || !projectId
       ? null
@@ -1090,8 +1087,8 @@ export function useWorkbenchShellModel({
   ]);
 
   useEffect(() => {
-    if (discussionRequest.status !== "none") return;
-    if (tasks.length === 0 && !directTaskQuery.data) return;
+    if (discussionRequest.status !== "none" || !projectId) return;
+    if (tasks.length === 0 && !directTask) return;
     const localUrlSync = resolveLocalTaskUrlSync(requestedTaskId, pendingLocalTaskIdRef.current);
     if (localUrlSync.clearPendingTarget) {
       pendingLocalTaskIdRef.current = null;
@@ -1114,7 +1111,7 @@ export function useWorkbenchShellModel({
       }
       return;
     }
-    if (requestedTaskId && tasks.some((t) => t.id === requestedTaskId)) {
+    if (requestedTaskId && (directTask || tasks.some((t) => t.id === requestedTaskId))) {
       if (currentTaskId !== requestedTaskId) {
         if (!currentTaskId) {
           setCurrentTaskId(requestedTaskId);
@@ -1131,25 +1128,7 @@ export function useWorkbenchShellModel({
       }
       return;
     }
-    if (requestedTaskId) {
-      if (directTaskQuery.data?.id === requestedTaskId) {
-        if (currentTaskId !== requestedTaskId) {
-          if (!currentTaskId) {
-            setCurrentTaskId(requestedTaskId);
-            setSelectedId(null);
-            taskNavigationScheduler.syncCommittedTask(requestedTaskId);
-          } else {
-            const previousTaskId = currentTaskId;
-            void selectTask(requestedTaskId, { fromUrl: true }).then((allowed) => {
-              if (!allowed && navigationIdentityRef.current.currentTaskId === previousTaskId) {
-                updateUrl({ taskId: previousTaskId, replace: true, maskGuardApproved: true });
-              }
-            });
-          }
-        }
-      }
-      return;
-    }
+    if (requestedTaskId) return;
     if (!requestedTaskId && currentTaskId && tasks.some((t) => t.id === currentTaskId)) return;
 
     const workbenchMemoryScope = meUserId ? `${meUserId}:${mode}` : mode;
@@ -1175,7 +1154,8 @@ export function useWorkbenchShellModel({
     selectTask,
     mode,
     meUserId,
-    directTaskQuery.data,
+    projectId,
+    directTask,
     taskNavigationScheduler,
     updateUrl,
   ]);
@@ -5150,6 +5130,9 @@ export function useWorkbenchShellModel({
       taskId,
     ],
   );
+  const canOpenDirectTask =
+    directTask && task === directTask && (!currentTaskId || currentTaskId === directTask.id);
+  const waitingForTaskList = isTaskListLoading && !canOpenDirectTask;
   const discussionNavigationOwner = useDiscussionNavigation({
     navigationKey: discussionNavigationKey,
     request: discussionTaskError
@@ -5157,7 +5140,7 @@ export function useWorkbenchShellModel({
       : discussionRequest,
     projectId,
     taskId:
-      isProjectLoading || isTaskListLoading || (shouldLoadDirectTask && directTaskQuery.isLoading)
+      isProjectLoading || waitingForTaskList || (shouldLoadDirectTask && directTaskQuery.isLoading)
         ? null
         : taskId,
     reveal: () => workspaceCommands.current?.show("discussion"),
@@ -5198,7 +5181,7 @@ export function useWorkbenchShellModel({
 
   if (
     isProjectLoading ||
-    isTaskListLoading ||
+    waitingForTaskList ||
     (shouldLoadDirectTask && directTaskQuery.isLoading && !pendingDiscussionTaskSwitch)
   ) {
     return { kind: "loading" };
@@ -5228,12 +5211,12 @@ export function useWorkbenchShellModel({
     };
   }
 
-  if (!task && shouldLoadDirectTask && directTaskQuery.isError) {
+  if (!task && shouldLoadDirectTask && (directTaskQuery.isError || directTaskQuery.data)) {
     return {
       kind: "empty",
       emptyState: {
         icon: "warning",
-        message: "任务不存在或无访问权限",
+        message: directTaskQuery.isError ? "任务不存在或无访问权限" : "任务不属于当前项目",
         onBack,
       },
     };
@@ -5433,6 +5416,7 @@ export function useWorkbenchShellModel({
       activeClass: s.activeClass,
       recentClasses,
       tasks,
+      isTaskListLoading,
       taskId,
       taskIdx,
       hasNextPage,
@@ -5902,6 +5886,7 @@ export function useWorkbenchShellModel({
         ),
       },
       video: {
+        originalIdentityPath: task.file_type === "video" ? task.original_identity_path : null,
         videoManifest: videoManifest.data,
         videoManifestLoading: videoManifest.isLoading,
         videoFrameTimetable: videoFrameTimetable.data,

@@ -1,7 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 
-import { GuideMarkdownView } from "@/components/markdown/GuideMarkdownView";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useGuideAssets } from "@/hooks/useGuideAssets";
@@ -19,6 +18,8 @@ import {
   WORKBENCH_DIALOG_CONTENT_CLASS,
   workbenchDialogOverlayClass,
 } from "../shell/workbenchDialogClasses";
+
+const GuideMarkdownView = lazy(() => import("@/components/markdown/GuideMarkdownView"));
 
 export interface GuidePanelProps {
   projectId: string;
@@ -191,12 +192,20 @@ export function GuidePanel({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-8 md:py-7">
           <div className="mx-auto w-full max-w-3xl">
-            <GuideMarkdownView
-              content={trimmed}
-              resolveImage={resolveImage}
-              imageScope={JSON.stringify([scopeKey, imageScope])}
-              modalContainerRef={dialogContentRef as RefObject<HTMLElement | null>}
-            />
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  加载指引正文…
+                </p>
+              }
+            >
+              <GuideMarkdownView
+                content={trimmed}
+                resolveImage={resolveImage}
+                imageScope={JSON.stringify([scopeKey, imageScope])}
+                modalContainerRef={dialogContentRef as RefObject<HTMLElement | null>}
+              />
+            </Suspense>
           </div>
         </div>
 

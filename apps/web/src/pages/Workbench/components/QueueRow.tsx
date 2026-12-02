@@ -78,7 +78,6 @@ export function QueueText({ text, className }: { text: string; className?: strin
     const observer = new ResizeObserver(update);
     observer.observe(box);
     observer.observe(full);
-    update();
     return () => observer.disconnect();
   }, [line]);
   return (

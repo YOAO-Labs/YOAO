@@ -1,7 +1,7 @@
 import { CopyButton } from "@/components/ui/CopyButton";
 import { CopyableError } from "@/components/ui/CopyableError";
 import React from "react";
-import * as Sentry from "@sentry/react";
+import { reportComponentError } from "@/utils/errorReporting";
 
 import styles from "./ErrorBoundary.module.css";
 
@@ -23,7 +23,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error("[ErrorBoundary]", error, info.componentStack);
-    Sentry.captureException(error, { extra: { componentStack: info.componentStack } });
+    reportComponentError(error, info.componentStack);
   }
 
   reset = () => this.setState({ error: null });

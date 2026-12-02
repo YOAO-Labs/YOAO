@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import * as Sentry from "@sentry/react";
+import { initializeErrorReporting } from "./utils/errorReporting";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initThemeFromStorage } from "./hooks/useTheme";
@@ -12,16 +12,6 @@ import { bindSettingsHistoryGuard } from "./pages/Settings/useUnsavedSettingsGua
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles/shadcn.css";
-
-const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN as string | undefined;
-if (SENTRY_DSN) {
-  Sentry.init({
-    dsn: SENTRY_DSN,
-    environment: import.meta.env.MODE ?? "development",
-    tracesSampleRate: 0.1,
-    integrations: [Sentry.browserTracingIntegration()],
-  });
-}
 
 initThemeFromStorage();
 
@@ -43,14 +33,16 @@ if (import.meta.hot)
     unbindSettingsHistoryGuard();
   });
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <App />
-        </BrowserRouter>
-      </QueryClientProvider>
-    </ErrorBoundary>
-  </React.StrictMode>,
-);
+void initializeErrorReporting().then(() => {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <App />
+          </BrowserRouter>
+        </QueryClientProvider>
+      </ErrorBoundary>
+    </React.StrictMode>,
+  );
+});

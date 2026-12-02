@@ -2,7 +2,17 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
 import { FilterGroup } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -1316,8 +1326,10 @@ function BoxesList({
     onSelect(box.id, { shift: !!shift });
   };
 
+  const rowKey = useCallback((index: number) => rows[index].key, [rows]);
   const virtualizer = useVirtualizer({
     count: rows.length,
+    getItemKey: rowKey,
     getScrollElement: () => parentRef.current,
     estimateSize: (i) => {
       const row = rows[i];
@@ -1356,12 +1368,10 @@ function BoxesList({
         >
           <div
             className="relative h-[var(--ai-inspector-list-height)]"
-            ref={(node) => {
-              node?.style.setProperty(
-                "--ai-inspector-list-height",
-                `${virtualizer.getTotalSize()}px`,
-              );
-            }}
+            // eslint-disable-next-line no-restricted-syntax -- The virtualizer measures the total scroll height.
+            style={
+              { "--ai-inspector-list-height": `${virtualizer.getTotalSize()}px` } as CSSProperties
+            }
           >
             {items.map((vItem) => {
               const r = rows[vItem.index];
@@ -1373,10 +1383,9 @@ function BoxesList({
                   data-workbench-video-tool-command={
                     onSelectVideoObject && (r.kind === "ai" || r.kind === "user") ? "" : undefined
                   }
-                  ref={(node) => {
-                    virtualizer.measureElement(node);
-                    node?.style.setProperty("--ai-inspector-row-y", `${vItem.start}px`);
-                  }}
+                  ref={virtualizer.measureElement}
+                  // eslint-disable-next-line no-restricted-syntax -- Each measured row supplies its current scroll offset.
+                  style={{ "--ai-inspector-row-y": `${vItem.start}px` } as CSSProperties}
                   className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
                 >
                   {r.kind === "ai" && (

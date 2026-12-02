@@ -1,5 +1,6 @@
 import { useEffect, lazy, useRef, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { WorkbenchLoader } from "@/components/routing/WorkbenchLoader";
 import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
@@ -246,7 +247,7 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
 
   return (
     <div className={styles.fullScreenWorkbench} data-density="workbench">
-      <Suspense fallback={<PageLoader />}>
+      <Suspense fallback={<WorkbenchLoader mode={mode} />}>
         <WorkbenchPage mode={mode} />
       </Suspense>
       <ToastRack />

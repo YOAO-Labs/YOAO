@@ -30,7 +30,7 @@ import {
   videoMetadataRetryDelay,
 } from "@/api/videoDerivatives";
 
-const TASK_PAGE_SIZE = 100;
+import { taskListOptions, taskOptions } from "./workbenchOpeningQueries";
 
 export class ConflictError extends Error {
   constructor(
@@ -43,18 +43,7 @@ export class ConflictError extends Error {
 }
 
 export function useTaskList(projectId: string | undefined, params?: TaskListParams) {
-  return useInfiniteQuery({
-    queryKey: ["tasks", projectId, params],
-    queryFn: ({ pageParam, signal }: { pageParam: string | undefined; signal: AbortSignal }) =>
-      tasksApi.listByProject(
-        projectId!,
-        { ...params, limit: params?.limit ?? TASK_PAGE_SIZE, cursor: pageParam },
-        { signal },
-      ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
-    enabled: !!projectId,
-  });
+  return useInfiniteQuery(taskListOptions(projectId, params));
 }
 
 export function flattenTaskPages(
@@ -83,11 +72,7 @@ export function useNextTask(projectId: string | undefined, batchId?: string) {
 }
 
 export function useTask(id: string) {
-  return useQuery({
-    queryKey: ["task", id],
-    queryFn: ({ signal }) => tasksApi.get(id, { signal }),
-    enabled: !!id,
-  });
+  return useQuery(taskOptions(id));
 }
 
 export function useMaskCapabilities(taskId: string | null | undefined, enabled = true) {

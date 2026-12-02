@@ -42,6 +42,7 @@ interface TaskQueuePanelProps {
   activeClass: string;
   recentClasses?: string[];
   tasks: TaskResponse[];
+  isTaskListLoading?: boolean;
   taskId: string | undefined;
   taskIdx: number;
   hasNextPage: boolean | undefined;
@@ -208,6 +209,7 @@ export function TaskQueuePanel({
   activeClass,
   recentClasses,
   tasks,
+  isTaskListLoading,
   taskId,
   taskIdx,
   hasNextPage,
@@ -392,12 +394,14 @@ export function TaskQueuePanel({
               <span
                 className="font-sans text-xs tabular-nums text-muted-foreground"
                 title={
-                  hasNextPage
-                    ? `已加载 ${tasks.length} / 共 ${totalCount ?? tasks.length}（滚动加载更多）`
-                    : `共 ${totalCount ?? tasks.length}`
+                  isTaskListLoading
+                    ? undefined
+                    : hasNextPage
+                      ? `已加载 ${tasks.length} / 共 ${totalCount ?? tasks.length}（滚动加载更多）`
+                      : `共 ${totalCount ?? tasks.length}`
                 }
               >
-                {taskIdx + 1} / {tasks.length}
+                {isTaskListLoading ? "正在加载任务队列…" : `${taskIdx + 1} / ${tasks.length}`}
                 {totalCount != null && totalCount > tasks.length && (
                   <span className="opacity-70"> · 共 {totalCount}</span>
                 )}

@@ -51,7 +51,12 @@ export function getActiveWorkspacePreset(
     )?.id ?? "custom"
   );
 }
-export type ThreeDWorkspacePresetId = "box-refinement" | "sensor-fusion" | "point-segmentation";
+export const THREE_D_LAYOUT_PRESETS = [
+  { id: "box-refinement", label: "框体精修", description: "显示三视图，隐藏相机面板" },
+  { id: "sensor-fusion", label: "传感器融合", description: "显示相机，保留当前呈现模式" },
+  { id: "point-segmentation", label: "点级分割", description: "隐藏三视图和相机面板" },
+] as const;
+export type ThreeDWorkspacePresetId = (typeof THREE_D_LAYOUT_PRESETS)[number]["id"];
 export const DEFAULT_WORKSPACE_BOUNDS: WorkspaceBounds = { width: 1440, height: 800 };
 export const PANEL_DEFAULT_POSITION = {
   "task-queue": "left",

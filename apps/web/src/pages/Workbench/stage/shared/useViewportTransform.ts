@@ -60,24 +60,21 @@ export function useElementSize<T extends HTMLElement>(forwardedRef?: Ref<T>) {
   );
   useEffect(() => {
     if (!el) return;
+    const updateSize = ({ width, height }: DOMRectReadOnly) => {
+      if (width <= 0 || height <= 0) return;
+      setSize((previous) =>
+        previous.w === width && previous.h === height ? previous : { w: width, h: height },
+      );
+    };
     if (typeof ResizeObserver === "undefined") {
-      const update = () => {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) setSize({ w: r.width, h: r.height });
-      };
+      const update = () => updateSize(el.getBoundingClientRect());
       update();
       window.addEventListener("resize", update);
       return () => window.removeEventListener("resize", update);
     }
-    const initial = el.getBoundingClientRect();
-    if (initial.width > 0 && initial.height > 0) {
-      setSize({ w: initial.width, h: initial.height });
-    }
+    updateSize(el.getBoundingClientRect());
     const ro = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        const r = e.contentRect;
-        if (r.width > 0 && r.height > 0) setSize({ w: r.width, h: r.height });
-      }
+      for (const entry of entries) updateSize(entry.contentRect);
     });
     ro.observe(el);
     return () => ro.disconnect();

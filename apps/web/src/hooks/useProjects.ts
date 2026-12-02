@@ -1,3 +1,4 @@
+import { projectOptions } from "./workbenchOpeningQueries";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   projectsApi,
@@ -43,11 +44,7 @@ export function useProjectStats() {
 }
 
 export function useProject(id: string) {
-  return useQuery({
-    queryKey: ["project", id],
-    queryFn: () => projectsApi.get(id),
-    enabled: !!id,
-  });
+  return useQuery(projectOptions(id));
 }
 
 export function useProjectReadiness(id: string | undefined) {

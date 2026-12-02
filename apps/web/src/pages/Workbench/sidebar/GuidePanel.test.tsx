@@ -49,7 +49,7 @@ describe("GuidePanel", () => {
     mocks.state.saveError = null;
   });
 
-  it("keeps the guide closed until the trigger is activated and does not confirm on close", () => {
+  it("keeps the guide closed until the trigger is activated and does not confirm on close", async () => {
     renderGuide();
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -57,6 +57,7 @@ describe("GuidePanel", () => {
     const dialog = screen.getByRole("dialog", { name: "标注指引" });
     expect(dialog).toBeInTheDocument();
     expect(dialog).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "当前指南" })).toBeInTheDocument();
     const overlay = screen.getByTestId("wb-guide-overlay");
     expect(overlay).toHaveClass("backdrop-blur-overlay");
     fireEvent.pointerDown(overlay);

@@ -82,7 +82,41 @@ test.describe("verified original native video", () => {
           bearer: !!request.headers().authorization,
         });
     });
-    await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_id}`);
+    const projectGate = Promise.withResolvers<void>();
+    const mediaGate = Promise.withResolvers<void>();
+    let queueRequested = false;
+    await page.route(`**/api/v1/projects/${data.project_id}`, async (route) => {
+      await projectGate.promise;
+      await route.continue();
+    });
+    await page.route(
+      (url) =>
+        url.pathname === "/api/v1/tasks" && url.searchParams.get("project_id") === data.project_id,
+      async (route) => {
+        queueRequested = true;
+        await mediaGate.promise;
+        await route.continue();
+      },
+    );
+    await page.route(`**/api/v1/tasks/${data.task_id}/video/manifest`, async (route) => {
+      await mediaGate.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_id}`);
+      await expect.poll(() => queueRequested, { timeout: 20_000 }).toBe(true);
+      const prepared = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            `/api/v1/files/tasks/${data.task_id}/original-playback` &&
+          response.request().method() === "POST",
+      );
+      projectGate.resolve();
+      expect((await prepared).status()).toBe(200);
+    } finally {
+      projectGate.resolve();
+      mediaGate.resolve();
+    }
     await ready(page);
     const path = (await source(page).getAttribute("src"))!;
     const cookies = await page.context().cookies(new URL(path, page.url()).href);

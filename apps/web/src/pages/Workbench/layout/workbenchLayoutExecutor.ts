@@ -295,13 +295,14 @@ export function createWorkbenchLayoutExecutor(
     return value;
   };
   function syncConstraints() {
+    const { width: workspaceWidth } = getBounds();
     for (const group of api.groups) {
       if (["parking", "compact-overlay"].includes(group.id) || !group.panels.length) continue;
       const specs = group.panels.map((item) => WORKBENCH_PANEL_REGISTRY[item.id as PanelId]);
       const floating = group.api.location.type === "floating";
       const minimumWidth = Math.max(
         floating ? 320 : 0,
-        ...specs.map((spec) => panelMinimumWidth(spec.id, getBounds().width)),
+        ...specs.map((spec) => panelMinimumWidth(spec.id, workspaceWidth)),
       );
       const minimumHeight = Math.max(floating ? 320 : 0, ...specs.map((spec) => spec.minHeight));
       const signature = `${minimumWidth}:${minimumHeight}:${floating}`;
@@ -310,7 +311,7 @@ export function createWorkbenchLayoutExecutor(
       for (const item of group.panels) {
         const id = item.id as PanelId;
         item.api.setConstraints({
-          minimumWidth: panelMinimumWidth(id, getBounds().width),
+          minimumWidth: panelMinimumWidth(id, workspaceWidth),
           minimumHeight: WORKBENCH_PANEL_REGISTRY[id].minHeight,
         });
       }

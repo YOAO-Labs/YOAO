@@ -137,3 +137,25 @@ it("keeps a confirmed stage through same-session token/cache refresh and retires
     client.clear();
   }
 });
+
+it("keeps playback idle when the current task has no managed original identity", async () => {
+  const taskId = "11111111-1111-1111-1111-111111111111";
+  useAuthStore.getState().setAuth("token", { id: "alice" } as MeResponse);
+  vi.mocked(describeOriginal).mockClear();
+  await act(async () => {
+    render(
+      <VideoWorkbench
+        {...({
+          taskId,
+          originalIdentityPath: null,
+          manifest: {
+            task_id: taskId,
+            original_identity_path: `/api/v1/files/tasks/${taskId}/original-identity`,
+          },
+        } as VideoWorkbenchProps)}
+      />,
+    );
+  });
+  expect(screen.getByTestId("source")).toHaveTextContent("idle");
+  expect(describeOriginal).not.toHaveBeenCalled();
+});

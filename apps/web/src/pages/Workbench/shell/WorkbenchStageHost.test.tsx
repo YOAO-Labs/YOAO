@@ -158,7 +158,7 @@ function propsFor(stageKind: "image" | "video" | "3d"): StageHostProps {
 }
 
 describe("WorkbenchStageHost", () => {
-  it("stageKind=image: renders ImageWorkbench, not Video / 3d", () => {
+  it("stageKind=image: renders ImageWorkbench, not Video / 3d", async () => {
     const props = propsFor("image");
     const annotationCommentCounts = { a1: 3 };
     const onOpenAnnotationComments = vi.fn();
@@ -166,7 +166,7 @@ describe("WorkbenchStageHost", () => {
     props.editors!.onOpenAnnotationComments = onOpenAnnotationComments;
     render(<WorkbenchStageHost ref={createRef()} {...props} />);
 
-    expect(screen.getByTestId("image-workbench")).toBeTruthy();
+    expect(await screen.findByTestId("image-workbench")).toBeTruthy();
     expect(screen.queryByTestId("video-workbench")).toBeNull();
     expect(screen.queryByTestId("three-d-workbench")).toBeNull();
     expect(imageWorkbenchMock).toHaveBeenCalledWith(
@@ -174,7 +174,7 @@ describe("WorkbenchStageHost", () => {
     );
   });
 
-  it("stageKind=video: forwards overlays to the video viewport", () => {
+  it("stageKind=video: forwards overlays to the video viewport", async () => {
     const props = propsFor("video");
     const annotationCommentCounts = { track: 3 };
     const onOpenAnnotationComments = vi.fn();
@@ -190,7 +190,7 @@ describe("WorkbenchStageHost", () => {
     };
     render(<WorkbenchStageHost ref={createRef()} {...props} />);
 
-    expect(screen.getByTestId("video-workbench")).toBeTruthy();
+    expect(await screen.findByTestId("video-workbench")).toBeTruthy();
     expect(screen.queryByTestId("image-workbench")).toBeNull();
     expect(screen.queryByTestId("three-d-workbench")).toBeNull();
     expect(screen.getByTestId("overlays-content")).toBeTruthy();

@@ -38,6 +38,7 @@ import {
 import { useWorkbenchWorkspaceLayout } from "../state/useWorkbenchWorkspaceLayout";
 import { createWorkbenchLayoutExecutor } from "./workbenchLayoutExecutor";
 import {
+  THREE_D_LAYOUT_PRESETS,
   createWorkspacePreset,
   getActiveWorkspacePreset,
   migrateLegacyWorkspace,
@@ -71,7 +72,6 @@ import {
   useWorkbench3DLayout,
 } from "./Workbench3DLayoutContext";
 import { createWorkbenchViewportRegions } from "./workbenchViewportRegions";
-import { THREE_D_LAYOUT_PRESETS } from "../stages/three-d/ThreeDWorkbench.helpers";
 
 export interface WorkbenchDockWorkspaceProps {
   context: WorkspaceContext;
@@ -114,7 +114,8 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
   const layout = useWorkbench3DLayout();
   const setTarget = layout?.setTarget;
   const setPanelVisible = layout?.setPanelVisible;
-  const [visible, setVisible] = useState(api.isVisible);
+  const [visible, setVisible] = useState(() => isPanelContentVisible(api));
+  const [hasBeenVisible, setHasBeenVisible] = useState(visible);
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (element.current) element.current.inert = !visible;
@@ -126,7 +127,11 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
     return () => setTarget?.(api.id as ThreeDPanelId, null);
   }, [api.id, setTarget]);
   useEffect(() => {
-    const update = () => setVisible(isPanelContentVisible(api));
+    const update = () => {
+      const next = isPanelContentVisible(api);
+      setVisible(next);
+      if (next) setHasBeenVisible(true);
+    };
     let groupVisibility = api.group.api.onDidVisibilityChange(update);
     const subscriptions = [
       api.onDidVisibilityChange(update),
@@ -151,7 +156,9 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
       data-workbench-panel={api.id}
       aria-hidden={!visible}
     >
-      {slots[api.id as PanelId]}
+      {hasBeenVisible || !["history", "ai-task", "video-tracker"].includes(api.id)
+        ? slots[api.id as PanelId]
+        : null}
     </div>
   );
 }
@@ -558,12 +565,13 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         engine.recover(owner.snapshot);
       }
       hydration.current = { api, session, revision: owner.restoreRevision };
+      const workspaceWidth = bounds().width;
       for (const panel of api.panels) {
         const spec = WORKBENCH_PANEL_REGISTRY[panel.id as PanelId];
         panel.api.setTitle(workbenchPanelTitle(panel.id as PanelId, context));
         panel.api.setRenderer(spec.renderer);
         panel.api.setConstraints({
-          minimumWidth: panelMinimumWidth(panel.id as PanelId, bounds().width),
+          minimumWidth: panelMinimumWidth(panel.id as PanelId, workspaceWidth),
           minimumHeight: spec.minHeight,
         });
       }
@@ -578,7 +586,10 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         parking.header.hidden = true;
         parking.api.setVisible(false);
       }
-      for (const id of PERIPHERAL_PANELS) if (!availablePanels.includes(id)) engine.hide(id);
+      for (const id of PERIPHERAL_PANELS) {
+        if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking")
+          engine.hide(id);
+      }
       if (maximizeAfterHydration) {
         engine.syncConstraints();
         engine.toggleCanvasMaximized();

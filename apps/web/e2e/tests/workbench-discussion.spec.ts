@@ -337,6 +337,11 @@ test("失效讨论地址和跨项目任务不会永久加载或先显示错误�
       if (new URL(request.url()).pathname === `/api/v1/tasks/${data.task_ids[0]}/annotations`)
         foreignCanvasReads.push(request.method());
     });
+    await page.goto(`/projects/${foreign.id}/annotate?task=${data.task_ids[0]}`);
+    await expect(page.getByText("任务不属于当前项目", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("video-konva-stage")).toHaveCount(0);
+    expect(foreignCanvasReads).toEqual([]);
+
     await page.goto(
       `/projects/${foreign.id}/annotate?task=${data.task_ids[0]}&discussion=issues&issue=${root.id}`,
     );

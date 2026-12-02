@@ -1,6 +1,15 @@
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import type { VideoTrackContextBarProps } from "../../stage/VideoTrackContextBar";
-import { forwardRef, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { useOriginalVideoPlayback } from "@/hooks/useOriginalVideoPlayback";
 import type {
@@ -21,7 +30,7 @@ import type {
   VideoTrackPolylineGeometry,
 } from "@/types";
 import type { VideoStageControls } from "../../stage/videoStageControls";
-import { VideoKonvaStage } from "../../stage/VideoKonvaStage";
+import { stageModules } from "../stageModules";
 import type { VideoSamCandidateShape } from "../../stage/VideoSamCandidateOverlay";
 import type { AiBox } from "../../state/transforms";
 import type { WorkbenchCommonPreferences } from "@/api/auth";
@@ -59,6 +68,7 @@ type VideoGeometry =
   | VideoTrackPolylineGeometry;
 
 export interface VideoWorkbenchProps {
+  originalIdentityPath?: string | null;
   taskId: string | null;
   overlays?: ReactNode;
   maskCompareStore?: MaskCompareTileStore | null;
@@ -149,6 +159,8 @@ export interface VideoWorkbenchProps {
   onSeekIssueFrame?: (frame: number) => void;
 }
 
+const VideoKonvaStage = lazy(stageModules.video);
+
 const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps>(
   function VideoWorkbenchSession(
     {
@@ -156,6 +168,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       overlays,
       taskId,
       manifest: incomingManifest,
+      originalIdentityPath,
       frameTimetable,
       isLoading,
       error,
@@ -239,9 +252,11 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     const manifest = currentManifest ?? confirmedManifest.current;
     const [video, setVideo] = useState<HTMLVideoElement | null>(null);
     const [playbackActive, setPlaybackActive] = useState(false);
+    const playbackIdentityPath = manifest ? manifest.original_identity_path : originalIdentityPath;
     const original = useOriginalVideoPlayback({
       resource: taskId ? { kind: "task", taskId } : null,
-      identityPath: manifest?.original_identity_path,
+      identityPath:
+        originalIdentityPath === null || (error && !manifest) ? null : playbackIdentityPath,
       video,
       playbackActive,
     });
@@ -254,106 +269,117 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       [workbenchConfig.common],
     );
     return (
-      <VideoKonvaStage
-        key={original.contentKey ?? "pending-original"}
-        maskCompareStore={maskCompareStore}
-        overlays={overlays}
-        ref={ref}
-        manifest={playbackManifest}
-        onVideoNode={setVideo}
-        onPlaybackActiveChange={setPlaybackActive}
-        sourceStatus={original.status}
-        sourceContentKey={original.contentKey}
-        sourceError={
-          original.error ??
-          (manifest && !manifest.original_identity_path
-            ? "视频原件身份地址不可用，请刷新后重试"
-            : null)
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            className="flex flex-1 items-center justify-center text-sm text-muted-foreground"
+          >
+            加载视频画布…
+          </div>
         }
-        onSourceRetry={original.retry}
-        onSourceRecover={original.recover}
-        onSourcePrimed={original.onPrimed}
-        onPauseIntent={original.cancelResume}
-        isSourceReady={original.isSourceReady}
-        frameTimetable={frameTimetable}
-        isLoading={isLoading && !manifest}
-        error={error}
-        frameIndex={frameIndex}
-        autoFitOnResize={workbenchVideo.autoFitOnResize}
-        trackContinueAutoAdvance={workbenchVideo.trackContinueAutoAdvance}
-        focusSelectionEnabled={workbenchConfig.common.focusSelectionEnabled}
-        performanceTier={performanceTier}
-        onFrameIndexChange={onFrameIndexChange}
-        annotations={annotations}
-        annotationWritesPending={annotationWritesPending}
-        aiBoxes={aiBoxes}
-        selectedId={selectedId}
-        hiddenTrackIds={hiddenTrackIds}
-        reviewDisplayMode={reviewDisplayMode}
-        trackColorOverrides={trackColorOverrides}
-        activeClass={activeClass}
-        keypointSchema={keypointSchema}
-        pendingDrawing={pendingDrawing}
-        issuePixelFeedbacks={issuePixelFeedbacks}
-        issueHighlightId={issueHighlightId}
-        annotationCommentCounts={
-          workbenchConfig.common.showAnnotationComments ? annotationCommentCounts : undefined
-        }
-        onOpenAnnotationComments={onOpenAnnotationComments}
-        onIssuePinClick={onIssuePinClick}
-        issuePinDropArmed={issuePinDropArmed}
-        issueNavigationPending={issueNavigationPending}
-        onIssuePinDrop={onIssuePinDrop}
-        onSeekIssueFrame={onSeekIssueFrame}
-        visual={annotationVisual}
-        videoTool={videoTool}
-        isVideoToolEnabled={isVideoToolEnabled}
-        spacePan={spacePan}
-        onSpacePanDragStart={onSpacePanDragStart}
-        readOnly={readOnly}
-        lockedTrackIds={lockedTrackIds}
-        selectedIds={selectedIds}
-        onSelect={onSelect}
-        onCursorMove={onCursorMove}
-        onCreate={onCreate}
-        onCreatePointsTrack={onCreatePointsTrack}
-        onSamPrompt={onSamPrompt}
-        samCandidates={samCandidates}
-        samMaskRecords={samMaskRecords}
-        onSelectSamMaskCandidate={onSelectSamMaskCandidate}
-        samActiveIdx={samActiveIdx}
-        samSessionPoints={samSessionPoints}
-        samSessionBoxes={samSessionBoxes}
-        maskCandidates={maskCandidates}
-        maskEditor={maskEditor}
-        maskKeyframeActions={maskKeyframeActions}
-        onMaskCommit={onMaskCommit}
-        onMaskCancel={onMaskCancel}
-        samPolarity={samPolarity}
-        onCreatePoints={onCreatePoints}
-        onCreateKeypoints={onCreateKeypoints}
-        onPendingDraw={onPendingDraw}
-        onUpdate={onUpdate}
-        onChangeUserBoxClass={onChangeUserBoxClass}
-        onComposeTracks={onComposeTracks}
-        onConvertToBboxes={onConvertToBboxes}
-        onAcceptPrediction={onAcceptPrediction}
-        onRejectPrediction={onRejectPrediction}
-        onDelete={(ann) => onDeleteUserBox(ann.id)}
-        onPropagateTrack={onPropagateTrack}
-        onToggleHiddenTrack={onToggleHiddenTrack}
-        onToggleLockedTrack={onToggleLockedTrack}
-        chapters={chapters}
-        timelineChapterControls={timelineChapterControls}
-        propagateRange={propagateRange}
-        trackerReview={trackerReview}
-        reviewReference={reviewReference}
-        onSeekReviewFrame={onSeekReviewFrame}
-        segmentRange={segmentRange}
-        videoSampling={videoSampling}
-        defaultPlaybackRate={workbenchVideo.defaultPlaybackRate}
-        largeFrameStep={workbenchVideo.largeFrameStep}
-      />
+      >
+        <VideoKonvaStage
+          key={original.contentKey ?? "pending-original"}
+          maskCompareStore={maskCompareStore}
+          overlays={overlays}
+          ref={ref}
+          manifest={playbackManifest}
+          onVideoNode={setVideo}
+          onPlaybackActiveChange={setPlaybackActive}
+          sourceStatus={original.status}
+          sourceContentKey={original.contentKey}
+          sourceError={
+            original.error ??
+            (manifest && !manifest.original_identity_path
+              ? "视频原件身份地址不可用，请刷新后重试"
+              : null)
+          }
+          onSourceRetry={original.retry}
+          onSourceRecover={original.recover}
+          onSourcePrimed={original.onPrimed}
+          onPauseIntent={original.cancelResume}
+          isSourceReady={original.isSourceReady}
+          frameTimetable={frameTimetable}
+          isLoading={isLoading && !manifest}
+          error={error}
+          frameIndex={frameIndex}
+          autoFitOnResize={workbenchVideo.autoFitOnResize}
+          trackContinueAutoAdvance={workbenchVideo.trackContinueAutoAdvance}
+          focusSelectionEnabled={workbenchConfig.common.focusSelectionEnabled}
+          performanceTier={performanceTier}
+          onFrameIndexChange={onFrameIndexChange}
+          annotations={annotations}
+          annotationWritesPending={annotationWritesPending}
+          aiBoxes={aiBoxes}
+          selectedId={selectedId}
+          hiddenTrackIds={hiddenTrackIds}
+          reviewDisplayMode={reviewDisplayMode}
+          trackColorOverrides={trackColorOverrides}
+          activeClass={activeClass}
+          keypointSchema={keypointSchema}
+          pendingDrawing={pendingDrawing}
+          issuePixelFeedbacks={issuePixelFeedbacks}
+          issueHighlightId={issueHighlightId}
+          annotationCommentCounts={
+            workbenchConfig.common.showAnnotationComments ? annotationCommentCounts : undefined
+          }
+          onOpenAnnotationComments={onOpenAnnotationComments}
+          onIssuePinClick={onIssuePinClick}
+          issuePinDropArmed={issuePinDropArmed}
+          issueNavigationPending={issueNavigationPending}
+          onIssuePinDrop={onIssuePinDrop}
+          onSeekIssueFrame={onSeekIssueFrame}
+          visual={annotationVisual}
+          videoTool={videoTool}
+          isVideoToolEnabled={isVideoToolEnabled}
+          spacePan={spacePan}
+          onSpacePanDragStart={onSpacePanDragStart}
+          readOnly={readOnly}
+          lockedTrackIds={lockedTrackIds}
+          selectedIds={selectedIds}
+          onSelect={onSelect}
+          onCursorMove={onCursorMove}
+          onCreate={onCreate}
+          onCreatePointsTrack={onCreatePointsTrack}
+          onSamPrompt={onSamPrompt}
+          samCandidates={samCandidates}
+          samMaskRecords={samMaskRecords}
+          onSelectSamMaskCandidate={onSelectSamMaskCandidate}
+          samActiveIdx={samActiveIdx}
+          samSessionPoints={samSessionPoints}
+          samSessionBoxes={samSessionBoxes}
+          maskCandidates={maskCandidates}
+          maskEditor={maskEditor}
+          maskKeyframeActions={maskKeyframeActions}
+          onMaskCommit={onMaskCommit}
+          onMaskCancel={onMaskCancel}
+          samPolarity={samPolarity}
+          onCreatePoints={onCreatePoints}
+          onCreateKeypoints={onCreateKeypoints}
+          onPendingDraw={onPendingDraw}
+          onUpdate={onUpdate}
+          onChangeUserBoxClass={onChangeUserBoxClass}
+          onComposeTracks={onComposeTracks}
+          onConvertToBboxes={onConvertToBboxes}
+          onAcceptPrediction={onAcceptPrediction}
+          onRejectPrediction={onRejectPrediction}
+          onDelete={(ann) => onDeleteUserBox(ann.id)}
+          onPropagateTrack={onPropagateTrack}
+          onToggleHiddenTrack={onToggleHiddenTrack}
+          onToggleLockedTrack={onToggleLockedTrack}
+          chapters={chapters}
+          timelineChapterControls={timelineChapterControls}
+          propagateRange={propagateRange}
+          trackerReview={trackerReview}
+          reviewReference={reviewReference}
+          onSeekReviewFrame={onSeekReviewFrame}
+          segmentRange={segmentRange}
+          videoSampling={videoSampling}
+          defaultPlaybackRate={workbenchVideo.defaultPlaybackRate}
+          largeFrameStep={workbenchVideo.largeFrameStep}
+        />
+      </Suspense>
     );
   },
 );

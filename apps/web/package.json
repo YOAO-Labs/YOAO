@@ -7,6 +7,7 @@
     "dev": "node scripts/codegen-if-changed.mjs && vite",
     "prebuild": "node scripts/codegen-if-changed.mjs",
     "build": "tsc -b && vite build",
+    "build:lan": "bash scripts/build-lan.sh",
     "preview": "vite preview",
     "lint": "eslint . && node scripts/check-tw-tokens.mjs && node scripts/check-filter-ownership.mjs && node scripts/check-page-shell.mjs && node scripts/check-async-state-antipatterns.mjs",
     "lint:async-state": "node scripts/check-async-state-antipatterns.mjs",
