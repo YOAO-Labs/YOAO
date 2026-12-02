@@ -370,18 +370,22 @@ describe("AIInspectorPanel", () => {
     expect(screen.getAllByText(/2/).length).toBeGreaterThan(0);
   });
 
-  it("渲染实例列表粘性表头,展示待审候选与人工标注快捷锚点及总数", () => {
+  it("不渲染冗余粘性汇总栏与显示范围标题，仅保留帧过滤切换和分组计数", () => {
     const ai = makeAiBox("ai-sticky-1");
     const u = makeUserBox("u-sticky-1");
     renderUI({
       aiBoxes: [ai],
       userBoxes: [u],
+      currentFrameIndex: 0,
+      onToggleAiSection: vi.fn(),
+      onToggleManualSection: vi.fn(),
     });
-    const stickyHeader = screen.getByTestId("boxes-list-sticky-header");
-    expect(stickyHeader).toBeInTheDocument();
-    expect(screen.getByText("待审候选")).toBeInTheDocument();
-    expect(screen.getByText("人工标注")).toBeInTheDocument();
-    expect(screen.getByText("共 2 个对象")).toBeInTheDocument();
+    expect(screen.queryByTestId("boxes-list-sticky-header")).not.toBeInTheDocument();
+    expect(screen.queryByText("显示范围")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "全部" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "当前帧" })).toBeInTheDocument();
+    expect(screen.getByTestId("section-header-ai")).toHaveTextContent("AI 待审");
+    expect(screen.getByTestId("section-header-manual")).toHaveTextContent("人工");
   });
 
   it("自动分页加载不因内联回调引用变化重复触发，且回调就绪或恢复后调用最新回调", () => {
