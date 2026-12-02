@@ -15,16 +15,16 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
   const task = page.locator('[aria-current="true"]');
   const candidate = page.getByTestId("box-list-item-ai");
   const manual = page.getByTestId("box-list-item-manual");
-  const taskHeading = page.getByText("任务队列", { exact: true });
   const aiHeading = page.getByText("AI 待审", { exact: true });
   const manualHeading = page.getByText("人工", { exact: true });
   const file = page.getByTitle(/站台北侧_.*0042\.webp$/);
   const category = candidate.getByTitle("站台边缘等待区域中的通勤车辆");
+  await expect(page.getByText("任务队列", { exact: true })).toHaveCount(0);
   for (const width of [1440, 640, 400, 1440]) {
     await page.setViewportSize({ width, height: width === 400 ? 240 : 540 });
     for (const row of [task, candidate, manual]) await expectSingleRow(row);
+    expect((await task.boundingBox())!.x).toBeGreaterThanOrEqual(12);
     for (const [row, heading] of [
-      [task, taskHeading],
       [candidate, aiHeading],
       [manual, manualHeading],
     ] as const) {

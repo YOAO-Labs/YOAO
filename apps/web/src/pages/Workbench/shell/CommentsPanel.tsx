@@ -946,7 +946,7 @@ export function CommentsPanel({
       )}
 
       {tab === "comments" && taskContext && (
-        <FilterGroup compact label="阅读范围" className="shrink-0">
+        <FilterGroup compact hideLabel label="阅读范围" className="shrink-0">
           <FilterSelect
             compact
             aria-label="评论阅读范围"

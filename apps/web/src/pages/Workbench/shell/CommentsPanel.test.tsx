@@ -450,6 +450,7 @@ describe("CommentsPanel discussion feed", () => {
       currentUserId: "user-a",
     };
     const view = renderPanel(props);
+    expect(screen.queryByText("阅读范围")).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "评论阅读范围" }), {
       target: { value: "annotation" },
     });

@@ -372,11 +372,10 @@ export function TaskQueuePanel({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
-            <div className="flex items-center gap-1.5 text-sm font-semibold">
-              任务队列
+          <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
+            <div className="flex min-w-0 items-center gap-1.5">
               {selectedBatchId && batches && (
-                <span className="text-muted-foreground text-xs font-normal">· 当前批次</span>
+                <span className="text-muted-foreground text-xs font-normal">当前批次</span>
               )}
               {rejectedCount > 0 && (
                 <span
