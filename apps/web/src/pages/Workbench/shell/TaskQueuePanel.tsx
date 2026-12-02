@@ -316,11 +316,42 @@ export function TaskQueuePanel({
     return null;
   }
 
+  const bboxCreationControl = showPalette && bboxCreation && (
+    <div
+      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+      data-testid="bbox-creation-mode"
+    >
+      <span className="shrink-0 text-muted-foreground">画框起点</span>
+      <SegmentedControl
+        aria-label="画框起点"
+        value={bboxCreation.mode}
+        onValueChange={(next) => {
+          if (next !== null) bboxCreation.onChange(next);
+        }}
+        disabled={bboxCreation.disabled}
+        className="min-w-14 flex-1 p-px"
+      >
+        {(["corner", "center"] as const).map((mode) => (
+          <SegmentedControlItem
+            key={mode}
+            value={mode}
+            title={
+              mode === "corner" ? "从角点拖动；按住 Alt 可临时从中心开始" : "以落点为中心对称展开"
+            }
+            className="h-7 flex-1 px-0"
+          >
+            {mode === "corner" ? "角点" : "中心"}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+    </div>
+  );
+
   return (
     <div
       ref={rootStyleRef}
       className={cn(
-        "relative flex flex-col overflow-hidden border-r border-border bg-card",
+        "@container relative flex flex-col overflow-hidden border-r border-border bg-card",
         floating && "h-full border-r-0",
         showQueue !== showPalette && "[--left-palette-height:auto]",
       )}
@@ -461,7 +492,8 @@ export function TaskQueuePanel({
       {showPalette && (
         <div
           className={cn(
-            "relative overflow-y-auto px-3.5 py-4 pt-4 pb-2.5 border-border",
+            "relative overflow-y-auto py-4 pt-4 pb-2.5 border-border",
+            bboxCreationControl && continuousCreation ? "px-1.5 @min-[200px]:px-3.5" : "px-3.5",
             showQueue
               ? "flex-[0_1_var(--left-palette-height)] min-h-[112px] max-h-[min(45%,420px)] border-t"
               : "min-h-0 flex-1",
@@ -497,42 +529,15 @@ export function TaskQueuePanel({
               </button>
             )}
           </div>
-          {bboxCreation && (
-            <div className="mb-2 flex items-center gap-2 text-xs" data-testid="bbox-creation-mode">
-              <span className="shrink-0 text-muted-foreground">画框起点</span>
-              <SegmentedControl
-                aria-label="画框起点"
-                value={bboxCreation.mode}
-                onValueChange={(next) => {
-                  if (next !== null) bboxCreation.onChange(next);
-                }}
-                disabled={bboxCreation.disabled}
-                className="flex-1"
-              >
-                {(["corner", "center"] as const).map((mode) => (
-                  <SegmentedControlItem
-                    key={mode}
-                    value={mode}
-                    title={
-                      mode === "corner"
-                        ? "从角点拖动；按住 Alt 可临时从中心开始"
-                        : "以落点为中心对称展开"
-                    }
-                    className="h-7 flex-1 px-2"
-                  >
-                    {mode === "corner" ? "角点" : "中心"}
-                  </SegmentedControlItem>
-                ))}
-              </SegmentedControl>
-            </div>
-          )}
           {continuousCreation ? (
             <ContinuousCreationControls
               {...continuousCreation}
+              leadingControl={bboxCreationControl}
               legend={{ classes, classesConfig, recent: recentClasses, activeClass }}
             />
           ) : (
             <>
+              {bboxCreationControl && <div className="mb-2">{bboxCreationControl}</div>}
               <div className="mb-1.5 text-muted-foreground text-xs">
                 {classPickable ? "点击选择放置类别" : "数字键 1-9、0 直接落框时使用"}
               </div>
