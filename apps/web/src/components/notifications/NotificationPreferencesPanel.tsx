@@ -99,7 +99,7 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
         {failure && (
           <div
             role="alert"
-            className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-status-danger"
+            className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-status-danger workbench:text-sm"
           >
             <span>保存失败，已恢复上次保存的值。</span>
             <button
@@ -129,7 +129,7 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
             aria-label={`${label} 接收通知`}
             onChange={(e) => onChange(item, { in_app: e.target.checked })}
           />
-          <span className="text-xs text-muted-foreground">接收通知</span>
+          <span className="text-xs text-muted-foreground workbench:text-sm">接收通知</span>
         </label>
         <label
           className={`inline-flex items-center gap-1.5 ${inApp ? "cursor-pointer" : "cursor-not-allowed"}`}
@@ -143,7 +143,7 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
             onChange={(e) => onChange(item, { toast: e.target.checked })}
           />
           <span
-            className={`text-xs ${inApp ? "text-muted-foreground" : "text-muted-foreground/60"}`}
+            className={`text-xs workbench:text-sm ${inApp ? "text-muted-foreground" : "text-muted-foreground/60"}`}
           >
             弹出提示
           </span>
@@ -228,7 +228,7 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
         <button
           type="button"
           onClick={() => void prefsQ.refetch()}
-          className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent"
+          className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent workbench:text-sm"
         >
           重试
         </button>
@@ -254,7 +254,9 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
               className="mb-2"
               data-testid={`notification-preference-group-${group.key}`}
             >
-              <h3 className="mb-1 text-xs font-semibold text-muted-foreground">{group.label}</h3>
+              <h3 className="mb-1 text-xs font-semibold text-muted-foreground workbench:text-sm">
+                {group.label}
+              </h3>
               <div>
                 {groupItems.map((item) => (
                   <PreferenceRow

@@ -147,8 +147,8 @@ export function VideoTrackQualitySidebar({
   return (
     <section className="grid gap-2 border-t border-border pt-3" lang="zh">
       <div className="flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-foreground">Track 边界质量</h3>
-        <span className="mono text-2xs text-muted-foreground">
+        <h3 className="text-sm font-semibold text-foreground">Track 边界质量</h3>
+        <span className="mono text-xs text-muted-foreground">
           {runsQuery.data?.length ?? 0} boundaries
         </span>
       </div>
@@ -172,7 +172,7 @@ export function VideoTrackQualitySidebar({
             {summary.map(([label, value]) => (
               <div key={label as string} className="bg-card px-2 py-2 text-center">
                 <div className="mono text-xs font-semibold text-foreground">{metric(value)}</div>
-                <div className="text-2xs text-muted-foreground">{label}</div>
+                <div className="text-sm text-muted-foreground">{label}</div>
               </div>
             ))}
           </div>
@@ -185,8 +185,8 @@ export function VideoTrackQualitySidebar({
                     key={key}
                     className="flex min-h-10 items-center gap-2 border-b border-border py-1"
                   >
-                    <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                      {pair.class_name} · {pair.matched_frames} 帧
+                    <span className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
+                      {pair.class_name} <span className="text-xs">· {pair.matched_frames} 帧</span>
                     </span>
                     <select
                       aria-label={`${pair.class_name} 轨迹关系`}
@@ -197,7 +197,7 @@ export function VideoTrackQualitySidebar({
                           [key]: event.target.value as "same_track" | "different_track",
                         }))
                       }
-                      className="h-8 rounded border border-border bg-card px-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      className="h-8 rounded border border-border bg-card px-1 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
                       <option value="same_track">同一轨迹</option>
                       <option value="different_track">不同轨迹</option>
@@ -216,7 +216,7 @@ export function VideoTrackQualitySidebar({
                   setManualLeftId(event.target.value);
                   setManualRightId("");
                 }}
-                className="h-8 min-w-0 rounded border border-border bg-card px-1 text-xs text-foreground"
+                className="h-8 min-w-0 rounded border border-border bg-card px-1 text-sm text-foreground"
               >
                 <option value="" disabled hidden>
                   左 fragment
@@ -231,7 +231,7 @@ export function VideoTrackQualitySidebar({
                 aria-label="右侧未匹配 fragment"
                 value={manualRightId}
                 onChange={(event) => setManualRightId(event.target.value)}
-                className="h-8 min-w-0 rounded border border-border bg-card px-1 text-xs text-foreground"
+                className="h-8 min-w-0 rounded border border-border bg-card px-1 text-sm text-foreground"
               >
                 <option value="" disabled hidden>
                   右 fragment
@@ -287,11 +287,13 @@ export function VideoTrackQualitySidebar({
                   onSeekFrame(issue.frame_start);
                   onPreviewIssue?.(run, issue);
                 }}
-                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-xs text-muted-foreground active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-sm text-muted-foreground active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <Icon name="crosshair" size={11} />
-                <span className="min-w-0 flex-1 truncate">{issue.code}</span>
-                <span className="mono text-foreground">
+                <span className="min-w-0 flex-1 truncate" title={issue.code}>
+                  {issue.code}
+                </span>
+                <span className="mono shrink-0 text-xs text-foreground">
                   {issue.frame_start}-{issue.frame_end}
                 </span>
               </button>
@@ -302,18 +304,18 @@ export function VideoTrackQualitySidebar({
             if (rows.length === 0) return null;
             return (
               <div key={scope} className="grid gap-1">
-                <h4 className="text-2xs font-semibold text-muted-foreground">
+                <h4 className="text-sm font-semibold text-muted-foreground">
                   {scope === "tracks" ? "按 Track" : scope === "segments" ? "按分段" : "按章节"}
                 </h4>
                 {rows.map((row) => (
                   <div
                     key={row.annotation_id ?? row.segment_id ?? row.chapter_id}
-                    className="flex min-h-8 items-center justify-between gap-2 rounded bg-muted px-2 text-xs"
+                    className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 rounded bg-muted px-2 text-xs"
                   >
-                    <span className="min-w-0 truncate text-foreground">
+                    <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
                       {row.title ?? row.class_name ?? row.side ?? row.track_id ?? "未命名"}
                     </span>
-                    <span className="mono shrink-0 text-muted-foreground">
+                    <span className="mono text-muted-foreground">
                       {row.issue_frames} 异常帧
                       {row.matched_frames !== undefined ? ` · ${row.matched_frames} 匹配` : ""}
                       {row.track_count !== undefined ? ` · ${row.track_count} tracks` : ""}

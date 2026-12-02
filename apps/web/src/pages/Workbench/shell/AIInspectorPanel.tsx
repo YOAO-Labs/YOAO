@@ -271,7 +271,7 @@ export function AIInspectorPanel({
           {capabilityWarnings.map((w) => (
             <div
               key={w.key}
-              className="flex items-start gap-1.5 text-xs leading-[1.4] text-status-caution"
+              className="flex items-start gap-1.5 text-sm leading-[1.4] text-status-caution"
             >
               <Icon name="warning" size={11} />
               <span>{w.message}</span>
@@ -347,7 +347,7 @@ export function AIInspectorPanel({
         <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
           <button
             type="button"
-            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-xs font-semibold text-foreground hover:bg-muted"
+            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-sm font-semibold text-foreground hover:bg-muted"
             onClick={toggleAttrCollapsed}
             aria-expanded={!attrCollapsed}
             title={attrCollapsed ? "展开属性" : "折叠属性"}
@@ -359,7 +359,7 @@ export function AIInspectorPanel({
                 · {attrMissing.length} 项必填未填
               </span>
             )}
-            <span className="ml-auto text-xs font-normal text-muted-foreground">
+            <span className="ml-auto min-w-0 break-all text-xs font-normal text-muted-foreground">
               {displayClassName(selectedAnnotation.class_name)}
             </span>
           </button>
@@ -391,7 +391,7 @@ export function AIInspectorPanel({
         <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
           <button
             type="button"
-            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-xs font-semibold text-foreground hover:bg-muted"
+            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-sm font-semibold text-foreground hover:bg-muted"
             onClick={toggleAttrCollapsed}
             aria-expanded={!attrCollapsed}
             title={attrCollapsed ? "展开属性审阅" : "折叠属性审阅"}
@@ -407,7 +407,7 @@ export function AIInspectorPanel({
                 · {aiAttrMissing.length} 项必填未填
               </span>
             )}
-            <span className="ml-auto text-xs font-normal text-muted-foreground">
+            <span className="ml-auto min-w-0 break-all text-xs font-normal text-muted-foreground">
               {displayClassName(selectedAiBox.cls)}
             </span>
           </button>
@@ -424,7 +424,7 @@ export function AIInspectorPanel({
                 hideHeading
               />
               {!readOnly && (
-                <div className="px-3.5 pb-2 pt-1 text-2xs leading-normal text-muted-foreground">
+                <div className="px-3.5 pb-2 pt-1 text-xs leading-normal text-muted-foreground">
                   改动将随采纳一并落库。
                 </div>
               )}
@@ -665,18 +665,18 @@ export function AIPredictionPopover({
                 待运行模型：<span className="font-medium text-foreground">{aiModel}</span>
               </div>
               {request?.status === "cancelled" && (
-                <p role="status" className="mb-2 text-2xs text-muted-foreground">
+                <p role="status" className="mb-2 text-xs text-muted-foreground">
                   本次请求已取消，可以调整输入后重新运行。
                 </p>
               )}
               {request?.status === "completed" && aiBoxCount === 0 && (
-                <p role="status" className="mb-2 text-2xs text-muted-foreground">
+                <p role="status" className="mb-2 text-xs text-muted-foreground">
                   本次运行已完成，当前没有待审候选。
                 </p>
               )}
               <div hidden={advancedOpen}>
                 {needsPrompt ? (
-                  <label className="mb-2 flex flex-col gap-1 text-xs text-foreground">
+                  <label className="mb-2 flex flex-col gap-1 text-sm text-foreground">
                     提示词
                     <textarea
                       rows={2}
@@ -684,11 +684,11 @@ export function AIPredictionPopover({
                       value={cfg.prompt}
                       onChange={(event) => cfg.setPrompt(event.target.value)}
                       placeholder="例如 car, person"
-                      className="w-full resize-y rounded-sm border border-border bg-card px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground"
+                      className="w-full resize-y rounded-sm border border-border bg-card px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground"
                     />
                   </label>
                 ) : (
-                  <p className="my-1 text-2xs leading-normal text-muted-foreground">
+                  <p className="my-1 text-xs leading-normal text-muted-foreground">
                     {cfg.backendId
                       ? "使用当前模型与输入配置，可在高级配置中调整。"
                       : "请在高级配置中选择已接入的模型服务。"}
@@ -696,7 +696,7 @@ export function AIPredictionPopover({
                 )}
               </div>
               {cfg.sourceBatchableWarning && (
-                <p role="alert" className="my-1 text-2xs text-status-caution">
+                <p role="alert" className="my-1 text-sm text-status-caution">
                   {cfg.sourceBatchableWarning}
                 </p>
               )}
@@ -705,8 +705,8 @@ export function AIPredictionPopover({
             <>
               {summary ? (
                 <div className="mb-2.5" data-testid="ai-request-summary">
-                  <div className="mb-1.5 text-xs font-semibold text-foreground">本次请求</div>
-                  <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-2xs leading-normal">
+                  <div className="mb-1.5 text-sm font-semibold text-foreground">本次请求</div>
+                  <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs leading-normal">
                     <dt className="text-muted-foreground">模型</dt>
                     <dd className="m-0 break-words text-foreground">{summary.modelName}</dd>
                     <dt className="text-muted-foreground">后端</dt>
@@ -728,7 +728,7 @@ export function AIPredictionPopover({
                   </dl>
                 </div>
               ) : (
-                <p className="mb-2.5 text-2xs text-muted-foreground">
+                <p className="mb-2.5 text-xs text-muted-foreground">
                   {phase === "review"
                     ? "请选择候选，核对类别和属性后决定是否接受。"
                     : "本次请求摘要不可用。"}
@@ -737,7 +737,7 @@ export function AIPredictionPopover({
               {phase === "running" && (
                 <div className="mb-2.5" data-testid="ai-request-progress">
                   {dispatchLabel || progressPct == null ? (
-                    <p role="status" className="my-1 text-2xs text-muted-foreground">
+                    <p role="status" className="my-1 text-xs text-muted-foreground">
                       {dispatchLabel ?? "推理正在进行，尚无可用进度。"}
                     </p>
                   ) : (
@@ -748,20 +748,20 @@ export function AIPredictionPopover({
                       aria-valuemax={100}
                       aria-valuenow={progressPct}
                     >
-                      <div className="mb-1 text-right text-2xs tabular-nums text-muted-foreground">
+                      <div className="mb-1 text-right text-xs tabular-nums text-muted-foreground">
                         {progressPct.toFixed(0)}%
                       </div>
                       <ProgressBar value={progressPct} />
                     </div>
                   )}
-                  <p className="my-1 text-2xs leading-normal text-muted-foreground">
+                  <p className="my-1 text-xs leading-normal text-muted-foreground">
                     隐藏或移动面板不影响本次运行。
                   </p>
                 </div>
               )}
               {request?.error && (
                 <div className="mb-2.5" data-testid="ai-request-error">
-                  <p role="alert" className="my-1 break-words text-xs text-status-danger">
+                  <p role="alert" className="my-1 break-words text-sm text-status-danger">
                     {phase === "error" && request.retryCreatesNewRequest && (
                       <strong className="block">本次预标失败</strong>
                     )}
@@ -782,7 +782,7 @@ export function AIPredictionPopover({
                 </div>
               )}
               {phase === "review" && (
-                <p className="mb-2 text-xs text-foreground">
+                <p className="mb-2 text-sm text-foreground">
                   <span className="font-semibold tabular-nums">{aiBoxCount}</span> 个候选待审阅
                   {batchEligibleCount !== aiBoxCount && (
                     <span className="text-muted-foreground">
@@ -843,7 +843,7 @@ export function AIPredictionPopover({
           )}
 
           {isVideoTask && (
-            <p className="mb-0 mt-2 text-2xs leading-normal text-muted-foreground">
+            <p className="mb-0 mt-2 text-xs leading-normal text-muted-foreground">
               仅对当前帧做单帧检测。整段目标可用 Ctrl+B 种子追踪，或到「AI
               预标」批量页按整段序列运行。
             </p>
@@ -868,11 +868,11 @@ export function AIPredictionPopover({
 
         <div id={advancedId} data-testid="ai-prediction-advanced" hidden={!advancedOpen}>
           <div className={AI_PANEL_SECTION_CLASS}>
-            <div className="mb-2 text-xs font-semibold text-foreground">
+            <div className="mb-2 text-sm font-semibold text-foreground">
               {phase === "idle" ? "运行输入" : "下一轮配置"}
             </div>
             {phase !== "idle" && (
-              <p className="mb-2 text-2xs leading-normal text-muted-foreground">
+              <p className="mb-2 text-xs leading-normal text-muted-foreground">
                 这里的改动用于下一轮，不会改变上方本次请求或重试输入。
               </p>
             )}
@@ -930,13 +930,13 @@ export function AIPredictionPopover({
               compact
               className="mb-1.5"
             />
-            <div className="mb-1 flex items-baseline justify-between text-xs">
+            <div className="mb-1 flex items-baseline justify-between text-sm">
               <span className="text-muted-foreground">置信度阈值</span>
               <span className="rounded-sm bg-status-info-soft px-1.5 text-xs font-semibold tabular-nums text-status-info">
                 {(confThreshold * 100).toFixed(0)}%
               </span>
             </div>
-            <p className="mb-1.5 text-2xs leading-normal text-muted-foreground">
+            <p className="mb-1.5 text-xs leading-normal text-muted-foreground">
               低于阈值的候选会隐藏，不纳入批量采纳。可拖动滑块，或使用工具栏 <kbd>[</kbd> /{" "}
               <kbd>]</kbd>； 滚轮每次 5%，按住 Shift 为 10%。
             </p>
@@ -964,7 +964,7 @@ export function AIPredictionPopover({
             />
             <p
               data-testid="ai-prediction-bulk-scope"
-              className="mb-2 text-2xs leading-normal text-muted-foreground"
+              className="mb-2 text-xs leading-normal text-muted-foreground"
             >
               批量采纳沿用当前题已加载、符合筛选的候选范围（{batchEligibleCount}{" "}
               个），跳过与人工标注重复的候选。
@@ -1013,13 +1013,13 @@ export function AIPredictionPopover({
 
           {summary && (
             <details className={AI_PANEL_SECTION_CLASS} data-testid="ai-request-diagnostics">
-              <summary className="cursor-pointer text-xs text-muted-foreground">
+              <summary className="cursor-pointer text-sm text-muted-foreground">
                 本次请求诊断
               </summary>
-              <p className="my-1 break-all text-2xs text-muted-foreground">
+              <p className="my-1 break-all text-xs text-muted-foreground">
                 项目 {summary.projectId} · 任务 {summary.taskId}
               </p>
-              <pre className="m-0 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-card p-2 font-mono text-2xs text-muted-foreground">
+              <pre className="m-0 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-card p-2 font-mono text-xs text-muted-foreground">
                 {JSON.stringify(summary.input, null, 2)}
               </pre>
             </details>
@@ -1089,7 +1089,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
       className="mb-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5"
       aria-label="预测来源筛选"
     >
-      <div className="flex min-w-0 items-center justify-end gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         {PREDICTION_SOURCE_FILTERS.map((source) => {
           const checked = filter.visibility[source];
           const count = filter.counts[source];
@@ -1099,7 +1099,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
             <label
               key={source}
               className={cn(
-                "flex min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted px-2 py-1 text-xs text-muted-foreground",
+                "flex min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted px-2 py-1 text-sm text-muted-foreground",
                 checked &&
                   !isImport &&
                   "border-status-info/40 bg-status-info-soft text-status-info",
@@ -1117,7 +1117,7 @@ function PredictionSourceFilterCard({ filter }: { filter: PredictionSourceFilter
               />
               <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
               <span>{label}</span>
-              <span className="mono text-2xs text-inherit">{count}</span>
+              <span className="mono text-xs text-inherit">{count}</span>
             </label>
           );
         })}
@@ -1364,7 +1364,7 @@ function BoxesList({
           }}
           title="跳转到 AI 待审"
           className={cn(
-            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-sm font-medium whitespace-nowrap transition-colors",
             filteredAiBoxes.length > 0
               ? "border-status-info/30 bg-status-info-soft text-status-info hover:bg-status-info/20"
               : "border-border bg-muted/40 text-muted-foreground",
@@ -1372,7 +1372,7 @@ function BoxesList({
         >
           <Icon name="sparkle" size={10} />
           <span>待审候选</span>
-          <span className="font-semibold tabular-nums">{filteredAiBoxes.length}</span>
+          <span className="text-xs font-semibold tabular-nums">{filteredAiBoxes.length}</span>
         </button>
         <button
           type="button"
@@ -1382,7 +1382,7 @@ function BoxesList({
           }}
           title="跳转到人工标注"
           className={cn(
-            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors",
+            "inline-flex shrink-0 cursor-pointer appearance-none items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-sm font-medium whitespace-nowrap transition-colors",
             filteredUserBoxes.length > 0
               ? "border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-foreground"
               : "border-border bg-muted/40 text-muted-foreground",
@@ -1390,7 +1390,7 @@ function BoxesList({
         >
           <Icon name="check" size={10} />
           <span>人工标注</span>
-          <span className="font-semibold tabular-nums">{filteredUserBoxes.length}</span>
+          <span className="text-xs font-semibold tabular-nums">{filteredUserBoxes.length}</span>
         </button>
         <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">
           共 {filteredAiBoxes.length + filteredUserBoxes.length} 个对象
@@ -1543,7 +1543,7 @@ function BoxesList({
               ) : (
                 <button
                   onClick={onFetchMore}
-                  className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-xs text-muted-foreground"
+                  className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-sm text-muted-foreground"
                 >
                   加载更多
                 </button>

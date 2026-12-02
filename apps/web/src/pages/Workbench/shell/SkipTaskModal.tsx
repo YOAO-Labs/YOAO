@@ -60,7 +60,7 @@ export function SkipTaskModal({ open, isSubmitting, onClose, onConfirm }: SkipTa
             onChange={(e) => setNote(e.target.value)}
             placeholder="补充说明…"
             rows={3}
-            className="w-full resize-y appearance-none rounded-md border border-border bg-card p-2 text-sm text-foreground [font:inherit]"
+            className="w-full resize-y appearance-none rounded-md border border-border bg-card p-2 text-sm text-foreground"
             data-testid="skip-reason-note"
           />
         )}

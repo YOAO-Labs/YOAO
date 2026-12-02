@@ -234,7 +234,7 @@ export default function OfflineQueueDrawerContent({
         <header className="flex items-center justify-between border-b border-border px-4 py-3.5">
           <div className="flex items-center gap-2">
             <Icon name="inbox" size={14} />
-            <DrawerTitle className="text-sm font-semibold text-foreground">离线队列</DrawerTitle>
+            <DrawerTitle className="text-md font-semibold text-foreground">离线队列</DrawerTitle>
             <div className="text-xs text-muted-foreground">
               {items.length === 0
                 ? "暂无操作"
@@ -252,7 +252,7 @@ export default function OfflineQueueDrawerContent({
         {syncError && (
           <div
             role="alert"
-            className="flex flex-col gap-2 border-b border-status-danger/30 bg-status-danger-soft px-4 py-3 text-xs text-status-danger"
+            className="flex flex-col gap-2 border-b border-status-danger/30 bg-status-danger-soft px-4 py-3 text-sm text-status-danger"
           >
             <span>{syncError}</span>
             {(onRetrySyncError || onClearSyncError) && (
@@ -260,7 +260,7 @@ export default function OfflineQueueDrawerContent({
                 {onRetrySyncError && (
                   <button
                     type="button"
-                    className="cursor-pointer rounded-[var(--radius-sm)] border border-status-danger/40 bg-background px-2.5 py-1 text-xs font-medium text-foreground"
+                    className="cursor-pointer rounded-[var(--radius-sm)] border border-status-danger/40 bg-background px-2.5 py-1 text-sm font-medium text-foreground"
                     onClick={() => void onRetrySyncError()}
                   >
                     重试
@@ -269,7 +269,7 @@ export default function OfflineQueueDrawerContent({
                 {onClearSyncError && (
                   <button
                     type="button"
-                    className="cursor-pointer rounded-[var(--radius-sm)] border border-border bg-transparent px-2.5 py-1 text-xs font-medium text-muted-foreground"
+                    className="cursor-pointer rounded-[var(--radius-sm)] border border-border bg-transparent px-2.5 py-1 text-sm font-medium text-muted-foreground"
                     onClick={onClearSyncError}
                   >
                     清除错误
@@ -285,7 +285,7 @@ export default function OfflineQueueDrawerContent({
             label="筛选"
             hideLabel
             compact
-            className="border-b border-border px-4 py-2 text-xs text-muted-foreground"
+            className="border-b border-border px-4 py-2 text-sm text-muted-foreground"
           >
             <span className="mr-1">范围：</span>
             <SegmentedControl
@@ -316,7 +316,7 @@ export default function OfflineQueueDrawerContent({
 
         <div className="flex-1 overflow-y-auto px-0 py-2">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs leading-[1.6] text-muted-foreground">
+            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
               <Icon name="check" size={18} className="mb-2 text-status-positive" />
               <div>{items.length === 0 ? "暂无离线操作" : "当前筛选无匹配项"}</div>
               <div className="mt-1 text-xs">
@@ -337,14 +337,16 @@ export default function OfflineQueueDrawerContent({
                     aria-expanded={!isCollapsed}
                     onClick={() => setCollapsed((c) => ({ ...c, [tid]: !isCollapsed }))}
                     className={cn(
-                      "flex w-full cursor-pointer appearance-none items-center gap-2 border-0 border-b border-border px-4 py-2 text-left text-xs font-semibold text-foreground",
+                      "flex w-full cursor-pointer appearance-none items-center gap-2 border-0 border-b border-border px-4 py-2 text-left text-sm font-semibold text-foreground",
                       isCurrent ? "bg-muted" : "bg-transparent",
                     )}
                   >
                     <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
-                    <span className="mono">任务 {tid.slice(0, 8)}…</span>
-                    {isCurrent && <span className="text-2xs text-foreground">当前</span>}
-                    <span className="ml-auto font-normal text-muted-foreground">
+                    <span className="mono" title={tid}>
+                      任务 {tid.slice(0, 8)}…
+                    </span>
+                    {isCurrent && <span className="text-xs text-foreground">当前</span>}
+                    <span className="ml-auto text-xs font-normal text-muted-foreground">
                       {opsInTask.length} 条
                     </span>
                   </button>
@@ -364,7 +366,7 @@ export default function OfflineQueueDrawerContent({
                           <div className="flex items-center gap-2">
                             <span
                               className={cn(
-                                "rounded-[3px] bg-muted px-1.5 py-px text-xs font-semibold",
+                                "rounded-[3px] bg-muted px-1.5 py-px text-sm font-semibold",
                                 kindClassName(op.kind),
                               )}
                             >
@@ -376,7 +378,7 @@ export default function OfflineQueueDrawerContent({
                             {rc > 0 && (
                               <span
                                 className={cn(
-                                  "rounded-[3px] px-1.5 py-px text-2xs font-semibold",
+                                  "rounded-[3px] px-1.5 py-px text-xs font-semibold",
                                   retryBadgeClassName(rc),
                                 )}
                                 title={`累计同步失败 ${rc} 次`}
@@ -385,10 +387,7 @@ export default function OfflineQueueDrawerContent({
                               </span>
                             )}
                             {op.kind === "create" && op.tmpId && (
-                              <span
-                                className="mono text-2xs text-muted-foreground"
-                                title={op.tmpId}
-                              >
+                              <span className="mono text-xs text-muted-foreground" title={op.tmpId}>
                                 {op.tmpId.slice(0, 12)}…
                               </span>
                             )}
@@ -403,7 +402,7 @@ export default function OfflineQueueDrawerContent({
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleRetry(op)}
-                              className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-card px-2.5 py-1 text-xs text-foreground disabled:cursor-wait"
+                              className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-card px-2.5 py-1 text-sm text-foreground disabled:cursor-wait"
                             >
                               重试
                             </button>
@@ -411,7 +410,7 @@ export default function OfflineQueueDrawerContent({
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleDelete(op)}
-                              className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-transparent px-2.5 py-1 text-xs text-status-danger disabled:cursor-wait"
+                              className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-transparent px-2.5 py-1 text-sm text-status-danger disabled:cursor-wait"
                             >
                               丢弃
                             </button>
@@ -430,7 +429,7 @@ export default function OfflineQueueDrawerContent({
             type="button"
             disabled={items.length === 0}
             onClick={handleClearAll}
-            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-transparent px-3 py-1.5 text-xs text-status-danger disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"
+            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-transparent px-3 py-1.5 text-sm text-status-danger disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"
           >
             全部丢弃
           </button>
@@ -438,7 +437,7 @@ export default function OfflineQueueDrawerContent({
             type="button"
             disabled={items.length === 0 || flushAllBusy}
             onClick={handleFlushAll}
-            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-primary bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-primary bg-primary px-3.5 py-1.5 text-sm font-semibold text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {flushAllBusy ? "同步中…" : "立即同步全部"}
           </button>

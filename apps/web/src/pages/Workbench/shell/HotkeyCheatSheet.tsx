@@ -37,16 +37,16 @@ import {
 } from "./workbenchDialogClasses";
 
 const KBD_CLASS =
-  "whitespace-nowrap rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs leading-normal text-foreground";
+  "whitespace-nowrap rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs text-foreground";
 const ROW_CLASS = "flex items-start justify-between gap-3 border-b border-border py-2 text-sm";
 const PRIMARY_STACK_CLASS = "flex min-h-12 min-w-0 flex-col gap-1";
 const PRIMARY_LINE_CLASS =
-  "flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 leading-5 text-foreground [overflow-wrap:anywhere]";
+  "flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground [overflow-wrap:anywhere]";
 const NOTE_LINE_CLASS =
-  "flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 text-xs leading-5 text-muted-foreground";
+  "flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground";
 const KEYS_LINE_CLASS = "flex min-h-5 min-w-0 flex-wrap items-center justify-end gap-1";
-const ACTIONS_LINE_CLASS = "flex min-h-5 items-center justify-end gap-1";
-const NAME_CLASS = "min-w-0 leading-5 text-foreground [overflow-wrap:anywhere]";
+const ACTIONS_LINE_CLASS = "flex min-h-5 flex-wrap items-center justify-end gap-1";
+const NAME_CLASS = "min-w-0 text-foreground [overflow-wrap:anywhere]";
 const STAGE_CHIP_CLASS: Record<HotkeyStage, string> = {
   image: "bg-stage-image-soft text-stage-image",
   video: "bg-stage-video-soft text-stage-video",
@@ -58,7 +58,7 @@ const STAGE_TEXT_CLASS: Record<HotkeyStage, string> = {
   threed: "text-stage-threed",
 };
 const SECTION_TITLE_CLASS =
-  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-xs font-semibold uppercase tracking-[0.04em] text-foreground";
+  "sticky top-0 z-local-1 mb-2 border-b border-border bg-card py-1.5 text-sm font-semibold uppercase tracking-[0.04em] text-foreground";
 
 interface HotkeyCheatSheetProps {
   open: boolean;
@@ -100,11 +100,11 @@ function KeyGroup({ group, separator }: { group: string[]; separator?: boolean }
     <span className="inline-flex items-center gap-1">
       {group.map((k, i) => (
         <span key={i} className="inline-flex items-center gap-1">
-          {i > 0 && <span className="text-2xs text-muted-foreground">+</span>}
+          {i > 0 && <span className="text-xs text-muted-foreground">+</span>}
           <kbd className={KBD_CLASS}>{k}</kbd>
         </span>
       ))}
-      {separator && <span className="text-2xs text-muted-foreground">或</span>}
+      {separator && <span className="text-xs text-muted-foreground">或</span>}
     </span>
   );
 }
@@ -445,7 +445,7 @@ export function HotkeyCheatSheet({
             )}
             {!editable && (
               <span
-                className="text-2xs text-muted-foreground"
+                className="text-xs text-muted-foreground"
                 title="该命令由对应监听方固定，暂不支持改绑"
               >
                 固定
@@ -453,7 +453,7 @@ export function HotkeyCheatSheet({
             )}
             {state && state.conflictsWith.length > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-xs text-status-danger"
+                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-sm text-status-danger"
                 title="与其他命令争用同一按键，已暂停执行；请在面板中修正"
               >
                 <AlertTriangle aria-hidden="true" className="size-3" />
@@ -471,7 +471,7 @@ export function HotkeyCheatSheet({
             {h.note && <HighlightText text={h.note} query={query} />}
             {pending && <span>正在保存…</span>}
             {failed && (
-              <span className="inline-flex items-center gap-1 text-status-danger">
+              <span className="inline-flex flex-wrap items-center gap-1 text-sm text-status-danger">
                 保存失败
                 <button
                   type="button"
@@ -491,20 +491,20 @@ export function HotkeyCheatSheet({
             )}
           </span>
         </div>
-        <div className="flex max-w-[46%] flex-none flex-col items-end gap-1">
+        <div className="flex min-w-0 max-w-[46%] flex-none flex-col items-end gap-1">
           {editable && state && def ? (
             isRecordingRow ? (
               <div className="flex flex-col items-end gap-1">
-                <span className="inline-flex min-h-6 items-center gap-1 text-xs text-muted-foreground">
+                <span className="inline-flex min-h-6 flex-wrap items-center justify-end gap-1 text-sm text-muted-foreground">
                   {candidate ? (
                     <BindingCell bindings={[candidate]} disabled={false} />
                   ) : (
                     "按下新组合…"
                   )}
-                  <span className="text-2xs">Esc 取消</span>
+                  <span className="text-xs">Esc 取消</span>
                 </span>
                 {candidateError && (
-                  <span className="text-xs text-status-danger">{candidateError}</span>
+                  <span className="text-sm text-status-danger">{candidateError}</span>
                 )}
                 {candidate && (
                   <span ref={candidateActionRef} className="flex gap-1">
@@ -527,7 +527,7 @@ export function HotkeyCheatSheet({
                 )}
                 {candidate &&
                   candidateConflicts.map((c) => (
-                    <span key={c.targetId} className="text-right text-xs text-status-danger">
+                    <span key={c.targetId} className="text-right text-sm text-status-danger">
                       与「{c.targetLabel}」冲突：{c.applies}，两者会同时生效。
                       <button
                         type="button"
@@ -568,7 +568,7 @@ export function HotkeyCheatSheet({
                       <Button
                         size="xs"
                         variant="ghost"
-                        className="h-5 px-1.5 text-2xs text-muted-foreground"
+                        className="h-6 px-1.5 text-sm text-muted-foreground"
                         onClick={() => startRecording(h.id, 1)}
                         disabled={!editing}
                       >
@@ -579,7 +579,7 @@ export function HotkeyCheatSheet({
                   <Button
                     size="xs"
                     variant="ghost"
-                    className="h-5 px-1.5 text-2xs"
+                    className="h-6 px-1.5 text-sm"
                     onClick={() => setCommandDisabled(h.id, !disabled)}
                     disabled={!editing}
                   >
@@ -589,7 +589,7 @@ export function HotkeyCheatSheet({
                     <Button
                       size="xs"
                       variant="ghost"
-                      className="h-5 px-1.5 text-2xs text-muted-foreground"
+                      className="h-6 px-1.5 text-sm text-muted-foreground"
                       onClick={() => setCommandDisabled(h.id, false)}
                       disabled={!editing}
                     >
@@ -609,7 +609,7 @@ export function HotkeyCheatSheet({
                   return (
                     <>
                       {groups[0].length > 0 && <KeyGroup group={groups[0]} />}
-                      <span className="text-2xs text-muted-foreground">或</span>
+                      <span className="text-xs text-muted-foreground">或</span>
                       <KeyGroup group={groups[1]} />
                     </>
                   );
@@ -643,7 +643,7 @@ export function HotkeyCheatSheet({
     if (digitRows.length === 0 && (!showAttributes || filteredAttr.length === 0)) return null;
     return (
       <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
-        <div className="text-xs font-semibold uppercase tracking-[0.04em] text-foreground">
+        <div className="text-sm font-semibold uppercase tracking-[0.04em] text-foreground">
           项目类别与属性
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -653,7 +653,7 @@ export function HotkeyCheatSheet({
         <div className="mt-2">{digitRows.map(renderRow)}</div>
         {showAttributes && filteredAttr.length > 0 && (
           <>
-            <div className="mt-3 text-xs font-semibold text-foreground">属性快捷键（图片）</div>
+            <div className="mt-3 text-sm font-semibold text-foreground">属性快捷键（图片）</div>
             <p className="mt-1 text-xs text-muted-foreground">
               在属性编辑器的「属性快捷键」区域聚焦后按数字键切换 / 循环属性值；
               焦点离开区域立即恢复画布类别键。
@@ -769,7 +769,6 @@ export function HotkeyCheatSheet({
           }
         }}
       >
-        <DialogTitle className="sr-only">快捷键</DialogTitle>
         <Tabs
           value={category}
           onValueChange={(next) => {
@@ -781,7 +780,7 @@ export function HotkeyCheatSheet({
         >
           <aside className="flex shrink-0 flex-col gap-3 border-b border-border bg-muted/40 p-4 pt-[max(16px,env(safe-area-inset-top))] md:w-[220px] md:border-b-0 md:border-r md:pt-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold">快捷键</span>
+              <DialogTitle className="text-md leading-6">快捷键</DialogTitle>
               <Button variant="ghost" size="icon" aria-label="关闭快捷键面板" onClick={close}>
                 <X />
               </Button>
@@ -839,7 +838,7 @@ export function HotkeyCheatSheet({
               ))}
             </TabsList>
             {editing && (
-              <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground">
+              <label className="flex cursor-pointer select-none items-center gap-1.5 text-sm text-muted-foreground">
                 <input
                   type="checkbox"
                   checked={modifiedOnly}
@@ -852,7 +851,7 @@ export function HotkeyCheatSheet({
           <TabsContent value={category} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 md:px-8 md:py-5">
               <div className="flex min-w-0 flex-col gap-1">
-                <h2 className="text-lg font-semibold">
+                <h2 className="text-sm font-semibold">
                   {q ? "搜索结果" : (HOTKEY_CATEGORY_LABEL[category as HotkeyCategory] ?? category)}
                 </h2>
                 <p className="text-xs text-muted-foreground">
@@ -871,12 +870,12 @@ export function HotkeyCheatSheet({
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 md:px-8 md:py-4"
             >
               {actionError && (
-                <div role="alert" className="mb-3 text-xs text-status-danger">
+                <div role="alert" className="mb-3 text-sm text-status-danger">
                   {actionError}
                 </div>
               )}
               {shortcuts && shortcuts.opaque && (
-                <div className="mb-3 flex items-start gap-2 rounded-lg border border-status-danger/40 bg-status-danger-soft p-3 text-xs text-status-danger">
+                <div className="mb-3 flex items-start gap-2 rounded-lg border border-status-danger/40 bg-status-danger-soft p-3 text-sm text-status-danger">
                   <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 flex-none" />
                   <span>
                     检测到无法识别的快捷键数据（可能来自更新版本）。相关覆盖已暂时停用，
@@ -885,7 +884,7 @@ export function HotkeyCheatSheet({
                 </div>
               )}
               {shortcuts && !shortcuts.opaque && shortcuts.issues.length > 0 && (
-                <div className="mb-3 flex items-start gap-2 rounded-lg border border-status-danger/40 bg-status-danger-soft p-3 text-xs text-status-danger">
+                <div className="mb-3 flex items-start gap-2 rounded-lg border border-status-danger/40 bg-status-danger-soft p-3 text-sm text-status-danger">
                   <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 flex-none" />
                   <span>
                     {shortcuts.issues.length} 条快捷键覆盖无法执行（未知命令或格式无效），
@@ -942,7 +941,7 @@ export function HotkeyCheatSheet({
               <span
                 className={
                   saveState?.kind === "error"
-                    ? "text-status-danger"
+                    ? "text-sm text-status-danger"
                     : saveState?.kind === "pending"
                       ? "text-foreground"
                       : undefined
@@ -956,7 +955,7 @@ export function HotkeyCheatSheet({
                   <Button
                     variant="ghost"
                     size="xs"
-                    className="h-6 px-2 text-2xs text-muted-foreground"
+                    className="h-6 px-2 text-sm text-muted-foreground"
                     onClick={() => resetDomain(currentStage === "video" ? "video" : "image")}
                   >
                     <RotateCcw data-icon="inline-start" className="size-3" />
@@ -965,7 +964,7 @@ export function HotkeyCheatSheet({
                   <Button
                     variant="ghost"
                     size="xs"
-                    className="h-6 px-2 text-2xs text-muted-foreground"
+                    className="h-6 px-2 text-sm text-muted-foreground"
                     onClick={() => resetDomain("common")}
                   >
                     <RotateCcw data-icon="inline-start" className="size-3" />

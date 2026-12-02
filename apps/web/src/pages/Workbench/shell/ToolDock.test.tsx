@@ -27,6 +27,28 @@ it.each([false, true])(
     expect(tooltip).not.toHaveTextContent("Alt+1");
   },
 );
+
+it("键盘可以查看不可用工具的快捷键和原因，但不能启动工具", async () => {
+  const user = userEvent.setup();
+  const onSetTool = vi.fn();
+  render(
+    <ToolDock
+      tool="box"
+      onSetTool={onSetTool}
+      toolDisabledReasons={{ select: "对象正在保存" }}
+      toolHotkeys={{ "image.tool.select": { label: "Ctrl+K" } }}
+    />,
+  );
+
+  expect(screen.getByTestId("tool-btn-select")).toBeDisabled();
+  await user.tab();
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent("对象正在保存");
+  expect(tooltip).toHaveTextContent("Ctrl+K");
+  await user.keyboard("{Enter}");
+  expect(onSetTool).not.toHaveBeenCalled();
+});
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",

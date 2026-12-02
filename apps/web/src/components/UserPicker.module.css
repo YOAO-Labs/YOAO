@@ -17,7 +17,7 @@
 .empty {
   padding: 8px 10px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .option {
@@ -26,7 +26,7 @@
   gap: 2px;
   padding: 6px 10px;
   color: var(--sc-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
   cursor: pointer;
   background: transparent;
   border-radius: 3px;
@@ -42,7 +42,7 @@
 
 .hint {
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
 }
 
 .role {
@@ -51,6 +51,6 @@
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   border-radius: 3px;
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
   font-weight: 500;
 }

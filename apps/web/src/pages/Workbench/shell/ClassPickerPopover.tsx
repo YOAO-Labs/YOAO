@@ -196,9 +196,9 @@ export function ClassPickerPopover({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="mb-2 flex items-center justify-between">
-        <div className="text-xs font-semibold">{title}</div>
-        <div className="text-2xs text-muted-foreground">Enter ↵ 默认 · Esc 取消</div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="text-sm font-semibold">{title}</div>
+        <div className="text-xs text-muted-foreground">Enter ↵ 默认 · Esc 取消</div>
       </div>
       <ClassPalette
         classes={classes}
@@ -211,10 +211,10 @@ export function ClassPickerPopover({
         onFilteredChange={handleFilteredChange}
       />
       {classes.length === 0 && (
-        <div className="p-2 text-center text-xs text-muted-foreground">该项目尚未配置类别</div>
+        <div className="p-2 text-center text-sm text-muted-foreground">该项目尚未配置类别</div>
       )}
       {classes.length > 0 && (
-        <div className="mt-2 text-center text-2xs text-muted-foreground">
+        <div className="mt-2 text-center text-xs text-muted-foreground">
           {classes.length <= 10
             ? `快捷键: 1…${shortcutForIndex(classes.length - 1)} · Enter ↵ 默认`
             : "快捷键: 1-9、0 直选前十类 · 其余用搜索或点击 · ↑↓ 选择 · Enter ↵ 确认"}

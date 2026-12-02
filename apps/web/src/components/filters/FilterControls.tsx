@@ -27,7 +27,7 @@ export function FilterGroup({
       {...props}
     >
       {!hideLabel && (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground workbench:text-sm">
           <Icon name="filter" className={compact ? "size-3" : "size-4"} />
           {label}
         </span>
@@ -48,7 +48,9 @@ export function FilterSection({
 }) {
   return (
     <fieldset className={cn("min-w-0 space-y-2 border-0 p-0", className)}>
-      <legend className="mb-2 text-xs font-medium text-muted-foreground">{title}</legend>
+      <legend className="mb-2 text-xs font-medium text-muted-foreground workbench:text-sm">
+        {title}
+      </legend>
       {children}
     </fieldset>
   );
@@ -66,7 +68,7 @@ export const FilterToggle = forwardRef<
       data-filter-option=""
       className={cn(
         badgeVariants({ variant: "outline" }),
-        "min-w-0 cursor-pointer bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
+        "min-w-0 cursor-pointer bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 workbench:text-sm",
         active && "border-strong bg-selected text-foreground",
         className,
       )}

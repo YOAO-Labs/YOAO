@@ -80,7 +80,10 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
   );
   if (entries.length === 0) {
     return (
-      <div data-testid="schema-form-empty" className="text-muted-foreground text-xs py-1.5">
+      <div
+        data-testid="schema-form-empty"
+        className="py-1.5 text-xs text-muted-foreground workbench:text-sm"
+      >
         当前后端无可配置参数
       </div>
     );
@@ -89,7 +92,10 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
     onChange({ ...value, [key]: next });
   };
   return (
-    <div data-testid="schema-form" className="flex flex-col gap-2.5">
+    <div
+      data-testid="schema-form"
+      className="flex flex-col gap-2.5 workbench:[overflow-wrap:anywhere]"
+    >
       {entries.map(([key, raw]) => (
         <SchemaField
           key={key}
@@ -116,7 +122,9 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
   const title = fieldTitle(name, field);
   const ro = disabled || field.readOnly === true;
   const desc = field.description ? (
-    <span className="text-muted-foreground text-2xs leading-[1.4]">{field.description}</span>
+    <span className="text-2xs leading-[1.4] text-muted-foreground workbench:text-xs workbench:leading-[var(--sc-leading-xs)]">
+      {field.description}
+    </span>
   ) : null;
 
   if (field.type === "boolean") {
@@ -132,7 +140,7 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
             disabled={ro}
             onChange={(e) => onChange(e.target.checked)}
           />
-          <span className="text-muted-foreground text-xs">{title}</span>
+          <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
         </label>
         {desc}
       </div>
@@ -143,12 +151,12 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
     const v = typeof value === "string" ? value : String(field.default ?? field.enum[0]);
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-        <span className="text-muted-foreground text-xs">{title}</span>
+        <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
         <select
           value={v}
           disabled={ro}
           onChange={(e) => onChange(e.target.value)}
-          className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs px-1.5 py-1"
+          className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs px-1.5 py-1 workbench:min-w-0 workbench:text-sm"
         >
           {field.enum.map((opt) => (
             <option key={opt} value={opt}>
@@ -172,8 +180,10 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between">
-          <span className="text-muted-foreground text-xs">{title}</span>
-          <span className="mono text-foreground text-xs">{isInt ? v : Number(v).toFixed(2)}</span>
+          <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
+          <span className="mono text-foreground text-xs workbench:text-sm">
+            {isInt ? v : Number(v).toFixed(2)}
+          </span>
         </div>
         {hasRange && (
           <input
@@ -200,7 +210,7 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
             onChange={(e) =>
               onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value))
             }
-            className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs px-1.5 py-1"
+            className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs workbench:text-sm px-1.5 py-1"
           />
         )}
         {desc}
@@ -211,13 +221,13 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
   const v = typeof value === "string" ? value : String(field.default ?? "");
   return (
     <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-      <span className="text-muted-foreground text-xs">{title}</span>
+      <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
       <input
         type="text"
         value={v}
         disabled={ro}
         onChange={(e) => onChange(e.target.value)}
-        className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs px-1.5 py-1"
+        className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs workbench:text-sm px-1.5 py-1"
       />
       {desc}
     </div>

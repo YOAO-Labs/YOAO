@@ -182,7 +182,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 min-w-0 w-32 max-w-full rounded border border-border bg-card px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
+      className="h-7 w-32 max-w-full shrink-0 rounded border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -256,13 +256,16 @@ export function Topbar({
           </span>
         </div>
 
-        <div className="flex flex-1 min-w-max items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:p-0 @max-[700px]:gap-0.5">
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:p-0 @max-[700px]:gap-0.5">
           <div className="flex items-center gap-2.5 min-w-0 @max-[700px]:hidden">
             <span className="mono shrink-0 text-xs text-muted-foreground @max-[1400px]:hidden">
               {projectDisplayId}
             </span>
             <span className="shrink-0 w-px h-4 bg-border @max-[1400px]:hidden" />
-            <span className="mono shrink-0 text-sm font-semibold text-foreground">
+            <span
+              className="mono truncate text-sm font-semibold text-foreground"
+              title={task?.display_id}
+            >
               {task?.display_id ?? "—"}
             </span>
             <span

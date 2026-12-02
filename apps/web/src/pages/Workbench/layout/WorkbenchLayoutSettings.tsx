@@ -44,9 +44,9 @@ interface WorkbenchLayoutQuickMenuProps {
 }
 
 const SMALL_ACTION_CLASS =
-  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 const TEXT_FIELD_CLASS =
-  "min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
+  "min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
 const QUICK_MENU_ACTION_CLASS =
   "flex w-full min-w-0 items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -95,7 +95,7 @@ export function WorkbenchLayoutQuickMenu({
                 close();
               }}
             >
-              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.label}</span>
               {selected && <Icon name="check" size={12} className="shrink-0 text-foreground" />}
             </button>
           );
@@ -105,8 +105,8 @@ export function WorkbenchLayoutQuickMenu({
       <div className="my-1 h-px bg-border" />
       <div className="space-y-2 px-2.5 py-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-medium text-foreground">我的预设</span>
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-sm font-medium text-foreground">我的预设</span>
+          <span className="text-xs text-muted-foreground">
             {namedPresets.count} / {MAX_NAMED_WORKSPACE_PRESETS}
           </span>
         </div>
@@ -125,13 +125,15 @@ export function WorkbenchLayoutQuickMenu({
                 }}
               >
                 <Icon name="grid" size={13} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-foreground">{preset.name}</span>
-                <span className="shrink-0 text-2xs">应用</span>
+                <span className="min-w-0 flex-1 truncate text-foreground" title={preset.name}>
+                  {preset.name}
+                </span>
+                <span className="shrink-0">应用</span>
               </button>
             ))}
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">当前工作类型暂无预设</p>
+          <p className="text-sm text-muted-foreground">当前工作类型暂无预设</p>
         )}
         <form
           className="flex items-center gap-1.5"
@@ -147,7 +149,7 @@ export function WorkbenchLayoutQuickMenu({
             placeholder="预设名称"
             maxLength={MAX_WORKSPACE_PRESET_NAME_LENGTH}
             disabled={namedPresets.disabled}
-            className={cn(TEXT_FIELD_CLASS, "h-8 py-1 text-xs")}
+            className={cn(TEXT_FIELD_CLASS, "h-8 py-1")}
             onChange={(event) => setName(event.target.value)}
           />
           <button
@@ -155,17 +157,17 @@ export function WorkbenchLayoutQuickMenu({
             aria-label="保存当前布局为预设"
             title={overwrites ? "覆盖同名预设" : "保存当前布局为预设"}
             disabled={saveBlocked}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-md bg-primary px-2 text-xs text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-md bg-primary px-2 text-sm text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon name="save" size={13} />
             {overwrites ? "覆盖" : "保存"}
           </button>
         </form>
         {namedPresets.full && !overwrites && (
-          <p className="text-2xs text-status-caution">已存满；输入已有名称可覆盖。</p>
+          <p className="text-sm text-status-caution">已存满；输入已有名称可覆盖。</p>
         )}
         {namedPresets.presets.length > applicable.length && (
-          <p className="text-2xs text-muted-foreground">其他工作类型的预设请在更多设置中管理。</p>
+          <p className="text-xs text-muted-foreground">其他工作类型的预设请在更多设置中管理。</p>
         )}
       </div>
 
@@ -199,7 +201,9 @@ function SavedPresetRow({
   if (confirming)
     return (
       <li className="flex flex-wrap items-center gap-2 rounded-lg border border-status-danger bg-status-danger-soft px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-sm">删除「{preset.name}」？</span>
+        <span className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
+          删除「{preset.name}」？
+        </span>
         <button
           type="button"
           className={cn(SMALL_ACTION_CLASS, "text-status-danger")}
@@ -220,7 +224,9 @@ function SavedPresetRow({
     <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
       {draft === null ? (
         <>
-          <span className="min-w-0 flex-1 truncate text-sm">{preset.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm" title={preset.name}>
+            {preset.name}
+          </span>
           <span className="text-xs text-muted-foreground">{CONTEXT_LABELS[preset.context]}</span>
           <button
             type="button"
@@ -308,7 +314,7 @@ function SavedPresets({ controls }: { controls: NamedPresetControls }) {
   return (
     <div className="space-y-3 border-t border-border pt-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-md font-medium">我的预设</h3>
+        <h3 className="text-sm font-medium">我的预设</h3>
         <span className="text-xs text-muted-foreground">
           {controls.count} / {MAX_NAMED_WORKSPACE_PRESETS}
         </span>
@@ -334,14 +340,14 @@ function SavedPresets({ controls }: { controls: NamedPresetControls }) {
           type="button"
           disabled={blocked || !name.trim()}
           onClick={submit}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icon name="save" size={13} />
           {overwrites ? "覆盖同名预设" : "保存当前布局"}
         </button>
       </div>
       {controls.full && !overwrites && (
-        <p className="text-xs text-status-caution">
+        <p className="text-sm text-status-caution">
           已保存 {MAX_NAMED_WORKSPACE_PRESETS} 组，请先删除一组再保存新布局。
         </p>
       )}
@@ -368,7 +374,8 @@ function PreviewNode({ node, horizontal }: { node: WorkspaceNode; horizontal: bo
         className="relative min-h-0 min-w-0 flex-[var(--preview-flex)]"
       >
         <span
-          className={`absolute inset-px flex items-center justify-center overflow-hidden rounded-sm border py-0.5 text-center text-2xs leading-tight ${panel === "canvas" ? "border-strong bg-secondary text-foreground" : "border-border bg-muted text-muted-foreground"}`}
+          title={PANEL_TITLES[panel]}
+          className={`absolute inset-px flex items-center justify-center overflow-hidden rounded-sm border py-0.5 text-center text-xs ${panel === "canvas" ? "border-strong bg-secondary text-foreground" : "border-border bg-muted text-muted-foreground"}`}
         >
           {PANEL_TITLES[panel]}
         </span>
@@ -423,7 +430,7 @@ export function WorkbenchLayoutSettings({
   return (
     <section aria-label="工作台布局" className="space-y-5 border-b border-border py-4">
       <div>
-        <h3 className="text-md font-medium">布局预设</h3>
+        <h3 className="text-sm font-medium">布局预设</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           按 16:9 屏幕比例预览，高亮项为当前布局。切换预设后可撤销。
         </p>
@@ -447,7 +454,7 @@ export function WorkbenchLayoutSettings({
             >
               <span aria-hidden="true" className="relative flex aspect-video w-full shrink-0">
                 {preset.id === "focus" ? (
-                  <span className="absolute inset-px flex items-center justify-center rounded-sm border border-strong bg-secondary text-2xs text-foreground">
+                  <span className="absolute inset-px flex items-center justify-center rounded-sm border border-strong bg-secondary text-xs text-foreground">
                     画布
                   </span>
                 ) : (
@@ -516,7 +523,7 @@ export function WorkbenchLayoutSettings({
           </div>
           {tools.length > 0 && (
             <div className="space-y-2 border-t border-border pt-3">
-              <p className="text-xs text-muted-foreground">点云视图</p>
+              <p className="text-sm text-muted-foreground">点云视图</p>
               <div className="flex flex-wrap gap-2">
                 {tools.map((item) => (
                   <button
@@ -524,7 +531,7 @@ export function WorkbenchLayoutSettings({
                     type="button"
                     disabled={item.disabled}
                     onClick={item.onSelect}
-                    className="rounded-md bg-muted px-3 py-2 text-xs hover:bg-accent active:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                    className="rounded-md bg-muted px-3 py-2 text-sm hover:bg-accent active:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                   >
                     {item.label}
                   </button>
@@ -534,12 +541,12 @@ export function WorkbenchLayoutSettings({
           )}
           {reset && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-              <p className="text-xs text-muted-foreground">恢复默认面板排列</p>
+              <p className="text-sm text-muted-foreground">恢复默认面板排列</p>
               <button
                 type="button"
                 disabled={reset.disabled}
                 onClick={reset.onSelect}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 <Icon name="rotate-ccw" size={13} />
                 {reset.label}

@@ -218,7 +218,7 @@ export function MaskRepairSheet({
     >
       <SheetContent side="right" closeButtonLabel="关闭批量修复预览" className="w-full sm:max-w-md">
         <SheetHeader className="border-b border-border">
-          <SheetTitle>批量修复预览</SheetTitle>
+          <SheetTitle className="text-md">批量修复预览</SheetTitle>
           <SheetDescription>
             先冻结问题版本和精确像素范围，再提交可审计的原子分片。
           </SheetDescription>
@@ -244,26 +244,26 @@ export function MaskRepairSheet({
             <>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="text-xs text-muted-foreground">实际修复对象</div>
-                  <div className="mt-1 text-lg font-semibold text-foreground">
+                  <div className="text-sm text-muted-foreground">实际修复对象</div>
+                  <div className="mt-1 text-xs font-semibold text-foreground">
                     {dryRunResult.summary.mutation_count}
                   </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="text-xs text-muted-foreground">变更像素</div>
-                  <div className="mt-1 text-lg font-semibold text-foreground">
+                  <div className="text-sm text-muted-foreground">变更像素</div>
+                  <div className="mt-1 text-xs font-semibold text-foreground">
                     {dryRunResult.summary.changed_pixels.toLocaleString()}
                   </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="text-xs text-muted-foreground">原子分片</div>
-                  <div className="mt-1 text-lg font-semibold text-foreground">
+                  <div className="text-sm text-muted-foreground">原子分片</div>
+                  <div className="mt-1 text-xs font-semibold text-foreground">
                     {dryRunResult.summary.shard_count}
                   </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="text-xs text-muted-foreground">跳过项</div>
-                  <div className="mt-1 text-lg font-semibold text-foreground">
+                  <div className="text-sm text-muted-foreground">跳过项</div>
+                  <div className="mt-1 text-xs font-semibold text-foreground">
                     {dryRunResult.summary.skipped_count}
                   </div>
                 </div>
@@ -276,7 +276,10 @@ export function MaskRepairSheet({
                       <Badge variant={item.skip_code ? "warning" : "success"}>
                         {item.skip_code ? "跳过" : "可执行"}
                       </Badge>
-                      <span className="truncate text-sm font-medium text-foreground">
+                      <span
+                        className="min-w-0 truncate text-sm font-medium text-foreground"
+                        title={item.kind}
+                      >
                         {item.kind}
                       </span>
                       {item.frame_index != null && (

@@ -43,7 +43,7 @@ function DiscussionCountBadge({
         : `${count} ${issues ? "个未解决" : "条评论"}`;
   return (
     <span
-      className={`relative -top-1 ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-medium leading-none tabular-nums ${issues ? "bg-status-danger-soft text-status-danger" : "bg-muted text-foreground"}`}
+      className={`relative -top-1 ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-medium tabular-nums ${issues ? "bg-status-danger-soft text-status-danger" : "bg-muted text-foreground"}`}
       aria-label={label}
       title={label}
     >
@@ -346,7 +346,7 @@ export function DiscussionPanel({
         navigationState &&
         ["loading", "error", "cancelled"].includes(navigationState.status) && (
           <div
-            className={`mx-2 my-1 flex shrink-0 flex-wrap items-center gap-1.5 rounded px-2 py-1.5 text-xs ${navigationState.status === "error" ? "bg-status-danger-soft text-status-danger" : "bg-muted text-muted-foreground"}`}
+            className={`mx-2 my-1 flex shrink-0 flex-wrap items-center gap-1.5 rounded px-2 py-1.5 text-sm ${navigationState.status === "error" ? "bg-status-danger-soft text-status-danger" : "bg-muted text-muted-foreground"}`}
             role={navigationState.status === "error" ? "alert" : "status"}
             data-testid="discussion-navigation-status"
           >

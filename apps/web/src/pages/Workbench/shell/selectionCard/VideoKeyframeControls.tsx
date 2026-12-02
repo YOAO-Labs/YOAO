@@ -2,8 +2,10 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 
 const NAV_CLASS = "grid grid-cols-2 gap-1";
-const NAV_BUTTON_CLASS = "min-h-7! justify-center! rounded-lg! px-2! text-xs!";
-const ACTION_CLASS = "min-h-[30px]! justify-start! rounded-lg! px-2! py-1! text-xs!";
+const NAV_BUTTON_CLASS =
+  "h-auto! min-h-8! justify-center! whitespace-normal! rounded-lg! px-2! text-sm!";
+const ACTION_CLASS =
+  "h-auto! min-h-8! justify-start! whitespace-normal! rounded-lg! px-2! py-1! text-sm!";
 
 export interface VideoKeyframeControlsProps {
   previousFrame: number | null;

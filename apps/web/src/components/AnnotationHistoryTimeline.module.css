@@ -1,12 +1,12 @@
 .emptyState {
   padding: 12px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .scope {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
@@ -17,7 +17,7 @@
   cursor: pointer;
   color: var(--sc-secondary-foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
   background: transparent;
   border: 1px solid var(--sc-border);
   border-radius: 4px;
@@ -70,24 +70,24 @@
 }
 
 .actor {
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
   font-weight: 500;
 }
 
 .actionText {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .time {
   margin-left: auto;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .summary {
   margin-top: 3px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
   white-space: pre-wrap;
 }

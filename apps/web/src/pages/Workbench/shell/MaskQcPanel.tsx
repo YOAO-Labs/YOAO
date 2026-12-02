@@ -387,8 +387,8 @@ export function MaskQcPanel({
             "正在读取质检状态…"
           ) : (
             <>
-              <span className="font-semibold text-foreground">{issueScopeLabel}</span> · 已加载{" "}
-              <span className="font-semibold text-foreground">{issues.length}</span> 个问题 ·{" "}
+              <span className="text-sm font-semibold text-foreground">{issueScopeLabel}</span> ·
+              已加载 <span className="font-semibold text-foreground">{issues.length}</span> 个问题 ·{" "}
               {summary.data?.status ?? "未知"}
             </>
           )}
@@ -430,7 +430,7 @@ export function MaskQcPanel({
           <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
         </SegmentedControl>
         {scope === "project" && (
-          <span className="ml-auto self-center text-2xs text-muted-foreground">
+          <span className="ml-auto self-center text-xs text-muted-foreground">
             已加载 {issues.length} 条
           </span>
         )}
@@ -488,10 +488,10 @@ export function MaskQcPanel({
         </FilterSelect>
       </div>
 
-      {query.isLoading && <div className="py-2 text-xs text-muted-foreground">加载问题列表…</div>}
-      {query.isError && <div className="py-2 text-xs text-status-danger">问题列表加载失败</div>}
+      {query.isLoading && <div className="py-2 text-sm text-muted-foreground">加载问题列表…</div>}
+      {query.isError && <div className="py-2 text-sm text-status-danger">问题列表加载失败</div>}
       {!query.isLoading && !query.isError && issues.length === 0 && (
-        <div className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">
+        <div className="rounded-md border border-dashed border-border p-3 text-sm text-muted-foreground">
           当前筛选下没有 Mask 质检问题。
         </div>
       )}
@@ -548,10 +548,10 @@ export function MaskQcPanel({
                 onClick={() => onNavigateIssue(issue)}
                 className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 border-0 bg-transparent p-0 text-left"
               >
-                <span className="flex items-center gap-1.5 text-xs">
+                <span className="flex items-center gap-1.5 text-sm">
                   <span
                     className={cx(
-                      "rounded px-1.5 py-px text-2xs",
+                      "rounded px-1.5 py-px text-xs",
                       issue.severity === "blocker"
                         ? "bg-status-danger-soft text-status-danger"
                         : issue.severity === "warning"
@@ -569,15 +569,15 @@ export function MaskQcPanel({
                     {RULE_LABELS[issue.code] ?? issue.code}
                   </span>
                   {issue.frame_start != null && (
-                    <span className="ml-auto text-2xs text-muted-foreground">
+                    <span className="ml-auto text-xs text-muted-foreground">
                       F{issue.frame_start}
                     </span>
                   )}
                 </span>
                 {issue.suggestion && (
-                  <span className="text-2xs text-muted-foreground">{issue.suggestion}</span>
+                  <span className="text-sm text-muted-foreground">{issue.suggestion}</span>
                 )}
-                <span className="text-2xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   状态：{issue.effective_status}
                 </span>
               </button>
@@ -601,7 +601,7 @@ export function MaskQcPanel({
       {activeIssue && (
         <div className="mt-1 flex flex-col gap-2 pt-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">问题对比</span>
+            <span className="text-sm font-semibold text-foreground">问题对比</span>
             <button
               type="button"
               onClick={onClearIssue}
@@ -612,13 +612,13 @@ export function MaskQcPanel({
             </button>
           </div>
           {stale && (
-            <div className="border-l-2 border-status-caution pl-2 text-2xs text-muted-foreground">
+            <div className="border-l-2 border-status-caution pl-2 text-sm text-muted-foreground">
               此问题引用旧版本，仅可查看，不能修改状态。
             </div>
           )}
-          {busy && <div className="text-xs text-muted-foreground">{PHASE_LABELS[phase]}</div>}
+          {busy && <div className="text-sm text-muted-foreground">{PHASE_LABELS[phase]}</div>}
           {error && (
-            <div className="flex items-center justify-between gap-2 text-xs text-status-danger">
+            <div className="flex items-center justify-between gap-2 text-sm text-status-danger">
               <span>
                 <CopyableError message={error} />
               </span>
@@ -639,7 +639,7 @@ export function MaskQcPanel({
                 onSetBaseline(next);
               }
             }}
-            className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+            className="rounded border border-border bg-background px-2 py-1 text-sm text-foreground"
           >
             <option value="previous_version">上一版本</option>
             <option value="tracker_candidate" disabled={trackerCandidates.length === 0}>
@@ -667,7 +667,7 @@ export function MaskQcPanel({
                     );
                     if (candidate) onSetTrackerCandidate(candidate);
                   }}
-                  className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                  className="rounded border border-border bg-background px-2 py-1 text-sm text-foreground"
                 >
                   {historicalTracker && (
                     <option value="historical" disabled>
@@ -693,7 +693,7 @@ export function MaskQcPanel({
           )}
           {compare && (
             <>
-              <div className="grid grid-cols-2 gap-1 text-2xs">
+              <div className="grid grid-cols-2 gap-1 text-xs">
                 <div className="py-1">
                   当前 v{compare.current.annotation_version} · {compare.current.source}
                 </div>
@@ -701,7 +701,7 @@ export function MaskQcPanel({
                   基线 v{compare.baseline.annotation_version} · {compare.baseline.source}
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-1 text-center text-2xs">
+              <div className="grid grid-cols-3 gap-1 text-center text-xs">
                 <div className="py-1">
                   <div className="text-muted-foreground">IoU</div>
                   <div className="font-semibold text-foreground">{(iou! * 100).toFixed(1)}%</div>
@@ -736,7 +736,7 @@ export function MaskQcPanel({
                 </div>
               </div>
               {compare.loss.length > 0 && (
-                <div className="text-2xs text-status-caution">损失：{compare.loss.join("、")}</div>
+                <div className="text-sm text-status-caution">损失：{compare.loss.join("、")}</div>
               )}
               <SegmentedControl
                 aria-label="遮罩对比模式"
@@ -756,7 +756,7 @@ export function MaskQcPanel({
           )}
           {canDecideTrackerRegion && (
             <div className="flex flex-col gap-1 pt-1">
-              <span className="text-2xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 只处理质检区域内的追踪候选差异；区域外与其它帧候选保持待审。
               </span>
               <div className="flex gap-1">
@@ -782,7 +782,7 @@ export function MaskQcPanel({
                 </Button>
               </div>
               {regionDecisionError && (
-                <span className="text-2xs text-status-danger">
+                <span className="text-sm text-status-danger">
                   <CopyableError message={regionDecisionError} />
                 </span>
               )}
@@ -835,16 +835,16 @@ export function MaskQcPanel({
             </div>
           )}
           <div className="flex flex-col gap-1">
-            <span className="text-2xs font-medium text-foreground">区域评论</span>
+            <span className="text-sm font-medium text-foreground">区域评论</span>
             {feedbackQuery.isLoading && (
-              <span className="text-2xs text-muted-foreground">正在加载评论…</span>
+              <span className="text-sm text-muted-foreground">正在加载评论…</span>
             )}
             {!feedbackQuery.isLoading && issueComments.length === 0 && (
-              <span className="text-2xs text-muted-foreground">当前区域暂无评论。</span>
+              <span className="text-sm text-muted-foreground">当前区域暂无评论。</span>
             )}
             {issueComments.map((feedback) => (
-              <div key={feedback.id} className="py-1.5 text-2xs">
-                <div className="flex items-center gap-1 text-muted-foreground">
+              <div key={feedback.id} className="py-1.5 text-sm">
+                <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                   <span>{feedback.author_name ?? "未知用户"}</span>
                   {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}
                   {feedback.anchor_position?.boundary_digest ||
@@ -861,7 +861,7 @@ export function MaskQcPanel({
                   )}
                   <button
                     type="button"
-                    className="ml-auto cursor-pointer border-0 bg-transparent text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                    className="ml-auto cursor-pointer border-0 bg-transparent text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     onClick={() => {
                       const locator = feedback.anchor_position?.compare_locator;
                       if (locator) onReplayFeedback(activeIssue, locator);
@@ -893,7 +893,7 @@ export function MaskQcPanel({
               onChange={(event) => setComment(event.target.value)}
               placeholder={stale ? "旧版本问题仅可查看" : "记录区域评论"}
               disabled={stale}
-              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             />
             <Button
               variant="ghost"

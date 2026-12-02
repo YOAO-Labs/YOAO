@@ -8,7 +8,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  flex-wrap: wrap;
+  font-size: var(--sc-text-sm);
 }
 
 .muted {
@@ -51,7 +52,7 @@
 .hint {
   margin-left: auto;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .canvas {
@@ -105,7 +106,7 @@
 }
 
 .timelineLabel {
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 

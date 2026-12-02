@@ -344,7 +344,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
                 {it.icon && <Icon name={it.icon} size={13} />}
                 <span className="flex-1">{it.label}</span>
                 {it.kbd && (
-                  <span className="mono rounded border border-b-2 border-border bg-muted px-1.5 py-px text-2xs text-muted-foreground">
+                  <span className="mono rounded border border-b-2 border-border bg-muted px-1.5 py-px text-2xs text-muted-foreground workbench:text-xs">
                     {it.kbd}
                   </span>
                 )}

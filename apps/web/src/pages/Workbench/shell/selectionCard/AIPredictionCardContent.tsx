@@ -13,8 +13,8 @@ import type { RasterMaskRecordStatus } from "../../stage/shared/useRasterMaskRec
 
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
 const SOURCE_ROW_CLASS =
-  "flex min-w-0 items-center gap-1 text-xs text-muted-foreground [&_span]:whitespace-nowrap";
-const OCR_CLASS = "flex min-w-0 items-center gap-1 text-xs text-muted-foreground";
+  "flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]";
+const OCR_CLASS = "flex min-w-0 items-center gap-1 text-sm text-muted-foreground";
 const OCR_TEXT_CLASS = "truncate";
 const ATTR_BLOCK_CLASS = "border-t border-border pt-2";
 
@@ -29,13 +29,6 @@ export interface AIPredictionCardContentProps {
   onRefine: (b: AiBox) => void;
   rasterMaskStatus?: RasterMaskRecordStatus;
   onRetryRasterMask?: (id: string) => void;
-}
-
-function ocrTextSummary(box: AiBox): string | null {
-  const text = box.attributes?.text;
-  if (typeof text !== "string" || text.trim() === "") return null;
-  const trimmed = text.trim();
-  return trimmed.length > 48 ? `${trimmed.slice(0, 48)}…` : trimmed;
 }
 
 function hasPreviewableAttrs(box: AiBox): boolean {
@@ -60,7 +53,8 @@ export function AIPredictionCardContent({
 }: AIPredictionCardContentProps) {
   const metrics = box.geometry ? geometryMetrics(box.geometry, imageWidth, imageHeight) : [];
   const isPolygon = box.geometry?.type === "polygon";
-  const ocrText = ocrTextSummary(box);
+  const text = box.attributes?.text;
+  const ocrText = typeof text === "string" ? text.trim() : "";
   const schemaFields = attributeSchema?.fields ?? [];
   const showAttrPreview = schemaFields.length > 0 && hasPreviewableAttrs(box);
 
@@ -95,14 +89,18 @@ export function AIPredictionCardContent({
       {box.geometry?.type === "raster_mask" && (
         <div
           role="status"
-          className="rounded-md border border-border bg-muted px-2.5 py-2 text-xs leading-5 text-muted-foreground"
+          className="rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground"
         >
           {!rasterMaskStatus ? (
             "Mask 内容尚未加载"
           ) : rasterMaskStatus.state === "loading" ? (
             "Mask 内容加载中…"
           ) : rasterMaskStatus.state === "ready" ? (
-            `${rasterMaskStatus.preview ? "受限预览 · 精确像素命中" : "已按真实像素渲染"} · ${rasterMaskStatus.area} px · ${rasterMaskStatus.componentCount} 个组件 · ${rasterMaskStatus.holeCount} 个孔洞`
+            <span className="text-xs">
+              {rasterMaskStatus.preview ? "受限预览 · 精确像素命中" : "已按真实像素渲染"} ·{" "}
+              {rasterMaskStatus.area} px · {rasterMaskStatus.componentCount} 个组件 ·{" "}
+              {rasterMaskStatus.holeCount} 个孔洞
+            </span>
           ) : (
             <>
               <CopyableError message={rasterMaskStatus.message} />

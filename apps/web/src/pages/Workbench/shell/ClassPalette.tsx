@@ -3,11 +3,11 @@ import type { ClassesConfig } from "@/api/projects";
 import { classColor } from "../stage/colors";
 
 const RECENT_BUTTON_CLASS =
-  "flex cursor-pointer appearance-none items-center gap-1 rounded-full border border-border bg-background px-2 py-1 text-xs text-foreground";
+  "flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-full border border-border bg-background px-2 py-1 text-left text-sm text-foreground";
 const CLASS_ROW_BASE =
   "flex cursor-pointer items-center gap-2 rounded-sm border border-transparent px-2 py-1.5 text-sm";
 const SHORTCUT_CLASS =
-  "inline-block rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-2xs leading-none text-muted-foreground";
+  "inline-block shrink-0 rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs text-muted-foreground";
 
 interface ClassPaletteProps {
   classes: string[];
@@ -89,13 +89,13 @@ export function ClassPalette({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索类别..."
-          className="appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none"
+          className="appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none"
         />
       )}
 
       {visibleRecent.length > 0 && !query.trim() && (
         <div>
-          <div className="mb-1 text-2xs tracking-[0.5px] text-muted-foreground">最近使用</div>
+          <div className="mb-1 text-sm tracking-[0.5px] text-muted-foreground">最近使用</div>
           <div className="flex flex-wrap gap-1">
             {visibleRecent.map((c) => (
               <button
@@ -108,7 +108,7 @@ export function ClassPalette({
                 <svg className="size-2 flex-[0_0_auto]" viewBox="0 0 8 8" aria-hidden="true">
                   <rect width="8" height="8" rx="2" fill={classColor(c, classesConfig)} />
                 </svg>
-                {c}
+                <span className="min-w-0 [overflow-wrap:anywhere]">{c}</span>
               </button>
             ))}
           </div>
@@ -138,13 +138,13 @@ export function ClassPalette({
               <svg className="size-2.5 flex-[0_0_auto]" viewBox="0 0 10 10" aria-hidden="true">
                 <rect width="10" height="10" rx="2" fill={classColor(c, classesConfig)} />
               </svg>
-              <span className="flex-1 truncate">{c}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{c}</span>
               {sk && <span className={SHORTCUT_CLASS}>{sk}</span>}
             </div>
           );
         })}
         {filtered.length === 0 && (
-          <div className="px-1 py-2 text-center text-xs text-muted-foreground">没有匹配的类别</div>
+          <div className="px-1 py-2 text-center text-sm text-muted-foreground">没有匹配的类别</div>
         )}
       </div>
     </div>

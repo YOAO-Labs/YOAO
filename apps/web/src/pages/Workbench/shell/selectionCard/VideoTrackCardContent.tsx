@@ -40,30 +40,32 @@ const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-s
 
 const SECTION_CLASS = "grid gap-2";
 const SECTION_HEADER_CLASS = "flex items-center justify-between gap-2";
-const SECTION_TITLE_CLASS = "text-xs font-semibold tracking-[0.02em] text-muted-foreground";
+const SECTION_TITLE_CLASS = "text-sm font-semibold tracking-[0.02em] text-muted-foreground";
 const SECTION_COUNT_CLASS = "text-xs text-muted-foreground";
 
 const ACTION_GRID_CLASS = "grid grid-cols-2 gap-1";
-const ACTION_BUTTON_CLASS = "min-h-[30px]! justify-start! rounded-lg! px-2! py-1! text-xs!";
+const ACTION_BUTTON_CLASS =
+  "h-auto! min-h-8! justify-start! whitespace-normal! rounded-lg! px-2! py-1! text-sm!";
 const ACTION_BUTTON_PRESSED_CLASS =
   "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 
 const SEMANTIC_ROW_CLASS = "flex items-center gap-1.5";
 const SEMANTIC_LABEL_CLASS =
-  "flex-[0_0_52px] text-2xs font-semibold leading-[1.3] text-muted-foreground whitespace-nowrap";
+  "shrink-0 whitespace-nowrap text-sm font-semibold text-muted-foreground";
 const SEMANTIC_INPUT_CLASS =
-  "appearance-none flex-1 min-w-0 h-7 px-2 border border-border rounded-md bg-background text-foreground text-xs";
+  "appearance-none flex-1 min-w-0 h-7 px-2 border border-border rounded-md bg-background text-foreground text-sm";
 
 const TRACKER_JOB_ROW_CLASS = "flex items-center gap-1.5";
 
 const HEADER_ACTIONS_CLASS = "flex items-center gap-1";
 const ICON_BUTTON_CLASS = "size-7! p-0! justify-center! rounded-lg!";
 
-const KF_TABLE_CLASS = "max-h-[232px] overflow-x-clip overflow-y-auto";
+const KF_TABLE_CLASS =
+  "grid max-h-[232px] grid-cols-[max-content_max-content_minmax(1.75rem,1fr)] gap-x-2 overflow-auto";
 const KF_HEADER_CLASS =
-  "sticky top-0 z-local-1 grid grid-cols-[44px_max-content_1fr] gap-2 min-h-[30px] px-2 py-1.5 border-b border-border bg-background text-2xs font-semibold text-muted-foreground [&_span:last-child]:text-right";
+  "sticky top-0 z-local-1 col-span-full grid min-h-[30px] grid-cols-subgrid border-b border-border bg-background px-2 py-1.5 text-sm font-semibold text-muted-foreground [&_span:last-child]:text-right";
 const KF_ROW_CLASS =
-  "grid grid-cols-[44px_max-content_1fr] gap-2 items-center px-2 py-1.5 border-t border-border bg-card text-xs [&:nth-child(2)]:border-t-0";
+  "col-span-full grid grid-cols-subgrid items-center border-t border-border bg-card px-2 py-1.5 text-sm [&:nth-child(2)]:border-t-0";
 const KF_PREDICTION_ROW_CLASS = "bg-violet-500/5";
 const KF_FRAME_CLASS = "text-xs";
 const KF_STATUS_CLASS = "flex min-w-0 items-center gap-1.5 text-foreground whitespace-nowrap";

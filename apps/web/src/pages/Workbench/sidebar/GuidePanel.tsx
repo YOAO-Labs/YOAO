@@ -169,7 +169,9 @@ export function GuidePanel({
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 md:px-8 md:py-5">
           <div className="flex min-w-0 flex-col gap-1">
-            <DialogTitle className="text-xl font-semibold text-foreground">标注指引</DialogTitle>
+            <DialogTitle className="text-md font-semibold leading-6 text-foreground">
+              标注指引
+            </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
               {projectName ? `项目：${projectName}` : "当前项目的标注规则与示例"}
             </DialogDescription>
@@ -205,7 +207,7 @@ export function GuidePanel({
           <div className="min-w-0 text-sm text-muted-foreground">
             {guideRead ? "已确认阅读当前版本" : "阅读完整指引后确认，指南更新后需重新确认"}
             {saveError && (
-              <p role="alert" className="mt-1 text-xs text-status-danger">
+              <p role="alert" className="mt-1 text-sm text-status-danger">
                 <CopyableError message={saveError} />
               </p>
             )}

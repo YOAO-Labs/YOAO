@@ -85,7 +85,10 @@ export function SettingsFieldControl({
         <div className="flex items-center gap-2">
           <FieldLabel
             htmlFor={isColumn ? undefined : id}
-            className={cn("min-w-0", !detailed && "text-xs text-muted-foreground")}
+            className={cn(
+              "min-w-0",
+              !detailed && "text-xs workbench:text-sm text-muted-foreground",
+            )}
           >
             <HighlightText text={field.label} query={highlightQuery} />
             {!detailed && control.type === "slider" ? `：${formatted}` : ""}
@@ -102,7 +105,10 @@ export function SettingsFieldControl({
           )}
         </div>
         {detailed && field.description && (
-          <FieldDescription id={descriptionId} className="text-xs leading-relaxed">
+          <FieldDescription
+            id={descriptionId}
+            className="text-xs leading-relaxed workbench:leading-[var(--sc-leading-xs)]"
+          >
             <HighlightText text={field.description} query={highlightQuery} />
           </FieldDescription>
         )}
@@ -123,7 +129,7 @@ export function SettingsFieldControl({
               onCheckedChange={onCommit}
             />
             {!detailed && (control.onText || control.offText) && (
-              <span className="whitespace-nowrap text-xs text-muted-foreground">
+              <span className="whitespace-nowrap text-xs workbench:text-sm text-muted-foreground">
                 {value ? control.onText : control.offText}
               </span>
             )}
@@ -156,7 +162,7 @@ export function SettingsFieldControl({
                 type="button"
                 disabled={blocked}
                 onClick={() => onCommit(control.resetTo!)}
-                className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-xs workbench:text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 重置
               </button>
@@ -176,7 +182,7 @@ export function SettingsFieldControl({
             }}
             className={cn(
               "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
-              detailed ? "text-sm" : "max-w-[130px] text-xs",
+              detailed ? "text-sm" : "max-w-[130px] text-xs workbench:text-sm",
             )}
           >
             {control.options.map((option) => (
@@ -259,7 +265,7 @@ function LabelContentByTypeControl({
           <TabsPrimitive.Trigger
             key={s.key}
             value={s.key}
-            className="flex-1 rounded-sm px-2 py-1 text-xs text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+            className="flex-1 rounded-sm px-2 py-1 text-xs workbench:text-sm text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
             disabled={disabled}
           >
             {s.label}
@@ -267,7 +273,7 @@ function LabelContentByTypeControl({
         ))}
       </TabsPrimitive.List>
       <TabsPrimitive.Content value={active} className="flex flex-col gap-0.5">
-        <div className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs cursor-default text-muted-foreground">
+        <div className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs workbench:text-sm cursor-default text-muted-foreground">
           <span>类别名</span>
           <span className="px-1.5 py-px rounded-full bg-muted text-muted-foreground text-xs">
             必选
@@ -276,7 +282,7 @@ function LabelContentByTypeControl({
         {activeSeg.options.map((opt) => (
           <label
             key={opt.value}
-            className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs cursor-pointer"
+            className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs workbench:text-sm cursor-pointer"
           >
             <span>{opt.label}</span>
             <Switch
@@ -483,7 +489,7 @@ function TextControl({
       placeholder={placeholder}
       className={cn(
         "box-border w-full rounded-md border border-border bg-card px-2 py-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
-        detailed ? "text-sm" : "max-w-[180px] text-xs",
+        detailed ? "text-sm" : "max-w-[180px] text-xs workbench:text-sm",
       )}
     />
   );

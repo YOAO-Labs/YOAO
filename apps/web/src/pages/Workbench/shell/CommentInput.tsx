@@ -968,14 +968,14 @@ export function CommentInput({
   return (
     <div className="flex flex-col gap-1.5" data-workbench-discussion>
       {!isAvailable && (
-        <div className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-xs text-status-danger">
+        <div className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-sm text-status-danger">
           <span>
             {draft?.unavailableReason ?? targetUnavailableReason ?? "此讨论目标已不可访问"}
           </span>
           {onReturnToTask && (
             <button
               type="button"
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               onClick={onReturnToTask}
             >
               返回任务留言
@@ -1017,7 +1017,7 @@ export function CommentInput({
               ? "输入问题回复…"
               : "输入任务留言…"
         }
-        className="max-h-40 min-h-[56px] overflow-y-auto whitespace-pre-wrap rounded border border-border bg-card px-2 py-1.5 text-xs text-foreground outline-none [font:inherit] empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]"
+        className="max-h-40 min-h-[56px] overflow-y-auto whitespace-pre-wrap rounded border border-border bg-card px-2 py-1.5 text-sm text-foreground outline-none empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]"
       />
       {effectiveAnchor?.kind === "video_frame" && (
         <div
@@ -1037,8 +1037,8 @@ export function CommentInput({
           {effectiveAttachments.map((a, i) => (
             <div
               key={a.storageKey}
-              className="inline-flex items-center gap-1 rounded-[3px] border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground"
-              title={`${(a.size / 1024).toFixed(1)} KB`}
+              className="inline-flex max-w-full items-center gap-1 rounded-[3px] border border-border bg-muted px-1.5 py-0.5 text-sm text-foreground"
+              title={`${a.fileName} · ${(a.size / 1024).toFixed(1)} KB`}
             >
               <Icon name="folder" size={11} />
               <span className="max-w-[140px] overflow-hidden text-ellipsis whitespace-nowrap">
@@ -1058,12 +1058,12 @@ export function CommentInput({
           ))}
         </div>
       )}
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {attachmentsEnabled && (
             <label
               className={cn(
-                "inline-flex items-center gap-1 text-xs text-muted-foreground",
+                "inline-flex items-center gap-1 text-sm text-muted-foreground",
                 uploadingCurrent ? "cursor-wait" : "cursor-pointer",
               )}
             >
@@ -1097,7 +1097,7 @@ export function CommentInput({
                 Boolean(canvasModeRef.current)
               }
               className={cn(
-                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs font-normal text-muted-foreground",
+                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-sm font-normal text-muted-foreground",
                 effectiveCanvasDrawing && "font-semibold text-foreground",
                 !backgroundUrl && "cursor-default text-muted-foreground/60",
               )}
@@ -1128,7 +1128,7 @@ export function CommentInput({
                 Boolean(canvasModeRef.current)
               }
               className={cn(
-                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs font-normal text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground",
+                "inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-sm font-normal text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground",
                 liveCanvas.active && "cursor-default text-muted-foreground/60",
               )}
               title="在题图上圈点说明，随评论发送，不修改标注；缩放和平移自动跟随"
@@ -1144,7 +1144,7 @@ export function CommentInput({
       </div>
       {displayError && (
         <div
-          className="flex items-center justify-between gap-2 text-xs text-status-danger"
+          className="flex items-center justify-between gap-2 text-sm text-status-danger"
           role="alert"
         >
           <span>
@@ -1153,7 +1153,7 @@ export function CommentInput({
           {draft?.status === "error" && (
             <button
               type="button"
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               onClick={() => void handleSubmit()}
               disabled={submitDisabled}
             >

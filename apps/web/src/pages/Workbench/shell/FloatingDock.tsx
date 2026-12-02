@@ -39,7 +39,7 @@ export function FloatingDock({
       <DockButton onClick={onZoomOut} title="缩小">
         <Icon name="zoomOut" size={14} />
       </DockButton>
-      <span className="mono min-w-[46px] text-center text-sm font-medium tracking-[0.2px] text-foreground">
+      <span className="mono min-w-[46px] text-center text-xs font-medium tracking-[0.2px] text-foreground">
         {Math.round(scale * 100)}%
       </span>
       <DockButton onClick={onZoomIn} title="放大">
@@ -70,7 +70,7 @@ function DockButton({ onClick, disabled, title, children, variant }: DockButtonP
       className={[
         "inline-flex h-7 min-w-[28px] cursor-pointer appearance-none items-center justify-center rounded border-0 bg-transparent p-0 text-foreground transition-colors enabled:hover:bg-muted",
         disabled ? "cursor-default text-muted-foreground/60" : "",
-        variant === "fit" ? "px-2.5 text-xs font-medium" : "",
+        variant === "fit" ? "px-2.5 text-sm font-medium" : "",
       ]
         .filter(Boolean)
         .join(" ")}

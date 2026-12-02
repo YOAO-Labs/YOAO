@@ -263,7 +263,7 @@ export function DiscussionIssueDetail({
           <Button size="sm" variant="ghost" onClick={onBack}>
             <Icon name="chevLeft" size={12} /> 返回问题列表
           </Button>
-          <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
             问题详情
           </span>
         </div>
@@ -290,7 +290,7 @@ export function DiscussionIssueDetail({
           </Button>
           {sequence.loading && (
             <>
-              <span className="text-2xs text-muted-foreground">正在查找相邻问题…</span>
+              <span className="text-sm text-muted-foreground">正在查找相邻问题…</span>
               <Button size="sm" variant="ghost" onClick={sequence.cancel}>
                 取消查找
               </Button>
@@ -300,7 +300,7 @@ export function DiscussionIssueDetail({
       </div>
 
       {outsideScope && root?.task_id && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm text-muted-foreground">
           <span>
             {canRequestProjectScope
               ? "该问题不在当前任务范围内，切换到项目范围后可使用上一条 / 下一条。"
@@ -319,7 +319,7 @@ export function DiscussionIssueDetail({
         </div>
       )}
       {sequenceError && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-status-danger/40 bg-status-danger-soft px-3 py-1.5 text-xs text-status-danger">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-status-danger/40 bg-status-danger-soft px-3 py-1.5 text-sm text-status-danger">
           <span>
             问题序列加载失败：
             <CopyableError message={errorMessage(sequenceError, "请重试")} />
@@ -339,7 +339,7 @@ export function DiscussionIssueDetail({
       )}
       {mutationError && (
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-status-danger/40 bg-status-danger-soft px-3 py-1.5 text-xs text-status-danger"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-status-danger/40 bg-status-danger-soft px-3 py-1.5 text-sm text-status-danger"
           role="alert"
           data-testid="discussion-issue-detail-error"
         >
@@ -358,11 +358,11 @@ export function DiscussionIssueDetail({
         data-testid="discussion-issue-thread-scroll"
       >
         {thread.state === "loading" && !root && (
-          <div className="py-3 text-xs text-muted-foreground">正在加载问题…</div>
+          <div className="py-3 text-sm text-muted-foreground">正在加载问题…</div>
         )}
         {thread.state === "permission-denied" && (
           <div
-            className="rounded border border-status-danger/40 bg-status-danger-soft px-2.5 py-2 text-xs text-status-danger"
+            className="rounded border border-status-danger/40 bg-status-danger-soft px-2.5 py-2 text-sm text-status-danger"
             data-testid="discussion-issue-permission-denied"
           >
             你没有权限查看这个问题。
@@ -370,7 +370,7 @@ export function DiscussionIssueDetail({
         )}
         {unavailable && (
           <div
-            className="rounded border border-border bg-muted px-2.5 py-2 text-xs text-muted-foreground"
+            className="rounded border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground"
             data-testid="discussion-issue-unavailable"
           >
             该问题已删除或当前账号不可见，回复已停止。
@@ -378,7 +378,7 @@ export function DiscussionIssueDetail({
         )}
         {thread.state === "error" && !unavailable && (
           <div
-            className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2.5 py-2 text-xs text-status-danger"
+            className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2.5 py-2 text-sm text-status-danger"
             role="alert"
             data-testid="discussion-issue-thread-error"
           >
@@ -410,18 +410,16 @@ export function DiscussionIssueDetail({
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <DiscussionIssueBadges issue={root} />
-                <span className="ml-auto text-2xs text-muted-foreground">
+                <span className="ml-auto text-xs text-muted-foreground">
                   {root.author_name ?? "—"} · {new Date(root.created_at).toLocaleString()}
                 </span>
               </div>
               {root.title && (
-                <h2 className="text-md font-semibold text-foreground">{root.title}</h2>
+                <h2 className="text-sm font-semibold text-foreground">{root.title}</h2>
               )}
-              <div className="whitespace-pre-wrap text-xs leading-6 text-foreground">
-                {root.body}
-              </div>
+              <div className="whitespace-pre-wrap text-sm text-foreground">{root.body}</div>
               {hasPixelAnchor(root) && (
-                <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span>
                     <Icon name="crosshair" size={11} /> 位置 ({root.anchor_position.x.toFixed(3)},{" "}
                     {root.anchor_position.y.toFixed(3)})
@@ -433,7 +431,7 @@ export function DiscussionIssueDetail({
               )}
               {root.annotation_id && (
                 <div
-                  className="flex items-center gap-1 text-2xs text-muted-foreground"
+                  className="flex items-center gap-1 text-xs text-muted-foreground"
                   title={root.annotation_id}
                   aria-label={`关联对象：${issueObjectLabel(root.annotation_id)}`}
                   data-testid={`discussion-issue-object-${root.id}`}
@@ -497,7 +495,7 @@ export function DiscussionIssueDetail({
               </div>
               {confirmAction && (
                 <div
-                  className="flex flex-wrap items-center gap-1 rounded border border-border bg-muted px-2 py-1.5 text-xs text-muted-foreground"
+                  className="flex flex-wrap items-center gap-1 rounded border border-border bg-muted px-2 py-1.5 text-sm text-muted-foreground"
                   role="group"
                   aria-label="确认问题操作"
                 >
@@ -523,7 +521,7 @@ export function DiscussionIssueDetail({
             </article>
 
             <section className="flex flex-col gap-2 pt-3" aria-label="问题回复">
-              <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <div className="flex items-center justify-between text-sm font-semibold text-foreground">
                 <span>回复</span>
                 {thread.hasNextPage && (
                   <Button
@@ -537,7 +535,7 @@ export function DiscussionIssueDetail({
                 )}
               </div>
               {thread.replies.length === 0 && !thread.isFetching && (
-                <div className="text-xs text-muted-foreground">暂无回复。</div>
+                <div className="text-sm text-muted-foreground">暂无回复。</div>
               )}
               {thread.replies.map((reply) => (
                 <article
@@ -553,23 +551,21 @@ export function DiscussionIssueDetail({
                   tabIndex={-1}
                 >
                   {reply.parentContext && (
-                    <div className="mb-1 border-l-2 border-border pl-2 text-2xs text-muted-foreground">
+                    <div className="mb-1 border-l-2 border-border pl-2 text-xs text-muted-foreground">
                       {reply.parentContext.available
                         ? `回复 ${reply.parentContext.authorName ?? "上级回复"}`
                         : "回复尚未加载或已不可见"}
                       ：{reply.parentContext.body}
                     </div>
                   )}
-                  <div className="mb-1 flex items-center gap-1 text-2xs text-muted-foreground">
+                  <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
                     <span>{reply.author_name ?? "—"}</span>
                     <span>·</span>
                     <time dateTime={reply.created_at}>
                       {new Date(reply.created_at).toLocaleString()}
                     </time>
                   </div>
-                  <div className="whitespace-pre-wrap text-xs leading-6 text-foreground">
-                    {reply.body}
-                  </div>
+                  <div className="whitespace-pre-wrap text-sm text-foreground">{reply.body}</div>
                 </article>
               ))}
             </section>
@@ -587,7 +583,7 @@ export function DiscussionIssueDetail({
             onSubmit={handleReply}
           />
         ) : (
-          <div className="text-xs text-muted-foreground">当前问题不允许回复。</div>
+          <div className="text-sm text-muted-foreground">当前问题不允许回复。</div>
         )}
       </div>
     </div>

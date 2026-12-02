@@ -21,7 +21,7 @@ import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
 import { TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS } from "./workbenchToolbarChrome";
 
 const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export interface InteractiveToolBarProps {
   tool: Tool;
@@ -300,7 +300,7 @@ export function InteractiveToolBar({
         <div className="flex h-5 items-center gap-1.5">
           <span className={FIELD_LABEL_CLASS}>置信度</span>
 
-          <span className="ml-auto text-2xs tabular-nums text-muted-foreground">
+          <span className="ml-auto text-sm tabular-nums text-muted-foreground">
             {(exemplarThreshold ?? exemplarThresholdDefault ?? 0.5).toFixed(2)}
             {exemplarThreshold == null && "*"}
           </span>
@@ -378,7 +378,7 @@ export function InteractiveToolBar({
                       )}
                     />
                     {polarityLabel}
-                    <span className="ml-auto text-2xs text-muted-foreground">切换</span>
+                    <span className="ml-auto text-sm text-muted-foreground">切换</span>
                   </button>
                 </div>
               )}
@@ -434,7 +434,7 @@ export function InteractiveToolBar({
             (tool === "smart-point" || tool === "smart-box" || tool === "smart-scribble") && (
               <div
                 data-testid="mask-prompt-source"
-                className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
+                className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
                 title="接纳后原位更新当前 Mask"
               >
                 <Icon name="layers" size={13} />
@@ -566,7 +566,7 @@ export function InteractiveToolBar({
               data-testid="interactive-inference-status"
               role="status"
               className={cn(
-                "flex items-center gap-1.5 text-2xs",
+                "flex items-center gap-1.5 text-sm",
                 inferenceError ? "text-status-danger" : "text-muted-foreground",
               )}
             >
@@ -593,7 +593,7 @@ export function InteractiveToolBar({
         data-testid="interactive-capability-status"
         role="status"
         className={cn(
-          "flex items-center gap-1.5 text-2xs",
+          "flex items-center gap-1.5 text-sm",
           capabilityFailed ? "text-status-danger" : "text-muted-foreground",
           !capabilityBusy && !capabilityFailed && "sr-only",
         )}
@@ -604,7 +604,7 @@ export function InteractiveToolBar({
       {capabilityFailed && (
         <div
           data-testid="interactive-capability-error"
-          className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-status-danger-soft p-2 text-xs text-status-danger"
+          className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-status-danger-soft p-2 text-sm text-status-danger"
         >
           <span role="alert" className="min-w-0 flex-1 break-words">
             能力协商：
@@ -629,7 +629,7 @@ export function InteractiveToolBar({
         <div
           data-testid="interactive-inference-error"
           role="alert"
-          className="min-w-0 break-words rounded-lg bg-status-danger-soft p-2 text-xs text-status-danger"
+          className="min-w-0 break-words rounded-lg bg-status-danger-soft p-2 text-sm text-status-danger"
         >
           本轮推理：
           <CopyableError message={inferenceError} />
@@ -684,24 +684,24 @@ export function InteractiveToolBar({
             <>
               {supportsPolarity && polarityDot}
               {refinementSummary ? (
-                <span className="max-w-28 truncate text-xs" title={refinementSummary}>
+                <span className="max-w-28 truncate text-sm" title={refinementSummary}>
                   {refinementSummary}
                 </span>
               ) : (
                 <>
                   {summaryText && (
-                    <span className="max-w-24 truncate text-xs" title={summaryText}>
+                    <span className="max-w-24 truncate text-sm" title={summaryText}>
                       {summaryText}
                     </span>
                   )}
                   {outputLabel && (
-                    <span className="text-2xs text-muted-foreground">{outputLabel}</span>
+                    <span className="text-sm text-muted-foreground">{outputLabel}</span>
                   )}
                 </>
               )}
               {totalCandidates > 0 && (
                 <span
-                  className="text-2xs tabular-nums text-muted-foreground"
+                  className="text-xs tabular-nums text-muted-foreground"
                   aria-label={`候选 ${hasActiveCandidate ? activeCandidateIndex + 1 : 0} / ${totalCandidates}`}
                 >
                   {hasActiveCandidate ? activeCandidateIndex + 1 : 0}/{totalCandidates}
@@ -741,7 +741,7 @@ export function InteractiveToolBar({
                 <h2 className="m-0 text-sm font-semibold">
                   {capabilityRecoveryOnly ? "AI 连接" : meta.label}
                 </h2>
-                <p className="mb-0 mt-1 text-2xs leading-relaxed text-muted-foreground">
+                <p className="mb-0 mt-1 text-xs text-muted-foreground">
                   {capabilityRecoveryOnly ? "恢复模型连接后继续标注" : hint}
                 </p>
               </div>
@@ -764,13 +764,16 @@ export function InteractiveToolBar({
             aria-expanded={advancedOpen}
             aria-controls={advancedId}
             onClick={() => setAdvancedOpen((value) => !value)}
-            className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <Icon name="settings" size={13} />
             <span className="font-medium">
               模型与参数{warnings.length > 0 ? ` · ${warnings.length}` : ""}
             </span>
-            <span className="ml-auto max-w-36 truncate text-2xs text-muted-foreground">
+            <span
+              className="ml-auto max-w-36 truncate text-xs text-muted-foreground"
+              title={backendName}
+            >
               {backendName ?? "未连接"}
             </span>
             <Icon name={advancedOpen ? "chevUp" : "chevDown"} size={12} />
@@ -838,7 +841,7 @@ export function InteractiveToolBar({
                 {!showModelSelector && (
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <span className={FIELD_LABEL_CLASS}>模型版本</span>
-                    <span className="flex h-8 items-center text-xs">
+                    <span className="flex min-h-8 items-center text-sm [overflow-wrap:anywhere]">
                       {filteredModels.find((model) => model.id === activeModelId)?.display_name ??
                         capability?.version ??
                         "默认模型"}
@@ -863,7 +866,7 @@ export function InteractiveToolBar({
             </div>
 
             <p
-              className="m-0 border-t border-border/50 pt-2 text-2xs text-muted-foreground"
+              className="m-0 border-t border-border/50 pt-2 text-xs text-muted-foreground"
               data-testid="interactive-capability-diagnostics"
             >
               {capability
@@ -879,7 +882,7 @@ export function InteractiveToolBar({
                 {warnings.map((warning) => (
                   <div
                     key={warning.key}
-                    className="flex min-w-0 flex-wrap items-start gap-1 rounded-sm bg-status-caution-soft px-1.5 py-0.5 text-2xs leading-[1.4] text-status-caution"
+                    className="flex min-w-0 flex-wrap items-start gap-1 rounded-sm bg-status-caution-soft px-1.5 py-0.5 text-sm text-status-caution"
                   >
                     <Icon name="warning" size={11} />
                     <span className="min-w-0 break-words">{warning.message}</span>

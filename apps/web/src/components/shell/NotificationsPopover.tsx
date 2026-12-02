@@ -591,7 +591,7 @@ function NotificationsPanel({
       <div className={`${SHELL_POPOVER_HEADER_CLASS} justify-between`}>
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-semibold">通知{unread > 0 ? ` · ${unread} 未读` : ""}</span>
-          <span className="truncate text-2xs font-normal text-muted-foreground">
+          <span className="truncate text-2xs workbench:text-xs font-normal text-muted-foreground">
             仅显示已加载通知
           </span>
         </div>
@@ -601,7 +601,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => clearRead.mutate()}
               disabled={clearRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs workbench:text-sm text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               清空已读
             </button>
@@ -611,7 +611,7 @@ function NotificationsPanel({
               type="button"
               onClick={() => markAllRead.mutate()}
               disabled={markAllRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs workbench:text-sm text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               全部已读
             </button>
@@ -653,7 +653,7 @@ function NotificationsPanel({
             <button
               type="button"
               onClick={() => void notificationsQ.refetch()}
-              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent"
+              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs workbench:text-sm text-secondary-foreground hover:bg-accent"
             >
               重试
             </button>
@@ -669,7 +669,7 @@ function NotificationsPanel({
             if (groupItems.length === 0) return null;
             return (
               <section key={groupKey} className="border-b border-border last:border-b-0">
-                <div className="sticky top-0 z-local-1 border-b border-border bg-popover px-3.5 py-1.5 text-2xs font-semibold text-muted-foreground">
+                <div className="sticky top-0 z-local-1 border-b border-border bg-popover px-3.5 py-1.5 text-2xs workbench:text-sm font-semibold text-muted-foreground">
                   {GROUP_LABELS[groupKey]}
                 </div>
                 {groupItems.map((item) => (
@@ -690,7 +690,7 @@ function NotificationsPanel({
         <div className="shrink-0 border-t border-border px-3.5 py-2.5">
           <button
             type="button"
-            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
+            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs workbench:text-sm text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
             disabled={notificationsQ.isFetchingNextPage}
             onClick={() => notificationsQ.fetchNextPage()}
           >

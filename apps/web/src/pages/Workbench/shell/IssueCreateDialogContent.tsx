@@ -17,7 +17,7 @@ import { validIssueFrameRange } from "../state/videoIssueContext";
 import { issueObjectLabel } from "../stage/issuePinVisuals";
 
 const FIELD_BASE =
-  "appearance-none rounded border border-border bg-muted px-2 py-1.5 text-xs text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "appearance-none rounded border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const SEVERITY_TEXT: Record<FeedbackSeverity, string> = {
   info: "text-status-info-alt",
@@ -210,7 +210,7 @@ export default function IssueCreateDialogContent({
         className="fixed left-1/2 top-1/2 z-workbench-modal flex max-h-[88vh] w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-auto rounded-lg border border-border bg-card p-4 shadow-xl outline-none"
       >
         <div className="flex items-center justify-between border-b border-border pb-2">
-          <DialogTitle className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <DialogTitle className="inline-flex items-center gap-1.5 text-md font-semibold leading-6 text-foreground">
             <Icon name="flag" size={14} /> 标记问题
             <span aria-hidden="true">(Issue)</span>
           </DialogTitle>
@@ -224,7 +224,7 @@ export default function IssueCreateDialogContent({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs text-muted-foreground">标题（可选）</label>
+          <label className="text-sm text-muted-foreground">标题（可选）</label>
           <input
             aria-label="问题标题"
             className={FIELD_BASE}
@@ -236,7 +236,7 @@ export default function IssueCreateDialogContent({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">严重度</span>
+          <span className="text-sm text-muted-foreground">严重度</span>
           <SegmentedControl
             aria-label="严重度"
             value={severity}
@@ -258,7 +258,7 @@ export default function IssueCreateDialogContent({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs text-muted-foreground">
+          <label className="text-sm text-muted-foreground">
             详情 <span className="text-status-danger">*</span>
           </label>
           <textarea
@@ -273,7 +273,7 @@ export default function IssueCreateDialogContent({
 
         {pixelMode ? (
           <div className="flex flex-col gap-1.5" data-testid="issue-create-pixel-scope">
-            <span className="text-xs text-muted-foreground">已确认的画布位置（不可编辑）</span>
+            <span className="text-sm text-muted-foreground">已确认的画布位置（不可编辑）</span>
             {anchor ? (
               <>
                 <span
@@ -295,12 +295,12 @@ export default function IssueCreateDialogContent({
                 )}
               </>
             ) : (
-              <span className="text-xs text-status-danger" role="alert">
+              <span className="text-sm text-status-danger" role="alert">
                 尚未确认画布点，请关闭后使用「在画布选点」。
               </span>
             )}
             {pixelInvalid && anchor && (
-              <span className="text-xs text-status-danger" role="alert">
+              <span className="text-sm text-status-danger" role="alert">
                 画布位置无效，请重新在画布确认一个点。
               </span>
             )}
@@ -317,8 +317,8 @@ export default function IssueCreateDialogContent({
         )}
 
         {pixelMode && videoContext && frame !== undefined && (
-          <div className="flex flex-col gap-2 text-xs">
-            <span data-testid="issue-context-object" className="text-muted-foreground">
+          <div className="flex flex-col gap-2 text-sm">
+            <span data-testid="issue-context-object" className="text-xs text-muted-foreground">
               {anchor?.annotationId
                 ? `对象：${issueObjectLabel(anchor.annotationId, anchor.annotationLabel)}${videoContext.annotation_version ? ` · 版本 ${videoContext.annotation_version}` : ""}`
                 : "未关联对象"}{" "}
@@ -369,7 +369,7 @@ export default function IssueCreateDialogContent({
         )}
 
         {submitError && (
-          <p className="m-0 text-xs text-status-danger" role="alert">
+          <p className="m-0 text-sm text-status-danger" role="alert">
             <CopyableError message={submitError} />
           </p>
         )}

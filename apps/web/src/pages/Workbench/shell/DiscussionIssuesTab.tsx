@@ -312,13 +312,13 @@ export function DiscussionIssuesTab({
               ))}
             </SegmentedControl>
             <span
-              className="ml-auto text-2xs text-muted-foreground"
+              className="ml-auto text-xs text-muted-foreground"
               aria-label={`${!allowProjectScope || scope === "task" ? "当前任务" : "整个项目"}已加载问题数量`}
             >
               已加载 {items.length}
             </span>
             <span
-              className="text-2xs text-muted-foreground"
+              className="text-xs text-muted-foreground"
               data-testid="issue-open-count"
               data-state={countState}
             >
@@ -356,10 +356,10 @@ export function DiscussionIssuesTab({
           </div>
 
           {query.isLoading && (
-            <div className="px-1 py-2 text-xs text-muted-foreground">加载中…</div>
+            <div className="px-1 py-2 text-sm text-muted-foreground">加载中…</div>
           )}
           {query.isError && (
-            <div className="flex items-center justify-between gap-2 px-1 py-2 text-xs text-status-danger">
+            <div className="flex items-center justify-between gap-2 px-1 py-2 text-sm text-status-danger">
               <span>
                 加载失败：
                 <CopyableError message={errorMessage(query.error, "请重试")} />
@@ -371,7 +371,7 @@ export function DiscussionIssuesTab({
           )}
           {mutationError && (
             <div
-              className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-xs text-status-danger"
+              className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-sm text-status-danger"
               role="alert"
               data-testid="issue-mutation-error"
             >
@@ -384,7 +384,7 @@ export function DiscussionIssuesTab({
             </div>
           )}
           {!query.isLoading && !query.isError && items.length === 0 && (
-            <div className="px-1 py-2 text-xs text-muted-foreground">
+            <div className="px-1 py-2 text-sm text-muted-foreground">
               {scope === "task" ? "当前任务" : "当前项目"}暂无 Issue。
             </div>
           )}
@@ -414,13 +414,13 @@ export function DiscussionIssuesTab({
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <DiscussionIssueBadges issue={it} />
                   {hasPin && (
-                    <span className="text-2xs text-muted-foreground" title="像素锚点">
+                    <span className="text-xs text-muted-foreground" title="像素锚点">
                       <Icon name="crosshair" size={11} /> ({pixelAnchor.x.toFixed(2)},{" "}
                       {pixelAnchor.y.toFixed(2)})
                     </span>
                   )}
                   {pixelAnchor && typeof pixelAnchor.frame === "number" && (
-                    <span className="text-2xs text-muted-foreground" title="所属帧">
+                    <span className="text-xs text-muted-foreground" title="所属帧">
                       {videoContext?.frame_range
                         ? `F${videoContext.frame_range.from_frame}–F${videoContext.frame_range.to_frame}`
                         : `F${pixelAnchor.frame}`}
@@ -428,7 +428,7 @@ export function DiscussionIssuesTab({
                   )}
                   {it.annotation_id && (
                     <span
-                      className="text-2xs text-muted-foreground"
+                      className="text-xs text-muted-foreground"
                       title={it.annotation_id}
                       aria-label={`关联对象：${issueObjectLabel(it.annotation_id)}`}
                       data-testid={`discussion-issue-object-${it.id}`}
@@ -437,24 +437,24 @@ export function DiscussionIssuesTab({
                     </span>
                   )}
                   {scope === "project" && it.task_id && it.task_id !== taskId && (
-                    <span className="text-2xs text-muted-foreground" title={it.task_id}>
+                    <span className="text-xs text-muted-foreground" title={it.task_id}>
                       其他任务
                     </span>
                   )}
-                  <span className="ml-auto text-2xs text-muted-foreground">
+                  <span className="ml-auto text-xs text-muted-foreground">
                     {it.author_name ?? "—"} · {new Date(it.created_at).toLocaleString()}
                   </span>
                 </div>
                 <button
                   type="button"
-                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   onClick={() => activateDetail(it)}
                   data-testid={`discussion-issue-open-${it.id}`}
                   aria-label={openLabel}
                 >
                   {it.title?.trim() || "查看问题详情"}
                 </button>
-                <div className="whitespace-pre-wrap text-xs text-foreground">{it.body}</div>
+                <div className="whitespace-pre-wrap text-sm text-foreground">{it.body}</div>
                 <div className="mt-1 flex flex-wrap justify-end gap-1">
                   {hasPin && (
                     <Button
@@ -520,9 +520,7 @@ export function DiscussionIssuesTab({
                       )}
                       {actions.delete && isDeleteCandidate && (
                         <>
-                          <span className="self-center text-2xs text-status-danger">
-                            确认删除？
-                          </span>
+                          <span className="self-center text-sm text-status-danger">确认删除？</span>
                           <Button
                             variant="ghost"
                             size="sm"

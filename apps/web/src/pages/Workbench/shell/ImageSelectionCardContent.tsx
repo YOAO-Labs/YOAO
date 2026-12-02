@@ -66,7 +66,7 @@ export function ImageSelectionCardContent({
       {complexPolygon && (
         <p
           role="status"
-          className="m-0 rounded-md border border-border bg-muted px-2.5 py-2 text-xs leading-5 text-muted-foreground"
+          className="m-0 rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground"
         >
           此标注含内环或多个外环。为避免丢失几何，画布已禁用顶点编辑和整体拖动；仍可选择、改类、编辑属性或删除。
         </p>
@@ -75,19 +75,19 @@ export function ImageSelectionCardContent({
       {rasterMask && (
         <div
           role="status"
-          className="m-0 rounded-md border border-border bg-muted px-2.5 py-2 text-xs leading-5 text-muted-foreground"
+          className="m-0 rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-muted-foreground"
         >
           {!rasterMaskStatus || rasterMaskStatus.state === "loading" ? (
             <span>Mask 内容加载中…</span>
           ) : rasterMaskStatus.state === "ready" ? (
-            <span>
+            <span className="text-xs">
               {rasterMaskStatus.preview ? "受限预览、按原始 RLE 精确命中" : "已按真实像素渲染"} ·{" "}
               {rasterMaskStatus.area} px · {rasterMaskStatus.componentCount} 个组件 ·{" "}
               {rasterMaskStatus.holeCount} 个孔洞 · {rasterMaskStatus.boundaryPixelCount} 边界像素
               {` · AABB (${rasterMaskStatus.bounds.x.toFixed(3)}, ${rasterMaskStatus.bounds.y.toFixed(3)}, ${rasterMaskStatus.bounds.w.toFixed(3)}, ${rasterMaskStatus.bounds.h.toFixed(3)})`}
             </span>
           ) : (
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1">
                 <CopyableError
                   message={`${rasterMaskStatus.backendReason ?? rasterMaskStatus.reason}：${rasterMaskStatus.message}`}
@@ -158,7 +158,7 @@ export function ImageSelectionCardContent({
               aria-label="转为 Mask"
               disabled={readOnly || locked}
               onClick={() => onConvertRegionToRaster(annotation.id)}
-              className="!h-[24px] !rounded-md !px-2 !text-xs"
+              className="!h-[24px] !rounded-md !px-2 !text-sm"
             >
               转 Mask
             </Button>
@@ -171,7 +171,7 @@ export function ImageSelectionCardContent({
             aria-label="转为矢量几何"
             disabled={readOnly || locked || rasterMaskStatus?.state !== "ready"}
             onClick={() => onConvertRasterToRegion(annotation.id)}
-            className="!h-[24px] !rounded-md !px-2 !text-xs"
+            className="!h-[24px] !rounded-md !px-2 !text-sm"
           >
             转矢量
           </Button>
