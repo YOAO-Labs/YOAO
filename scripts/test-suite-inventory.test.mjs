@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { auditTestRoots } from "./test-suite-inventory.mjs";
 
@@ -70,4 +72,21 @@ test("retired roots containing only bytecode do not reappear as active suites", 
       unmapped: [],
     });
   });
+});
+
+test("the owner matrix retains every suite and gives it a unique short ID", () => {
+  const script = fileURLToPath(new URL("./test-suite-inventory.mjs", import.meta.url));
+  const output = execFileSync(process.execPath, [script, "--owner-matrix"], { encoding: "utf8" });
+  assert.match(output, /^matrix=/);
+  const { include } = JSON.parse(output.slice("matrix=".length));
+  const registry = JSON.parse(readFileSync(new URL("./test-suites.json", import.meta.url), "utf8"));
+  assert.deepEqual(
+    include.map(({ id, ...suite }) => suite),
+    registry.owner_contracts,
+  );
+  const names = new Map(include.map(({ directory, id }) => [directory, id]));
+  assert.equal(names.get("apps/assets-media"), "assets-media");
+  assert.equal(names.get("apps/_shared/audit_contract"), "audit-contract");
+  assert.equal(new Set(names.values()).size, include.length);
+  for (const id of names.values()) assert.match(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 });

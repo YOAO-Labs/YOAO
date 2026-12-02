@@ -128,6 +128,17 @@ async def _read_video(db, rows):
     assert task.file_type == "video"
 
 
+async def _read_image(db, rows):
+    task_id = await db.scalar(
+        text(
+            "SELECT yoao_labeling_v1.read_image_task_source_share(:task, :actor, true)"
+            " -> 'data' ->> 'task_id'"
+        ),
+        {"task": rows.image_id, "actor": rows.actor_id},
+    )
+    assert task_id == str(rows.image_id)
+
+
 async def _submit(db, rows, *, access=None):
     if access is None:
         access = await _access(db, rows, rows.actor_id)
@@ -157,7 +168,7 @@ async def _blocked_submit(observer, reader, writer, operation):
                     break
             else:
                 pending.result()
-                pytest.fail("Submit returned without waiting on the sibling reader")
+                pytest.fail("Submit returned without waiting on the reader")
         yield pending
     finally:
         if not pending.done():
@@ -203,12 +214,15 @@ async def _assert_not_submitted(rows, *, batch_id=None, round_id=None):
         await _assert_no_qc(db, rows)
 
 
-async def test_submit_drains_video_sibling_reader_and_commits_once(
-    test_engine, submission_rows
+@pytest.mark.parametrize(
+    "read_source", [_read_video, _read_image], ids=["sibling-video", "same-image"]
+)
+async def test_submit_drains_media_reader_and_commits_once(
+    test_engine, submission_rows, read_source
 ):
     rows = submission_rows
     async with rows.sessions() as reader, rows.sessions() as observer:
-        await _read_video(reader, rows)
+        await read_source(reader, rows)
         async with test_engine.begin() as connection:
             await connection.execute(text("SET LOCAL lock_timeout = '2s'"))
             async with async_sessionmaker(

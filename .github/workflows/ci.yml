@@ -5,156 +5,1426 @@ on:
     branches: [dev]
   pull_request:
     branches: [dev, "ci/**"]
-  merge_group:
-    types: [checks_requested]
+  schedule:
+    - cron: "17 20 * * *"
   workflow_dispatch:
     inputs:
-      e2e_scope:
-        description: "E2E scope for the manual run"
-        required: false
-        default: extended
+      tier:
+        description: "CI tier (both tiers run the full suite during rollout)"
+        required: true
+        default: pr
         type: choice
-        options: [extended, full]
+        options: [pr, full]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   plan:
-    name: CI scope
+    name: Plan
     runs-on: ubuntu-latest
     outputs:
-      plan: ${{ steps.route.outputs.plan }}
-      receipt: ${{ steps.route.outputs.id }}
-      full: ${{ steps.route.outputs.full }}
+      receipt: ${{ steps.commit.outputs.receipt }}
+      e2e-matrix: ${{ steps.e2e.outputs.matrix }}
+      e2e-required: ${{ steps.e2e.outputs.required }}
+      owner-matrix: ${{ steps.owners.outputs.matrix }}
+      ml-cpu-matrix: ${{ steps.ml-cpu.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Select checks using the base policy
-        id: route
+      - name: Verify tested commit
+        id: commit
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          GROUP: ${{ github.event.merge_group.head_sha }}
-          CUTOVER: ${{ vars.CI_AFFECTED_ONLY }}
-          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          plan='{"scope":"full","reason":"Non-PR event","docs":false,"web":[],"api":[]}'
-          full=true
-          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
-            test "$GROUP" = "$GITHUB_SHA"
-          elif [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            test "$(git rev-parse HEAD^1)" = "$BASE"
-            test "$(git rev-parse HEAD^2)" = "$HEAD"
-            if git cat-file -e "$BASE:scripts/plan-affected-pr.mjs"; then
-              trusted=$(mktemp -d)
-              policy="$trusted/scripts"
-              mkdir "$policy"
-              for file in plan-affected-pr.mjs affected-pr-python.py test-suites.json; do
-                git show "$BASE:scripts/$file" > "$policy/$file"
-              done
-              if ! git diff --quiet "$BASE" "$GITHUB_SHA" -- 'apps/web/src/**/*.tsx'; then
-                version=$(git show "$BASE:pnpm-lock.yaml" | sed -nE 's/^  typescript@([0-9]+\.[0-9]+\.[0-9]+):$/\1/p')
-                if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                  (cd "$trusted" && npm install --silent --ignore-scripts --no-save --no-audit --no-fund "typescript@$version") ||
-                    echo '::warning::TypeScript parser unavailable; web sources will use full CI.'
-                fi
-              fi
-              plan=$(node "$policy/plan-affected-pr.mjs" "$BASE" "$GITHUB_SHA" | jq -ce .)
-            else
-              plan=$(jq -c '.reason="Base predates the affected-check policy"' <<< "$plan")
-            fi
-            case $(jq -er .scope <<< "$plan") in
-              affected)
-                if [[ $GITHUB_BASE_REF != dev ]]; then
-                  full=false
-                elif [[ $CUTOVER == true ]]; then
-                  if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/rules/branches/dev" | jq -e '
-                    add | any(.type == "merge_queue") and any(.type == "required_status_checks" and
-                      any(.parameters.required_status_checks[]; .context == "CI verdict" and .integration_id == 15368))' >/dev/null; then
-                    full=false
-                  else
-                    echo '::warning::Cannot confirm the dev merge queue and required Actions verdict; retaining full CI.'
-                  fi
-                fi ;;
-              full) ;;
-              *) exit 1 ;;
-            esac
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+            test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
           fi
-          printf 'plan=%s\nfull=%s\n' "$plan" "$full" >> "$GITHUB_OUTPUT"
-          echo "id=$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          printf 'Base `%s` · tested `%s` · attempt `%s` · run full suite: `%s`\n\n' "$BASE" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$full" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"```json\n" + tojson + "\n```"' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          echo "receipt=$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Select E2E suites
+        id: e2e
+        env:
+          E2E_SHADOW_PATH: ${{ runner.temp }}/e2e-shadow.json
+        run: node scripts/plan-e2e-suites.mjs --full "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
+      - name: Upload complete E2E selection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-selection-report
+          path: ${{ steps.e2e.outputs.shadow_path }}
+          if-no-files-found: error
+      - name: Audit independent test roots
+        id: owners
+        run: node scripts/test-suite-inventory.mjs --owner-matrix >> "$GITHUB_OUTPUT"
+      - name: Select ML CPU suites
+        id: ml-cpu
+        run: bash scripts/run-ml-cpu-tests.sh plan all >> "$GITHUB_OUTPUT"
 
-  affected:
-    name: CI affected
+  docs:
+    name: Docs
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).scope == 'affected'
     runs-on: ubuntu-latest
-    outputs:
-      receipt: ${{ steps.receipt.outputs.id }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/run-affected
+      - uses: actions/setup-node@v4
         with:
-          plan: ${{ needs.plan.outputs.plan }}
-          base: ${{ github.event.pull_request.base.sha }}
-          manifest: ${{ vars.YOAO_SDK_MANIFEST }}
-          manifest-sha256: ${{ vars.YOAO_SDK_MANIFEST_SHA256 }}
-      - id: receipt
-        run: echo "id=$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          node-version: "22"
+      - uses: ./.github/actions/validate-repository-docs
 
-  full:
-    name: CI full suite
+  lint:
+    name: Lint
     needs: plan
-    if: needs.plan.outputs.full == 'true'
-    uses: ./.github/workflows/ci-full.yml
-    with:
-      e2e_scope: ${{ inputs.e2e_scope || 'extended' }}
-      force-full: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && fromJSON(needs.plan.outputs.plan).scope == 'full') }}
-      check-docs: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && fromJSON(needs.plan.outputs.plan).scope == 'full') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install uv
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+      - name: Repository format check
+        run: pnpm format:check
+      - name: codegen (read snapshot for typecheck)
+        working-directory: apps/web
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: pnpm codegen
+      - name: tsc --noEmit
+        working-directory: apps/web
+        run: pnpm typecheck
+      - name: Repository lint
+        env:
+          COMMENT_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: pnpm lint
+      - name: Comment ratchet regression cases
+        run: pnpm lint:comments --test
+      - name: Pre-commit checks on changed files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scope=(--all-files)
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            scope=(--from-ref "$BASE" --to-ref HEAD)
+          fi
+          uv tool run --from pre-commit==4.6.1 pre-commit run "${scope[@]}" --hook-stage manual --show-diff-on-failure
+      - name: Repository Node script tests
+        run: node --test scripts/*.test.mjs scripts/test-codex-session-start.mjs
+      - name: New product names
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            BASE=$(git rev-parse HEAD^ 2>/dev/null || git hash-object -t tree /dev/null)
+          fi
+          node scripts/check-product-naming.mjs --base "$BASE"
 
-  verdict:
-    name: CI verdict
-    if: always()
-    needs: [plan, affected, full]
+  web:
+    name: Web
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - name: pnpm install
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - name: tsc + build (codegen reads checked-in snapshot)
+        working-directory: apps/web
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: pnpm build
+      - name: Test timeline layout in Chromium
+        id: timeline-layout
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/video-timeline-layout.xml
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/video-timeline-layout.json
+        run: |
+          scripts/ci-install-apt.sh --playwright --only-shell chromium
+          pnpm --filter web test:e2e:layout video-playback-overlay.spec.ts --reporter=list,junit,json
+          E2E_REQUIRE_ALL_TESTS=1 node scripts/summarize-e2e-results.mjs timeline-layout success "$PLAYWRIGHT_JSON_OUTPUT_NAME"
+      - name: Upload timeline layout results
+        if: ${{ !cancelled() && steps.timeline-layout.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-video-timeline-layout
+          path: ${{ runner.temp }}/video-timeline-layout.*
+          if-no-files-found: error
+      - name: Bundle size check
+        working-directory: apps/web
+        run: pnpm size
+
+  vitest:
+    name: Vitest ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - name: pnpm install
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - name: Generate API types from the checked-in snapshot
+        working-directory: apps/web
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: pnpm codegen
+      - name: Run Vitest shard
+        working-directory: apps/web
+        run: pnpm test --shard=${{ matrix.shard }}/3
+
+  plugin-sdk:
+    name: Runtime wheel
+    needs: plan
     runs-on: ubuntu-latest
     steps:
-      - name: Require every selected job
+      - uses: actions/checkout@v4
+      - name: Stage verified Plugin-SDK artifacts
         env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          PLAN_RECEIPT: ${{ needs.plan.outputs.receipt }}
-          PLAN: ${{ needs.plan.outputs.plan }}
-          FULL: ${{ needs.plan.outputs.full }}
-          FULL_RESULT: ${{ needs.full.result }}
-          AFFECTED_RESULT: ${{ needs.affected.result }}
-          RECEIPT: ${{ needs.affected.outputs.receipt }}
+          MANIFEST: ${{ vars.YOAO_SDK_MANIFEST }}
+          SHA256: ${{ vars.YOAO_SDK_MANIFEST_SHA256 }}
+        run: >-
+          python3 scripts/fetch-python-artifacts.py --manifest "$MANIFEST" --sha256 "$SHA256"
+          --output "$RUNNER_TEMP/plugin-sdk" --package yoao-backend-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-sdk-runtime
+          path: ${{ runner.temp }}/plugin-sdk/*.whl
+          if-no-files-found: error
+
+  test-minio:
+    name: MinIO
+    needs: plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: image-cache
+        with:
+          path: ${{ runner.temp }}/test-minio-image
+          key: test-minio-linux-amd64-${{ hashFiles('scripts/ci_minio_image.py') }}
+      - name: Fetch and archive the pinned MinIO image
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/test-minio-image"
+      - name: Verify the archive's source manifests
+        run: python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/test-minio-image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-minio-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-minio-image/
+          if-no-files-found: error
+          retention-days: 1
+
+  pytest:
+    name: Pytest ${{ matrix.shard }}
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            index: 0
+          - shard: 2
+            index: 1
+          - shard: 3
+            index: 2
+          - shard: 4
+            index: 3
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: annotation_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
+      TEST_DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
+      E2E_SEED_ENABLED: "true"
+      REDIS_URL: redis://localhost:6379/0
+      MINIO_BUCKET: annotations
+      BACKEND_MINIO_PROJECT: backend-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install backend test system tools
         run: |
-          set -euo pipefail
-          test "$PLAN_RESULT" = success
-          if [[ $PLAN_RECEIPT != "$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]; then
-            echo '::error::Rerun all jobs to collect evidence for this attempt.'
+          pg_bin=/usr/lib/postgresql/16/bin
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
+            packages+=(postgresql-client-16)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+          echo "$pg_bin" >> "$GITHUB_PATH"
+          ffmpeg -version
+          ffprobe -version
+          "$pg_bin/pg_dump" --version
+          "$pg_bin/pg_restore" --version
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Initialize MinIO buckets
+        working-directory: apps/api
+        run: uv run python -c "from app.services.storage import storage_service; storage_service.ensure_all_buckets()"
+      - name: alembic upgrade head
+        working-directory: apps/api
+        run: uv run alembic upgrade head
+      - name: Run API test shard
+        working-directory: apps/api
+        run: >-
+          uv run pytest -q --durations=30 --junitxml=pytest-results.xml
+          --ignore=tests/test_gpu_membership_activation.py
+          --ignore=tests/test_gpu_backend_fence.py
+          --ignore=tests/test_gpu_rollout_control.py
+          --ignore=tests/test_gpu_plugin_admission_native.py
+          --ignore=tests/test_gpu_plugin_routing_replacement_native.py
+          --ignore=tests/test_gpu_plugin_terminal_endpoint_native.py
+          --ignore=tests/test_gpu_arbiter_proof_recovery.py
+          --ignore=tests/test_ml_routing_router.py
+          --ignore=tests/test_trained_model_routing_native.py
+          --ignore=tests/test_seed_guide_assets.py
+          --ignore=tests/test_guide_asset_contention.py
+          --ignore=tests/test_seed_task_originals.py
+          --ignore=tests/test_fixture_backend_lifecycle.py
+          --ignore=tests/test_filter_seed.py
+          --ignore=tests/test_project_role_audit.py
+          --ignore=tests/test_storage_connections_fenced_native.py
+          --ignore=tests/test_video_frame_service_native.py
+          --ignore=tests/test_fixture_auxiliary_retirement.py
+          --ignore=tests/test_seed_comment_attachments.py
+          --ignore=tests/test_seed_owned.py
+          --ignore=tests/test_seed_router_native.py
+          --shard-index ${{ matrix.index }} --shard-count 4
+          --shard-plan tests/ci-shard-plan.json
+      - name: Upload backend test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-test-results-${{ matrix.index }}
+          path: apps/api/pytest-results.xml
+          retention-days: 7
+      - name: Retire backend object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-migration-checks:
+    name: API schema
+    needs: plugin-sdk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: annotation_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
+      TEST_DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
+      SECRET_KEY: ci-test-secret
+      E2E_SEED_ENABLED: "true"
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure PostgreSQL client tools
+        run: |
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
+            scripts/ci-install-apt.sh postgresql-client-16
+          fi
+          echo "$pg_bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-backend-test-python
+      - name: alembic upgrade head
+        working-directory: apps/api
+        run: uv run alembic upgrade head
+      - name: Migration validation (Beta fresh / forward)
+        working-directory: apps/api
+        env:
+          AAP_MIGRATION_VALIDATION_OWNER: ci:${{ github.run_id }}
+          MIGRATION_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: uv run python ../../scripts/validate_migrations.py
+      - name: Migration policy pure tests
+        working-directory: apps/api
+        run: uv run python ../../scripts/test_alembic_migration_policy.py
+      - name: OpenAPI snapshot drift check
+        working-directory: apps/api
+        run: uv run python ../../scripts/export_openapi.py --check
+
+  backend-script-tests:
+    name: Scripts
+    needs: plugin-sdk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-backend-test-python
+      - name: Repository Python script tests
+        working-directory: apps/api
+        env:
+          PYTHONPATH: ../..
+        run: >-
+          uv run pytest -q ../../scripts --junitxml=script-test-results.xml
+          --ignore-glob='../../scripts/test_worktree*.py'
+          --ignore=../../scripts/test_production_health_recover.py
+          --ignore=../../scripts/test_development_restart.py
+          --ignore=../../scripts/test_check_comments.py
+          --ignore=../../scripts/test_comment_tokens.py
+      - name: Upload repository script test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-script-test-results
+          path: apps/api/script-test-results.xml
+          retention-days: 7
+
+  backend-module-data-reclamation:
+    name: Reclamation
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: reclaim-minio-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify managed-original reclamation on disposable databases
+        run: |
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py \
+            --reclamation-only --output reclamation-results/acceptance.json
+      - name: Upload reclamation acceptance results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-reclamation-results
+          path: |
+            reclamation-results/**/*.junit.xml
+            reclamation-results/acceptance.json
+          retention-days: 7
+      - name: Retire reclamation object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-module-data-m2b:
+    name: Login acceptance
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: m2b-minio-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify M2b ordinary LOGINs and replay on a disposable database
+        run: |
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py \
+            --workspace-consumer-profile default \
+            --test-file tests/test_m2b_private_access_live.py::test_default_login_cannot_directly_use_private_relations \
+            --test-file tests/test_m2b_runtime_acl_replay.py \
+            --test-file tests/test_jobs_ordinary_ledger_live.py \
+            --output m2b-results/acceptance.json
+      - name: Upload M2b acceptance results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-m2b-results
+          path: |
+            m2b-results/acceptance.junit.xml
+            m2b-results/acceptance.json
+          retention-days: 7
+      - name: Retire M2b object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-gpu-arbiter:
+    name: GPU arbiter
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: gpu-arbiter-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify GPU arbiter and routing contracts with native process roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_gpu_membership_activation.py
+          --test-file tests/test_gpu_backend_fence.py
+          --test-file tests/test_gpu_rollout_control.py
+          --test-file tests/test_gpu_plugin_admission_native.py
+          --test-file tests/test_gpu_plugin_routing_replacement_native.py
+          --test-file tests/test_gpu_plugin_terminal_endpoint_native.py
+          --test-file tests/test_gpu_arbiter_proof_recovery.py
+          --test-file tests/test_ml_routing_router.py
+          --test-file tests/test_trained_model_routing_native.py
+          --output gpu-results/acceptance.json
+      - name: Upload GPU arbiter and routing results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-gpu-arbiter-results
+          path: |
+            gpu-results/acceptance.junit.xml
+            gpu-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire GPU arbiter object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-fixture-governance:
+    name: Fixture governance
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: fixture-gov-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify fixture ownership, cleanup, and fenced API contracts with native roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_seed_guide_assets.py
+          --test-file tests/test_guide_asset_contention.py
+          --test-file tests/test_seed_task_originals.py
+          --test-file tests/test_fixture_backend_lifecycle.py
+          --test-file tests/test_filter_seed.py
+          --test-file tests/test_project_role_audit.py
+          --test-file tests/test_storage_connections_fenced_native.py
+          --test-file tests/test_video_frame_service_native.py
+          --test-file tests/test_fixture_auxiliary_retirement.py
+          --output fixture-governance-results/acceptance.json
+      - name: Upload fixture governance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-fixture-governance-results
+          path: |
+            fixture-governance-results/acceptance.junit.xml
+            fixture-governance-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire fixture governance object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-fixture-attachments:
+    name: Fixture attachments
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: fixture-att-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify fixture comment attachment cleanup contracts with native roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_seed_comment_attachments.py
+          --output fixture-attachments-results/acceptance.json
+      - name: Upload fixture attachment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-fixture-attachments-results
+          path: |
+            fixture-attachments-results/acceptance.junit.xml
+            fixture-attachments-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire fixture attachment object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-fixture-seed-owned:
+    name: Seed owned
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: fixture-owned-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify owned fixture seed lifecycle with native roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_seed_owned.py
+          --output fixture-seed-owned-results/acceptance.json
+      - name: Upload fixture seed owned results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-fixture-seed-owned-results
+          path: |
+            fixture-seed-owned-results/acceptance.junit.xml
+            fixture-seed-owned-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire fixture seed owned object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  backend-fixture-seed-router:
+    name: Seed router
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: fixture-router-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native media tools
+        timeout-minutes: 10
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+      - uses: ./.github/actions/setup-backend-test-python
+      - uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - uses: ./.github/actions/prepare-module-data-tests
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Verify owned fixture seed router suites with native roles
+        run: >-
+          apps/api/.venv/bin/python scripts/verify_module_data_boundary.py
+          --test-file tests/test_seed_router_native.py
+          --output fixture-seed-router-results/acceptance.json
+      - name: Upload fixture seed router results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-fixture-seed-router-results
+          path: |
+            fixture-seed-router-results/acceptance.junit.xml
+            fixture-seed-router-results/acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire fixture seed router object store
+        if: always()
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  worktree-tests:
+    name: Worktree
+    needs: [plugin-sdk, test-minio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: annotation_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      BACKEND_MINIO_PROJECT: worktree-minio-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-backend-test-python
+        id: python
+      - uses: ./.github/actions/start-test-minio
+        id: minio
+        with:
+          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
+      - name: Prepare pinned MinIO client
+        id: mc
+        run: |
+          mkdir -p "$RUNNER_TEMP/minio-client"
+          docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml \
+            cp minio:/usr/bin/mc "$RUNNER_TEMP/minio-client/mc"
+          chmod 700 "$RUNNER_TEMP/minio-client/mc"
+          echo "$RUNNER_TEMP/minio-client" >> "$GITHUB_PATH"
+      - name: Worktree and local service maintenance unit tests
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        working-directory: apps/api
+        run: >-
+          uv run python -m pytest -q --tb=short ../../scripts/test_worktree*.py
+          ../../scripts/test_production_health_recover.py ../../scripts/test_development_restart.py
+          --junitxml=worktree-unit-results.xml
+      - name: Orca and Codex worktree setup
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        working-directory: apps/api
+        run: uv run python ../../scripts/test-orca-worktree-setup.py
+      - name: Worktree resource isolation acceptance
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.mc.outcome == 'success' }}
+        working-directory: apps/api
+        run: uv run python -m pytest -q --tb=short ../../scripts/verify_worktree_isolation.py --junitxml=worktree-isolation-results.xml
+      - uses: actions/setup-node@v4
+        id: node
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.mc.outcome == 'success' }}
+        with:
+          node-version: "22"
+      - name: Verify task and dataset item playback cleanup over HTTP
+        id: playback
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          ENVIRONMENT: development
+        run: |
+          packages=()
+          if ! command -v ffprobe >/dev/null || ! command -v ffmpeg >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+          PLAYWRIGHT_ML_FIXTURE_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          export PLAYWRIGHT_ML_FIXTURE_HOST
+          node scripts/dev-worktree.mjs exec --mode e2e -- \
+            node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=apps/api/original-playback-http-results.xml \
+            scripts/verify_original_playback_http.mjs
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("apps/api/original-playback-http-results.xml").iter("testcase"))
+          assert sorted(case.get("name") for case in cases) == [
+              "item original playback fixture cleanup", "task original playback fixture cleanup",
+          ]
+          assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error"))
+          PY
+      - name: Retire playback fixture resources
+        id: retire-playback
+        if: ${{ always() && steps.playback.outcome != 'skipped' }}
+        env:
+          ENVIRONMENT: development
+        run: |
+          if [ -f .worktree/e2e/resources.json ]; then
+            confirmation=$(jq -er '.resources.confirmation' .worktree/e2e/resources.json)
+            node scripts/dev-worktree.mjs destroy --mode e2e --confirm "$confirmation"
+          fi
+      - name: Upload worktree test results
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: worktree-test-results
+          path: |
+            apps/api/worktree-unit-results.xml
+            apps/api/worktree-isolation-results.xml
+            apps/api/original-playback-http-results.xml
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retire worktree object store
+        if: ${{ always() && steps.minio.outcome != 'skipped' && (steps.playback.outcome == 'skipped' || steps.retire-playback.outcome == 'success') }}
+        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+
+  examples-pytest:
+    name: ML examples
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        id: setup-uv
+        run: pip install uv
+      - name: echo-ml-backend contract tests
+        working-directory: examples/ml-backend/echo-ml-backend
+        run: uv run --extra test pytest -q --junitxml=echo-test-results.xml
+      - name: mock-v2-backend contract tests
+        if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
+        working-directory: examples/ml-backend/mock-v2-backend
+        run: uv run --extra test pytest -q --junitxml=mock-v2-test-results.xml
+      - name: Upload echo example results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-example-test-results
+          path: examples/ml-backend/echo-ml-backend/echo-test-results.xml
+          if-no-files-found: error
+      - name: Upload mock v2 example results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mock-v2-example-test-results
+          path: examples/ml-backend/mock-v2-backend/mock-v2-test-results.xml
+          if-no-files-found: error
+
+  python-sdk-pytest:
+    name: Python SDK
+    needs: plugin-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install uv
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-sdk-runtime
+          path: .artifacts/python/plugin-sdk
+      - name: Test repository contracts and installed SDK distributions
+        id: sdk-tests
+        run: python scripts/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
+      - name: Upload SDK results
+        if: ${{ !cancelled() && steps.sdk-tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-sdk-test-results
+          path: ${{ runner.temp }}/sdk-reports/
+          if-no-files-found: error
+
+  storage-agent-tests:
+    name: Storage agent
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install uv
+      - name: Run storage agent and portable contracts
+        env:
+          PYTHONPATH: apps/storage-agent:apps/_shared/filesystem_read/src:apps/_shared/site_agent_contract/src
+        run: >-
+          uv run --no-project --with pytest pytest -q --import-mode=importlib
+          apps/_shared/filesystem_read/tests apps/_shared/site_agent_contract/tests
+          apps/storage-agent/tests --junitxml=storage-agent-test-results.xml
+      - name: Upload storage agent results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-agent-test-results
+          path: storage-agent-test-results.xml
+          if-no-files-found: error
+
+  training-executor-tests:
+    name: Training executor
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        id: setup-uv
+        run: pip install uv
+      - name: Run training executor tests
+        if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
+        working-directory: apps/training-executor
+        run: uv run --with pytest --with pytest-asyncio pytest -q --junitxml=training-executor-test-results.xml
+      - name: Upload training executor results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-executor-test-results
+          path: apps/training-executor/training-executor-test-results.xml
+          if-no-files-found: error
+
+  owner-contract-tests:
+    name: Owner ${{ matrix.id }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.owner-matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install uv
+      - name: Install native tools
+        if: matrix.system_packages != ''
+        run: |
+          scripts/ci-install-apt.sh ${{ matrix.system_packages }}
+      - name: Run owner tests in their own environment
+        working-directory: ${{ matrix.directory }}
+        run: uv run ${{ matrix.options }} pytest -q --junitxml=owner-test-results.xml
+      - name: Upload owner results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-test-results-${{ strategy.job-index }}
+          path: ${{ matrix.directory }}/owner-test-results.xml
+          if-no-files-found: error
+
+  ml-cpu:
+    name: ML CPU ${{ matrix.suite }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.ml-cpu-matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install uv
+        run: pip install uv
+      - name: Cache uv downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('packages/python-sdk/uv.lock', 'packages/python-sdk/pyproject.toml', 'apps/_shared/*/uv.lock', 'apps/_shared/*/pyproject.toml', 'scripts/test-suites.json', 'scripts/run-ml-cpu-tests.sh') }}
+          restore-keys: |
+            ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-
+      - name: Run suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: bash scripts/run-ml-cpu-tests.sh run "$SUITE"
+      - name: Upload suite results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ml-cpu-results-${{ matrix.suite }}
+          path: .artifacts/test-results/ml-cpu/${{ matrix.suite }}/
+          if-no-files-found: error
+
+  e2e-build:
+    name: E2E build
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
+      build-seconds: ${{ steps.build.outputs.build-seconds }}
+    env:
+      MATRIX: ${{ needs.plan.outputs.e2e-matrix }}
+    steps:
+      - id: needed
+        run: echo "needed=$(echo "$MATRIX" | jq '[.include[] | select(.built == true)] | length > 0')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.needed.outputs.needed == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.needed.outputs.needed == 'true'
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+        if: steps.needed.outputs.needed == 'true'
+      - name: Compute build fingerprint
+        id: fingerprint
+        if: steps.needed.outputs.needed == 'true'
+        run: |
+          vite_env=$(printenv | grep '^VITE_' | sort | sha256sum | cut -d' ' -f1)
+          dot_env=$([ -f .env ] && sha256sum .env | cut -d' ' -f1 || echo absent)
+          fingerprint=$(printf '%s' "$GITHUB_SHA-e2e-$(sha256sum pnpm-lock.yaml | cut -d' ' -f1)-$(sha256sum apps/api/openapi.snapshot.json | cut -d' ' -f1)-$(node --version)-$vite_env-$dot_env" | sha256sum | cut -d' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: pnpm install
+        if: steps.needed.outputs.needed == 'true'
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - id: build
+        name: Build frontend
+        if: steps.needed.outputs.needed == 'true'
+        working-directory: apps/web
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: |
+          start=$(date +%s)
+          pnpm build --mode e2e
+          echo "build-seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Upload dist artifact
+        if: steps.needed.outputs.needed == 'true'
+        env:
+          FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
+        run: |
+          tar -czf "web-e2e-dist-$FINGERPRINT.tar.gz" -C apps/web dist
+          sha256sum "web-e2e-dist-$FINGERPRINT.tar.gz" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: steps.needed.outputs.needed == 'true'
+        with:
+          name: web-e2e-dist-${{ steps.fingerprint.outputs.fingerprint }}
+          path: |
+            web-e2e-dist-${{ steps.fingerprint.outputs.fingerprint }}.tar.gz
+            SHA256SUMS
+          retention-days: 3
+
+  e2e-suites:
+    name: E2E ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    needs: [plan, test-minio, e2e-build]
+    strategy:
+      fail-fast: false
+      max-parallel: 11
+      matrix: ${{ fromJSON(needs.plan.outputs.e2e-matrix) }}
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/postgres
+      SECRET_KEY: ci-test-secret
+      MINIO_ENDPOINT: 127.0.0.1:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      ENVIRONMENT: development
+      UV_FROZEN: "1"
+      PLAYWRIGHT_CHROMIUM_CHANNEL: ${{ (matrix.chromiumSubset || startsWith(matrix.suite, 'default-') || startsWith(matrix.suite, 'video-pipeline-') || matrix.suite == 'mask-toolbar-native' || matrix.suite == 'ai-request-worker') && 'chrome' || '' }}
+      PLAYWRIGHT_DEDICATED_VIDEO: ${{ matrix.dedicatedVideo && '1' || '0' }}
+      E2E_MINIO_PROJECT: e2e-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+    steps:
+      - name: Record prep start
+        run: echo "E2E_PREP_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install native runtime dependencies
+        run: |
+          packages=()
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ! command -v vips >/dev/null; then
+            packages+=(libvips-tools)
+          fi
+          if [ ! -f /usr/share/color/icc/sRGB.icc ] && [ ! -f /usr/share/color/icc/sRGB.icm ] &&
+             [ ! -f /usr/share/color/icc/colord/sRGB.icc ]; then
+            packages+=(icc-profiles-free)
+          fi
+          if ! docker compose version >/dev/null 2>&1; then
+            packages+=(docker-compose-v2)
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            scripts/ci-install-apt.sh "${packages[@]}"
+          fi
+          ffmpeg -version
+          ffprobe -version
+          vips --version
+          docker compose version
+      - name: Install uv
+        run: pip install uv
+      - name: Sync API deps
+        run: uv sync --project apps/api --frozen --no-dev --python 3.11
+      - name: Start MinIO
+        id: minio
+        uses: ./.github/actions/start-test-minio
+        with:
+          project-name: ${{ env.E2E_MINIO_PROJECT }}
+      - name: Prepare pinned MinIO client
+        run: |
+          mkdir -p "$RUNNER_TEMP/minio-client"
+          docker compose --project-name "$E2E_MINIO_PROJECT" --file .github/e2e-minio.yml \
+            cp minio:/usr/bin/mc "$RUNNER_TEMP/minio-client/mc"
+          chmod 700 "$RUNNER_TEMP/minio-client/mc"
+          "$RUNNER_TEMP/minio-client/mc" --version
+          echo "$RUNNER_TEMP/minio-client" >> "$GITHUB_PATH"
+      - name: Cache native raster PostgreSQL image
+        if: matrix.suite == 'mask-native' || matrix.suite == 'mask-native-editor'
+        run: |
+          postgres_image=postgres@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
+          docker pull --platform linux/amd64 "$postgres_image"
+          docker tag "$postgres_image" postgres:16-alpine
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - name: pnpm install
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - name: Generate API types for Mask suites
+        if: matrix.built != true
+        working-directory: apps/web
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: pnpm codegen
+      - uses: actions/download-artifact@v4
+        if: matrix.built == true
+        with:
+          name: web-e2e-dist-${{ needs.e2e-build.outputs.fingerprint }}
+          path: shared-build
+      - name: Verify and unpack shared build
+        if: matrix.built == true
+        working-directory: shared-build
+        env:
+          FINGERPRINT: ${{ needs.e2e-build.outputs.fingerprint }}
+        run: node "$GITHUB_WORKSPACE/scripts/unpack-e2e-build.mjs" "$FINGERPRINT" "$GITHUB_WORKSPACE/apps/web"
+      - name: Install Playwright browser
+        working-directory: apps/web
+        run: |
+          "$GITHUB_WORKSPACE/scripts/ci-install-apt.sh" --playwright "${PLAYWRIGHT_CHROMIUM_CHANNEL:-chromium}"
+          if [ "$PLAYWRIGHT_CHROMIUM_CHANNEL" = chrome ]; then
+            google-chrome --version
+            if [[ "${{ matrix.suite }}" == default-* || "${{ matrix.suite }}" == layout-short ]]; then
+              pnpm exec playwright install chromium
+            fi
+          fi
+      - name: Run E2E suite
+        id: e2e
+        timeout-minutes: 30
+        run: |
+          echo "E2E_PREP_SECONDS=$(( $(date +%s) - E2E_PREP_START ))" >> "$GITHUB_ENV"
+          echo "E2E_RUN_START=$(date +%s)" >> "$GITHUB_ENV"
+          if [ "${{ matrix.suite }}" = "ai-request-worker" ]; then
+            PLAYWRIGHT_AI_REQUEST_WORKER=1 PREANNOTATE_GPU_QUEUE=ml.cpu PREANNOTATE_CPU_QUEUE=ml.cpu \
+              pnpm dev:worktree -- exec --mode e2e --with-worker -- pnpm --filter web ${{ matrix.command }}
+          elif [ "${{ matrix.suite }}" = "mask-native" ] || [ "${{ matrix.suite }}" = "mask-native-editor" ]; then
+            pnpm --filter web ${{ matrix.command }}
+          else
+            pnpm dev:worktree -- exec --mode e2e -- pnpm --filter web ${{ matrix.command }}
+          fi
+      - name: Record execution seconds
+        if: always() && steps.e2e.outcome != 'skipped'
+        run: echo "E2E_RUN_SECONDS=$(( $(date +%s) - E2E_RUN_START ))" >> "$GITHUB_ENV"
+      - name: Retire E2E MinIO
+        if: always() && steps.minio.outcome != 'skipped'
+        run: docker compose --project-name "$E2E_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+      - name: Summarize E2E results
+        if: always()
+        env:
+          E2E_SUITE: ${{ matrix.suite }}
+          E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          E2E_BUILD_SECONDS: ${{ needs.e2e-build.outputs.build-seconds }}
+          E2E_REQUIRE_ALL_TESTS: ${{ (matrix.requireAllTests || matrix.suite == 'mask-native' || matrix.suite == 'mask-native-editor' || matrix.suite == 'mask-readonly') && '1' || '0' }}
+          E2E_STATUS_OUT: apps/web/suite-status/${{ matrix.suite }}.json
+        run: |
+          mkdir -p apps/web/suite-status
+          status=0
+          node scripts/summarize-e2e-results.mjs "$E2E_SUITE" "$E2E_OUTCOME" apps/web/e2e-results.json || status=$?
+          if [ "$E2E_SUITE" = "mask-native" ]; then
+            E2E_REQUIRE_ALL_TESTS=1 E2E_STATUS_OUT=apps/web/suite-status/mask-worker.json \
+              node scripts/summarize-e2e-results.mjs mask-worker "$E2E_OUTCOME" apps/web/e2e-browser-integration-results.json || status=$?
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-${{ matrix.suite }}
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+            apps/web/e2e-results.json
+            apps/web/e2e-browser-integration-results.json
+            apps/web/suite-status/
+            apps/web/e2e-api.log
+          retention-days: 7
+
+  verdict:
+    name: Verdict
+    if: always()
+    needs:
+      - plan
+      - docs
+      - lint
+      - web
+      - vitest
+      - plugin-sdk
+      - test-minio
+      - pytest
+      - backend-migration-checks
+      - backend-script-tests
+      - backend-module-data-reclamation
+      - backend-module-data-m2b
+      - backend-gpu-arbiter
+      - backend-fixture-governance
+      - backend-fixture-attachments
+      - backend-fixture-seed-owned
+      - backend-fixture-seed-router
+      - worktree-tests
+      - examples-pytest
+      - python-sdk-pytest
+      - storage-agent-tests
+      - training-executor-tests
+      - owner-contract-tests
+      - ml-cpu
+      - e2e-build
+      - e2e-suites
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every planned job
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          PLAN_RECEIPT: ${{ needs.plan.outputs.receipt }}
+        run: |
+          {
+            printf 'Tested `%s` · attempt `%s`\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
+            printf '| Job | Result |\n| --- | --- |\n'
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$JOBS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PLAN_RECEIPT" != "$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]; then
+            echo '::error::Plan receipt missing or stale. Rerun all jobs to collect evidence for this attempt.'
             exit 1
           fi
-          scope=$(jq -er .scope <<< "$PLAN")
-          case "$scope/$FULL" in
-            full/true) test "$AFFECTED_RESULT" = skipped ;;
-            affected/true|affected/false)
-              test "$GITHUB_EVENT_NAME" = pull_request
-              test "$AFFECTED_RESULT" = success
-              test "$RECEIPT" = "$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ;;
-            *) exit 1 ;;
-          esac
-          if [[ $FULL == true ]]; then test "$FULL_RESULT" = success; else test "$FULL_RESULT" = skipped; fi
-          printf 'Tested `%s` · scope `%s` · affected `%s` · full `%s`\n' "$GITHUB_SHA" "$scope" "$AFFECTED_RESULT" "$FULL_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" >/dev/null
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && needs.plan.result == 'success' }}
+      - name: Collect per-suite status artifacts
+        if: ${{ !cancelled() && needs.plan.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: playwright-report-*
+          path: suite-status-raw
+          merge-multiple: true
+      - name: Audit planned suites against actual results
+        if: ${{ !cancelled() && needs.plan.result == 'success' }}
+        env:
+          E2E_REQUIRED: ${{ needs.plan.outputs.e2e-required }}
+        run: |
+          set -o pipefail
+          jq -e 'select(.classification == "app-code" and (.suites | length > 0) and all(.suites[]; .planned == true))' \
+            <<< "$E2E_REQUIRED" > required-suites.json
+          node scripts/audit-e2e-requirements.mjs required-suites.json suite-status-raw/suite-status | tee -a "$GITHUB_STEP_SUMMARY"

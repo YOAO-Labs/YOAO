@@ -135,10 +135,7 @@ test("native AI toolbar and async AI requests have independent required launcher
     webPackage.scripts["test:e2e:mask-toolbar-native"],
     "PLAYWRIGHT_RASTER_MASK_MATRIX=native PLAYWRIGHT_WEB_PREVIEW=1 playwright test --project=chromium e2e/tests/workbench-ai-toolbar-layers.spec.ts",
   );
-  const workflow = readFileSync(
-    new URL("../.github/workflows/e2e-run.yml", import.meta.url),
-    "utf8",
-  );
+  const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.match(workflow, /^\s*max-parallel: 11$/m);
   assert.match(workflow, /E2E_REQUIRE_ALL_TESTS:.*matrix\.requireAllTests/);
   assert.match(
@@ -228,7 +225,6 @@ test("runtime, dependencies and routing changes retain layout stress in the lega
     ".env.example",
     "docker-compose.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/e2e-run.yml",
     "scripts/plan-e2e-suites.mjs",
     "scripts/plan-e2e-suites.test.mjs",
   ]) {
@@ -930,12 +926,16 @@ test("the required manifest audits every effective job and the bundled Worker in
       assert.deepEqual(requiredIds(out.required), withWorkerReceipt(broadened), event);
       assertFullDispatch(out.matrix);
     }
-    for (const event of ["merge_group", "pull_request"]) {
-      const out = run({
-        GITHUB_EVENT_NAME: event,
-        E2E_SELECTION_MODE: "legacy",
-        ...(event === "pull_request" && { E2E_FORCE_FULL: "true" }),
-      });
+    for (const event of ["pull_request", "push", "schedule", "workflow_dispatch"]) {
+      const out = run(
+        {
+          GITHUB_EVENT_NAME: event,
+          E2E_SELECTION_MODE: "legacy",
+          E2E_SCHEDULE_SCOPE: "extended",
+          E2E_DISPATCH_SCOPE: "extended",
+        },
+        ["--full"],
+      );
       assert.equal(out.ml_cpu, "true", event);
       assert.equal(out.docs_only, "false", event);
       assert.deepEqual(requiredIds(out.required), withWorkerReceipt(broadened), event);
