@@ -31,6 +31,11 @@ class MaskFormatImport(Base):
             "staging_ref IS NULL OR (" + MASK_BATCH_REF_CHECK + ")",
             name="ck_mask_format_import_staging_ref",
         ),
+        CheckConstraint(
+            "(status IN ('staged', 'pending', 'running') AND completed_at IS NULL) "
+            "OR (status IN ('partial', 'completed', 'failed', 'cancelled') AND completed_at IS NOT NULL)",
+            name="ck_mask_format_imports_lifecycle",
+        ),
         Index("ix_mask_format_import_location", text("(staging_ref->>'location_id')")),
     )
 

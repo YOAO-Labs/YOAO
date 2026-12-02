@@ -1,5 +1,7 @@
 """Reference export identity, portable paths and publication boundaries."""
 
+from datetime import datetime, timezone
+
 from contextlib import asynccontextmanager, nullcontext
 import hashlib
 import io
@@ -130,6 +132,7 @@ async def make_export(
         status="running",
         payload=payload,
         result={},
+        started_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()
@@ -728,7 +731,9 @@ async def test_worker_refuses_publication_but_retains_pending_after_final_reject
             )
         elif mutation.startswith("cancel"):
             await db.execute(
-                update(AsyncJob).where(AsyncJob.id == job_id).values(status="cancelled")
+                update(AsyncJob)
+                .where(AsyncJob.id == job_id)
+                .values(status="cancelled", completed_at=datetime.now(timezone.utc))
             )
         else:
             raise OSError("private source/credential should not escape")

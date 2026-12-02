@@ -218,6 +218,7 @@ async def test_notification_publish_failure_propagates_for_retry(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     row = Notification(
         user_id=user.id,
@@ -266,6 +267,7 @@ async def test_revoked_notification_is_suppressed_and_ackable(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     row = Notification(
         user_id=user.id,

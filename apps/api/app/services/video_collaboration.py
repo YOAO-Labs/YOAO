@@ -289,6 +289,34 @@ async def validate_project_collaboration_update(
                     )
 
 
+def is_segment_lock_active(
+    segment: VideoSegment,
+    *,
+    now: datetime,
+    actor_id: uuid.UUID | None = None,
+) -> bool:
+    """Return True when the video segment holds an unexpired lease (optionally for actor_id)."""
+    if (
+        segment.locked_by is None
+        or segment.lock_expires_at is None
+        or segment.lock_expires_at <= now
+    ):
+        return False
+    if actor_id is not None:
+        return segment.locked_by == actor_id
+    return True
+
+
+def is_segment_locked_by_other(
+    segment: VideoSegment,
+    *,
+    actor_id: uuid.UUID | None,
+    now: datetime,
+) -> bool:
+    """Return True when the video segment holds an active lease owned by another actor."""
+    return is_segment_lock_active(segment, now=now) and segment.locked_by != actor_id
+
+
 async def assert_video_annotation_write_scope(
     db: AsyncSession,
     *,
@@ -333,11 +361,8 @@ async def assert_video_annotation_write_scope(
         )
 
     now = datetime.now(timezone.utc)
-    if (
-        segment.assignee_id != user.id
-        or segment.locked_by != user.id
-        or segment.lock_expires_at is None
-        or segment.lock_expires_at <= now
+    if segment.assignee_id != user.id or not is_segment_lock_active(
+        segment, now=now, actor_id=user.id
     ):
         raise HTTPException(
             status_code=409,

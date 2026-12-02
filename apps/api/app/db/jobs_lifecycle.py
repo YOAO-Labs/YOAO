@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 
-from sqlalchemy import column, event, func, inspect, select, text, true
+from sqlalchemy import column, event, func, inspect, literal_column, select, text, true
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, aliased, attributes, object_session
 from sqlalchemy.orm.exc import StaleDataError
@@ -19,12 +19,20 @@ _TRACE = "aap_jobs_lifecycle_commands"
 _SNAPSHOT_COLUMN = "execution_snapshot_id"
 _PROGRESS_TIMESTAMP_COLUMN = "last_progress_at"
 _PROGRESS_OBSERVATION_COLUMN = "progress_observation"
+_CANCEL_REQUESTED_AT_COLUMN = "cancel_requested_at"
 _READ_JOB_OMITTED_COLUMNS = frozenset(
     {
         _SNAPSHOT_COLUMN,
         _PROGRESS_TIMESTAMP_COLUMN,
         _PROGRESS_OBSERVATION_COLUMN,
+        _CANCEL_REQUESTED_AT_COLUMN,
     }
+)
+_CANCEL_REQUESTED_AT_SQL = (
+    "CASE WHEN pg_catalog.jsonb_typeof(job.payload -> 'cancel_requested_at') = 'string' "
+    "AND (job.payload ->> 'cancel_requested_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]' "
+    "THEN CAST(job.payload ->> 'cancel_requested_at' AS pg_catalog.timestamptz) "
+    "ELSE NULL END"
 )
 _TABLES = set()
 
@@ -144,6 +152,7 @@ def _apply_job_update(mapper, connection, target):
         prop.key: state.dict[prop.key]
         for prop in mapper.column_attrs
         if state.attrs[prop.key].history.has_changes()
+        and prop.key != _CANCEL_REQUESTED_AT_COLUMN
     }
     if _SNAPSHOT_COLUMN in changes:
         state.info.pop(_TRACE, None)
@@ -154,6 +163,7 @@ def _apply_job_update(mapper, connection, target):
     if not changes:
         state.info.pop(_TRACE, None)
         return
+    request_payload = lifecycle_flush_request(target, changes)
     result = connection.execute(
         text(
             "SELECT applied, updated_at FROM yoao_jobs_v1.apply_lifecycle("
@@ -161,13 +171,53 @@ def _apply_job_update(mapper, connection, target):
         ),
         {
             "job_id": state.identity[0],
-            "request": encode_jobs_json(lifecycle_flush_request(target, changes)),
+            "request": encode_jobs_json(request_payload),
         },
     ).one()
     if not result.applied:
-        raise StaleDataError("Jobs lifecycle row no longer exists")
+        if result.updated_at is None:
+            state.info.pop(_TRACE, None)
+            raise StaleDataError("Jobs lifecycle row no longer exists")
+        fresh = (
+            connection.execute(
+                text(
+                    f"SELECT job.*, {_CANCEL_REQUESTED_AT_SQL} AS cancel_requested_at "
+                    "FROM yoao_jobs_v1.read_job(CAST(:job_id AS pg_catalog.uuid)) AS job"
+                ),
+                {"job_id": state.identity[0]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if fresh is not None:
+            for col_name, col_val in fresh.items():
+                if col_name in state.mapper.column_attrs:
+                    attributes.set_committed_value(target, col_name, col_val)
+        state.info.pop(_TRACE, None)
+        return
     for name, value in changes.items():
         attributes.set_committed_value(target, name, value)
+    if any(
+        cmd["operation"] in {"request_cancel", "update_payload", "update_progress"}
+        and "payload" in cmd["written_fields"]
+        for cmd in request_payload["commands"]
+    ):
+        fresh = (
+            connection.execute(
+                text(
+                    f"SELECT job.payload, {_CANCEL_REQUESTED_AT_SQL} AS cancel_requested_at "
+                    "FROM yoao_jobs_v1.read_job(CAST(:job_id AS pg_catalog.uuid)) AS job"
+                ),
+                {"job_id": state.identity[0]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if fresh is not None:
+            attributes.set_committed_value(target, "payload", fresh["payload"])
+            attributes.set_committed_value(
+                target, _CANCEL_REQUESTED_AT_COLUMN, fresh["cancel_requested_at"]
+            )
     if "updated_at" not in changes:
         object_session(target).expire(target, ["updated_at"])
     state.info.pop(_TRACE, None)
@@ -230,6 +280,10 @@ def _retarget_job_column_load(execute_state):
             ),
             progress.c[_PROGRESS_TIMESTAMP_COLUMN],
             progress.c[_PROGRESS_OBSERVATION_COLUMN],
+            literal_column(
+                _CANCEL_REQUESTED_AT_SQL,
+                type_=table.c[_CANCEL_REQUESTED_AT_COLUMN].type,
+            ).label(_CANCEL_REQUESTED_AT_COLUMN),
         )
         .select_from(read_job.join(progress, true()))
         .subquery(table.name)

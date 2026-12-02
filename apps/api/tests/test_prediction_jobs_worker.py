@@ -145,6 +145,11 @@ async def test_mark_job_failed_updates_running_row(
         status=AsyncJobStatus.RUNNING.value,
         started_at=datetime.now(timezone.utc),
         payload={"prompt": "hello"},
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
@@ -180,6 +185,11 @@ async def test_mark_job_failed_skips_already_completed(
         status=AsyncJobStatus.COMPLETED.value,
         completed_at=datetime.now(timezone.utc),
         payload={"prompt": "hello"},
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.COMPLETED.value) == "running"
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
@@ -408,6 +418,16 @@ async def test_manifest_page_failure_after_success_marks_job_failed_with_progres
                 "predict_mode": "append",
             },
         },
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
@@ -1037,6 +1057,16 @@ async def test_delete_backend_blocked_by_running_batch_predict(
         user_id=user.id,
         status=AsyncJobStatus.RUNNING.value,
         payload={"ml_backend_id": str(backend.id)},
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()

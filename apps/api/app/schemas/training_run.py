@@ -453,3 +453,18 @@ class ExecutorRecovery(ExecutorFence):
     new_boot_id: uuid.UUID
     exclusive_resource_lock: Literal[True]
     process_exited: Literal[True]
+
+
+class TrainingLeaseForceReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resource_id: str = Field(min_length=1, max_length=200)
+    expected_attempt_id: uuid.UUID | None = None
+    expected_fence_epoch: int | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class TrainingLeaseForceReleaseResponse(BaseModel):
+    resource_id: str
+    fence_epoch: int
+    released_run_id: uuid.UUID | None = None
+    released_attempt_id: uuid.UUID | None = None

@@ -534,7 +534,9 @@ async def test_image_input_remains_protected_until_its_authoritative_expiry(db_s
     ready = await _finish_image_input(db_session, claim)
     assert ready["status"] == "ready"
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": job_id},
     )
     assert await _auxiliary_guard(db_session, dataset_id, item_id) == _blocked()
@@ -627,7 +629,9 @@ async def test_video_input_manifest_and_receipt_expiry_allow_unreferenced_retry(
     )
     assert sealed["status"] == "sealed"
     await db_session.execute(
-        text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+        text(
+            "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+        ),
         {"job": job_id},
     )
     assert await _auxiliary_guard(db_session, dataset_id, item_id) == _blocked()

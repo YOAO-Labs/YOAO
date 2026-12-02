@@ -193,6 +193,30 @@ _DELTA = _call(
     checksum="text",
     at="timestamptz",
 )
+_DELTA_LEASED = _call(
+    "record_migration_copy_delta_leased",
+    copy_id="uuid",
+    attempt_id="uuid",
+    job_id="uuid",
+    task_id="text",
+    lease_token="uuid",
+    packed="text",
+    checksum="text",
+    at="timestamptz",
+)
+_READ_LEASE = _call("read_migration_copy_attempt_lease", attempt_id="uuid")
+_RENEW_LEASE = _call(
+    "renew_migration_copy_attempt_lease",
+    copy_id="uuid",
+    attempt_id="uuid",
+    task_id="text",
+    lease_token="uuid",
+    at="timestamptz",
+    ttl_seconds="int4",
+)
+_REAP_EXPIRED = _call(
+    "reap_expired_migration_copy_attempts", at="timestamptz", limit="int4"
+)
 _DELTA_PAGE = _call("migration_copy_delta_page", copy_id="uuid", after="int4")
 _FAILED_PAGE = _call(
     "migration_copy_failed_objects", copy_id="uuid", limit="int4", offset="int4"
@@ -433,7 +457,24 @@ async def publish_plan(db, a, baseline, catalog, summary):
     )
 
 
-async def record_delta(db, a, packed, checksum, at):
+async def record_delta(db, a, packed, checksum, at, *, lease_token=None):
+    if lease_token is not None:
+        return (
+            (
+                await db.execute(
+                    _DELTA_LEASED,
+                    {
+                        **_execution(a),
+                        "lease_token": lease_token,
+                        "packed": packed,
+                        "checksum": checksum,
+                        "at": at,
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
     return (
         (
             await db.execute(
@@ -443,6 +484,36 @@ async def record_delta(db, a, packed, checksum, at):
         )
         .mappings()
         .one()
+    )
+
+
+async def read_lease(db, attempt_id):
+    return (
+        (await db.execute(_READ_LEASE, {"attempt_id": attempt_id}))
+        .mappings()
+        .one_or_none()
+    )
+
+
+async def renew_lease(db, copy_id, attempt_id, task_id, lease_token, at, ttl_seconds):
+    return bool(
+        await db.scalar(
+            _RENEW_LEASE,
+            {
+                "copy_id": copy_id,
+                "attempt_id": attempt_id,
+                "task_id": task_id,
+                "lease_token": lease_token,
+                "at": at,
+                "ttl_seconds": ttl_seconds,
+            },
+        )
+    )
+
+
+async def reap_expired(db, at, *, limit=20):
+    return (
+        (await db.execute(_REAP_EXPIRED, {"at": at, "limit": limit})).mappings().all()
     )
 
 

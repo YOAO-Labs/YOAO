@@ -214,6 +214,7 @@ async def _seed(test_engine) -> dict[str, uuid.UUID]:
                     status="running",
                     payload={"schema": "aap-create-tasks/v1"},
                     result={"retained": "running result"},
+                    started_at=datetime.now(timezone.utc),
                 ),
                 AsyncJob(
                     id=uuid.uuid4(),
@@ -234,6 +235,7 @@ async def _seed(test_engine) -> dict[str, uuid.UUID]:
                     status="running",
                     payload={"retained": "other kind"},
                     result={"retained": "other result"},
+                    started_at=datetime.now(timezone.utc),
                 ),
             ]
         )

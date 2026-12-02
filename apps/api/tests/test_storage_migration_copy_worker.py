@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -606,6 +607,11 @@ async def test_generation_atomic_single_successor_reuse_and_report_identity(
         parent = await db.get(Copy, world.copy_id)
         a = await db.get(Attempt, parent.last_attempt_id)
         a.status = "pending"
+        a.started_at = None
+        a.completed_at = None
+        a.lease_token = None
+        a.lease_expires_at = None
+        a.heartbeat_at = None
         job = await db.get(AsyncJob, a.async_job_id)
         job.status = "pending"
         await db.commit()
@@ -637,6 +643,9 @@ async def test_generation_rejects_same_report_unprepared_and_unsettled_parent(
         permit = await storage_access.acquire(db, row.target_location_id, service.KIND)
         a.target_operation_id = permit.id
         a.status = "failed"
+        a.completed_at = datetime.now(timezone.utc)
+        a.lease_token = None
+        a.lease_expires_at = None
         (await db.get(AsyncJob, a.async_job_id)).status = "failed"
         await db.commit()
     with pytest.raises(HTTPException) as caught:
@@ -949,7 +958,11 @@ async def test_recover_clones_old_selection_including_verified_without_broadenin
             delta = await db.get(Delta, (row.id, selected[1]))
             data = dict(delta.data)
             data.update(state="uncertain", error="put_outcome_unknown")
+            now = datetime.now(timezone.utc)
             a.status, a.process, a.completed_at = "running", proof, None
+            a.lease_token = uuid.uuid4()
+            a.lease_expires_at = now + timedelta(minutes=5)
+            a.heartbeat_at = now
             job = await db.get(AsyncJob, world.job_id)
             job.status, job.completed_at = "running", None
             await db.commit()

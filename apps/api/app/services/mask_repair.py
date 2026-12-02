@@ -471,11 +471,11 @@ async def _plan_action(
                 code="segment_lock_conflict",
                 detail="video frame has no matching editable segment",
             ), None
+        from app.services.video_collaboration import is_segment_lock_active
+
         now = datetime.now(timezone.utc)
-        if not is_privileged_for_project(actor, project) and (
-            segment.locked_by != actor.id
-            or segment.lock_expires_at is None
-            or segment.lock_expires_at <= now
+        if not is_privileged_for_project(actor, project) and not is_segment_lock_active(
+            segment, now=now, actor_id=actor.id
         ):
             return _skip_item(
                 action,

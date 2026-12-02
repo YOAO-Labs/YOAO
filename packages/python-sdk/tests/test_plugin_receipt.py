@@ -17,7 +17,13 @@ def test_receipt_is_private_and_survives_reopen(tmp_path):
     assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(store.directory.stat().st_mode) == 0o700
     with ReceiptStore(store.directory).locked() as reopened:
-        assert reopened.load() == {"installation_id": "one", "token": "secret"}
+        loaded = reopened.load()
+        assert loaded is not None
+        assert loaded["installation_id"] == "one"
+        assert loaded["token"] == "secret"
+        assert loaded["schema_version"] == 2
+        assert loaded["phase"] == "prepared"
+        assert isinstance(loaded["operation_id"], str) and loaded["operation_id"]
 
 
 def test_receipt_refuses_unsafe_permissions_and_symlinks(tmp_path):

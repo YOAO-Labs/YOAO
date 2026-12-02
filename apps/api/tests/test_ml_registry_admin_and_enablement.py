@@ -1420,6 +1420,17 @@ async def test_delete_registry_with_running_prediction_preserves_binding(
             user_id=user.id,
             status=AsyncJobStatus.RUNNING.value,
             payload={"ml_backend_id": str(backend.id)},
+            started_at=(
+                datetime.now(UTC)
+                if (AsyncJobStatus.RUNNING.value) == "running"
+                else None
+            ),
+            completed_at=(
+                datetime.now(UTC)
+                if (AsyncJobStatus.RUNNING.value)
+                in ("completed", "failed", "cancelled")
+                else None
+            ),
         )
     )
     await db_session.commit()
@@ -1449,6 +1460,14 @@ async def test_registry_running_work_capability_preserves_caller_autoflush(
         kind="batch_predict",
         status=AsyncJobStatus.RUNNING.value,
         payload={"ml_backend_id": str(backend.id)},
+        started_at=(
+            datetime.now(UTC) if (AsyncJobStatus.RUNNING.value) == "running" else None
+        ),
+        completed_at=(
+            datetime.now(UTC)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(pending)
     service = MLBackendService(db_session)

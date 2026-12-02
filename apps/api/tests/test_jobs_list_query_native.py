@@ -112,6 +112,10 @@ def _job(
         "payload": payload,
         "result": {},
     }
+    if status == "running":
+        values["started_at"] = created_at or datetime.now(timezone.utc)
+    elif status in ("completed", "failed", "cancelled"):
+        values["completed_at"] = created_at or datetime.now(timezone.utc)
     if created_at is not None:
         values["created_at"] = created_at
     return AsyncJob(**values)
@@ -799,7 +803,9 @@ async def test_owner_list_preserves_session_flush_cache_and_rollback(
     await db_session.execute(
         update(AsyncJob)
         .where(AsyncJob.id == stale.id)
-        .values(status="running", progress_pct=61)
+        .values(
+            status="running", started_at=datetime.now(timezone.utc), progress_pct=61
+        )
         .execution_options(synchronize_session=False)
     )
     assert stale.status == "pending"

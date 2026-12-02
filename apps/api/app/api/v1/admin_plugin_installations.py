@@ -548,18 +548,50 @@ async def activate(
             status_code=422,
             detail={"error_code": "plugin_launch_receipt_required"},
         )
-    try:
-        verify_launch_receipt(existing, data.receipt)
-        reserved = await topology.command_plugin_installation(
-            installation_id,
-            data.expected_revision,
-            "record_launch",
-            data.receipt.model_dump(mode="json"),
-        )
-    except (ValueError, PluginObservationRejected):
-        raise _conflict() from None
-    await _audit(db, admin, request, "launch_recorded", reserved)
-    await db.commit()
+    lifecycle = await topology.get_plugin_installation_evidence(installation_id) or {}
+    saga_ctx = (
+        dict(lifecycle.get("activation_context"))
+        if isinstance(lifecycle.get("activation_context"), dict)
+        else {}
+    )
+    receipt_dict = data.receipt.model_dump(mode="json")
+    base_revision = saga_ctx.get("base_revision")
+
+    if (
+        existing.installation.status == "active"
+        and lifecycle.get("launch") == receipt_dict
+        and data.expected_revision in {existing.installation.revision, base_revision}
+    ):
+        return existing
+
+    if (
+        lifecycle.get("launch") == receipt_dict
+        and existing.installation.status in ("prepared", "disabled")
+        and data.expected_revision in {existing.installation.revision, base_revision}
+    ):
+        try:
+            verify_launch_receipt(existing, data.receipt)
+        except PluginObservationRejected:
+            raise _conflict() from None
+        reserved = existing
+    else:
+        try:
+            verify_launch_receipt(existing, data.receipt)
+            reserved = await topology.command_plugin_installation(
+                installation_id,
+                data.expected_revision,
+                "record_launch",
+                receipt_dict,
+            )
+        except (ValueError, PluginObservationRejected):
+            raise _conflict() from None
+        await _audit(db, admin, request, "launch_recorded", reserved)
+        await db.commit()
+        saga_ctx = {
+            "container_id": data.receipt.container_id,
+            "base_revision": data.expected_revision,
+        }
+
     try:
         evidence = await observe_plugin_endpoint(
             db, reserved, data.receipt, data.qualification
@@ -572,22 +604,47 @@ async def activate(
                 "message": "Authenticated endpoint facts do not match the installation.",
             },
         ) from None
+    try:
+        await topology.command_plugin_installation(
+            installation_id,
+            reserved.installation.revision,
+            "record_activation_phase",
+            {
+                "phase": "endpoint_observed",
+                "context": {
+                    "container_id": data.receipt.container_id,
+                    "boot_id": evidence["boot_id"],
+                    "endpoint": evidence["endpoint"],
+                },
+            },
+        )
+    except ValueError:
+        raise _conflict() from None
+
     if data.qualification is not None:
-        try:
-            reserved = await topology.command_plugin_installation(
-                installation_id,
-                reserved.installation.revision,
-                "approve_qualification",
-                data.qualification.model_dump(mode="json"),
-            )
-        except ValueError:
-            raise _conflict() from None
-        await _audit(db, admin, request, "qualification_approved", reserved)
+        qual_dict = data.qualification.model_dump(mode="json")
+        if lifecycle.get("qualification") != qual_dict:
+            try:
+                reserved = await topology.command_plugin_installation(
+                    installation_id,
+                    reserved.installation.revision,
+                    "approve_qualification",
+                    qual_dict,
+                )
+            except ValueError:
+                raise _conflict() from None
+            await _audit(db, admin, request, "qualification_approved", reserved)
     await db.commit()
+
     routing_id = _operation_id(
         installation_id, data.receipt.container_id, evidence["boot_id"], "bind-routing"
     )
-    if _is_local_gpu(reserved):
+    routing_id_str = str(routing_id)
+
+    if (
+        _is_local_gpu(reserved)
+        and saga_ctx.get("routing_authorized_id") != routing_id_str
+    ):
         try:
             await topology.authorize_plugin_routing_replacement(
                 installation_id,
@@ -596,6 +653,15 @@ async def activate(
                 endpoint=evidence["endpoint"],
                 container_id=data.receipt.container_id,
                 boot_id=evidence["boot_id"],
+            )
+            await topology.command_plugin_installation(
+                installation_id,
+                reserved.installation.revision,
+                "record_activation_phase",
+                {
+                    "phase": "routing_authorized",
+                    "context": {"routing_authorized_id": routing_id_str},
+                },
             )
         except ValueError as error:
             raise HTTPException(
@@ -606,24 +672,65 @@ async def activate(
                 },
             ) from None
         await db.commit()
-    await _reconcile_routing(reserved.registry_id, routing_id)
-    if _is_local_gpu(reserved):
-        control = _gpu_control_request(reserved, data.receipt, evidence, "activate")
+        saga_ctx["routing_authorized_id"] = routing_id_str
+
+    if saga_ctx.get("routing_reconciled_id") != routing_id_str:
+        await _reconcile_routing(reserved.registry_id, routing_id)
         try:
-            reply = await gpu_authority_client().activate_installation(control)
-        except GPUArbiterDispatchError as error:
-            raise _gpu_error(error) from None
-        if (
-            reply.registry_id != control.registry_id
-            or reply.resource_id != control.resource_id
-            or reply.endpoint != control.endpoint
-            or reply.boot_id != control.boot_id
-            or list(reply.pool_ids) != control.pool_ids
-        ):
-            raise HTTPException(
-                status_code=503, detail={"error_code": "plugin_control_invalid"}
+            await topology.command_plugin_installation(
+                installation_id,
+                reserved.installation.revision,
+                "record_activation_phase",
+                {
+                    "phase": "routing_reconciled",
+                    "context": {"routing_reconciled_id": routing_id_str},
+                },
             )
-        evidence["control_epoch"] = reply.control_epoch
+        except ValueError:
+            raise _conflict() from None
+        await db.commit()
+        saga_ctx["routing_reconciled_id"] = routing_id_str
+
+    if _is_local_gpu(reserved):
+        if (
+            saga_ctx.get("gpu_activated_boot_id") == evidence["boot_id"]
+            and saga_ctx.get("control_epoch") is not None
+        ):
+            evidence["control_epoch"] = saga_ctx["control_epoch"]
+        else:
+            control = _gpu_control_request(reserved, data.receipt, evidence, "activate")
+            try:
+                reply = await gpu_authority_client().activate_installation(control)
+            except GPUArbiterDispatchError as error:
+                raise _gpu_error(error) from None
+            if (
+                reply.registry_id != control.registry_id
+                or reply.resource_id != control.resource_id
+                or reply.endpoint != control.endpoint
+                or reply.boot_id != control.boot_id
+                or list(reply.pool_ids) != control.pool_ids
+            ):
+                raise HTTPException(
+                    status_code=503, detail={"error_code": "plugin_control_invalid"}
+                )
+            evidence["control_epoch"] = reply.control_epoch
+            try:
+                await topology.command_plugin_installation(
+                    installation_id,
+                    reserved.installation.revision,
+                    "record_activation_phase",
+                    {
+                        "phase": "gpu_activated",
+                        "context": {
+                            "gpu_activated_boot_id": evidence["boot_id"],
+                            "control_epoch": reply.control_epoch,
+                        },
+                    },
+                )
+            except ValueError:
+                raise _conflict() from None
+            await db.commit()
+
     try:
         result = await topology.command_plugin_installation(
             installation_id, reserved.installation.revision, "activate", evidence

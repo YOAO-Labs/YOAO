@@ -14,7 +14,21 @@ from typing import Any
 
 
 _ACTIONS_WITH_EVIDENCE = frozenset(
-    {"record_launch", "approve_qualification", "activate", "quiesce"}
+    {
+        "record_launch",
+        "approve_qualification",
+        "record_activation_phase",
+        "activate",
+        "quiesce",
+    }
+)
+_ACTIVATION_SAGA_PHASES = frozenset(
+    {
+        "endpoint_observed",
+        "routing_authorized",
+        "routing_reconciled",
+        "gpu_activated",
+    }
 )
 _ACTIONS_WITHOUT_EVIDENCE = frozenset({"disable", "retire", "cancel_prepared"})
 
@@ -48,6 +62,17 @@ def validate_installation_command(
                 raise ValueError("invalid plugin qualification report") from error
             if evidence.get("sha256") != hashlib.sha256(canonical).hexdigest():
                 raise ValueError("plugin qualification report digest mismatch")
+        elif action == "record_activation_phase":
+            if (
+                not set(evidence) <= {"phase", "context"}
+                or evidence.get("phase") not in _ACTIVATION_SAGA_PHASES
+                or (
+                    "context" in evidence
+                    and evidence["context"] is not None
+                    and not isinstance(evidence["context"], Mapping)
+                )
+            ):
+                raise ValueError("invalid plugin activation phase update")
     elif action in _ACTIONS_WITHOUT_EVIDENCE:
         if evidence is not None:
             raise ValueError("unexpected plugin installation evidence")

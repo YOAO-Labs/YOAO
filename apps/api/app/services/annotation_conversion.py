@@ -1062,10 +1062,10 @@ class AnnotationConversionService:
                 )
             if privileged:
                 continue
+            from app.services.video_collaboration import is_segment_lock_active
+
             if not any(
-                segment.locked_by == actor.id
-                and segment.lock_expires_at is not None
-                and segment.lock_expires_at > now
+                is_segment_lock_active(segment, now=now, actor_id=actor.id)
                 for segment in matching
             ):
                 raise AnnotationConversionError(

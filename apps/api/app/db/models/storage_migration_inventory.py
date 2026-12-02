@@ -46,6 +46,12 @@ CHECKS = (
         "(status='completed' AND complete IS TRUE AND error_code IS NULL) OR (status='failed' AND error_code IS NOT NULL) OR (status='cancelled' AND cancel_requested_at IS NOT NULL AND report IS NULL) OR status IN ('pending','running')",
         "ck_migration_inventory_outcome",
     ),
+    (
+        "((lease_token IS NULL) = (lease_expires_at IS NULL)) "
+        "AND (status = 'running' OR (lease_token IS NULL AND lease_expires_at IS NULL)) "
+        "AND (status <> 'running' OR (lease_token IS NOT NULL AND lease_expires_at IS NOT NULL AND heartbeat_at IS NOT NULL))",
+        "ck_migration_inventory_lease",
+    ),
 )
 
 
@@ -58,6 +64,11 @@ class StorageMigrationInventory(Base):
             name="ck_migration_inventory_window",
         ),
         Index("ix_migration_inventory_history", "created_at", "async_job_id"),
+        Index(
+            "ix_migration_inventory_lease_expires",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
         Index(
             "uq_migration_inventory_active_source",
             "source_location_id",
@@ -98,6 +109,9 @@ class StorageMigrationInventory(Base):
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    lease_token: Mapped[uuid.UUID | None]
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(80))
     complete: Mapped[bool | None] = mapped_column(Boolean)
     counts: Mapped[dict | None] = mapped_column(JSONB)

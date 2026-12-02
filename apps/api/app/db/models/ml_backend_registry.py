@@ -47,6 +47,20 @@ class MLBackendRegistry(Base):
             "position('/' in gpu_resource_id) < char_length(gpu_resource_id))",
             name="ck_ml_backend_registry_gpu_resource_id",
         ),
+        CheckConstraint(
+            "state IN ('connected', 'disconnected', 'error', 'predicting')",
+            name="ck_ml_backend_registry_state",
+        ),
+        CheckConstraint(
+            "state <> 'connected' OR error_message IS NULL",
+            name="ck_ml_backend_registry_connected_clean",
+        ),
+        CheckConstraint(
+            "plugin_activation_phase IS NULL OR plugin_activation_phase IN ("
+            "'idle', 'launch_recorded', 'endpoint_observed', 'qualification_approved', "
+            "'routing_authorized', 'routing_reconciled', 'gpu_activated', 'active')",
+            name="ck_ml_backend_registry_plugin_activation_phase",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -81,6 +95,10 @@ class MLBackendRegistry(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+    plugin_activation_phase: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    plugin_activation_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class ProjectMLBackendPool(Base):

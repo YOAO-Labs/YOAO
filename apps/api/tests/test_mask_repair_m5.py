@@ -405,6 +405,7 @@ async def test_fill_holes_union_is_exact_and_live_repair_ledger_is_a_gc_root(
 
     assert object_key in await referenced_raster_mask_keys(db_session)
     batch.status = "failed"
+    batch.completed_at = datetime.now(timezone.utc)
     await db_session.flush()
     assert object_key not in await referenced_raster_mask_keys(db_session)
 
@@ -425,6 +426,16 @@ async def test_cancel_uses_locked_repair_batch_state_when_job_read_was_stale_pen
         status=AsyncJobStatus.PENDING.value,
         payload={},
         result={},
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()

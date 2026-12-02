@@ -470,9 +470,9 @@ async def _freeze_selection(
             a for a in all_annotations if a["tool_unit_id"] == tool_unit_id
         ]
         excluded_annotations += len(all_annotations) - len(active_annotations)
-        current_skip = (
-            task.skipped_at is not None and task.skipped_at == task.submitted_at
-        )
+        from app.services.labeling_tasks import is_task_currently_skipped
+
+        current_skip = is_task_currently_skipped(task)
         reviewed = task.status == "completed" and task.reviewed_at is not None
         reason = None
         if task.file_type != "image":

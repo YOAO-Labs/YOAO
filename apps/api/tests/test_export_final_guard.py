@@ -6,6 +6,7 @@ before any signed URL is minted.
 """
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 from types import SimpleNamespace
@@ -61,6 +62,7 @@ async def _reviewer_job(
             ),
         },
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()
@@ -139,6 +141,7 @@ async def test_final_guard_serializes_batch_archival_with_explicit_reviewer_expo
                     ),
                 },
                 result={},
+                started_at=datetime.now(timezone.utc),
             )
             db.add(job)
             await db.flush()
@@ -203,6 +206,12 @@ async def test_late_duplicate_progress_cannot_change_terminal_job(
         progress_pct=100,
         payload={},
         result={},
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()

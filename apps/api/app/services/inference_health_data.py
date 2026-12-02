@@ -247,10 +247,25 @@ class InferenceHealthData:
         if cached is None:
             return
         state = inspect(cached)
-        for name in ("state", "is_interactive", "health_meta", "last_checked_at"):
+        for name in (
+            "state",
+            "is_interactive",
+            "health_meta",
+            "error_message",
+            "last_checked_at",
+        ):
+            if name == "error_message":
+                if hasattr(fresh, "error_message"):
+                    value = fresh.error_message
+                elif getattr(fresh, "state", None) == "connected":
+                    value = None
+                else:
+                    continue
+            else:
+                value = getattr(fresh, name)
             preserve = state.attrs[name].history.has_changes()
             current = state.dict.get(name)
-            attributes.set_committed_value(cached, name, getattr(fresh, name))
+            attributes.set_committed_value(cached, name, value)
             if preserve:
                 setattr(cached, name, current)
 

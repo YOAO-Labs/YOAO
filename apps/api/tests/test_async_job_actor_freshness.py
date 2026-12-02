@@ -1,6 +1,7 @@
 """Retained request Sessions recheck elevated job authority after role changes."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 from contextlib import asynccontextmanager
@@ -59,6 +60,7 @@ async def _committed_job_authority_rows(test_engine):
             status="completed",
             payload={},
             result={},
+            completed_at=datetime.now(timezone.utc),
         )
         global_job = AsyncJob(
             id=global_job_id,
@@ -68,6 +70,7 @@ async def _committed_job_authority_rows(test_engine):
             status="completed",
             payload={},
             result={"failed_prediction_ids": [str(failed_id)]},
+            completed_at=datetime.now(timezone.utc),
         )
         setup.add_all([failure, project_job, global_job])
         await setup.commit()

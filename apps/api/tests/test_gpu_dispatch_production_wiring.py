@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 from types import SimpleNamespace
@@ -237,6 +238,16 @@ async def test_frame_finalize_merges_gpu_arbiter_failures_into_job_result(
                 "total_frames": 5,
             },
         },
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.commit()

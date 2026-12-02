@@ -715,6 +715,7 @@ async def test_old_delivery_cannot_claim_replacement_attempt(repair_world, legac
         )
         batch = await db.get(MaskRepairBatch, world.batch_id)
         batch.status = "failed"
+        batch.completed_at = datetime.now(timezone.utc)
         await jobs.mark_failed(db, world.job_id, error="interrupted")
         await db.commit()
         actor = await db.get(User, world.owner_id)
@@ -746,6 +747,7 @@ async def test_preloaded_batch_cannot_replace_new_attempt(repair_world, rollback
     async with world.factory() as db:
         batch = await db.get(MaskRepairBatch, world.batch_id)
         batch.status = "completed" if rollback else "failed"
+        batch.completed_at = datetime.now(timezone.utc)
         batch.rollback_expires_at = datetime.now(timezone.utc) + timedelta(days=1)
         await db.commit()
     async with world.factory() as stale, world.factory() as winner:
@@ -839,6 +841,8 @@ async def test_dispatch_response_loss_does_not_overwrite_worker(
             batch = await db.get(MaskRepairBatch, world.batch_id)
             job.status = state
             batch.status = state
+            if state in ("completed", "failed", "cancelled", "partial"):
+                batch.completed_at = datetime.now(timezone.utc)
             await db.commit()
         raise MaskRepairError(
             status_code=503,
@@ -981,7 +985,9 @@ async def test_tracker_unknown_publish_resumes_same_durable_child(
         batch = await db.get(MaskRepairBatch, world.batch_id)
         job = await db.get(AsyncJob, world.job_id)
         job.status = "running"
+        job.completed_at = None
         batch.status = "running"
+        batch.completed_at = None
         await db.commit()
         late_attempt = RepairAttempt(
             batch_id=world.batch_id,

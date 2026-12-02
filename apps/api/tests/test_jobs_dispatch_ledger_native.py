@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import asyncio
 import json
@@ -66,6 +67,12 @@ def _job(*, status: str = "pending", kind: str = "batch_predict") -> AsyncJob:
         progress_pct=0,
         payload={},
         result={},
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
 
 
@@ -731,6 +738,7 @@ async def test_frame_canvas_requires_running_and_cancelled_tracker_retirement_is
         progress_pct=0,
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add_all([tracker, tracker_job])
     await db_session.flush()

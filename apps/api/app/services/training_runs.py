@@ -1051,15 +1051,20 @@ async def heartbeat(db, attempt_id, body, *, training_authority: TrainingAuthori
     except HTTPException as exc:
         if exc.status_code != 403:
             raise
-        run.status = attempt.status = "cancelling"
-        run.error_message = "训练权限已撤销，正在停止执行"
-        attempt.failure = failure_receipt(
-            "authority_lost",
-            "execution",
-            run.config_digest,
-            run.error_message,
-            source="platform",
-        )
+        if not lost:
+            run.status = attempt.status = "cancelling"
+            run.error_message = "训练权限已撤销，正在停止执行"
+            attempt.failure = failure_receipt(
+                "authority_lost",
+                "execution",
+                run.config_digest,
+                run.error_message,
+                source="platform",
+            )
+        else:
+            run.error_message = (
+                "执行器心跳失联且训练权限已撤销，等待恢复或管理员带围栏强制释放"
+            )
     attempt.heartbeat_at = now()
     metrics = None
     for event in body.events:
@@ -1387,21 +1392,24 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
             api_key_id=run.authorization.get("api_key_id"),
         )
     failure = None
-    if body.failure:
-        failure = {
-            **body.failure.model_dump(mode="json"),
-            "diagnostic": redact_text(
-                body.failure.diagnostic,
+    error = None
+    if status != "succeeded":
+        if body.failure:
+            failure = {
+                **body.failure.model_dump(mode="json"),
+                "diagnostic": redact_text(
+                    body.failure.diagnostic,
+                    (settings.training_executor_token, body.lease_token),
+                )[:1000],
+            }
+        error = (
+            redact_text(
+                body.error_message,
                 (settings.training_executor_token, body.lease_token),
-            )[:1000],
-        }
-    error = (
-        redact_text(
-            body.error_message, (settings.training_executor_token, body.lease_token)
-        )[:1000]
-        if body.error_message
-        else None
-    )
+            )[:1000]
+            if body.error_message
+            else None
+        )
     at = now()
     await data.finish_executor_attempt(
         db,
@@ -1419,7 +1427,9 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
     attempt.artifacts = artifacts
     attempt.native_accounting = body.native_accounting
     attempt.finish_request_digest = request_digest
-    if failure is not None:
+    if status == "succeeded":
+        attempt.failure = None
+    elif failure is not None:
         attempt.failure = failure
     await _terminal_job(db, run, attempt, status, at, error)
     return attempt
@@ -1555,16 +1565,56 @@ async def create_policy_child(
     return run
 
 
-async def cancel_study_child(db, run):
-    if run.status == "queued":
-        attempt = await data.get_attempt(db, run.current_attempt_id)
-        await mark_terminal(
-            db, run, attempt, "cancelled", "参数搜索已停止，未启动的试验已取消"
+async def _lock_run_in_global_order(db, project_id, run_id):
+    """Acquire locks strictly in Lease -> Run -> Attempt order to prevent deadlocks."""
+    locked_resource: str | None = None
+    for _ in range(3):
+        prelim_run = await load_run(db, project_id, run_id, lock=False)
+        prelim_attempt = (
+            await data.get_attempt(db, prelim_run.current_attempt_id)
+            if prelim_run.current_attempt_id is not None
+            else None
         )
-    elif run.status in ACTIVE:
-        attempt = await data.get_attempt(db, run.current_attempt_id)
-        await data.cancel_attempt(db, run, attempt)
-        run.status = attempt.status = "cancelling"
+        res_id = prelim_attempt.resource_id if prelim_attempt is not None else None
+        if res_id and res_id != locked_resource:
+            await lock_resource(db, res_id)
+            locked_resource = res_id
+        run = await load_run(db, project_id, run_id, lock=True)
+        attempt = (
+            await data.get_attempt(db, run.current_attempt_id, lock=True)
+            if run.current_attempt_id is not None
+            else None
+        )
+        actual_res = attempt.resource_id if attempt is not None else None
+        if actual_res is None or actual_res == locked_resource:
+            return run, attempt
+    raise HTTPException(status_code=409, detail="训练执行状态并发变化，请重试")
+
+
+async def cancel_study_child(db, run):
+    prelim_attempt = (
+        await data.get_attempt(db, run.current_attempt_id)
+        if run.current_attempt_id is not None
+        else None
+    )
+    if prelim_attempt is not None and prelim_attempt.resource_id:
+        await lock_resource(db, prelim_attempt.resource_id)
+    locked_run = await data.executor_run(db, run.id, lock=True)
+    if locked_run is None:
+        return
+    attempt = (
+        await data.get_attempt(db, locked_run.current_attempt_id, lock=True)
+        if locked_run.current_attempt_id is not None
+        else None
+    )
+    if locked_run.status == "queued" and attempt is not None:
+        await mark_terminal(
+            db, locked_run, attempt, "cancelled", "参数搜索已停止，未启动的试验已取消"
+        )
+        run.status = "cancelled"
+    elif locked_run.status in ACTIVE - {"lost"} and attempt is not None:
+        await data.cancel_attempt(db, locked_run, attempt)
+        run.status = locked_run.status = attempt.status = "cancelling"
 
 
 async def mark_study_manual_resume(db, run: data.RunFacts) -> None:
@@ -1581,16 +1631,72 @@ async def cancel(
     db, project_id, run_id, user: LearningActorContext | IdentityActorFacts
 ):
     await lock_project_manager(db, user.id, project_id)
-    run = await load_run(db, project_id, run_id, lock=True)
-    attempt = await data.get_attempt(db, run.current_attempt_id)
+    run, attempt = await _lock_run_in_global_order(db, project_id, run_id)
     if run.status in TERMINAL:
         raise HTTPException(status_code=409, detail="训练实验已结束")
+    if run.status == "lost" or (attempt is not None and attempt.status == "lost"):
+        raise HTTPException(
+            status_code=409,
+            detail="执行器心跳失联，无法直接取消；请等待执行器恢复或由管理员带围栏强制释放 GPU 租约",
+        )
     if run.status == "queued":
         await mark_terminal(db, run, attempt, "cancelled")
     else:
         await data.cancel_attempt(db, run, attempt)
         run.status = attempt.status = "cancelling"
     return run
+
+
+async def force_release_lease(
+    db,
+    *,
+    resource_id: str,
+    expected_attempt_id: uuid.UUID | None = None,
+    expected_fence_epoch: int | None = None,
+    reason: str,
+) -> dict:
+    at = now()
+    error = f"管理员带围栏强制释放 GPU 租约：{reason}"[:1000]
+    failure = {
+        "code": "admin_lease_force_released",
+        "phase": "execution",
+        "source": "platform",
+        "diagnostic": error,
+    }
+    outcome = await data.force_release_lease(
+        db,
+        resource_id,
+        expected_attempt_id=expected_attempt_id,
+        expected_fence_epoch=expected_fence_epoch,
+        at=at,
+        error=error,
+        failure=failure,
+    )
+    if not outcome["released"]:
+        if outcome["fence_epoch"] is None:
+            raise HTTPException(status_code=404, detail="GPU 租约不存在")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "lease_fence_mismatch",
+                "message": "GPU 租约代际或绑定尝试已变化",
+                "fence_epoch": outcome["fence_epoch"],
+                "attempt_id": (
+                    str(outcome["attempt_id"])
+                    if outcome["attempt_id"] is not None
+                    else None
+                ),
+            },
+        )
+    if outcome["async_job_id"] is not None:
+        await jobs.mark_failed(db, outcome["async_job_id"], error=error)
+        await notify_job_terminal(db, job_id=outcome["async_job_id"])
+    return {
+        "resource_id": resource_id,
+        "fence_epoch": outcome["fence_epoch"],
+        "released_run_id": outcome["run_id"],
+        "released_attempt_id": outcome["attempt_id"],
+    }
 
 
 async def recover(db, attempt_id, body: ExecutorRecovery) -> None:

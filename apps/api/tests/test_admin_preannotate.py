@@ -1,6 +1,7 @@
 """覆盖预标队列、批量清理和按项目汇总的管理员端到端测试。"""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import uuid
 
@@ -132,6 +133,7 @@ async def _seed_batch_with_predictions(
                 "total_tasks": 1,
             },
             result={"success_count": 1},
+            completed_at=datetime.now(timezone.utc),
         )
     )
     await db.flush()

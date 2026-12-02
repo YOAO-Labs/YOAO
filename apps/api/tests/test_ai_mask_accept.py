@@ -745,7 +745,7 @@ async def test_video_accept_persists_claimed_collaboration_segment(
         start_frame=0,
         end_frame=11,
         assignee_id=user.id,
-        status="in_progress",
+        status="locked",
         locked_by=user.id,
         locked_at=datetime.now(timezone.utc),
         lock_expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),

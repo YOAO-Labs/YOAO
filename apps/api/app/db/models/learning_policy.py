@@ -27,6 +27,16 @@ class LearningPolicy(Base):
         CheckConstraint(
             "task IN ('detect', 'segment')", name="ck_learning_policy_task"
         ),
+        CheckConstraint("revision >= 1", name="ck_learning_policies_revision"),
+        CheckConstraint(
+            "state IN ('disabled', 'waiting', 'building', 'active', 'suspended', 'succeeded', 'failed', 'cancelled', 'skipped')",
+            name="ck_learning_policies_state",
+        ),
+        CheckConstraint(
+            "(enabled IS TRUE AND state IN ('waiting', 'building', 'active', 'succeeded', 'failed', 'cancelled', 'skipped')) "
+            "OR (enabled IS FALSE AND state IN ('disabled', 'suspended', 'failed'))",
+            name="ck_learning_policies_enabled_state",
+        ),
     )
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -87,6 +97,19 @@ class LearningTrigger(Base):
             "project_id",
             unique=True,
             postgresql_where=text("status IN ('building','queued','running')"),
+        ),
+        CheckConstraint(
+            "status IN ('building', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'skipped')",
+            name="ck_learning_triggers_status",
+        ),
+        CheckConstraint(
+            "changed_samples >= 0 AND policy_revision >= 1",
+            name="ck_learning_triggers_counts",
+        ),
+        CheckConstraint(
+            "(status IN ('building', 'queued', 'running') AND completed_at IS NULL) "
+            "OR (status IN ('succeeded', 'failed', 'cancelled', 'skipped') AND completed_at IS NOT NULL)",
+            name="ck_learning_triggers_lifecycle",
         ),
     )
     id: Mapped[uuid.UUID] = mapped_column(

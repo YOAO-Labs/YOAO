@@ -208,7 +208,11 @@ async def test_terminal_history_and_operation_receipt_are_immutable_but_job_clea
     db = db_session
     anchor = await assertion(db)
     job = AsyncJob(
-        kind="managed_original_verification", status="completed", payload={}, result={}
+        kind="managed_original_verification",
+        status="completed",
+        payload={},
+        result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()

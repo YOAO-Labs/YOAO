@@ -20,8 +20,10 @@ from app.deps import (
     get_db,
     get_training_authority,
     require_project_owner,
+    require_roles,
     require_scopes,
 )
+from app.db.enums import UserRole
 from app.schemas.training_run import (
     ExecutorClaim,
     ExecutorClaimResponse,
@@ -34,6 +36,8 @@ from app.schemas.training_run import (
     ExecutorUploadResponse,
     FrameworkId,
     TrainingAttemptOut,
+    TrainingLeaseForceReleaseRequest,
+    TrainingLeaseForceReleaseResponse,
     TrainingRunCreate,
     TrainingRunOut,
     TrainingRunDetail,
@@ -577,3 +581,54 @@ async def recover(
     await service.recover(db, attempt_id, body)
     await db.commit()
     return {"recovered": True}
+
+
+admin_router = APIRouter(
+    prefix="/admin/training",
+    dependencies=[Depends(require_roles(UserRole.SUPER_ADMIN))],
+)
+
+
+@admin_router.post(
+    "/leases/force-release", response_model=TrainingLeaseForceReleaseResponse
+)
+async def force_release_training_lease(
+    body: TrainingLeaseForceReleaseRequest,
+    request: Request,
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.services.audit import AuditService
+
+    result = await service.force_release_lease(
+        db,
+        resource_id=body.resource_id,
+        expected_attempt_id=body.expected_attempt_id,
+        expected_fence_epoch=body.expected_fence_epoch,
+        reason=body.reason,
+    )
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="training_lease.force_release",
+        target_type="training_resource_lease",
+        target_id=body.resource_id,
+        request=request,
+        status_code=200,
+        detail={
+            "fence_epoch": result["fence_epoch"],
+            "released_run_id": (
+                str(result["released_run_id"])
+                if result["released_run_id"] is not None
+                else None
+            ),
+            "released_attempt_id": (
+                str(result["released_attempt_id"])
+                if result["released_attempt_id"] is not None
+                else None
+            ),
+            "reason": body.reason,
+        },
+    )
+    await db.commit()
+    return result

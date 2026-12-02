@@ -167,7 +167,7 @@ async def _seed(
                     dataset_id=fixture["dataset_id"],
                     display_id=f"SB-{suffix}",
                     name="Retained attribution batch",
-                    status="completed",
+                    status="approved",
                     assigned_user_ids=[],
                     total_tasks=7,
                     completed_tasks=4,

@@ -232,6 +232,7 @@ async def execute(db, job_id, task_id):
     revisions = dict(a.scope["maintenance"])
     target_revisions = dict(a.scope["target"])
     attempt_id = a.id
+    token = await service.lease_token(db, attempt_id)
     values = await service.inputs(db, copy_id)
     bind, loop, stop = (
         storage_access.engine(db),
@@ -268,7 +269,9 @@ async def execute(db, job_id, task_id):
             async with AsyncSession(
                 bind=bind, expire_on_commit=False, autoflush=False
             ) as owned:
-                await service.save_delta(owned, job_id, task_id, data, checksum)
+                await service.save_delta(
+                    owned, job_id, task_id, data, checksum, lease_token=token
+                )
 
         try:
             asyncio.run_coroutine_threadsafe(persist(), loop).result()
@@ -276,9 +279,27 @@ async def execute(db, job_id, task_id):
             raise CopyStopped("copy_checkpoint_commit_failed") from None
 
     async def monitor():
+        last_renew = time.monotonic()
         while not stop.is_set():
             try:
                 await fresh()
+                if (
+                    token is not None
+                    and time.monotonic() - last_renew
+                    >= service.LEASE_RENEW_INTERVAL_SECONDS
+                ):
+                    async with AsyncSession(
+                        bind=bind, expire_on_commit=False, autoflush=False
+                    ) as owned:
+                        ok = await service.renew_lease(
+                            owned, copy_id, attempt_id, task_id, token
+                        )
+                        await owned.commit()
+                    if not ok:
+                        stop_code[0] = "copy_lease_expired"
+                        stop.set()
+                        return
+                    last_renew = time.monotonic()
             except Exception as exc:
                 stop_code[0] = service.safe_error(exc)
                 stop.set()
@@ -443,3 +464,18 @@ async def _run(job_id, task_id):
 @celery_app.task(bind=True, name="app.workers.storage_migration_copy.copy_storage")
 def copy_storage(self, job_id):
     return asyncio.run(_run(uuid.UUID(str(job_id)), str(self.request.id or "")))
+
+
+async def _reap_expired_copy_attempts():
+    async with task_session() as db:
+        reaped = await service.reap_expired(db)
+        for entry in reaped:
+            if entry["async_job_id"] is not None:
+                await notify_job_terminal(db, job_id=entry["async_job_id"])
+        await db.commit()
+        return len(reaped)
+
+
+@celery_app.task(name="app.workers.storage_migration_copy.reap_expired_copy_attempts")
+def reap_expired_copy_attempts():
+    return asyncio.run(_reap_expired_copy_attempts())

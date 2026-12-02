@@ -455,6 +455,9 @@ class Supervisor:
         return response.json()
 
     def save(self, journal):
+        from .assignment_state import normalize_journal
+
+        normalize_journal(journal)
         atomic_json(self.journal_path, journal)
         self.journal_path.chmod(0o600)
 
@@ -473,6 +476,7 @@ class Supervisor:
         if result:
             journal["assignment"] = result
             journal["phase"] = "preparing"
+            journal["stage"] = "Claimed"
             self.save(journal)
         return result
 
@@ -952,6 +956,7 @@ class Supervisor:
         if "native_accounting" in previous:
             journal["finish_body"]["native_accounting"] = previous["native_accounting"]
         journal["phase"] = "finishing"
+        journal["stage"] = "Finishing"
         self.save(journal)
 
     def upload_and_finish(self, journal, directory):
@@ -965,6 +970,7 @@ class Supervisor:
                 if "artifacts" not in journal:
                     journal["artifacts"] = self.inventory(journal, directory)
                     journal["phase"] = "uploading"
+                    journal["stage"] = "Uploading"
                     self.save(journal)
                 stage = "events"
                 events = self.events(directory)
@@ -1004,6 +1010,7 @@ class Supervisor:
                         )
                     require_upload_response(response, target)
                 journal["finish_body"] = self.finish_body(journal)
+                journal["stage"] = "Finishing"
                 self.save(journal)
                 stage = "finish"
                 self.api(self.endpoint(journal, "finish"), journal["finish_body"])
@@ -1017,6 +1024,10 @@ class Supervisor:
                 )
                 if 400 <= status < 500 and not transient:
                     if stage == "finish" and "publication_rejection" in journal:
+                        journal["stage"] = "PublicationBlocked"
+                        journal["publication_blocked"] = True
+                        journal["blocked_status_code"] = status
+                        self.save(journal)
                         print(
                             f"Failed terminal publication rejected (HTTP {status}); "
                             "stopping executor "
@@ -1257,6 +1268,7 @@ class Supervisor:
                 on_deadline=self.budget_deadline,
             )
         journal["phase"] = "training"
+        journal["stage"] = "Spawning"
         journal["execution_mode"] = execution_mode
         journal["spawn_intent"] = True
         if execution_mode == "container":
@@ -1314,6 +1326,7 @@ class Supervisor:
             }
             if observation:
                 observation.sampler.attach(handle.pid, started_at)
+        journal["stage"] = "Running"
         self.save(journal)
         while handle.poll() is None:
             if self.stop_training.is_set() or self.shutdown.is_set():
@@ -1592,7 +1605,9 @@ class Supervisor:
         while not self.shutdown.is_set():
             self.reap_observation()
             if self.journal_path.exists():
-                journal = json.loads(self.journal_path.read_text())
+                from .assignment_state import normalize_journal
+
+                journal = normalize_journal(json.loads(self.journal_path.read_text()))
                 try:
                     if "assignment" not in journal:
                         journal["claim"]["recover_only"] = True

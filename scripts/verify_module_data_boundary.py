@@ -488,7 +488,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_labeling_v1.lock_video_segment_ids_for_export_share(uuid[],integer)": "0428_video_export_core_reads.sql",
     "yoao_labeling_v1.lock_video_quality_run_ids_for_export_share(uuid[],integer)": "0428_video_export_core_reads.sql",
     "yoao_labeling_v1.mask_qc_command(jsonb)": "0519_sql_bug_and_lifecycle_fixes.sql",
-    "yoao_labeling_v1.mask_repair_command(jsonb)": "0519_sql_bug_and_lifecycle_fixes.sql",
+    "yoao_labeling_v1.mask_repair_command(jsonb)": "0523_ism_async_job_lifecycle_and_checks.sql",
     "yoao_labeling_v1.raster_mask_retention_query(jsonb)": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._quality_exact_keys(jsonb,text[])": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._raster_mask_reference_keys()": "0353_labeling_mask_quality.sql",
@@ -527,7 +527,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_jobs_v1.find_action_idempotent_jobs(text,uuid,uuid,text)": "0332_jobs_action_idempotency.sql",
     "yoao_jobs_v1.find_video_retry_job(uuid,uuid,text)": "0407_jobs_video_retry.sql",
     "yoao_jobs_v1.lock_video_retry_jobs(uuid)": "0407_jobs_video_retry.sql",
-    "yoao_jobs_v1.set_filter_fixture_job_outcomes(uuid,uuid)": "0432_jobs_fixture_presentation.sql",
+    "yoao_jobs_v1.set_filter_fixture_job_outcomes(uuid,uuid)": "0523_ism_async_job_lifecycle_and_checks.sql",
     "yoao_jobs_v1.delete_fixture_project_jobs(uuid[])": "0436_fixture_jobs_join.sql",
     "yoao_jobs_v1.delete_fixture_media_backfills(uuid,uuid)": "0446_fixture_media_backfill_cleanup.sql",
     "yoao_jobs_v1.delete_fixture_presentation_jobs(uuid,uuid,uuid[])": "0432_jobs_fixture_guard.sql",
@@ -805,13 +805,7 @@ FUNCTION_BODY_ARTIFACTS = {
             "public.check_image_export_scope_committed()",
         )
     },
-    **{
-        signature: "0432_jobs_fixture_presentation.sql"
-        for signature in (
-            "yoao_fixture_v1.guard_presentation_job_update()",
-            "yoao_fixture_v1.guard_presentation_job_dispatch()",
-        )
-    },
+    "yoao_fixture_v1.guard_presentation_job_dispatch()": "0432_jobs_fixture_presentation.sql",
     **{
         signature: "0432_fixture_dataset_identity.sql"
         for signature in (
@@ -1305,6 +1299,59 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_identity_suspensions_v1.execute_suspension_command(jsonb)",
         )
     },
+    "yoao_jobs_v1.apply_lifecycle(uuid,jsonb)": "0523_ism_async_job_lifecycle_and_checks.sql",
+    "yoao_fixture_v1.guard_presentation_job_update()": "0523_ism_async_job_lifecycle_and_checks.sql",
+    **{
+        signature: "0524_ism_storage_migration_leases.sql"
+        for signature in (
+            "yoao_assets_v1.claim_migration_copy_attempt(uuid,uuid,uuid,text,jsonb,timestamptz)",
+            "yoao_assets_v1.settle_migration_copy_process(uuid,uuid,text,text,jsonb,timestamptz)",
+            "yoao_assets_v1.finish_migration_copy_attempt(uuid,uuid,uuid,text,text,text,text,jsonb,timestamptz)",
+            "yoao_assets_v1.record_migration_copy_delta(uuid,uuid,uuid,text,text,text,timestamptz)",
+            "yoao_assets_v1.claim_migration_inventory(uuid,text,timestamptz)",
+            "yoao_assets_v1.end_migration_inventory(uuid,text,text,text,timestamptz,text)",
+            "yoao_assets_v1.seal_migration_inventory(uuid,text,timestamptz,bytea,text,boolean,jsonb,text)",
+            "yoao_assets_v1.read_migration_copy_attempt_lease(uuid)",
+            "yoao_assets_v1.renew_migration_copy_attempt_lease(uuid,uuid,text,uuid,timestamptz,integer)",
+            "yoao_assets_v1.record_migration_copy_delta_leased(uuid,uuid,uuid,text,uuid,text,text,timestamptz)",
+            "yoao_assets_v1.reap_expired_migration_copy_attempts(timestamptz,integer)",
+            "yoao_assets_v1.read_migration_inventory_lease(uuid)",
+            "yoao_assets_v1.renew_migration_inventory_lease(uuid,text,uuid,timestamptz,integer)",
+            "yoao_assets_v1.reap_expired_migration_inventories(timestamptz,integer)",
+        )
+    },
+    **{
+        signature: "0525_ism_training_execution_fence.sql"
+        for signature in (
+            "yoao_learning_v1.training_claim_attempt(uuid,uuid,text,text,uuid,uuid,text,jsonb,timestamptz)",
+            "yoao_learning_v1.training_cancel_attempt(uuid,uuid,text)",
+            "yoao_learning_v1.training_finish_executor_attempt(uuid,uuid,text,uuid,text,boolean,text,timestamptz,text,jsonb,jsonb,text,jsonb,uuid,boolean)",
+            "yoao_learning_v1.training_heartbeat_attempt(uuid,uuid,text,uuid,text,timestamptz,text,text,jsonb,jsonb)",
+            "yoao_learning_v1.training_attempt_uploads(uuid,uuid,text,uuid,text,jsonb)",
+            "yoao_learning_v1.training_attempt_proof(uuid,text,uuid,text)",
+            "yoao_learning_v1.training_force_release_lease(text,uuid,bigint,timestamptz,text,jsonb)",
+        )
+    },
+    **{
+        signature: "0526_ism_labeling_workflow_guards.sql"
+        for signature in (
+            "yoao_labeling_v1.lock_task_for_core_read(uuid,text,boolean,uuid)",
+            "yoao_labeling_v1.lock_task_rows_for_core_read(uuid[],uuid,uuid)",
+            "yoao_labeling_v1.lock_task_rows_for_core_read_share(uuid[],uuid,uuid)",
+            "yoao_labeling_v1.lock_active_learning_feedback_task_rows(uuid,uuid[])",
+            "yoao_labeling_v1.task_workflow_command(jsonb)",
+            "yoao_labeling_v1.batch_control_command(jsonb)",
+            "yoao_labeling_v1.video_segment_lifecycle_command(jsonb)",
+        )
+    },
+    **{
+        signature: "0527_ism_inference_plugin_saga_and_health.sql"
+        for signature in (
+            "yoao_inference_health_data_v1.write_backend(uuid,text,timestamptz,text,boolean,boolean)",
+            "yoao_inference_topology_v1.plugin_installation_evidence(uuid)",
+            "yoao_inference_topology_v1.command_plugin_installation(uuid,integer,text,text)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -1428,7 +1475,7 @@ READ_RELATION_SPECS = {
         ],
     },
     "yoao_labeling_v1.task_rows": {
-        "sql": "0371_labeling_core_main_integration.sql",
+        "sql": "0526_ism_labeling_workflow_guards.sql",
         "owner": "labeling_code",
         "columns": [
             ("id", "uuid"),
@@ -1479,7 +1526,10 @@ READ_RELATION_SPECS = {
             ("updated_at", "timestamp with time zone"),
             ("thumbnail_output_id", "uuid"),
             ("original_id", "uuid"),
+            ("submission_kind", "character varying(20)"),
+            ("review_outcome", "character varying(20)"),
         ],
+        "frozen_exclude_columns": ("submission_kind", "review_outcome"),
     },
     "yoao_labeling_v1.batch_rows": {
         "sql": "0352_labeling_core_read.sql",
@@ -1973,6 +2023,11 @@ CURRENT_NAMESPACE_SQL = (
     "0520_image_read_lock_contention.sql",
     "0521_gpu_eviction_auth_revision.sql",
     "0522_ism_phase0_sql_guards.sql",
+    "0523_ism_async_job_lifecycle_and_checks.sql",
+    "0524_ism_storage_migration_leases.sql",
+    "0525_ism_training_execution_fence.sql",
+    "0526_ism_labeling_workflow_guards.sql",
+    "0527_ism_inference_plugin_saga_and_health.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",
@@ -7087,8 +7142,13 @@ def _normalize_read_relation_observations(
             else expected_owner
         )
         columns = observation.get("columns")
+        frozen_excluded = (
+            set(spec.get("frozen_exclude_columns", ())) if projected else set()
+        )
         expected_columns = [
-            {"name": name, "type": type_name} for name, type_name in spec["columns"]
+            {"name": name, "type": type_name}
+            for name, type_name in spec["columns"]
+            if name not in frozen_excluded
         ]
         owner = observation.get("owner")
         if (
@@ -7132,9 +7192,20 @@ def _read_relation_structure(snapshot: dict[str, dict]) -> dict[str, dict]:
 
 
 def _assert_read_relation_structure_matches(
-    reference: dict[str, dict], observed: dict[str, dict], *, phase: str
+    reference: dict[str, dict],
+    observed: dict[str, dict],
+    *,
+    phase: str,
+    allow_evolved_frozen: bool = False,
 ) -> None:
-    if _read_relation_structure(reference) != _read_relation_structure(observed):
+    ref_struct = _read_relation_structure(reference)
+    obs_struct = _read_relation_structure(observed)
+    if allow_evolved_frozen:
+        for name, spec in READ_RELATION_SPECS.items():
+            if spec.get("frozen_exclude_columns"):
+                ref_struct.pop(name, None)
+                obs_struct.pop(name, None)
+    if ref_struct != obs_struct:
         raise RuntimeError(f"read relation deparser/metadata changed during {phase}")
 
 
@@ -9695,6 +9766,7 @@ def main(
             read_relations_before,
             read_relations_frozen,
             phase="frozen SQL reinstall/rollback",
+            allow_evolved_frozen=True,
         )
         evidence["migrations"]["read_relations_frozen_sql_transaction"] = (
             read_relations_frozen
@@ -11726,8 +11798,8 @@ def main(
                 password=owner_password,
                 database=database,
                 sql=(
-                    "INSERT INTO public.async_jobs(id,kind,status,payload,result) VALUES ("
-                    f"'{jobs_scope_id}'::uuid,'{jobs_scope_kind}','completed','{{}}'::jsonb,'{{}}'::jsonb) "
+                    "INSERT INTO public.async_jobs(id,kind,status,completed_at,payload,result) VALUES ("
+                    f"'{jobs_scope_id}'::uuid,'{jobs_scope_kind}','completed',pg_catalog.now(),'{{}}'::jsonb,'{{}}'::jsonb) "
                     "RETURNING to_jsonb(async_jobs);"
                 ),
             )

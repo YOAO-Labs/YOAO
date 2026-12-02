@@ -70,6 +70,17 @@ from app.services.labeling_core_read_relations import (
 )
 
 
+def is_task_currently_skipped(task: Task) -> bool:
+    """Authoritative check for whether a task's current submission is a skip."""
+    if task.submission_kind is not None:
+        return task.submission_kind == "skipped"
+    return (
+        task.skipped_at is not None
+        and task.submitted_at is not None
+        and task.skipped_at == task.submitted_at
+    )
+
+
 class LabelingTaskService(LabelingTaskCreationPort):
     """Own task writes, task-linked media, and labeling progress projections."""
 
@@ -160,6 +171,25 @@ class LabelingTaskService(LabelingTaskCreationPort):
 
         for field in self._WORKFLOW_STATE_FIELDS:
             set_committed_value(task, field, getattr(result.task, field))
+        op_name = command.operation
+        if op_name in {"submit", "complete_video_review"}:
+            set_committed_value(task, "submission_kind", "annotated")
+            set_committed_value(task, "review_outcome", None)
+        elif op_name == "skip":
+            set_committed_value(task, "submission_kind", "skipped")
+            set_committed_value(task, "review_outcome", None)
+        elif op_name == "approve_review":
+            set_committed_value(task, "review_outcome", "approved")
+        elif op_name == "reject_review":
+            set_committed_value(task, "review_outcome", "rejected")
+        elif op_name in {
+            "withdraw",
+            "reopen",
+            "reopen_video_segment",
+            "accept_rejection",
+        }:
+            set_committed_value(task, "submission_kind", None)
+            set_committed_value(task, "review_outcome", None)
         self.db.expire(task, ["updated_at"])
         return result
 

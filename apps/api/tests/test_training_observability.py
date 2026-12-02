@@ -1,5 +1,7 @@
 """Observation isolation, replay, bounded retention and safe historical downloads."""
 
+from datetime import datetime, timezone
+
 import copy
 import hashlib
 import io
@@ -804,11 +806,17 @@ async def test_derived_log_download_serializes_deletion_and_observation_cascade(
             config_digest="a" * 64,
             request_id=uuid.uuid4(),
             request_digest="b" * 64,
+            completed_at=datetime.now(timezone.utc),
         )
         seed.add(run)
         await seed.flush()
         await training_run_storage.allocate(seed, run)
-        attempt = TrainingAttempt(run_id=run.id, ordinal=1, status="failed")
+        attempt = TrainingAttempt(
+            run_id=run.id,
+            ordinal=1,
+            status="failed",
+            completed_at=datetime.now(timezone.utc),
+        )
         seed.add(attempt)
         await seed.flush()
         artifact = {

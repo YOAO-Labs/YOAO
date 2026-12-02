@@ -24,7 +24,7 @@ async def _backend(db: AsyncSession, gpu: bool) -> MLBackendRegistry:
         state="connected",
         health_meta={"previous": True},
         last_checked_at=datetime.now(UTC),
-        error_message="previous failure",
+        error_message=None,
     )
     db.add(backend)
     await db.flush()

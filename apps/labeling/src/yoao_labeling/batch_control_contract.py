@@ -24,6 +24,17 @@ BATCH_CONTROL_PROTOCOL = "aap-labeling-batch-control/v1"
 BATCH_CONTROL_DATA_SCHEMA = "aap-labeling-batch-control-data/v1"
 BATCH_CONTROL_FUNCTION = "yoao_labeling_v1.batch_control_command(jsonb)"
 
+BATCH_TRANSITIONS: dict[str, frozenset[str]] = {
+    "draft": frozenset({"active"}),
+    "active": frozenset({"annotating", "pre_annotated", "archived"}),
+    "pre_annotated": frozenset({"annotating", "active", "archived"}),
+    "annotating": frozenset({"reviewing", "archived"}),
+    "reviewing": frozenset({"approved", "rejected"}),
+    "approved": frozenset({"archived", "reviewing"}),
+    "rejected": frozenset({"active", "archived", "reviewing"}),
+    "archived": frozenset({"active"}),
+}
+
 
 class _ClosedModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)

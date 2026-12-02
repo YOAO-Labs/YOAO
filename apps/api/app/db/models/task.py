@@ -5,6 +5,7 @@ from sqlalchemy import (
     String,
     Boolean,
     BigInteger,
+    CheckConstraint,
     Integer,
     Float,
     DateTime,
@@ -43,6 +44,36 @@ class Task(Base):
             "created_at",
             "id",
             postgresql_where=text("batch_id IS NULL"),
+        ),
+        CheckConstraint(
+            "status IN ('uploading', 'pending', 'in_progress', 'review', 'completed', 'rejected')",
+            name="ck_tasks_status",
+        ),
+        CheckConstraint(
+            "submission_kind IS NULL OR submission_kind IN ('annotated', 'skipped')",
+            name="ck_tasks_submission_kind",
+        ),
+        CheckConstraint(
+            "review_outcome IS NULL OR review_outcome IN ('approved', 'rejected')",
+            name="ck_tasks_review_outcome",
+        ),
+        CheckConstraint(
+            "status <> 'pending' OR (submission_kind IS NULL AND review_outcome IS NULL)",
+            name="ck_tasks_pending_clean",
+        ),
+        CheckConstraint(
+            "(review_outcome IS NULL) "
+            "OR (review_outcome = 'approved' AND status = 'completed') "
+            "OR (review_outcome = 'rejected' AND status = 'rejected')",
+            name="ck_tasks_review_outcome_status",
+        ),
+        CheckConstraint(
+            "submission_kind IS DISTINCT FROM 'skipped' OR skipped_at IS NOT NULL",
+            name="ck_tasks_skipped_kind",
+        ),
+        CheckConstraint(
+            "reopened_count >= 0",
+            name="ck_tasks_reopened_count",
         ),
     )
 
@@ -162,3 +193,5 @@ class Task(Base):
         ForeignKey("task_originals.id", ondelete="RESTRICT"),
         nullable=True,
     )
+    submission_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    review_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)

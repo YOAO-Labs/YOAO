@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime
 import sqlalchemy as sa
 from sqlalchemy import (
+    CheckConstraint,
     String,
     Integer,
     Date,
@@ -21,6 +22,18 @@ class TaskBatch(Base):
     __table_args__ = (
         UniqueConstraint(
             "project_id", "display_id", name="uq_task_batches_project_display"
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'pre_annotated', 'annotating', 'reviewing', 'approved', 'rejected', 'archived')",
+            name="ck_task_batches_status",
+        ),
+        CheckConstraint(
+            "total_tasks >= 0 AND completed_tasks >= 0 AND review_tasks >= 0 AND approved_tasks >= 0 AND rejected_tasks >= 0",
+            name="ck_task_batches_counters_nonneg",
+        ),
+        CheckConstraint(
+            "admin_locked IS TRUE OR (admin_lock_reason IS NULL AND admin_locked_at IS NULL AND admin_locked_by IS NULL)",
+            name="ck_task_batches_admin_lock_fields",
         ),
     )
 

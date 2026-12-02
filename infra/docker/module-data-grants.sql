@@ -6800,5 +6800,46 @@ ALTER FUNCTION yoao_learning_v1.register_trainer_plugin(jsonb) OWNER TO :"learni
 ALTER FUNCTION yoao_learning_v1.qualify_trainer_plugin(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.transition_trainer_plugin(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.training_list_gpu_leases() OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_force_release_lease(
+    text,uuid,bigint,timestamptz,text,jsonb
+) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
+
+GRANT SELECT (lease_token, lease_expires_at, heartbeat_at),
+    INSERT (lease_token, lease_expires_at, heartbeat_at),
+    UPDATE (lease_token, lease_expires_at, heartbeat_at)
+    ON public.storage_migration_copy_attempts TO :"assets_owner";
+GRANT SELECT (lease_token, lease_expires_at, heartbeat_at),
+    INSERT (lease_token, lease_expires_at, heartbeat_at),
+    UPDATE (lease_token, lease_expires_at, heartbeat_at)
+    ON public.storage_migration_inventories TO :"assets_owner";
+GRANT USAGE, CREATE ON SCHEMA yoao_assets_v1 TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.read_migration_copy_attempt_lease(uuid)
+    OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.renew_migration_copy_attempt_lease(
+    uuid,uuid,text,uuid,timestamptz,integer
+) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.record_migration_copy_delta_leased(
+    uuid,uuid,uuid,text,uuid,text,text,timestamptz
+) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.reap_expired_migration_copy_attempts(timestamptz,integer)
+    OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.read_migration_inventory_lease(uuid)
+    OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.renew_migration_inventory_lease(
+    uuid,text,uuid,timestamptz,integer
+) OWNER TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1.reap_expired_migration_inventories(timestamptz,integer)
+    OWNER TO :"assets_owner";
+REVOKE CREATE ON SCHEMA yoao_assets_v1 FROM :"assets_owner";
+
+GRANT SELECT (submission_kind, review_outcome),
+    INSERT (submission_kind, review_outcome),
+    UPDATE (submission_kind, review_outcome)
+    ON public.tasks TO :"labeling_owner";
+
+GRANT SELECT (account_status),
+    INSERT (account_status),
+    UPDATE (account_status)
+    ON public.users TO :"identity_owner";
 COMMIT;

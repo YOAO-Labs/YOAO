@@ -598,6 +598,41 @@ async def authorize_attempt_upload(db, run_id, attempt_id, fence, inventory) -> 
     )
 
 
+async def force_release_lease(
+    db,
+    resource_id: str,
+    *,
+    expected_attempt_id: UUID | None,
+    expected_fence_epoch: int | None,
+    at: datetime,
+    error: str,
+    failure: dict | None,
+) -> dict:
+    stmt = text(
+        "SELECT * FROM yoao_learning_v1.training_force_release_lease("
+        ":resource_id, :expected_attempt_id, :expected_fence_epoch, "
+        ":at, :error, :failure)"
+    ).bindparams(bindparam("failure", type_=JSONB))
+    row = (
+        (
+            await db.execute(
+                stmt,
+                {
+                    "resource_id": resource_id,
+                    "expected_attempt_id": expected_attempt_id,
+                    "expected_fence_epoch": expected_fence_epoch,
+                    "at": at,
+                    "error": error,
+                    "failure": failure,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    return dict(row)
+
+
 async def record_event(db, attempt_id, fence, sequence, kind, payload) -> str:
     return await _scalar(
         db,

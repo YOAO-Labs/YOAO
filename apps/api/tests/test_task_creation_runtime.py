@@ -1,6 +1,7 @@
 """A real Celery consumer executes creation using only the scoped LOGIN role."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import asyncio
 import os
@@ -58,6 +59,16 @@ async def test_old_unscoped_creation_is_terminalized_without_adopting_payload_sc
                         "association_id": str(fixture["association_id"]),
                         "mode": "link",
                     },
+                    started_at=(
+                        datetime.now(timezone.utc)
+                        if (initial_status) == "running"
+                        else None
+                    ),
+                    completed_at=(
+                        datetime.now(timezone.utc)
+                        if (initial_status) in ("completed", "failed", "cancelled")
+                        else None
+                    ),
                 )
             )
         monkeypatch.setattr(

@@ -1,6 +1,7 @@
 """Native PostgreSQL acceptance for scoped Jobs fixture cleanup."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from contextlib import asynccontextmanager
 import asyncio
@@ -89,6 +90,12 @@ def _job(project_id, actor_id, *, kind, status, payload):
         progress_pct=0,
         payload=payload,
         result={},
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
 
 

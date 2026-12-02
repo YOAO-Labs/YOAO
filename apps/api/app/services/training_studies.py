@@ -328,6 +328,7 @@ async def coordinate(db, study_id, *, training_authority: TrainingAuthorityPort)
         return await _persist_study(db, study)
     account, _ = await ledger(db, study, child_runs)
     if account["unknown_attempt_ids"]:
+        study.scheduling = False
         study.status, study.message = (
             "blocked",
             "原生执行时间未知，停止后续试验；不能按零结算",
@@ -364,6 +365,7 @@ async def coordinate(db, study_id, *, training_authority: TrainingAuthorityPort)
         value["initialization"] = trial.config["initialization"]
     compatible, reason = await training_recipes.compatibility(db, value)
     if not compatible:
+        study.scheduling = False
         study.status, study.message = "blocked", reason
         return await _persist_study(db, study)
     run = await runs.create_study_child(

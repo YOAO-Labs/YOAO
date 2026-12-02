@@ -1,5 +1,7 @@
 """Run locators retain immutable ownership without adopting historical rows."""
 
+from datetime import datetime, timezone
+
 from copy import deepcopy
 import importlib.util
 import json
@@ -116,6 +118,7 @@ async def create(db, *, pinned=False):
         config={"fixed": "config"},
         config_digest="b" * 64,
         metrics={"fixed": "metrics"},
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(row)
     await db.flush()

@@ -1757,5 +1757,17 @@ GRANT EXECUTE ON FUNCTION
     yoao_learning_v1.register_trainer_plugin(jsonb),
     yoao_learning_v1.qualify_trainer_plugin(jsonb),
     yoao_learning_v1.transition_trainer_plugin(jsonb),
-    yoao_learning_v1.training_list_gpu_leases()
+    yoao_learning_v1.training_list_gpu_leases(),
+    yoao_learning_v1.training_force_release_lease(text,uuid,bigint,timestamptz,text,jsonb)
+    TO :"application_role";
+
+GRANT USAGE ON SCHEMA yoao_assets_v1 TO :"application_role";
+GRANT EXECUTE ON FUNCTION
+    yoao_assets_v1.read_migration_copy_attempt_lease(uuid),
+    yoao_assets_v1.renew_migration_copy_attempt_lease(uuid,uuid,text,uuid,timestamptz,integer),
+    yoao_assets_v1.record_migration_copy_delta_leased(uuid,uuid,uuid,text,uuid,text,text,timestamptz),
+    yoao_assets_v1.reap_expired_migration_copy_attempts(timestamptz,integer),
+    yoao_assets_v1.read_migration_inventory_lease(uuid),
+    yoao_assets_v1.renew_migration_inventory_lease(uuid,text,uuid,timestamptz,integer),
+    yoao_assets_v1.reap_expired_migration_inventories(timestamptz,integer)
     TO :"application_role";

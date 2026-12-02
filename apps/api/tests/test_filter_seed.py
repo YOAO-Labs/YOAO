@@ -1,6 +1,7 @@
 """Guarded fixture contract for the unified-filtering acceptance matrix."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from uuid import UUID, uuid4
 
@@ -436,7 +437,7 @@ async def test_filtering_seed_manifest_matches_constructed_memberships(
     assert completed_job.progress_pct == 100
     assert completed_job.result == {"success_count": 2}
     assert completed_job.error_message is None
-    assert completed_job.started_at is None and completed_job.completed_at is None
+    assert completed_job.started_at is None and completed_job.completed_at is not None
 
     failed_job = seeded_jobs[UUID(operations["job_ids"][1])]
     assert failed_job.kind == "export"
@@ -444,7 +445,7 @@ async def test_filtering_seed_manifest_matches_constructed_memberships(
     assert failed_job.progress_pct == 40
     assert failed_job.result == {}
     assert failed_job.error_message == "fixture failure"
-    assert failed_job.started_at is None and failed_job.completed_at is None
+    assert failed_job.started_at is None and failed_job.completed_at is not None
     assert (
         await db_session.scalar(
             select(func.count())
@@ -516,6 +517,7 @@ async def test_filtering_seed_cleanup_removes_manifest_rows_only(
         progress_pct=100,
         payload={"fixture": "unrelated"},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     keep_audit = AuditLog(
         actor_id=UUID(manifest["users"]["admin"]),

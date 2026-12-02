@@ -53,7 +53,12 @@ async def test_summary_scopes_counts_and_jobs_across_source_pages(
     )
     db.add(hidden)
     await db.flush()
-    hidden_job = AsyncJob(kind="dataset_scan", status="completed", payload={})
+    hidden_job = AsyncJob(
+        kind="dataset_scan",
+        status="completed",
+        payload={},
+        completed_at=datetime.now(timezone.utc),
+    )
     db.add(hidden_job)
     await db.flush()
     db.add(
@@ -66,12 +71,16 @@ async def test_summary_scopes_counts_and_jobs_across_source_pages(
         )
     )
     old_job = AsyncJob(
-        kind="dataset_scan", status="failed", payload={"run_id": str(run.id)}
+        kind="dataset_scan",
+        status="failed",
+        payload={"run_id": str(run.id)},
+        completed_at=datetime.now(timezone.utc),
     )
     malformed_job = AsyncJob(
         kind="dataset_scan",
         status="failed",
         payload={"run_id": "not-a-uuid", "source_id": str(source.id)},
+        completed_at=datetime.now(timezone.utc),
     )
     db.add_all([old_job, malformed_job])
     await db.commit()

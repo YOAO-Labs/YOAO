@@ -63573,6 +63573,95 @@
         "title": "TrainingInstanceRleCapability",
         "type": "object"
       },
+      "TrainingLeaseForceReleaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_attempt_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Attempt Id"
+          },
+          "expected_fence_epoch": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Fence Epoch"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resource_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "reason"
+        ],
+        "title": "TrainingLeaseForceReleaseRequest",
+        "type": "object"
+      },
+      "TrainingLeaseForceReleaseResponse": {
+        "properties": {
+          "fence_epoch": {
+            "title": "Fence Epoch",
+            "type": "integer"
+          },
+          "released_attempt_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Attempt Id"
+          },
+          "released_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Run Id"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "fence_epoch"
+        ],
+        "title": "TrainingLeaseForceReleaseResponse",
+        "type": "object"
+      },
       "TrainingOrigin": {
         "additionalProperties": false,
         "properties": {
@@ -76001,6 +76090,52 @@
         "summary": "Retire Trainer Plugin",
         "tags": [
           "admin-trainer-plugins"
+        ]
+      }
+    },
+    "/api/v1/admin/training/leases/force-release": {
+      "post": {
+        "operationId": "force_release_training_lease_api_v1_admin_training_leases_force_release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainingLeaseForceReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingLeaseForceReleaseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Force Release Training Lease",
+        "tags": [
+          "admin-training"
         ]
       }
     },

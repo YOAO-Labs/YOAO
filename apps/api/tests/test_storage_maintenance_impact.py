@@ -378,7 +378,20 @@ async def test_active_runs_survive_job_retention_and_schedules_use_enabled_state
     ):
         retained = await source(db, target)
         job = AsyncJob(
-            kind="dataset_scan", status="failed" if index < 2 else "running", payload={}
+            kind="dataset_scan",
+            status="failed" if index < 2 else "running",
+            payload={},
+            started_at=(
+                datetime.now(timezone.utc)
+                if ("failed" if index < 2 else "running") == "running"
+                else None
+            ),
+            completed_at=(
+                datetime.now(timezone.utc)
+                if ("failed" if index < 2 else "running")
+                in ("completed", "failed", "cancelled")
+                else None
+            ),
         )
         db.add(job)
         await db.flush()

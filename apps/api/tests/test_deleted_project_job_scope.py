@@ -1,6 +1,7 @@
 """Deleted and unresolved project scopes stay closed for jobs and notices."""
 
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, update
@@ -54,6 +55,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         status="completed",
         payload={"project_id": str(surviving_project_id)},
         result={"private": "deleted-project result"},
+        completed_at=datetime.now(timezone.utc),
     )
     detached_job = AsyncJob(
         kind="batch_predict",
@@ -62,6 +64,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     surviving_job = AsyncJob(
         kind="batch_predict",
@@ -70,6 +73,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         status="completed",
         payload={"project_id": str(deleted_project_id)},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     global_job = AsyncJob(
         kind="dataset_import",
@@ -77,6 +81,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         status="completed",
         payload={"project_id": str(deleted_project_id)},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     orphan_job = AsyncJob(
         kind="create_tasks",
@@ -84,6 +89,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         status="failed",
         payload={"project_id": str(surviving_project_id)},
         result={"error": "legacy orphan"},
+        completed_at=datetime.now(timezone.utc),
     )
     marker = f"scope-{deleted_project_id}"
     jobs = [deleted_job, detached_job, surviving_job, global_job, orphan_job]
@@ -132,6 +138,7 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
                     status="completed",
                     payload={},
                     result={},
+                    completed_at=datetime.now(timezone.utc),
                 )
             )
             await db_session.flush()

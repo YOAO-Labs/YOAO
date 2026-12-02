@@ -345,6 +345,7 @@ async def seed_run(db, owner, project, dataset, objects, *, segment=True):
         status="succeeded",
         config=config,
         config_digest=content_digest(config),
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(run)
     await db.flush()
@@ -361,6 +362,7 @@ async def seed_run(db, owner, project, dataset, objects, *, segment=True):
             "image_digest": config["image_digest"],
             "frameworks": {"ultralytics": config["framework_version"]},
         },
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(attempt)
     await db.flush()

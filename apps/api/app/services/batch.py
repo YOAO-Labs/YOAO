@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_labeling.batch_control_contract import (
+    BATCH_TRANSITIONS,
     ApplyBatchAssignments,
     AssignTasks,
     BatchAssignment,
@@ -117,26 +118,8 @@ def _tracked_task_ids(
 
 
 VALID_TRANSITIONS: dict[str, set[str]] = {
-    BatchStatus.DRAFT: {BatchStatus.ACTIVE},
-    BatchStatus.ACTIVE: {
-        BatchStatus.ANNOTATING,
-        BatchStatus.PRE_ANNOTATED,
-        BatchStatus.ARCHIVED,
-    },
-    BatchStatus.PRE_ANNOTATED: {
-        BatchStatus.ANNOTATING,
-        BatchStatus.ACTIVE,
-        BatchStatus.ARCHIVED,
-    },
-    BatchStatus.ANNOTATING: {BatchStatus.REVIEWING, BatchStatus.ARCHIVED},
-    BatchStatus.REVIEWING: {BatchStatus.APPROVED, BatchStatus.REJECTED},
-    BatchStatus.APPROVED: {BatchStatus.ARCHIVED, BatchStatus.REVIEWING},
-    BatchStatus.REJECTED: {
-        BatchStatus.ACTIVE,
-        BatchStatus.ARCHIVED,
-        BatchStatus.REVIEWING,
-    },
-    BatchStatus.ARCHIVED: {BatchStatus.ACTIVE},
+    BatchStatus(src): {BatchStatus(dst) for dst in dsts}
+    for src, dsts in BATCH_TRANSITIONS.items()
 }
 
 
@@ -397,6 +380,10 @@ class BatchService:
             batch = await get_core_row(self.db, batch_row, batch_id)
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found")
+        if batch.admin_locked:
+            raise HTTPException(
+                status_code=409, detail={"reason": "batch_admin_locked"}
+            )
 
         allowed = VALID_TRANSITIONS.get(batch.status, set())
         if target_status not in allowed:
@@ -1227,6 +1214,10 @@ class BatchService:
         batch = locked.get(batch_id)
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found")
+        if batch.admin_locked:
+            raise HTTPException(
+                status_code=409, detail={"reason": "batch_admin_locked"}
+            )
 
         rejectable = {
             BatchStatus.ACTIVE,
@@ -1501,6 +1492,9 @@ class BatchService:
             if status == BatchStatus.ARCHIVED:
                 skipped.append({"batch_id": bid, "reason": "already archived"})
                 continue
+            if batch.admin_locked:
+                failed.append({"batch_id": bid, "reason": "batch is admin-locked"})
+                continue
             allowed = VALID_TRANSITIONS.get(status, set())
             if BatchStatus.ARCHIVED not in allowed:
                 failed.append(
@@ -1687,6 +1681,9 @@ class BatchService:
             if status == BatchStatus.ACTIVE:
                 skipped.append({"batch_id": bid, "reason": "already active"})
                 continue
+            if batch.admin_locked:
+                failed.append({"batch_id": bid, "reason": "batch is admin-locked"})
+                continue
             if status != BatchStatus.DRAFT:
                 failed.append(
                     {
@@ -1860,6 +1857,9 @@ class BatchService:
             status = virtual_status[bid]
             if status == BatchStatus.REJECTED:
                 skipped.append({"batch_id": bid, "reason": "already rejected"})
+                continue
+            if batch.admin_locked:
+                failed.append({"batch_id": bid, "reason": "batch is admin-locked"})
                 continue
             if status != BatchStatus.REVIEWING:
                 failed.append(

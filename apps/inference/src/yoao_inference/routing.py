@@ -1358,7 +1358,10 @@ def _decode_backend_control_reply(value: object) -> Any:
 
 
 def _decode_routing_backend(value: Any) -> BackendHealthRow:
-    values = _record_values(_json_object(value), _ROUTING_BACKEND_FIELDS)
+    raw = dict(_json_object(value))
+    raw.pop("plugin_activation_phase", None)
+    raw.pop("plugin_activation_context", None)
+    values = _record_values(raw, _ROUTING_BACKEND_FIELDS)
     auth_revision = values.pop("auth_revision")
     if type(auth_revision) is not int or auth_revision < 0:
         raise RoutingUnavailable()

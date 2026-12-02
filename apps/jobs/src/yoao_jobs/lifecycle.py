@@ -15,6 +15,16 @@ COMPLETED = "completed"
 FAILED = "failed"
 CANCELLED = "cancelled"
 
+LIVE_STATUSES = frozenset({PENDING, RUNNING})
+TERMINAL_STATUSES = frozenset({COMPLETED, FAILED, CANCELLED})
+ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
+    PENDING: frozenset({RUNNING, COMPLETED, FAILED, CANCELLED}),
+    RUNNING: frozenset({COMPLETED, FAILED, CANCELLED}),
+    COMPLETED: frozenset(),
+    FAILED: frozenset(),
+    CANCELLED: frozenset(),
+}
+
 
 class LifecycleData(Protocol):
     """Small adapter over the caller's row, identity map, and unit of work."""

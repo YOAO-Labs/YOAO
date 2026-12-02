@@ -697,8 +697,15 @@ class Docker:
                     pass
                 else:
                     if response.status_code == 200:
-                        return
-                    if response.status_code != 503:
+                        try:
+                            payload = response.json()
+                        except Exception:
+                            payload = None
+                        if not (
+                            isinstance(payload, dict) and payload.get("ready") is False
+                        ):
+                            return
+                    elif response.status_code != 503:
                         raise SDKError(
                             f"Plugin startup health returned HTTP {response.status_code}"
                         )

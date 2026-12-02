@@ -95,6 +95,7 @@ async def run(
         status="succeeded",
         created_at=created_at,
         **extra,
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(row)
     await db.flush()
@@ -276,7 +277,12 @@ async def test_model_filters_precede_count_pagination_and_archive_selection(
     project = await create_project(db_session, owner_id=owner.id)
     dataset = await version(db_session, project)
     experiment = await run(db_session, project, dataset)
-    attempt = TrainingAttempt(run_id=experiment.id, ordinal=1, status="succeeded")
+    attempt = TrainingAttempt(
+        run_id=experiment.id,
+        ordinal=1,
+        status="succeeded",
+        completed_at=datetime.now(timezone.utc),
+    )
     db_session.add(attempt)
     await db_session.flush()
     name = "COCO_8%\\ candidate"

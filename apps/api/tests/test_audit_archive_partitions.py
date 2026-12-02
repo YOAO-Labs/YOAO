@@ -142,6 +142,17 @@ async def source_case(test_engine, monkeypatch):
                 status=AsyncJobStatus.RUNNING.value,
                 payload={},
                 result={},
+                started_at=(
+                    datetime.now(timezone.utc)
+                    if (AsyncJobStatus.RUNNING.value) == "running"
+                    else None
+                ),
+                completed_at=(
+                    datetime.now(timezone.utc)
+                    if (AsyncJobStatus.RUNNING.value)
+                    in ("completed", "failed", "cancelled")
+                    else None
+                ),
             )
         )
         await db.commit()
@@ -703,6 +714,17 @@ async def test_multiple_workers_publish_at_most_one_ready_month(
                 status=AsyncJobStatus.RUNNING.value,
                 payload={},
                 result={},
+                started_at=(
+                    datetime.now(timezone.utc)
+                    if (AsyncJobStatus.RUNNING.value) == "running"
+                    else None
+                ),
+                completed_at=(
+                    datetime.now(timezone.utc)
+                    if (AsyncJobStatus.RUNNING.value)
+                    in ("completed", "failed", "cancelled")
+                    else None
+                ),
             )
         )
         await db.commit()

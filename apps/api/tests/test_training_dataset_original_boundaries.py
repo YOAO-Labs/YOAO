@@ -1,5 +1,7 @@
 """Physical output verification and real training execution ownership fences."""
 
+from datetime import datetime, timezone
+
 import asyncio
 from copy import deepcopy
 from dataclasses import replace
@@ -343,6 +345,7 @@ async def execution_world(db_session, super_admin):
         status="running",
         celery_task_id="owned-training-task",
         payload={"training_dataset_id": str(version_id)},
+        started_at=datetime.now(timezone.utc),
     )
     db.add(job)
     await db.flush()
@@ -503,7 +506,11 @@ async def test_guard_execution_observes_current_job_or_version_cancellation(
     values = (
         {"payload": {**world.job.payload, "cancel_requested": True}}
         if cancel == "requested"
-        else {"status": "cancelled"}
+        else (
+            {"status": "cancelled", "completed_at": datetime.now(timezone.utc)}
+            if cancel == "job"
+            else {"status": "cancelled"}
+        )
     )
     await world.db.execute(
         update(model)

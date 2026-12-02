@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 from types import SimpleNamespace
 import uuid
@@ -29,6 +30,7 @@ async def test_delivery_scope_reader_flushes_pending_and_dirty_jobs_by_default(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(pending)
     row = SimpleNamespace(
@@ -45,6 +47,7 @@ async def test_delivery_scope_reader_flushes_pending_and_dirty_jobs_by_default(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(dirty)
     await db_session.flush()
@@ -74,6 +77,7 @@ async def test_delivery_scope_reader_observes_database_only_under_no_autoflush(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(pending)
     row = SimpleNamespace(
@@ -92,6 +96,7 @@ async def test_delivery_scope_reader_observes_database_only_under_no_autoflush(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     db_session.add(dirty)
     await db_session.flush()
@@ -122,6 +127,7 @@ async def test_delivery_scope_autoflush_remains_inside_callers_rollback(
             status="completed",
             payload={},
             result={},
+            completed_at=datetime.now(timezone.utc),
         )
     )
     row = SimpleNamespace(
@@ -151,6 +157,7 @@ async def test_inbox_fails_closed_for_missing_and_unknown_job_kinds(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     unknown_job = AsyncJob(
         id=uuid.uuid4(),
@@ -159,6 +166,7 @@ async def test_inbox_fails_closed_for_missing_and_unknown_job_kinds(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     missing_job_id = uuid.uuid4()
     notifications = [
@@ -208,6 +216,7 @@ async def test_delivery_rechecks_current_project_membership(
         status="completed",
         payload={},
         result={},
+        completed_at=datetime.now(timezone.utc),
     )
     notice = Notification(
         user_id=user.id,

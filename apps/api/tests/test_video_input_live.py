@@ -401,7 +401,9 @@ async def exercise_video_input_lifecycle(
             assert red > 240 and green < 20 and blue < 20
         async with runtime.sessions.begin() as owner:
             await owner.execute(
-                text("UPDATE public.async_jobs SET status='completed' WHERE id=:job"),
+                text(
+                    "UPDATE public.async_jobs SET status='completed', completed_at=COALESCE(completed_at, clock_timestamp()) WHERE id=:job"
+                ),
                 {"job": job},
             )
         peer = await asyncio.to_thread(

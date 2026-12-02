@@ -1,5 +1,7 @@
 """Run outputs remain under their durable owner while the current bucket changes."""
 
+from datetime import datetime, timezone
+
 from copy import deepcopy
 import hashlib
 import io
@@ -225,6 +227,11 @@ async def historical_run(db, dataset, *, bucket, status, config):
             if bucket is not None
             else None
         ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (status) in ("succeeded", "failed", "cancelled")
+            else None
+        ),
     )
     db.add(run)
     await db.flush()
@@ -250,7 +257,16 @@ def make_flow(db_session, saved_dataset, owned):
             status=status,
             config=config,
         )
-        attempt = TrainingAttempt(run_id=run.id, ordinal=1, status=status)
+        attempt = TrainingAttempt(
+            run_id=run.id,
+            ordinal=1,
+            status=status,
+            completed_at=(
+                datetime.now(timezone.utc)
+                if (status) in ("succeeded", "failed", "cancelled")
+                else None
+            ),
+        )
         db_session.add(attempt)
         await db_session.flush()
         job = await runs.jobs.create_job(
@@ -604,7 +620,12 @@ async def parent_checkpoint(db, flow, *, invalid=None):
         )
     flow.attempt.ordinal = 2
     await db.flush()
-    parent = TrainingAttempt(run_id=run.id, ordinal=1, status="failed")
+    parent = TrainingAttempt(
+        run_id=run.id,
+        ordinal=1,
+        status="failed",
+        completed_at=datetime.now(timezone.utc),
+    )
     db.add(parent)
     await db.flush()
     key_attempt = uuid.uuid4() if invalid == "foreign-key" else parent.id
@@ -671,7 +692,12 @@ async def test_assignment_initialization_uses_its_source_run_owner(
         status="succeeded",
         config={"framework": "ultralytics", "framework_version": "8.4.177"},
     )
-    source_attempt = TrainingAttempt(run_id=source.id, ordinal=1, status="succeeded")
+    source_attempt = TrainingAttempt(
+        run_id=source.id,
+        ordinal=1,
+        status="succeeded",
+        completed_at=datetime.now(timezone.utc),
+    )
     db_session.add(source_attempt)
     await db_session.flush()
     source.current_attempt_id = source_attempt.id

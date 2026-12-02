@@ -23,7 +23,11 @@ from yoao_jobs.row_lock_contract import (
     JOBS_ROW_LOCK_FUNCTIONS,
 )
 
-from app.db.jobs_lifecycle import encode_jobs_json, observe_job_changes
+from app.db.jobs_lifecycle import (
+    _CANCEL_REQUESTED_AT_SQL,
+    encode_jobs_json,
+    observe_job_changes,
+)
 from app.db.models.async_job import AsyncJob, AsyncJobStatus
 from app.db.owner_orm_compat import (
     mark_missing_identity,
@@ -42,7 +46,8 @@ def job_lock_statement(job_id, *, mode, populate_existing=False):
                 "SELECT job.*, "
                 "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
                 "AS execution_snapshot_id, progress.last_progress_at, "
-                "progress.progress_observation FROM "
+                f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
+                "AS cancel_requested_at FROM "
                 f"{function}("
                 "CAST(:job_id AS pg_catalog.uuid)) AS job "
                 "CROSS JOIN LATERAL yoao_jobs_v1.read_job_progress(job.id) "
@@ -123,7 +128,8 @@ class JobsLifecyclePostgresData:
                     "SELECT job.*, "
                     "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
                     "AS execution_snapshot_id, progress.last_progress_at, "
-                    "progress.progress_observation FROM yoao_jobs_v1.read_job("
+                    f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
+                    "AS cancel_requested_at FROM yoao_jobs_v1.read_job("
                     "CAST(:job_id AS pg_catalog.uuid)) AS job "
                     "CROSS JOIN LATERAL "
                     "yoao_jobs_v1.read_job_progress(job.id) AS progress"
@@ -148,7 +154,8 @@ class JobsLifecyclePostgresData:
                     "SELECT job.*, "
                     "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
                     "AS execution_snapshot_id, progress.last_progress_at, "
-                    "progress.progress_observation FROM "
+                    f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
+                    "AS cancel_requested_at FROM "
                     "yoao_jobs_v1.jobs_by_execution_id("
                     "CAST(:execution_id AS pg_catalog.text)) AS job "
                     "CROSS JOIN LATERAL "

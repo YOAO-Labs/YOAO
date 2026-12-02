@@ -188,6 +188,16 @@ MANIFEST = BuiltinModuleManifest(
             task="app.workers.dataset_import_delivery.relay_dataset_import_deliveries",
             schedule=timedelta(seconds=10),
         ),
+        BeatScheduleSpec(
+            name="reap-expired-migration-copy-attempts",
+            task="app.workers.storage_migration_copy.reap_expired_copy_attempts",
+            schedule=60.0,
+        ),
+        BeatScheduleSpec(
+            name="reap-expired-migration-inventories",
+            task="app.workers.storage_migration_inventory.reap_expired_inventories",
+            schedule=60.0,
+        ),
     ),
     migrations=MigrationSurface(
         orm_models=(

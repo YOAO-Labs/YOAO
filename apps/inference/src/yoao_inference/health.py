@@ -308,6 +308,8 @@ class BackendHealthCoordinator:
             "last_checked_at": observed_at,
             "health_meta": next_health_meta,
         }
+        if healthy:
+            values["error_message"] = None
         if next_is_interactive is not None:
             values["is_interactive"] = next_is_interactive
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import inspect
 import uuid
 
@@ -169,6 +170,16 @@ async def _create_worker_job(db, *, owner_id, target_statuses):
                 for frame_index in range(1, len(target_statuses) + 1)
             ],
         },
+        started_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) == "running"
+            else None
+        ),
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.PENDING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db.add(job)
     await db.flush()
@@ -298,7 +309,13 @@ async def test_cross_frame_progress_replaces_result_and_persists_progress(
         kind=JOB_KIND,
         user_id=user.id,
         status=AsyncJobStatus.RUNNING.value,
+        started_at=datetime.now(timezone.utc),
         result={"obsolete_key": True},
+        completed_at=(
+            datetime.now(timezone.utc)
+            if (AsyncJobStatus.RUNNING.value) in ("completed", "failed", "cancelled")
+            else None
+        ),
     )
     db_session.add(job)
     await db_session.flush()
@@ -341,8 +358,10 @@ async def test_cross_frame_cancel_writer_overwrites_terminal_job(
         user_id=user.id,
         status=status,
         progress_pct=35,
+        completed_at=datetime.now(timezone.utc),
         result={"previous": True},
         error_message="earlier execution issue",
+        started_at=(datetime.now(timezone.utc) if (status) == "running" else None),
     )
     db_session.add(job)
     await db_session.flush()
@@ -398,6 +417,7 @@ async def test_cross_frame_cancel_is_immediate_when_pending_and_cooperative_when
         AsyncJob, uuid.UUID(running_response.json()["id"])
     )
     running_job.status = "running"
+    running_job.started_at = datetime.now(timezone.utc)
     await db_session.commit()
     running_cancel = await httpx_client.post(
         f"/api/v1/async-jobs/{running_job.id}/cancel", headers=headers
@@ -514,6 +534,7 @@ async def test_retry_failed_cross_frame_job_refreshes_source_snapshot(
     )
     job = await db_session.get(AsyncJob, uuid.UUID(response.json()["id"]))
     job.status = "failed"
+    job.completed_at = datetime.now(timezone.utc)
     job.result = {
         "items": [
             {
