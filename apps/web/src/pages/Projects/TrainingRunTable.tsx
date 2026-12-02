@@ -85,7 +85,7 @@ export function TrainingRunTable({
                       {String(run.config.framework_version ?? "")}
                     </span>
                   </td>
-                  <td className="px-4 py-3 font-mono text-2xs">
+                  <td className="px-4 py-3 font-mono">
                     {typeof run.config.base_model === "object" && run.config.base_model !== null
                       ? String((run.config.base_model as { id?: string }).id ?? "—")
                       : String(run.config.base_model ?? "—")}

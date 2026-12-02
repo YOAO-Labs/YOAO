@@ -5,6 +5,7 @@ import { modelMetrics, record, type ModelTask, type TrainedModelOut } from "@/ap
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { listStyles } from "@/components/ui/listStyles";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { TrainingError, TrainingLoading } from "../Training/TrainingFeedback";
 import { trainingTaskOf } from "../Training/trainingPresentation";
 import {
@@ -84,16 +85,15 @@ export function ProjectModelList({
         hasExtraFilters={archive !== "exclude" || taskFiltered}
       >
         {taskFilter}
-        <select
+        <NativeSelect
           aria-label="模型显示范围"
-          className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
           value={archive}
           onChange={(event) => onArchive(event.target.value)}
         >
           <option value="exclude">未归档及默认模型</option>
           <option value="include">全部模型，包含归档</option>
           <option value="only">仅已归档模型</option>
-        </select>
+        </NativeSelect>
       </TrainingListControls>
       {defaultPreannotation?.loading && (
         <p role="status" className="px-3 pb-3 text-xs text-muted-foreground">

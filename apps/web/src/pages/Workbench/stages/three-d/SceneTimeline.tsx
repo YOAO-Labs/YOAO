@@ -19,6 +19,7 @@ import type { SceneTimelineFrameSummary } from "@/api/generated";
 import { tasksApi } from "@/api/tasks";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { TASK_STATUS_LABELS } from "@/constants/roles";
@@ -1118,17 +1119,18 @@ export function SceneTimeline({
               · {currentFrame - sceneStart + 1}/{frameCount}
             </span>
           </form>
-          <select
+          <NativeSelect
             aria-label="Scene 浏览速率"
             title="最高浏览速率；加载较慢时实际速率降低"
-            className="h-6 shrink-0 rounded-sm border border-border bg-card px-1 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            wrapperClassName="shrink-0"
+            className="h-6 rounded-sm bg-card py-0 pl-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             value={rate}
             onChange={(event) => setRate(Number(event.target.value) as ScenePlaybackRate)}
           >
             <option value={1}>1 帧/秒</option>
             <option value={2}>2 帧/秒</option>
             <option value={4}>4 帧/秒</option>
-          </select>
+          </NativeSelect>
           <div className="flex basis-full items-center gap-1 @[720px]:ml-auto @[720px]:basis-auto">
             {expanded && (
               <>
@@ -1170,7 +1172,7 @@ export function SceneTimeline({
                     <Icon name="target" />
                   </Button>
                 </Tooltip>
-                <span className="hidden tabular-nums text-muted-foreground @[480px]:inline @[720px]:text-xs">
+                <span className="hidden text-xs tabular-nums text-muted-foreground @[480px]:inline">
                   窗口最大 {maxDensity}
                 </span>
               </>

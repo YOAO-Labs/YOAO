@@ -26,6 +26,7 @@ import { useProjectDatasets } from "@/hooks/useDatasets";
 import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Modal } from "@/components/ui/Modal";
@@ -1274,9 +1275,8 @@ function ProjectLearningContent({
             hasExtraFilters={browseTask !== "all"}
             showTask={browseTask === "all"}
             taskFilter={
-              <select
+              <NativeSelect
                 aria-label="数据类型筛选"
-                className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
                 value={browseTask}
                 disabled={busy}
                 onChange={(event) => chooseTask(event.target.value as DatasetTaskFilter)}
@@ -1298,7 +1298,7 @@ function ProjectLearningContent({
                         : TASKS[task].label}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             }
           />
           <Modal

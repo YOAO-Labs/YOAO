@@ -2,6 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { datasetsApi, type SniffAxisConventionResponse } from "@/api/datasets";
 import {
   LIDAR_AXIS_CONVENTIONS,
@@ -86,10 +87,12 @@ export function AxisConventionPicker({ value, onChange, disabled = false, datase
   return (
     <div className={styles.root}>
       <div className={styles.row}>
-        <select
+        <NativeSelect
+          aria-label="点云坐标系"
           value={current}
           disabled={disabled}
-          className={styles.select}
+          wrapperClassName="flex-1"
+          className="h-8 bg-muted py-0"
           onChange={(e) => onChange(e.target.value as LidarAxisConvention)}
         >
           {LIDAR_AXIS_CONVENTIONS.map((c) => (
@@ -97,7 +100,7 @@ export function AxisConventionPicker({ value, onChange, disabled = false, datase
               {LABELS[c]}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         {datasetId && (
           <Button size="sm" onClick={handleSniff} disabled={disabled || sniffing}>
             <Icon name={sniffing ? "loader2" : "search"} size={12} />

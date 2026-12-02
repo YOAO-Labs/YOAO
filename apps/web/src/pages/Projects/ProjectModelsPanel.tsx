@@ -30,6 +30,7 @@ import { TrainingError, TrainingLoading } from "../Training/TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Button as NavigationButton } from "@/components/shadcn/ui/button";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -813,9 +814,8 @@ function ModelsContent({
           params={params}
           task={selectedTask}
           taskFilter={
-            <select
+            <NativeSelect
               aria-label="模型与发布任务"
-              className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
               value={selectedTask}
               onChange={(event) =>
                 updateModelParams({
@@ -833,7 +833,7 @@ function ModelsContent({
               <option value="segment" disabled={!!taskClasses && !taskClasses.segment}>
                 实例分割
               </option>
-            </select>
+            </NativeSelect>
           }
           defaultPreannotation={
             selectedTask === "all"

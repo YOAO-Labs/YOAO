@@ -68,7 +68,7 @@ export const FilterToggle = forwardRef<
       data-filter-option=""
       className={cn(
         badgeVariants({ variant: "outline" }),
-        "min-w-0 cursor-pointer bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 workbench:text-sm",
+        "min-w-0 cursor-pointer bg-transparent text-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
         active && "border-strong bg-selected text-foreground",
         className,
       )}

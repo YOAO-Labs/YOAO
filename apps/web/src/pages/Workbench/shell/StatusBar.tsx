@@ -114,7 +114,7 @@ export function StatusBar({
   return (
     <div
       data-testid="workbench-status-bar"
-      className="flex min-w-0 shrink-0 items-center justify-between gap-4 overflow-x-auto whitespace-nowrap border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground"
+      className="flex min-w-0 shrink-0 items-center justify-between gap-4 overflow-x-auto whitespace-nowrap border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground [&_button]:text-xs"
     >
       <div className="flex shrink-0 items-center gap-3">
         {activeVideoSegment && (
@@ -138,8 +138,9 @@ export function StatusBar({
         )}
         {segmentLeaseError && (
           <>
-            <span className={cn(inlineItem, "text-sm text-status-danger")}>
-              <Icon name="warning" size={11} /> <CopyableError message={segmentLeaseError} />
+            <span className={cn(inlineItem, "text-status-danger")}>
+              <Icon name="warning" size={11} />
+              <CopyableError className="min-h-4.5" message={segmentLeaseError} />
             </span>
             <Sep />
           </>
@@ -157,7 +158,7 @@ export function StatusBar({
         )}
         {lockError && (
           <>
-            <span className={cn(inlineItem, "text-sm text-status-danger")}>
+            <span className={cn(inlineItem, "text-status-danger")}>
               <Icon name="warning" size={11} /> {lockStatusText(lockError, lockConflict)}
             </span>
             <Sep />
@@ -179,7 +180,7 @@ export function StatusBar({
         <span className={inlineItem}>
           当前类别
           <span
-            className="max-w-44 truncate rounded bg-muted px-1.5 text-sm font-semibold text-foreground"
+            className="max-w-44 truncate rounded bg-muted px-1.5 font-semibold text-foreground"
             title={activeClass}
           >
             {activeClass}
@@ -199,7 +200,7 @@ export function StatusBar({
             saveState === "saving" && "text-status-info",
             saveState === "saved" && "text-status-positive",
             saveState === "local" && "text-status-caution",
-            saveState === "sync-error" && "text-sm text-status-danger",
+            saveState === "sync-error" && "text-status-danger",
           )}
           role="status"
           aria-live="polite"
@@ -216,7 +217,11 @@ export function StatusBar({
           {saveState === "saved" && "已保存"}
           {saveState === "local" && "仅保存在本机"}
           {saveState === "sync-error" &&
-            (saveError ? <CopyableError message={saveError} preview="同步失败" /> : "同步失败")}
+            (saveError ? (
+              <CopyableError className="min-h-4.5" message={saveError} preview="同步失败" />
+            ) : (
+              "同步失败"
+            ))}
         </span>
         <Sep />
         {diffMode !== undefined && onSetDiffMode && (
@@ -243,13 +248,13 @@ export function StatusBar({
             onClick={onShowQueueDrawer}
             title={online === false ? "当前离线 · 点击查看离线队列详情" : "点击查看离线队列详情"}
             className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded border border-amber-500/60 px-2 py-px text-sm text-foreground",
+              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded border border-amber-500/60 px-2 py-0.5 text-foreground",
               online === false ? "bg-rose-500/20" : "bg-amber-500/20",
               !onShowQueueDrawer && "cursor-default",
             )}
           >
             <span className="font-semibold">{online === false ? "离线" : "暂存"}</span>
-            <span className="mono text-xs">· {offlineQueueCount ?? 0} 操作待同步</span>
+            <span className="mono">· {offlineQueueCount ?? 0} 操作待同步</span>
           </button>
         ) : null}
         <span title="本会话单题平均耗时与剩余 ETA（&lt; 10 题样本时显示 —）">

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 
 export type TrainingListFilters = {
   q: string;
@@ -14,7 +15,7 @@ export type TrainingListFilters = {
 };
 const keys = ["q", "status", "framework", "task", "created_from", "created_to"] as const;
 const controlClass =
-  "min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground";
+  "min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground";
 
 export function useTrainingListFilters(prefix: "run" | "data_list" | "model") {
   const [params, setParams] = useSearchParams();
@@ -123,22 +124,21 @@ export function TrainingListControls({
   hasExtraFilters?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3">
+    <div className="flex flex-wrap items-center gap-2 p-3 text-sm">
       <label className="flex min-w-48 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-2 focus-within:ring-2 focus-within:ring-ring">
         <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <input
           aria-label={kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`}
           placeholder={kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`}
-          className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+          className="min-w-0 flex-1 bg-transparent outline-none"
           value={filters.q}
           onChange={(event) => onChange({ q: event.target.value })}
         />
       </label>
       {children}
       {statuses && (
-        <select
+        <NativeSelect
           aria-label={`${kind}状态筛选`}
-          className={controlClass}
           value={filters.status}
           onChange={(event) => onChange({ status: event.target.value })}
         >
@@ -148,39 +148,35 @@ export function TrainingListControls({
               {label}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       )}
       {kind === "实验" && (
-        <>
-          <select
-            aria-label="实验任务筛选"
-            className={controlClass}
-            value={filters.task}
-            onChange={(event) => onChange({ task: event.target.value })}
-          >
-            <option value="">全部任务</option>
-            <option value="detect">目标检测</option>
-            <option value="segment">实例分割</option>
-          </select>
-        </>
+        <NativeSelect
+          aria-label="实验任务筛选"
+          value={filters.task}
+          onChange={(event) => onChange({ task: event.target.value })}
+        >
+          <option value="">全部任务</option>
+          <option value="detect">目标检测</option>
+          <option value="segment">实例分割</option>
+        </NativeSelect>
       )}
       {kind !== "数据版本" && (
-        <select
+        <NativeSelect
           aria-label={`${kind}框架筛选`}
-          className={controlClass}
           value={filters.framework}
           onChange={(event) => onChange({ framework: event.target.value })}
         >
           <option value="">全部框架</option>
           <option value="ultralytics">Ultralytics</option>
           <option value="libreyolo">LibreYOLO</option>
-        </select>
+        </NativeSelect>
       )}
-      <details className="text-xs">
+      <details>
         <summary className="cursor-pointer rounded-md px-2 py-2 text-muted-foreground hover:text-foreground">
           创建日期{filters.created_from || filters.created_to ? " · 已筛选" : ""}
         </summary>
-        <div className="mt-2 flex flex-wrap items-end gap-2">
+        <div className="mt-2 flex flex-wrap items-end gap-2 text-xs">
           <label className="grid gap-1 text-muted-foreground">
             开始日期
             <input
