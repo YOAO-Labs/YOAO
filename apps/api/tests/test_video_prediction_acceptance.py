@@ -1005,7 +1005,7 @@ async def test_offline_rejection_has_current_write_auth_but_cannot_be_used_to_ac
         AsyncMock(side_effect=AssertionError("no owner needed")),
     )
     monkeypatch.setattr(
-        accept, "lock_task_for_video_decision", AsyncMock(return_value=current.task)
+        accept, "lock_task_for_decision", AsyncMock(return_value=current.task)
     )
     receipt = await accept.qualify_rejection(
         current.db, current.task, current.actor, current.request, current.prediction.id
