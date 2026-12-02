@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -498,6 +500,68 @@ class QueueTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as ctx:
                         runner_module.main()
                     self.assertEqual(ctx.exception.code, 2)
+
+    def test_code_probe_accepts_sdk_and_legacy_lifecycle(self):
+        cases = [
+            (
+                "sdk",
+                "yoao_plugin_sdk/inference/runtime/gpu_lifecycle.py",
+                "class ManagedGpuLifecycle:\n    pass\n",
+                (
+                    "from yoao_plugin_sdk.inference.runtime import ManagedGpuLifecycle\n"
+                    "async def close(runtime):\n    await runtime.gpu_lifecycle.shutdown()\n"
+                ),
+                True,
+            ),
+            (
+                "shared",
+                "yoao_backend_runtime/gpu_lifecycle.py",
+                "MARKER = 1\n",
+                (
+                    "from yoao_backend_runtime.gpu_lifecycle import ManagedGpuLifecycle\n"
+                    "async def close(_gpu_lifecycle):\n    await _gpu_lifecycle.shutdown()\n"
+                ),
+                True,
+            ),
+            (
+                "sdk_without_shutdown",
+                "yoao_plugin_sdk/inference/runtime/gpu_lifecycle.py",
+                "class ManagedGpuLifecycle:\n    pass\n",
+                "from yoao_plugin_sdk.inference.runtime import ManagedGpuLifecycle\n",
+                False,
+            ),
+        ]
+        for label, lifecycle_rel, lifecycle_src, main_src, expected_shutdown in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as raw_tmp:
+                tmp = Path(raw_tmp)
+                lifecycle_file = tmp / lifecycle_rel
+                lifecycle_file.parent.mkdir(parents=True)
+                for parent in lifecycle_file.parents:
+                    if parent == tmp:
+                        break
+                    (parent / "__init__.py").write_text("", encoding="utf-8")
+                lifecycle_file.write_text(lifecycle_src, encoding="utf-8")
+                init_runtime = tmp / "yoao_plugin_sdk/inference/runtime/__init__.py"
+                if init_runtime.parent.exists():
+                    init_runtime.write_text(
+                        "from .gpu_lifecycle import ManagedGpuLifecycle\n",
+                        encoding="utf-8",
+                    )
+                (tmp / "main.py").write_text(main_src, encoding="utf-8")
+                env = {**os.environ, "PYTHONPATH": str(tmp)}
+                result = subprocess.run(
+                    [sys.executable, "-c", runner_module.IMAGE_PROBE],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["shutdown"], expected_shutdown)
+                self.assertEqual(
+                    payload["lifecycle_sha256"],
+                    hashlib.sha256(lifecycle_file.read_bytes()).hexdigest(),
+                )
 
 
 class APITests(unittest.IsolatedAsyncioTestCase):
