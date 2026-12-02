@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   maskFormatsApi,
@@ -51,6 +51,9 @@ export function MaskFormatImportWizard({
     "outside_gaps",
   );
   const [frameBase, setFrameBase] = useState<0 | 1>(0);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const sessionGenRef = useRef(0);
+  const busyRef = useRef(false);
 
   const availableFormats = useMemo(
     () =>
@@ -62,6 +65,21 @@ export function MaskFormatImportWizard({
       ),
     [formats],
   );
+
+  useEffect(() => {
+    sessionGenRef.current += 1;
+    busyRef.current = false;
+    setFile(null);
+    setStaged(null);
+    setPreflight(null);
+    setMapping({});
+    setLossyConfirmed(false);
+    setBusy(false);
+    setQueued(false);
+    setSparseGapPolicy("outside_gaps");
+    setFrameBase(0);
+    setFileInputKey((current) => current + 1);
+  }, [open, projectId]);
 
   useEffect(() => {
     const defaultFrameBase = formats.find((format) => format.format_id === formatId)?.option_schema
@@ -85,9 +103,14 @@ export function MaskFormatImportWizard({
             format.import_capability.enabled_for_ui,
         );
         setFormats(rows);
-        setFormatId((current) => current || available[0]?.format_id || "");
+        setFormatId((current) =>
+          available.some((format) => format.format_id === current)
+            ? current
+            : available[0]?.format_id || "",
+        );
       })
       .catch((error) => {
+        if (!active) return;
         pushToast({
           msg: "无法加载标注导入格式",
           sub: error instanceof Error ? error.message : undefined,
@@ -107,7 +130,9 @@ export function MaskFormatImportWizard({
   };
 
   const runPreflight = async () => {
-    if (!file || !formatId) return;
+    if (busyRef.current || !file || !formatId) return;
+    const gen = sessionGenRef.current;
+    busyRef.current = true;
     setBusy(true);
     try {
       let uploaded = staged;
@@ -116,7 +141,9 @@ export function MaskFormatImportWizard({
           maskFormatsApi.initImportUpload(projectId, file),
           sha256(file),
         ]);
+        if (sessionGenRef.current !== gen) return;
         await uploadFile(upload.upload_url, file);
+        if (sessionGenRef.current !== gen) return;
         uploaded = { objectKey: upload.object_key, digest };
         setStaged(uploaded);
       }
@@ -133,6 +160,7 @@ export function MaskFormatImportWizard({
           ...(["coco-frames-seg", "mots"].includes(formatId) ? { frame_base: frameBase } : {}),
         },
       });
+      if (sessionGenRef.current !== gen) return;
       setPreflight(result);
       setLossyConfirmed(false);
       setMapping((current) => ({
@@ -142,18 +170,24 @@ export function MaskFormatImportWizard({
         ...current,
       }));
     } catch (error) {
+      if (sessionGenRef.current !== gen) return;
       pushToast({
         msg: "格式预检失败",
         sub: error instanceof Error ? error.message : undefined,
         kind: "error",
       });
     } finally {
-      setBusy(false);
+      if (sessionGenRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
   const execute = async () => {
-    if (!preflight) return;
+    if (busyRef.current || !preflight) return;
+    const gen = sessionGenRef.current;
+    busyRef.current = true;
     setBusy(true);
     try {
       await maskFormatsApi.executeImport(
@@ -162,17 +196,22 @@ export function MaskFormatImportWizard({
         preflight.plan.plan_digest,
         lossyConfirmed,
       );
+      if (sessionGenRef.current !== gen) return;
       setQueued(true);
       pushToast({ msg: "标注导入已入队", sub: "可在任务铃查看进度", kind: "success" });
       onQueued?.();
     } catch (error) {
+      if (sessionGenRef.current !== gen) return;
       pushToast({
         msg: "导入发起失败",
         sub: error instanceof Error ? error.message : undefined,
         kind: "error",
       });
     } finally {
-      setBusy(false);
+      if (sessionGenRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -211,6 +250,7 @@ export function MaskFormatImportWizard({
             文件
           </label>
           <input
+            key={fileInputKey}
             id="mask-import-file"
             type="file"
             accept=".json,.zip,application/json,application/zip"

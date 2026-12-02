@@ -72,19 +72,25 @@ async function request<T>(
   init?: RequestInit,
   opts?: {
     anonymous?: boolean;
+    bearerToken?: string;
     silent?: boolean;
     responseType?: "blob";
     session?: AuthSessionOwner;
     expectedEtag?: string;
   },
 ): Promise<T> {
-  const token = opts?.session
-    ? authSessionToken(opts.session)
-    : opts?.anonymous
-      ? null
-      : localStorage.getItem("token");
+  const token = opts?.bearerToken
+    ? opts.bearerToken
+    : opts?.session
+      ? authSessionToken(opts.session)
+      : opts?.anonymous
+        ? null
+        : localStorage.getItem("token");
   const owner = useAuthStore.getState();
-  if ((opts?.session && !token) || (!opts?.anonymous && owner.user && owner.token !== token)) {
+  if (
+    !opts?.bearerToken &&
+    ((opts?.session && !token) || (!opts?.anonymous && owner.user && owner.token !== token))
+  ) {
     throw new ApiError(401, "登录账号已在其他页面变更，请等待同步或刷新页面");
   }
   const t0 = performance.now();
@@ -107,7 +113,7 @@ async function request<T>(
     const rawDetail: unknown = (body as { detail?: unknown })?.detail;
     const detail = apiErrorDetailMessage(rawDetail);
 
-    if (res.status === 401 && !opts?.anonymous) {
+    if (res.status === 401 && !opts?.anonymous && !opts?.bearerToken) {
       const { useAuthStore } = await import("../stores/authStore");
       const current = useAuthStore.getState();
       if (
@@ -165,6 +171,8 @@ async function request<T>(
 
 export const apiClient = {
   get: <T>(path: string, init?: RequestInit) => request<T>(path, init),
+  getWithToken: <T>(path: string, bearerToken: string, init?: RequestInit) =>
+    request<T>(path, init, { bearerToken }),
   getForSession: <T>(
     path: string,
     init: RequestInit,

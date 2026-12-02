@@ -490,4 +490,27 @@ describe("ExportModal", () => {
     expect(projectsApi.exportProject).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "开始导出" })).toBeDisabled();
   });
+
+  it("重复点击开始导出被重入锁拦截，配置变化时丢弃过期预检结果", async () => {
+    let resolvePreflight!: (value: ReturnType<typeof preflight>) => void;
+    vi.mocked(maskFormatsApi.preflightExport).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePreflight = resolve;
+        }),
+    );
+    render(<ExportModalHarness projectId="p-guard" />);
+
+    const btn = screen.getByRole("button", { name: "开始导出" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(maskFormatsApi.preflightExport).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("原生 JSON"));
+    resolvePreflight(preflight("lossless"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "开始导出" })).toBeEnabled());
+    expect(projectsApi.exportProject).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("mask-format-preflight")).not.toBeInTheDocument();
+  });
 });

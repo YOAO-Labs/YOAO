@@ -45,6 +45,14 @@ import { newTrainingVersionName } from "../Training/trainingNames";
 import { TASKS } from "@/api/generated/capabilityVocab.gen";
 import type { ProjectTaskDatasetOut } from "@/api/generated/types.gen";
 import { datasetParentReason } from "./datasetCompatibility";
+import {
+  CHECKING_DRAFT_STATE,
+  isDraftStorageBlocked,
+  toDraftStorageState,
+  type CommitLifecycleState,
+  type DraftStorageState,
+  type StoredDatasetDraftEntry,
+} from "./projectLearningDraftState";
 import { ApiError } from "@/api/client";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "../Training/trainingViewOwner";
 import {
@@ -174,18 +182,12 @@ function ProjectLearningContent({
       : undefined;
   const [storedRequests] = useState(
     () =>
-      new Map<
-        string,
-        {
-          body: TrainingDatasetCreate | null;
-          error: string | null;
-        }
-      >([
-        [datasetDraftScope("detect"), { body: null, error: "正在检查本地创建请求…" }],
-        [datasetDraftScope("segment"), { body: null, error: "正在检查本地创建请求…" }],
+      new Map<string, StoredDatasetDraftEntry>([
+        [datasetDraftScope("detect"), { body: null, storage: CHECKING_DRAFT_STATE }],
+        [datasetDraftScope("segment"), { body: null, storage: CHECKING_DRAFT_STATE }],
         [
           datasetDraftScope("segment", instanceMaskBridge),
-          { body: null, error: "正在检查本地创建请求…" },
+          { body: null, storage: CHECKING_DRAFT_STATE },
         ],
       ]),
   );
@@ -269,7 +271,9 @@ function ProjectLearningContent({
   const [report, setReport] = useState<TrainingDatasetPreflight | null>(null);
   const [error, setError] = useState("");
   const [pendingCreate, setPendingCreate] = useState<TrainingDatasetCreate | null>(initialBody);
-  const [storageError, setStorageError] = useState(initialRequest.error);
+  const [storageState, setStorageState] = useState<DraftStorageState>(initialRequest.storage);
+  const [commitLifecycle, setCommitLifecycle] = useState<CommitLifecycleState>("idle");
+  const commitCleanupCountRef = useRef(0);
   const requestId = useRef(initialBody?.request_id ?? randomId());
   const checkedDigest = useRef<string | null>(null);
   const selectionEpoch = useRef(0);
@@ -300,7 +304,7 @@ function ProjectLearningContent({
     checkedDigest: checkedDigest.current,
     error,
     pendingCreate,
-    storageError,
+    storageState,
   };
   const currentDraft = useRef(draftSnapshot);
   currentDraft.current = draftSnapshot;
@@ -311,17 +315,21 @@ function ProjectLearningContent({
   );
   const applyStoredRequest = useCallback(
     (scopeKey: string, stored: { body: TrainingDatasetCreate | null; error: string | null }) => {
-      storedRequests.set(scopeKey, stored);
+      const nextEntry: StoredDatasetDraftEntry = {
+        body: stored.body,
+        storage: toDraftStorageState(stored.error),
+      };
+      storedRequests.set(scopeKey, nextEntry);
       taskDrafts.current.delete(scopeKey);
       if (activeDraft.current !== scopeKey) return;
-      setStorageError(stored.error);
+      setStorageState(nextEntry.storage);
       setError("");
-      setPendingCreate(stored.body);
-      requestId.current = stored.body?.request_id ?? randomId();
+      setPendingCreate(nextEntry.body);
+      requestId.current = nextEntry.body?.request_id ?? randomId();
       checkedDigest.current = null;
       setReport(null);
-      if (stored.body) {
-        const body = stored.body;
+      if (nextEntry.body) {
+        const body = nextEntry.body;
         setName(body.name);
         setBatchId(body.batch_id ?? "");
         setSourceDatasetId(body.dataset_id ?? "");
@@ -371,11 +379,11 @@ function ProjectLearningContent({
       try {
         expected = trainingDatasetDraftSnapshot(selectedOwner)[kind];
       } catch {
-        setStorageError("无法读取浏览器存储，原记录未更改。");
+        setStorageState({ kind: "corrupted", message: "无法读取浏览器存储，原记录未更改。" });
         return;
       }
       if (expected === null) {
-        setStorageError("指定记录已不存在，请刷新后检查。");
+        setStorageState({ kind: "corrupted", message: "指定记录已不存在，请刷新后检查。" });
         return;
       }
       if (
@@ -400,7 +408,9 @@ function ProjectLearningContent({
     if (!owns()) return;
     setRecoveringRequest(false);
     if (failure) {
-      if (activeDraft.current === scopeKey) setStorageError(failure);
+      if (activeDraft.current === scopeKey) {
+        setStorageState({ kind: "corrupted", message: failure });
+      }
       return;
     }
     const stored = await readTrainingDatasetDraft(selectedOwner);
@@ -563,7 +573,11 @@ function ProjectLearningContent({
   const preflight = useMutation({
     mutationFn: () => {
       assert();
-      if (currentDraft.current.pendingCreate || currentDraft.current.storageError)
+      if (
+        commitCleanupCountRef.current > 0 ||
+        currentDraft.current.pendingCreate ||
+        isDraftStorageBlocked(currentDraft.current.storageState)
+      )
         throw new DOMException("请先确认原创建请求", "AbortError");
       if (
         sourceDatasetId &&
@@ -617,17 +631,22 @@ function ProjectLearningContent({
           datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
         );
         assert();
-        storedRequests.set(scopeKey, stored);
-        if (epoch === selectionEpoch.current && stored.error) setStorageError(stored.error);
+        const entry: StoredDatasetDraftEntry = {
+          body: stored.body,
+          storage: toDraftStorageState(stored.error),
+        };
+        storedRequests.set(scopeKey, entry);
+        if (epoch === selectionEpoch.current && stored.error) setStorageState(entry.storage);
         throw new Error(failure);
       }
       if (epoch !== selectionEpoch.current) {
-        storedRequests.set(
-          scopeKey,
-          await readTrainingDatasetDraft(
-            datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-          ),
+        const latest = await readTrainingDatasetDraft(
+          datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
         );
+        storedRequests.set(scopeKey, {
+          body: latest.body,
+          storage: toDraftStorageState(latest.error),
+        });
         assert();
         throw new DOMException("已切换任务，请确认原创建请求。", "AbortError");
       }
@@ -637,141 +656,142 @@ function ProjectLearningContent({
     },
     onSuccess: async (value, body, epoch) => {
       if (!owns()) return;
-      const failure = await removeMatchingTrainingDatasetDraft(
-        datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-        body,
-        localStorage,
-        assert,
-      );
-      if (!owns()) return;
-      if (failure) {
-        const stored = await readTrainingDatasetDraft(
-          datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-        );
-        if (!owns()) return;
-        storedRequests.set(
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-          stored,
-        );
-        if (epoch === selectionEpoch.current) {
-          if (stored.error) setStorageError(stored.error);
-          setError(failure);
-        }
-        return;
-      }
-      storedRequests.set(
-        datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-        await readTrainingDatasetDraft(
-          datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-        ),
-      );
-      if (!owns()) return;
-      refresh();
-      const previous = taskDrafts.current.get(
-        datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-      );
-      if (
-        previous?.pendingCreate &&
-        JSON.stringify(previous.pendingCreate) === JSON.stringify(body)
-      )
-        taskDrafts.current.set(
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-          {
-            ...previous,
-            pendingCreate: null,
-            report: null,
-            error: "",
-            requestId: randomId(),
-            checkedDigest: null,
-          },
-        );
-      setPendingCreate((current) =>
-        current && JSON.stringify(current) === JSON.stringify(body) ? null : current,
-      );
-      if (epoch !== selectionEpoch.current) return;
-      setDetailId(value.id);
-      setCreateOpen(false);
-      setName(newTrainingVersionName());
-      setReport(null);
-      requestId.current = randomId();
-      checkedDigest.current = null;
-    },
-    onError: async (reason: Error, body, epoch) => {
-      if (!owns()) return;
-      if (
-        epoch === undefined &&
-        activeDraft.current !==
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge))
-      )
-        return;
-      const stored = await readTrainingDatasetDraft(
-        datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-      );
-      if (!owns()) return;
-      if (
-        stored.error &&
-        activeDraft.current ===
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)) &&
-        (epoch === undefined || epoch === selectionEpoch.current)
-      )
-        setStorageError(stored.error);
-      const transientConflict =
-        reason instanceof ApiError &&
-        reason.status === 409 &&
-        typeof reason.detailRaw === "object" &&
-        reason.detailRaw !== null &&
-        "reason" in reason.detailRaw &&
-        ["project_busy", "account_busy", "membership_busy"].includes(
-          String(reason.detailRaw.reason),
-        );
-      const refused =
-        reason instanceof ApiError &&
-        reason.status >= 400 &&
-        reason.status < 500 &&
-        ![408, 425, 429].includes(reason.status) &&
-        !transientConflict;
-      if (refused) {
+      commitCleanupCountRef.current += 1;
+      setCommitLifecycle("committing_cleanup");
+      try {
+        const scopeKey = datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge));
+        const ownerForBody = datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge));
         const failure = await removeMatchingTrainingDatasetDraft(
-          datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
+          ownerForBody,
           body,
           localStorage,
           assert,
         );
         if (!owns()) return;
         if (failure) {
-          if (epoch === selectionEpoch.current) setError(failure);
+          const stored = await readTrainingDatasetDraft(ownerForBody);
+          if (!owns()) return;
+          const entry: StoredDatasetDraftEntry = {
+            body: stored.body,
+            storage: toDraftStorageState(stored.error),
+          };
+          storedRequests.set(scopeKey, entry);
+          if (epoch === selectionEpoch.current) {
+            if (stored.error) setStorageState(entry.storage);
+            setError(failure);
+          }
           return;
         }
-        storedRequests.set(
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-          await readTrainingDatasetDraft(
-            datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-          ),
-        );
+        const latest = await readTrainingDatasetDraft(ownerForBody);
+        storedRequests.set(scopeKey, {
+          body: latest.body,
+          storage: toDraftStorageState(latest.error),
+        });
         if (!owns()) return;
-        const previous = taskDrafts.current.get(
-          datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-        );
+        refresh();
+        const previous = taskDrafts.current.get(scopeKey);
         if (
           previous?.pendingCreate &&
           JSON.stringify(previous.pendingCreate) === JSON.stringify(body)
         )
-          taskDrafts.current.set(
-            datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge)),
-            {
+          taskDrafts.current.set(scopeKey, {
+            ...previous,
+            pendingCreate: null,
+            report: null,
+            error: "",
+            requestId: randomId(),
+            checkedDigest: null,
+          });
+        setPendingCreate((current) =>
+          current && JSON.stringify(current) === JSON.stringify(body) ? null : current,
+        );
+        if (epoch !== selectionEpoch.current) return;
+        setDetailId(value.id);
+        setCreateOpen(false);
+        setName(newTrainingVersionName());
+        setReport(null);
+        requestId.current = randomId();
+        checkedDigest.current = null;
+      } finally {
+        commitCleanupCountRef.current = Math.max(0, commitCleanupCountRef.current - 1);
+        if (commitCleanupCountRef.current === 0 && owns()) {
+          setCommitLifecycle("idle");
+        }
+      }
+    },
+    onError: async (reason: Error, body, epoch) => {
+      if (!owns()) return;
+      const scopeKey = datasetDraftScope(body.task ?? "detect", nativeBridgeOf(body.bridge));
+      if (epoch === undefined && activeDraft.current !== scopeKey) return;
+      commitCleanupCountRef.current += 1;
+      setCommitLifecycle("committing_cleanup");
+      try {
+        const ownerForBody = datasetOwner(body.task ?? "detect", nativeBridgeOf(body.bridge));
+        const stored = await readTrainingDatasetDraft(ownerForBody);
+        if (!owns()) return;
+        if (
+          stored.error &&
+          activeDraft.current === scopeKey &&
+          (epoch === undefined || epoch === selectionEpoch.current)
+        )
+          setStorageState(toDraftStorageState(stored.error));
+        const transientConflict =
+          reason instanceof ApiError &&
+          reason.status === 409 &&
+          typeof reason.detailRaw === "object" &&
+          reason.detailRaw !== null &&
+          "reason" in reason.detailRaw &&
+          ["project_busy", "account_busy", "membership_busy"].includes(
+            String(reason.detailRaw.reason),
+          );
+        const refused =
+          reason instanceof ApiError &&
+          reason.status >= 400 &&
+          reason.status < 500 &&
+          ![408, 425, 429].includes(reason.status) &&
+          !transientConflict;
+        if (refused) {
+          const failure = await removeMatchingTrainingDatasetDraft(
+            ownerForBody,
+            body,
+            localStorage,
+            assert,
+          );
+          if (!owns()) return;
+          if (failure) {
+            if (epoch === selectionEpoch.current) setError(failure);
+            return;
+          }
+          const latest = await readTrainingDatasetDraft(ownerForBody);
+          storedRequests.set(scopeKey, {
+            body: latest.body,
+            storage: toDraftStorageState(latest.error),
+          });
+          if (!owns()) return;
+          const previous = taskDrafts.current.get(scopeKey);
+          if (
+            previous?.pendingCreate &&
+            JSON.stringify(previous.pendingCreate) === JSON.stringify(body)
+          )
+            taskDrafts.current.set(scopeKey, {
               ...previous,
               pendingCreate: null,
               report: null,
               error: reason.message,
-            },
+            });
+          setPendingCreate((current) =>
+            current && JSON.stringify(current) === JSON.stringify(body) ? null : current,
           );
-        setPendingCreate((current) =>
-          current && JSON.stringify(current) === JSON.stringify(body) ? null : current,
-        );
+        }
+        if (epoch !== undefined && epoch !== selectionEpoch.current) return;
+        setError(reason.message);
+        if (refused) setReport(null);
+      } finally {
+        commitCleanupCountRef.current = Math.max(0, commitCleanupCountRef.current - 1);
+        if (commitCleanupCountRef.current === 0 && owns()) {
+          setCommitLifecycle("idle");
+        }
       }
-      if (epoch !== undefined && epoch !== selectionEpoch.current) return;
-      setError(reason.message);
-      if (refused) setReport(null);
     },
   });
   const action = useMutation({
@@ -824,9 +844,17 @@ function ProjectLearningContent({
     onSuccess: refresh,
     onError: (reason: Error) => setError(reason.message),
   });
-  const busy = preflight.isPending || create.isPending;
+  const draftBlocked = isDraftStorageBlocked(storageState);
+  const busy = preflight.isPending || create.isPending || commitLifecycle === "committing_cleanup";
   const updateSelection = (update: () => void) => {
-    if (!owns() || busy || currentDraft.current.pendingCreate || storageError) return;
+    if (
+      !owns() ||
+      busy ||
+      commitCleanupCountRef.current > 0 ||
+      currentDraft.current.pendingCreate ||
+      draftBlocked
+    )
+      return;
     update();
     selectionEpoch.current += 1;
     requestId.current = randomId();
@@ -872,7 +900,7 @@ function ProjectLearningContent({
               report: null,
               error: "",
               pendingCreate: body,
-              storageError: stored.error,
+              storageState: stored.storage,
               requestId: body.request_id,
               checkedDigest: null,
             }
@@ -904,7 +932,7 @@ function ProjectLearningContent({
       setReport(draft?.report ?? null);
       setError(draft?.error ?? "");
       setPendingCreate(draft?.pendingCreate ?? null);
-      setStorageError(draft?.storageError ?? stored.error);
+      setStorageState(draft?.storageState ?? stored.storage);
       requestId.current = draft?.requestId ?? randomId();
       checkedDigest.current = draft?.checkedDigest ?? null;
       setParentPage(0);
@@ -1282,36 +1310,39 @@ function ProjectLearningContent({
             initialFocusRef={versionNameRef}
           >
             <section ref={datasetForm} aria-labelledby="create-dataset-title" className="min-w-0">
-              {storageError && (
+              {storageState.kind === "checking" && (
+                <p role="status" className="mb-4 text-xs text-muted-foreground">
+                  正在检查本地创建请求…
+                </p>
+              )}
+              {storageState.kind === "corrupted" && (
                 <div className="mb-4">
                   <p role="alert" className="text-sm text-status-danger">
-                    {storageError}
+                    {storageState.message}
                   </p>
-                  {storageError !== "正在检查本地创建请求…" && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        disabled={recoveringRequest}
-                        onClick={() => void recoverStoredRequest("upgrade")}
-                      >
-                        升级旧版请求
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={recoveringRequest}
-                        onClick={() => void recoverStoredRequest("legacy")}
-                      >
-                        忽略旧版记录
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={recoveringRequest}
-                        onClick={() => void recoverStoredRequest("current")}
-                      >
-                        删除新版记录
-                      </Button>
-                    </div>
-                  )}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={recoveringRequest}
+                      onClick={() => void recoverStoredRequest("upgrade")}
+                    >
+                      升级旧版请求
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={recoveringRequest}
+                      onClick={() => void recoverStoredRequest("legacy")}
+                    >
+                      忽略旧版记录
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={recoveringRequest}
+                      onClick={() => void recoverStoredRequest("current")}
+                    >
+                      删除新版记录
+                    </Button>
+                  </div>
                 </div>
               )}
               {error && (
@@ -1369,7 +1400,7 @@ function ProjectLearningContent({
                 </label>
               )}
               <fieldset
-                disabled={busy || !!pendingCreate || !!storageError}
+                disabled={busy || !!pendingCreate || draftBlocked}
                 className="grid gap-4 border-0 p-0 sm:grid-cols-2"
               >
                 <label className="grid gap-1.5 text-xs font-medium sm:col-span-2">
@@ -1395,7 +1426,7 @@ function ProjectLearningContent({
                     value={name}
                     maxLength={120}
                     onChange={(event) => {
-                      if (!owns() || busy || pendingCreate || storageError) return;
+                      if (!owns() || busy || pendingCreate || draftBlocked) return;
                       setName(event.target.value);
                       requestId.current = randomId();
                     }}
@@ -1451,7 +1482,7 @@ function ProjectLearningContent({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={busy || !!pendingCreate || !!storageError}
+                      disabled={busy || !!pendingCreate || draftBlocked}
                       onClick={() =>
                         updateSelection(() => {
                           setDatasetFilter(undefined);
@@ -1751,7 +1782,7 @@ function ProjectLearningContent({
                 <Button
                   disabled={
                     busy ||
-                    !!storageError ||
+                    draftBlocked ||
                     !!pendingCreate ||
                     !selectedTaskEnabled ||
                     !bridgeQualified ||
@@ -1776,7 +1807,7 @@ function ProjectLearningContent({
                   variant="primary"
                   disabled={
                     busy ||
-                    !!storageError ||
+                    draftBlocked ||
                     (!pendingCreate &&
                       ((!!sourceDatasetId && !sourceDatasetConfirmed) ||
                         !bridgeQualified ||

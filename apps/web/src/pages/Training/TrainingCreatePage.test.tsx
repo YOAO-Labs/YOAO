@@ -1752,3 +1752,51 @@ it("filters catalog models by task, family and native scale and restores the sel
     }),
   ).toBeVisible();
 });
+
+it("discards a pendingStudy request and unlocks the form after confirmation", async () => {
+  vi.mocked(trainingRunsApi.create).mockRejectedValueOnce(new Error("连接中断"));
+  const key = trainingDraftKey(trainingDraftOwner("user-1", "project-1"));
+  const { user, view } = await prepare();
+  await check();
+  await user.click(screen.getByRole("button", { name: "开始训练" }));
+  await screen.findByText("连接中断");
+  const saved = JSON.parse(localStorage.getItem(key)!);
+  saveTrainingDraft({
+    ...saved,
+    pending: undefined,
+    pendingStudy: {
+      base: saved.pending.body,
+      grid: { batch: [4, 8] },
+      objective: "metrics/mAP50-95",
+      direction: "maximize",
+      budgets: { max_trials: 2, max_planned_epochs: 100, max_native_seconds: 3600 },
+      preview_digest: "a".repeat(64),
+    },
+  });
+  view.unmount();
+
+  vi.spyOn(decisionDialogs, "confirmDialog").mockResolvedValueOnce(true);
+  mount();
+  const discardButton = await screen.findByRole("button", { name: /放弃/ });
+  await user.click(discardButton);
+
+  await waitFor(() => {
+    const after = JSON.parse(localStorage.getItem(key)!);
+    expect(after.pending).toBeUndefined();
+    expect(after.pendingStudy).toBeUndefined();
+  });
+  expect(screen.getByRole("button", { name: "检查训练配置" })).toBeEnabled();
+});
+
+it("disables 上一步 while creating a training run", async () => {
+  const gate = deferred<Awaited<ReturnType<typeof trainingRunsApi.create>>>();
+  vi.mocked(trainingRunsApi.create).mockReturnValueOnce(gate.promise);
+  const { user } = await prepare();
+  await check();
+  await user.click(screen.getByRole("button", { name: "开始训练" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "上一步" })).toBeDisabled());
+  await act(async () => {
+    gate.reject(new Error("中断"));
+  });
+  await waitFor(() => expect(screen.getByRole("button", { name: "上一步" })).toBeEnabled());
+});

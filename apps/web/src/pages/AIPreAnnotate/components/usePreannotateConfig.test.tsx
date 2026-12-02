@@ -145,4 +145,34 @@ describe("project catalog selection", () => {
     expect(result.current.configReady).toBe(false);
     expect(result.current.buildArgs("overwrite")).toBeNull();
   });
+
+  it("preserves user params and class filters across background refetches with identical schema", () => {
+    const { result, rerender } = useConfig();
+    act(() => result.current.setCatalogModel("trained:first"));
+    act(() => {
+      result.current.onParamsChange({ conf: 0.77 });
+      result.current.setSelectedClassIdx(new Set([0]));
+    });
+    const refreshedModel = {
+      ...model("trained:first", "digest-a"),
+      placements: [
+        {
+          ready: true,
+          registry_id: "qualified-backend",
+          deployment_id: "deployment",
+          params: { type: "object", properties: { conf: { type: "number", default: 0.25 } } },
+        },
+      ],
+    };
+    mocks.catalog = {
+      ...mocks.catalog,
+      data: {
+        items: [refreshedModel],
+        current_release: { entry_id: "trained:first", deployment_id: "deployment" },
+      },
+    };
+    rerender({ backend: null });
+    expect(result.current.paramsValue).toEqual({ conf: 0.77 });
+    expect(Array.from(result.current.selectedClassIdx)).toEqual([0]);
+  });
 });

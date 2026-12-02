@@ -5,13 +5,19 @@ import { BugReportDrawer } from "./BugReportDrawer";
 
 const mocks = vi.hoisted(() => ({
   pushToast: vi.fn(),
+  confirmDialog: vi.fn(),
   listMine: vi.fn(),
   get: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  delete: vi.fn(),
   addComment: vi.fn(),
   upload: vi.fn(),
   download: vi.fn(),
+}));
+
+vi.mock("@/components/ui/decisionDialog", () => ({
+  confirmDialog: mocks.confirmDialog,
 }));
 
 vi.mock("@/components/ui/Toast", () => ({
@@ -74,7 +80,7 @@ vi.mock("@/api/bug-reports", () => ({
     get: mocks.get,
     create: mocks.create,
     update: mocks.update,
-    delete: vi.fn(),
+    delete: mocks.delete,
     addComment: mocks.addComment,
     downloadAttachment: mocks.download,
   },
@@ -87,11 +93,13 @@ describe("BugReportDrawer", () => {
     mocks.upload.mockReset();
     mocks.download.mockReset();
     mocks.pushToast.mockClear();
-    mocks.listMine.mockResolvedValue({ items: [], total: 0 });
+    mocks.listMine.mockReset().mockResolvedValue({ items: [], total: 0 });
     mocks.get.mockReset();
     mocks.create.mockReset();
     mocks.create.mockResolvedValue({});
     mocks.update.mockReset().mockResolvedValue({});
+    mocks.delete.mockReset().mockResolvedValue({});
+    mocks.confirmDialog.mockReset().mockResolvedValue(true);
     mocks.addComment.mockReset().mockResolvedValue({});
     delete (window as unknown as { __videoWorkbenchDiagnostics?: unknown })
       .__videoWorkbenchDiagnostics;
@@ -629,5 +637,114 @@ describe("BugReportDrawer", () => {
         }),
       ]),
     );
+  });
+
+  it("does not fire concurrent listMine when opening with focusBugId and loads list on back", async () => {
+    mocks.get.mockRejectedValueOnce(new Error("not found"));
+    mocks.listMine.mockResolvedValue({
+      items: [
+        {
+          id: "b-1",
+          display_id: "B-1",
+          title: "Existing bug",
+          severity: "medium",
+          status: "new",
+          created_at: "2026-06-01T00:00:00Z",
+        },
+      ],
+      total: 1,
+    });
+
+    render(<BugReportDrawer open focusBugId="missing-bug" onClose={() => {}} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("加载失败，请重试");
+    expect(mocks.listMine).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(await screen.findByText("B-1: Existing bug")).toBeInTheDocument();
+    expect(mocks.listMine).toHaveBeenCalledTimes(1);
+  });
+
+  it("guards handleUpdate and handleDelete against reentrancy and stale account switches", async () => {
+    const detail = {
+      id: "bug-42",
+      display_id: "B-42",
+      title: "Original title",
+      description: "Original description",
+      severity: "high",
+      status: "new",
+      route: "/dashboard",
+      created_at: "2026-06-01T00:00:00Z",
+      reopen_count: 0,
+      attachments: [],
+      comments: [],
+    };
+    mocks.get.mockResolvedValue(detail);
+
+    let finishUpdate!: (v: unknown) => void;
+    mocks.update.mockReturnValue(
+      new Promise((resolve) => {
+        finishUpdate = resolve;
+      }),
+    );
+
+    render(<BugReportDrawer open focusBugId="bug-42" onClose={() => {}} />);
+    await screen.findByText("Original title");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const form = document.querySelector("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useAuthStore.getState().setAuth("other-token", { id: "other-user" } as never);
+    });
+    await act(async () => {
+      finishUpdate({});
+    });
+    expect(mocks.pushToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ msg: "反馈已更新" }),
+    );
+  });
+
+  it("guards handleDelete against reentrant double-clicks and stale session", async () => {
+    const detail = {
+      id: "bug-99",
+      display_id: "B-99",
+      title: "Delete target",
+      description: "Desc",
+      severity: "low",
+      status: "new",
+      route: "/dashboard",
+      created_at: "2026-06-01T00:00:00Z",
+      reopen_count: 0,
+      attachments: [],
+      comments: [],
+    };
+    mocks.get.mockResolvedValue(detail);
+
+    let finishConfirm!: (v: boolean) => void;
+    mocks.confirmDialog.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        finishConfirm = resolve;
+      }),
+    );
+
+    render(<BugReportDrawer open focusBugId="bug-99" onClose={() => {}} />);
+    await screen.findByText("Delete target");
+
+    const delBtn = screen.getByRole("button", { name: "删除" });
+    fireEvent.click(delBtn);
+    fireEvent.click(delBtn);
+    expect(mocks.confirmDialog).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useAuthStore.getState().setAuth("switched-token", { id: "switched-user" } as never);
+    });
+    await act(async () => {
+      finishConfirm(true);
+    });
+    expect(mocks.delete).not.toHaveBeenCalled();
   });
 });

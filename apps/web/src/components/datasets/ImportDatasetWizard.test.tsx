@@ -26,8 +26,16 @@ vi.mock("@/hooks/useDatasets", () => ({
   }),
 }));
 
+const mockAsyncJobState = vi.hoisted(() => ({
+  data: undefined as any,
+  isLoading: false,
+  isError: false,
+  error: null as unknown,
+  refetch: vi.fn(),
+}));
+
 vi.mock("@/hooks/useAsyncJob", () => ({
-  useAsyncJob: () => ({ data: undefined, isLoading: false }),
+  useAsyncJob: () => mockAsyncJobState,
 }));
 
 vi.mock("@/hooks/useStorageConnections", () => ({
@@ -59,6 +67,7 @@ vi.mock("@/api/datasets", () => ({
 }));
 
 vi.mock("@/utils/uploadQueue", () => ({
+  UPLOAD_ABORTED_MESSAGE: "上传已取消",
   putWithProgress: vi.fn().mockResolvedValue(undefined),
   runUploadQueue: vi
     .fn()
@@ -139,10 +148,16 @@ describe("ImportDatasetWizard", () => {
       user: { id: "wizard-user", role: "super_admin" } as any,
     });
     mockStorage.connections = [{ id: "c1", name: "Conn", kind: "s3", scope: "global" }];
+    mockAsyncJobState.data = undefined;
+    mockAsyncJobState.isLoading = false;
+    mockAsyncJobState.isError = false;
+    mockAsyncJobState.error = null;
+    mockAsyncJobState.refetch.mockReset();
     mockCreateDatasetMutateAsync.mockReset().mockResolvedValue({ id: "ds-new", name: "Test DS" });
     mockCreateDatasetReset.mockReset();
     mockImportFromConnectionMutateAsync.mockReset();
     mockPushToast.mockReset();
+    vi.mocked(confirmDialog).mockReset();
     vi.mocked(datasetsApi.uploadZip).mockReset().mockResolvedValue({
       added: 5,
       deduped: 0,
@@ -161,8 +176,9 @@ describe("ImportDatasetWizard", () => {
     complete.mockClear();
     vi.mocked(runUploadQueue).mockImplementationOnce(async (tasks, map, options) => {
       const task = tasks[0];
-      await expect(task.worker({ aborted: false }, () => {})).rejects.toThrow("response lost");
-      await task.worker({ aborted: false }, () => {});
+      const signal = new AbortController().signal;
+      await expect(task.worker(signal, () => {})).rejects.toThrow("response lost");
+      await task.worker(signal, () => {});
       map.get(task.id)!.status = "done";
       options?.onUpdate?.();
     });
@@ -547,5 +563,77 @@ describe("ImportDatasetWizard", () => {
   it("open=false 时 wizard 不渲染内容", () => {
     renderUI({ open: false });
     expect(screen.queryByText("选择来源")).not.toBeInTheDocument();
+  });
+
+  it("Step3Connection 展示轮询错误并解锁查看按钮，支持重试查询", async () => {
+    mockImportFromConnectionMutateAsync.mockResolvedValueOnce({ job_id: "job-err-1" });
+    mockAsyncJobState.isError = true;
+    mockAsyncJobState.error = new Error("轮询接口 503");
+
+    renderUI({ datasetId: "existing-ds" });
+    fireEvent.click(screen.getByRole("tab", { name: /连接器导入/ }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "c1" } });
+    fireEvent.click(screen.getByRole("button", { name: /开始导入/ }));
+
+    expect(await screen.findByText("状态查询失败")).toBeInTheDocument();
+    expect(screen.getByText("轮询接口 503")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看数据集" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试查询" }));
+    expect(mockAsyncJobState.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("skipCreate 快速双击上传入口只启动一次并发上传", async () => {
+    let resolveQueue!: () => void;
+    vi.mocked(runUploadQueue)
+      .mockReset()
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveQueue = resolve;
+          }),
+      );
+
+    renderUI({ datasetId: "existing-ds" });
+    pickFile();
+    const btn = screen.getByRole("button", { name: /开始上传/ });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(runUploadQueue).toHaveBeenCalledTimes(1));
+    resolveQueue();
+  });
+
+  it("上传进行中关闭弹窗会确认并中止 AbortSignal", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let releaseQueue!: () => void;
+    vi.mocked(runUploadQueue)
+      .mockReset()
+      .mockImplementation(async (_tasks, _map, opts) => {
+        capturedSignal = opts?.signal;
+        await new Promise<void>((resolve) => {
+          releaseQueue = resolve;
+          opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      });
+    const onClose = vi.fn();
+    vi.mocked(confirmDialog).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    renderUI({ datasetId: "existing-ds", onClose });
+    pickFile();
+    fireEvent.click(screen.getByRole("button", { name: /开始上传/ }));
+    await waitFor(() => expect(capturedSignal).toBeDefined());
+
+    const closeButtons = screen.getAllByRole("button", { name: "关闭" });
+    fireEvent.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(1));
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(2));
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    releaseQueue();
   });
 });

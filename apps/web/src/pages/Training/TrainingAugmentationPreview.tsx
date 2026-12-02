@@ -83,14 +83,29 @@ function PreviewContent({
   const [count, setCount] = useState(1);
   const [result, setResult] = useState<TrainingPreviewOut | null>(null);
   const [error, setError] = useState("");
+  const [pollFailed, setPollFailed] = useState(false);
   const [sending, setSending] = useState(false);
   const [pollRetry, setPollRetry] = useState(0);
   const [selected, setSelected] = useState(0);
   const [sourceId, setSourceId] = useState("");
   const controller = useRef<AbortController | null>(null);
+  const pollController = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
   const sequence = useRef(0);
   const request = useRef<TrainingPreviewCreate | null>(null);
   const alive = useRef(true);
+  const abortAllRequests = () => {
+    controller.current?.abort();
+    controller.current = null;
+    pollController.current?.abort();
+    pollController.current = null;
+  };
+  const replaceActionController = () => {
+    controller.current?.abort();
+    const next = new AbortController();
+    controller.current = next;
+    return next;
+  };
   const caps = useQuery({
     queryKey: ["training-preview-capability", owner.key, projectId],
     queryFn: ({ signal }) => trainingPreviewsApi.capabilities(projectId, { signal }),
@@ -102,7 +117,8 @@ function PreviewContent({
     alive.current = true;
     return () => {
       alive.current = false;
-      controller.current?.abort();
+      sendingRef.current = false;
+      abortAllRequests();
     };
   }, []);
   useEffect(() => {
@@ -111,8 +127,10 @@ function PreviewContent({
     const timer = setTimeout(
       () => {
         sequence.current += 1;
-        controller.current?.abort();
+        abortAllRequests();
+        sendingRef.current = false;
         setSending(false);
+        setPollFailed(false);
         setResult({ ...result, status: "expired", report: null });
       },
       Math.max(0, remaining),
@@ -133,10 +151,12 @@ function PreviewContent({
     (value.status !== "succeeded" || !!value.report);
   const invalidate = () => {
     sequence.current += 1;
-    controller.current?.abort();
+    abortAllRequests();
     request.current = null;
+    sendingRef.current = false;
     setResult(null);
     setError("");
+    setPollFailed(false);
     setSending(false);
     setSelected(0);
     setSourceId("");
@@ -147,10 +167,20 @@ function PreviewContent({
     /^\d+$/.test(epoch) &&
     Number(epoch) >= 1 &&
     Number(epoch) <= epochs;
-  const generating = !!result && active.has(result.status);
+  const hasActivePreview = !!result && active.has(result.status);
+  const generating = hasActivePreview && !pollFailed;
 
   const generate = async (retry = false) => {
-    if (sending || generating || !validControls || disabled || !caps.data?.online) return;
+    if (
+      sendingRef.current ||
+      sending ||
+      generating ||
+      !validControls ||
+      disabled ||
+      !caps.data?.online
+    ) {
+      return;
+    }
     const body =
       retry && request.current
         ? request.current
@@ -163,10 +193,13 @@ function PreviewContent({
           };
     request.current = body;
     const ticket = ++sequence.current;
-    controller.current?.abort();
-    const pending = (controller.current = new AbortController());
+    pollController.current?.abort();
+    pollController.current = null;
+    const pending = replaceActionController();
+    sendingRef.current = true;
     setSending(true);
     setError("");
+    setPollFailed(false);
     setResult(null);
     setSelected(0);
     setSourceId("");
@@ -178,7 +211,10 @@ function PreviewContent({
     } catch (reason) {
       if (owns(ticket) && !pending.signal.aborted) setError(message(reason));
     } finally {
-      if (owns(ticket)) setSending(false);
+      if (owns(ticket)) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   };
 
@@ -186,7 +222,9 @@ function PreviewContent({
     if (!result || !active.has(result.status) || !request.current) return;
     const ticket = sequence.current;
     const body = request.current;
+    pollController.current?.abort();
     const pending = new AbortController();
+    pollController.current = pending;
     const timer = setTimeout(() => {
       void trainingPreviewsApi
         .get(projectId, result.id, { signal: pending.signal })
@@ -199,26 +237,37 @@ function PreviewContent({
           )
             throw new Error("预览输入身份不符，请重新生成");
           setError("");
+          setPollFailed(false);
           setResult(value);
         })
         .catch((reason: unknown) => {
-          if (owns(ticket) && !pending.signal.aborted) setError(message(reason));
+          if (owns(ticket) && !pending.signal.aborted) {
+            setPollFailed(true);
+            setError(message(reason));
+          }
         });
     }, 1000);
     return () => {
       clearTimeout(timer);
       pending.abort();
+      if (pollController.current === pending) {
+        pollController.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, owner, projectId, pollRetry]);
 
   const cancel = async () => {
-    if (!result || sending) return;
+    if (!result || sendingRef.current || sending) return;
     const ticket = sequence.current;
     const body = request.current;
-    const pending = (controller.current = new AbortController());
+    pollController.current?.abort();
+    pollController.current = null;
+    const pending = replaceActionController();
+    sendingRef.current = true;
     setSending(true);
     setError("");
+    setPollFailed(false);
     try {
       const value = await trainingPreviewsApi.cancel(projectId, result.id, {
         signal: pending.signal,
@@ -230,7 +279,10 @@ function PreviewContent({
     } catch (reason) {
       if (owns(ticket) && !pending.signal.aborted) setError(message(reason));
     } finally {
-      if (owns(ticket)) setSending(false);
+      if (owns(ticket)) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   };
 
@@ -348,7 +400,7 @@ function PreviewContent({
               <RefreshCw className="size-3.5" />
               更换预览种子
             </Button>
-            {generating && (
+            {hasActivePreview && (
               <Button
                 size="sm"
                 disabled={sending || result.status === "cancelling"}
@@ -370,7 +422,15 @@ function PreviewContent({
               <Button
                 size="sm"
                 className="mt-2"
-                onClick={() => (result ? setPollRetry((value) => value + 1) : void generate(true))}
+                onClick={() => {
+                  if (result) {
+                    setPollFailed(false);
+                    setError("");
+                    setPollRetry((value) => value + 1);
+                  } else {
+                    void generate(true);
+                  }
+                }}
               >
                 {result ? "重试读取预览" : "重试原请求"}
               </Button>

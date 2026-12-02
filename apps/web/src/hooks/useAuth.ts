@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useReducer, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { authApi, type LoginPayload } from "../api/auth";
@@ -11,7 +11,15 @@ import {
   type OfflineQueueScope,
 } from "../pages/Workbench/state/offlineQueue";
 import { isCurrentAuthOwner, useAuthStore } from "../stores/authStore";
-import { clearProactiveLogout, markProactiveLogout } from "../utils/authRedirect";
+import {
+  IDLE_LOGOUT_STATE,
+  isLogoutInFlight,
+  logoutReducer,
+  type LogoutAction,
+  type LogoutState,
+} from "./logoutState";
+
+export type { LogoutAction, LogoutState } from "./logoutState";
 
 export function useLogin() {
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -19,13 +27,8 @@ export function useLogin() {
   return useMutation({
     mutationFn: async (payload: LoginPayload) => {
       const { access_token } = await authApi.login(payload);
-      localStorage.setItem("token", access_token);
-      const user = await authApi.me().catch((err) => {
-        localStorage.removeItem("token");
-        throw err;
-      });
+      const user = await authApi.me(access_token);
       setAuth(access_token, user);
-      clearProactiveLogout();
       return user;
     },
   });
@@ -45,6 +48,7 @@ export interface LogoutController {
   prompt: LogoutPrompt | null;
   syncError: string | null;
   isLoggingOut: boolean;
+  state: LogoutState;
 }
 
 function scopeForUser(userId: string): OfflineQueueScope {
@@ -82,120 +86,160 @@ async function flushLogoutOperation(op: OfflineOp, scope: OfflineQueueScope): Pr
 
 export function useLogout(): LogoutController {
   const clearLocal = useAuthStore((s) => s.logout);
+  const beginLogout = useAuthStore((s) => s.beginLogout);
   const navigate = useNavigate();
-  const [prompt, setPrompt] = useState<LogoutPrompt | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [state, rawDispatch] = useReducer(logoutReducer, IDLE_LOGOUT_STATE);
+  const stateRef = useRef<LogoutState>(IDLE_LOGOUT_STATE);
+
+  const transition = useCallback((action: LogoutAction): LogoutState => {
+    const next = logoutReducer(stateRef.current, action);
+    stateRef.current = next;
+    rawDispatch(action);
+    return next;
+  }, []);
 
   const completeLogout = useCallback(
     async (ownerId?: string) => {
       const currentUserId = useAuthStore.getState().user?.id;
-      if (ownerId && !isCurrentAuthOwner(ownerId)) return;
-      markProactiveLogout();
-      if (currentUserId) await authApi.logout().catch(() => {});
+      if (ownerId && !isCurrentAuthOwner(ownerId)) {
+        transition({ type: "RESET" });
+        return;
+      }
+      if (ownerId) {
+        beginLogout(ownerId);
+      }
+      if (currentUserId) {
+        await authApi.logout().catch(() => {});
+      }
       const next = useAuthStore.getState();
-      if (ownerId && next.token !== null && !isCurrentAuthOwner(ownerId)) return;
-      if (!ownerId && next.token !== null && next.user?.id !== currentUserId) return;
-      clearLocal();
+      if (ownerId && next.token !== null && !isCurrentAuthOwner(ownerId)) {
+        transition({ type: "RESET" });
+        return;
+      }
+      if (!ownerId && next.token !== null && next.user?.id !== currentUserId) {
+        transition({ type: "RESET" });
+        return;
+      }
+      clearLocal({ reason: "proactive" });
+      transition({ type: "RESET" });
       navigate("/login", { replace: true });
     },
-    [clearLocal, navigate],
+    [beginLogout, clearLocal, navigate, transition],
   );
 
   const requestLogout = useCallback(async () => {
+    if (stateRef.current.kind !== "idle") return;
     const ownerId = useAuthStore.getState().user?.id;
     if (!ownerId) {
-      markProactiveLogout();
-      clearLocal();
+      transition({ type: "START_LOGOUT", ownerId: "" });
+      clearLocal({ reason: "proactive" });
+      transition({ type: "RESET" });
       navigate("/login", { replace: true });
       return;
     }
-    markProactiveLogout();
-    setIsLoggingOut(true);
+    transition({ type: "START_CHECK", ownerId });
     try {
       const pendingCount = await offlineQueueCount(scopeForUser(ownerId));
       if (useAuthStore.getState().user?.id !== ownerId) {
+        transition({ type: "RESET" });
         return;
       }
       if (pendingCount > 0) {
-        setSyncError(null);
-        setPrompt({ userId: ownerId, pendingCount });
+        transition({ type: "PROMPT", ownerId, pendingCount, error: null });
         return;
       }
+      transition({ type: "START_LOGOUT", ownerId });
       await completeLogout(ownerId);
     } catch {
       if (isCurrentAuthOwner(ownerId)) {
-        setPrompt({ userId: ownerId, pendingCount: null });
-        setSyncError("无法读取本机待同步记录，请重试，或明确选择保留记录并退出");
+        transition({
+          type: "PROMPT",
+          ownerId,
+          pendingCount: null,
+          error: "无法读取本机待同步记录，请重试，或明确选择保留记录并退出",
+        });
+      } else {
+        transition({ type: "RESET" });
       }
-    } finally {
-      setIsLoggingOut(false);
     }
-  }, [clearLocal, completeLogout, navigate]);
+  }, [clearLocal, completeLogout, navigate, transition]);
 
   const confirmLogout = useCallback(
     async (decision: LogoutDecision) => {
-      const pending = prompt;
-      if (!pending) return;
-      setIsLoggingOut(true);
+      const current = stateRef.current;
+      if (current.kind !== "prompting") return;
+      const { ownerId } = current;
+      if (decision === "keep") {
+        transition({ type: "START_LOGOUT", ownerId });
+        await completeLogout(ownerId);
+        return;
+      }
+      if (!isCurrentAuthOwner(ownerId)) {
+        transition({ type: "RESET" });
+        return;
+      }
+      transition({ type: "START_SYNC", ownerId });
       try {
-        if (decision === "keep") {
-          setPrompt(null);
-          setSyncError(null);
-          await completeLogout(pending.userId);
-          return;
-        }
-        if (!isCurrentAuthOwner(pending.userId)) {
-          setPrompt(null);
-          setSyncError(null);
-          return;
-        }
         let result: { ok: number; failed: number };
         try {
-          const scope = scopeForUser(pending.userId);
+          const scope = scopeForUser(ownerId);
           result = await drainOfflineQueue((op) => flushLogoutOperation(op, scope), scope);
         } catch (error) {
-          if (!isCurrentAuthOwner(pending.userId)) {
-            setPrompt(null);
-            setSyncError(null);
+          if (!isCurrentAuthOwner(ownerId)) {
+            transition({ type: "RESET" });
             return;
           }
-          setSyncError(`同步失败：${error instanceof Error ? error.message : String(error)}`);
+          transition({
+            type: "SYNC_FAILED",
+            ownerId,
+            error: `同步失败：${error instanceof Error ? error.message : String(error)}`,
+          });
           return;
         }
-        if (!isCurrentAuthOwner(pending.userId)) {
-          setPrompt(null);
-          setSyncError(null);
+        if (!isCurrentAuthOwner(ownerId)) {
+          transition({ type: "RESET" });
           return;
         }
-        const remaining = await offlineQueueCount(scopeForUser(pending.userId));
+        const remaining = await offlineQueueCount(scopeForUser(ownerId));
         if (result.failed > 0 || remaining > 0) {
-          setSyncError("仍有操作未同步，请重试或保留记录并退出");
+          transition({
+            type: "SYNC_FAILED",
+            ownerId,
+            error: "仍有操作未同步，请重试或保留记录并退出",
+          });
           return;
         }
-        setPrompt(null);
-        setSyncError(null);
-        await completeLogout(pending.userId);
+        transition({ type: "START_LOGOUT", ownerId });
+        await completeLogout(ownerId);
       } catch {
-        if (isCurrentAuthOwner(pending.userId)) {
-          setSyncError("无法确认本机记录已同步，请重试或保留记录并退出");
+        if (isCurrentAuthOwner(ownerId)) {
+          transition({
+            type: "SYNC_FAILED",
+            ownerId,
+            error: "无法确认本机记录已同步，请重试或保留记录并退出",
+          });
+        } else {
+          transition({ type: "RESET" });
         }
-      } finally {
-        setIsLoggingOut(false);
       }
     },
-    [completeLogout, prompt],
+    [completeLogout, transition],
   );
 
   const cancelLogout = useCallback(() => {
-    if (!isLoggingOut) {
-      setPrompt(null);
-      setSyncError(null);
-      clearProactiveLogout();
+    if (stateRef.current.kind === "prompting") {
+      transition({ type: "CANCEL" });
     }
-  }, [isLoggingOut]);
+  }, [transition]);
 
-  return { requestLogout, confirmLogout, cancelLogout, prompt, syncError, isLoggingOut };
+  const prompt: LogoutPrompt | null =
+    state.kind === "prompting" || state.kind === "syncing"
+      ? { userId: state.ownerId, pendingCount: state.pendingCount }
+      : null;
+  const syncError = state.kind === "prompting" ? state.error : null;
+  const isLoggingOut = isLogoutInFlight(state);
+
+  return { requestLogout, confirmLogout, cancelLogout, prompt, syncError, isLoggingOut, state };
 }
 
 export function useLogoutAll() {

@@ -1,7 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it } from "vitest";
 import type { MeResponse } from "@/api/auth";
-import { clearProactiveLogout, isProactiveLogout } from "@/utils/authRedirect";
 import { bindAuthQueryCache } from "./authQueryCache";
 import { bindAuthStorage, useAuthStore } from "./authStore";
 
@@ -68,7 +67,6 @@ it("adopts another tab's complete identity and clears the previous account cache
 it("adopts another tab's proactive logout intent (Issue #123)", () => {
   useAuthStore.getState().setAuth("alice-token", { id: "alice" } as MeResponse);
   const unbindStorage = bindAuthStorage();
-  clearProactiveLogout();
 
   localStorage.removeItem("token");
   localStorage.setItem(
@@ -80,11 +78,14 @@ it("adopts another tab's proactive logout intent (Issue #123)", () => {
   );
 
   expect(useAuthStore.getState().token).toBeNull();
-  expect(isProactiveLogout()).toBe(true);
+  expect(useAuthStore.getState().session).toEqual({
+    status: "anonymous",
+    logoutReason: "proactive",
+  });
 
   unbindStorage();
   useAuthStore.getState().logout();
-  clearProactiveLogout();
+  useAuthStore.getState().clearLogoutReason();
 });
 
 it("clears and cancels private queries when the same account rotates its token", async () => {

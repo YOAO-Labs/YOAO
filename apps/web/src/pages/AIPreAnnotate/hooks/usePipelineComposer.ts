@@ -95,21 +95,27 @@ export function usePipelineComposer(args: UsePipelineComposerArgs): UsePipelineC
       const target = stagesGraph.find((e) => e.sid === sid);
       if (!target || target.parentSid == null || sid === SOURCE_SID) return;
       const kids = descendantsOf(stagesGraph, sid);
+      const dead = new Set<string>([sid, ...kids]);
       if (kids.size > 0) onCascadeDelete?.(kids.size);
+      for (const deadSid of dead) {
+        delete stagePayloadsRef.current[deadSid];
+        delete stageCapsRef.current[deadSid];
+      }
       setStagesGraph((g) => {
-        const dead = new Set([sid]);
+        const allDead = new Set<string>(dead);
         for (let changed = true; changed; ) {
           changed = false;
           for (const e of g) {
-            if (e.parentSid != null && dead.has(e.parentSid) && !dead.has(e.sid)) {
-              dead.add(e.sid);
+            if (e.parentSid != null && allDead.has(e.parentSid) && !allDead.has(e.sid)) {
+              allDead.add(e.sid);
               changed = true;
             }
           }
         }
-        setSelectedSid((cur) => (dead.has(cur) ? SOURCE_SID : cur));
-        return g.filter((e) => !dead.has(e.sid));
+        return g.filter((e) => !allDead.has(e.sid));
       });
+      setSelectedSid((cur) => (dead.has(cur) ? SOURCE_SID : cur));
+      setStageTick((n) => n + 1);
     },
     [stagesGraph, onCascadeDelete],
   );

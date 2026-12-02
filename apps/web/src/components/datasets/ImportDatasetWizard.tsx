@@ -2,7 +2,7 @@ import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/fi
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -29,26 +29,28 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { datasetsApi } from "@/api/datasets";
 import { ApiError } from "@/api/client";
 import { AxisConventionPicker } from "@/components/datasets/AxisConventionPicker";
-import { putWithProgress, runUploadQueue, type QueueItem } from "@/utils/uploadQueue";
-import type { DatasetResponse } from "@/api/datasets";
+import {
+  putWithProgress,
+  runUploadQueue,
+  UPLOAD_ABORTED_MESSAGE,
+  type QueueItem,
+} from "@/utils/uploadQueue";
 import type { AsyncJob } from "@/api/asyncJobs";
 import type { LidarAxisConvention } from "@/pages/Workbench/stages/three-d/geometry/axisConvention";
+import {
+  createInitialWizardState,
+  importDatasetWizardReducer,
+  isSourceReady,
+  snapshotQueueItems,
+  type ConnectionSource,
+  type Step,
+  type UploadMode,
+  type WizardSource,
+  type ZipResult,
+} from "./importDatasetWizardState";
 import styles from "./ImportDatasetWizard.module.css";
 
-type Step = 1 | 2 | 3;
-type UploadMode = "files" | "zip" | "connection";
-
 const ZIP_MAX_BYTES = 200 * 1024 * 1024;
-
-interface ZipResult {
-  added: number;
-  deduped: number;
-  skipped: number;
-  errors: Array<{ name: string; error: string }>;
-  total_in_zip: number;
-  linked_tasks: number;
-  scene_inference_notes: string[];
-}
 
 interface Props {
   open: boolean;
@@ -71,10 +73,6 @@ const STEP_LABELS: Record<Step, string> = {
   2: "基本信息",
   3: "导入完成",
 };
-
-function lastPathSegment(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? "";
-}
 
 function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
@@ -111,33 +109,17 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
   const importFromConnection = useImportFromConnection();
 
   const skipCreate = !!datasetId;
-  const [step, setStep] = useState<Step>(1);
-  const [mode, setMode] = useState<UploadMode>("files");
-  const [name, setName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  const [description, setDescription] = useState("");
-  const [dataType, setDataType] = useState("image");
-  const [axisConvention, setAxisConvention] = useState<LidarAxisConvention>("iso_8855");
-  const [isTemporal, setIsTemporal] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
-  const [zipFile, setZipFile] = useState<File | null>(null);
-  const [zipProgress, setZipProgress] = useState(0);
-  const [zipResult, setZipResult] = useState<ZipResult | null>(null);
-  const [zipError, setZipError] = useState<string | null>(null);
-  const [connectionId, setConnectionId] = useState("");
-  const [sourcePath, setSourcePath] = useState("");
-  const [recursive, setRecursive] = useState(true);
-  const [includeGlobs, setIncludeGlobs] = useState("");
+  const [state, dispatch] = useReducer(
+    importDatasetWizardReducer,
+    undefined,
+    createInitialWizardState,
+  );
   const [storedDrafts, setStoredDrafts] = useState<StoredImportTextDraft[]>([]);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<StoredImportTextDraft | null>(null);
-  const [connectionJobId, setConnectionJobId] = useState<string | null>(null);
-  const [connectionImportError, setConnectionImportError] = useState<string | null>(null);
-  const [connectionImportRetryable, setConnectionImportRetryable] = useState(false);
-  const [created, setCreated] = useState<DatasetResponse | null>(null);
-  const [items, setItems] = useState<Map<string, QueueItem>>(new Map());
-  const [running, setRunning] = useState(false);
-  const tickRef = useRef(0);
+
+  const submitLockRef = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const createAttemptRef = useRef<{ request: string; key: string } | null>(null);
   const connectionImportAttemptRef = useRef<{ request: string; key: string } | null>(null);
   const zipUploadAttemptRef = useRef<{
@@ -145,41 +127,24 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     file: File;
     key: string;
   } | null>(null);
-  const [, force] = useState(0);
   const activeRef = useRef(false);
 
   useEffect(() => {
     activeRef.current = open;
     return () => {
       activeRef.current = false;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      submitLockRef.current = false;
     };
   }, [open]);
 
   useEffect(() => {
     if (!open) {
-      setStep(1);
-      setMode("files");
-      setName("");
-      setNameTouched(false);
-      setDescription("");
-      setDataType("image");
-      setAxisConvention("iso_8855");
-      setIsTemporal(false);
-      setFiles([]);
-      setZipFile(null);
-      setZipProgress(0);
-      setZipResult(null);
-      setZipError(null);
-      setConnectionId("");
-      setSourcePath("");
-      setRecursive(true);
-      setIncludeGlobs("");
-      setConnectionJobId(null);
-      setConnectionImportError(null);
-      setConnectionImportRetryable(false);
-      setCreated(null);
-      setItems(new Map());
-      setRunning(false);
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      submitLockRef.current = false;
+      dispatch({ type: "RESET" });
       createAttemptRef.current = null;
       connectionImportAttemptRef.current = null;
       zipUploadAttemptRef.current = null;
@@ -189,17 +154,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
   }, [open]);
 
   const applyDraft = (draft: ImportTextDraft) => {
-    setMode(draft.mode);
-    setName(draft.name);
-    setNameTouched(draft.nameTouched);
-    setDescription(draft.description);
-    setDataType(draft.dataType);
-    setAxisConvention(draft.axisConvention as LidarAxisConvention);
-    setIsTemporal(draft.isTemporal);
-    setConnectionId(draft.connectionId);
-    setSourcePath(draft.sourcePath);
-    setRecursive(draft.recursive);
-    setIncludeGlobs(draft.includeGlobs);
+    dispatch({ type: "APPLY_DRAFT", draft });
   };
 
   useEffect(() => {
@@ -264,19 +219,32 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
   };
 
   const manageStorage = () => {
+    const mode: UploadMode = state.step === 3 ? state.mode : state.source.mode;
+    const conn: ConnectionSource =
+      state.step !== 3 && state.source.mode === "connection"
+        ? state.source
+        : state.step === 3 && state.mode === "connection"
+          ? state.source
+          : {
+              mode: "connection",
+              connectionId: "",
+              sourcePath: "",
+              recursive: true,
+              includeGlobs: "",
+            };
     try {
       saveImportTextDraft(session, datasetId, {
         mode,
-        name,
-        nameTouched,
-        description,
-        dataType,
-        axisConvention,
-        isTemporal,
-        connectionId,
-        sourcePath,
-        recursive,
-        includeGlobs,
+        name: state.metadata.name,
+        nameTouched: state.metadata.nameTouched,
+        description: state.metadata.description,
+        dataType: state.metadata.dataType,
+        axisConvention: state.metadata.axisConvention,
+        isTemporal: state.metadata.isTemporal,
+        connectionId: conn.connectionId,
+        sourcePath: conn.sourcePath,
+        recursive: conn.recursive,
+        includeGlobs: conn.includeGlobs,
       });
     } catch {
       setDraftError("无法保存导入草稿，未跳转到存储配置。请检查浏览器存储或先处理已有草稿。");
@@ -298,10 +266,27 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     );
   };
 
-  const trimmedName = name.trim();
+  const trimmedName = state.metadata.name.trim();
   const nameValid = skipCreate || (trimmedName.length >= 2 && trimmedName.length <= 60);
+  const targetDatasetId = datasetId || state.created?.id;
+  const hasActiveUpload =
+    state.step === 3 && (state.mode === "files" || state.mode === "zip") && state.running;
 
-  const targetDatasetId = datasetId || created?.id;
+  const handleRequestClose = async () => {
+    if (hasActiveUpload) {
+      const confirmed = await confirmDialog({
+        tone: "danger",
+        title: "中止上传并关闭",
+        description: "当前仍有文件正在上传，关闭将中止在途传输。确定要关闭吗？",
+        confirmLabel: "中止并关闭",
+      });
+      if (!confirmed || !currentOwner() || !activeRef.current) return;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      submitLockRef.current = false;
+    }
+    onClose();
+  };
 
   const viewDataset = () => {
     const id = targetDatasetId;
@@ -316,43 +301,15 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     navigate(`/datasets/${id}?${new URLSearchParams({ return: back.pathname + back.search })}`);
   };
 
-  const handleSetName = (v: string) => {
-    setNameTouched(true);
-    setName(v);
-  };
-
-  const handleSetSourcePath = (v: string) => {
-    setSourcePath(v);
-    if (!skipCreate && !nameTouched && mode === "connection") {
-      const seg = lastPathSegment(v);
-      if (seg) setName(seg);
-    }
-  };
-
-  const handleAddFiles = (incoming: FileList | File[]) => {
-    const list = Array.from(incoming).filter((f) => f.size > 0);
-    setFiles((prev) => {
-      const seen = new Set(prev.map((file) => `${file.name}::${file.size}`));
-      const merged = [...prev];
-      for (const file of list) {
-        const key = `${file.name}::${file.size}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          merged.push(file);
-        }
-      }
-      return merged;
-    });
-  };
-
   const ensureDataset = async (current: () => boolean): Promise<string | null> => {
     if (targetDatasetId) return targetDatasetId;
     const payload = {
       name: trimmedName,
-      description: description.trim() || undefined,
-      data_type: dataType,
-      axis_convention: dataType === "point_cloud" ? axisConvention : undefined,
-      is_temporal: isTemporal || undefined,
+      description: state.metadata.description.trim() || undefined,
+      data_type: state.metadata.dataType,
+      axis_convention:
+        state.metadata.dataType === "point_cloud" ? state.metadata.axisConvention : undefined,
+      is_temporal: state.metadata.isTemporal || undefined,
     };
     const request = JSON.stringify([actorId, payload]);
     let attempt = createAttemptRef.current;
@@ -367,7 +324,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       });
       if (!current()) return null;
       if (createAttemptRef.current?.key === attempt.key) createAttemptRef.current = null;
-      setCreated(dsResp);
+      dispatch({ type: "SET_CREATED", dataset: dsResp });
       return dsResp.id;
     } catch (err) {
       if (!current()) return null;
@@ -380,193 +337,261 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     }
   };
 
-  const startFilesUpload = async () => {
+  const startFilesUpload = async (filesToUpload: File[]) => {
+    if (submitLockRef.current || !filesToUpload.length) return;
+    submitLockRef.current = true;
     const current = capture();
-    if (running || !files.length) return;
-    const dsId = await ensureDataset(current);
-    if (!dsId || !current()) return;
-
-    const map = new Map<string, QueueItem>();
-    files.forEach((_, i) => {
-      map.set(`${i}`, {
-        id: `${i}`,
-        status: "pending",
-        progress: 0,
-      });
-    });
-    setItems(map);
-    setStep(3);
-    setRunning(true);
-
-    const tasks = files.map((file, i) => {
-      const initKey = crypto.randomUUID();
-      const completeKey = crypto.randomUUID();
-      return {
-        id: `${i}`,
-        worker: async (_signal: { aborted: boolean }, onProgress: (pct: number) => void) => {
-          if (!current()) throw new Error("导入会话已结束");
-          const init = await datasetsApi.uploadInit(
-            dsId,
-            {
-              file_name: file.name,
-              content_type: file.type || "application/octet-stream",
-            },
-            { idempotencyKey: initKey },
-          );
-          await putWithProgress(init.upload_url, file, (pct) => {
-            if (current()) onProgress(pct);
-          });
-          if (!current()) throw new Error("导入会话已结束");
-          await datasetsApi.uploadComplete(dsId, init.item_id, { idempotencyKey: completeKey });
-          return init.item_id;
-        },
-      };
-    });
-
-    await runUploadQueue(tasks, map, {
-      concurrency: 3,
-      onUpdate: () => {
-        if (!current()) return;
-        tickRef.current += 1;
-        force((n) => n + 1);
-      },
-    });
-
-    if (!current()) return;
-    setRunning(false);
-    const succeeded = Array.from(map.values()).filter((it) => it.status === "done").length;
-    onUploaded?.(dsId, succeeded);
-    pushToast({
-      msg: `上传完成：成功 ${succeeded} / ${files.length}`,
-      kind: succeeded === files.length ? "success" : succeeded === 0 ? "error" : "warning",
-    });
-  };
-
-  const startZipUpload = async () => {
-    const current = capture();
-    if (running || !zipFile) return;
-    const dsId = await ensureDataset(current);
-    if (!dsId || !current()) return;
-
-    setStep(3);
-    setRunning(true);
-    setZipProgress(0);
-    setZipResult(null);
-    setZipError(null);
-
-    let attempt = zipUploadAttemptRef.current;
-    if (!attempt || attempt.datasetId !== dsId || attempt.file !== zipFile) {
-      attempt = { datasetId: dsId, file: zipFile, key: crypto.randomUUID() };
-      zipUploadAttemptRef.current = attempt;
-    }
+    dispatch({ type: "SET_SUBMITTING", submitting: true });
 
     try {
-      const res = await datasetsApi.uploadZip(
-        dsId,
-        zipFile,
-        { idempotencyKey: attempt.key },
-        (pct) => {
-          if (current()) setZipProgress(pct);
+      const dsId = await ensureDataset(current);
+      if (!dsId || !current()) {
+        if (current()) dispatch({ type: "SET_SUBMITTING", submitting: false });
+        return;
+      }
+
+      const map = new Map<string, QueueItem>();
+      filesToUpload.forEach((_, i) => {
+        map.set(`${i}`, {
+          id: `${i}`,
+          status: "pending",
+          progress: 0,
+        });
+      });
+
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      dispatch({ type: "BEGIN_FILES_UPLOAD", items: snapshotQueueItems(map) });
+
+      const tasks = filesToUpload.map((file, i) => {
+        const initKey = crypto.randomUUID();
+        const completeKey = crypto.randomUUID();
+        return {
+          id: `${i}`,
+          worker: async (signal: AbortSignal, onProgress: (pct: number) => void) => {
+            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
+            if (!current()) throw new Error("导入会话已结束");
+            const init = await datasetsApi.uploadInit(
+              dsId,
+              {
+                file_name: file.name,
+                content_type: file.type || "application/octet-stream",
+              },
+              { idempotencyKey: initKey },
+            );
+            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
+            await putWithProgress(
+              init.upload_url,
+              file,
+              (pct) => {
+                if (current() && !signal.aborted) onProgress(pct);
+              },
+              signal,
+            );
+            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
+            if (!current()) throw new Error("导入会话已结束");
+            await datasetsApi.uploadComplete(dsId, init.item_id, { idempotencyKey: completeKey });
+            return init.item_id;
+          },
+        };
+      });
+
+      await runUploadQueue(tasks, map, {
+        concurrency: 3,
+        signal: controller.signal,
+        onUpdate: () => {
+          if (!current()) return;
+          dispatch({ type: "SYNC_FILES_PROGRESS", items: snapshotQueueItems(map) });
         },
-      );
-      zipUploadAttemptRef.current = null;
+      });
+
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
       if (!current()) return;
-      setZipResult(res);
-      onUploaded?.(dsId, res.added);
+      const aborted = controller.signal.aborted;
+      dispatch({
+        type: "FINISH_FILES_UPLOAD",
+        items: snapshotQueueItems(map),
+        aborted,
+      });
+      if (aborted) return;
+      const succeeded = Array.from(map.values()).filter((it) => it.status === "done").length;
+      onUploaded?.(dsId, succeeded);
       pushToast({
-        msg: `ZIP 解包完成：新增 ${res.added} 个文件`,
-        sub: res.errors.length ? `${res.errors.length} 个失败` : undefined,
+        msg: `上传完成：成功 ${succeeded} / ${filesToUpload.length}`,
         kind:
-          res.errors.length === 0 && res.added > 0
-            ? "success"
-            : res.added === 0
-              ? "error"
-              : "warning",
+          succeeded === filesToUpload.length ? "success" : succeeded === 0 ? "error" : "warning",
       });
-    } catch (err) {
-      if (!current()) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      setZipError(msg);
-      pushToast({ msg: "ZIP 上传失败", sub: msg, kind: "error" });
     } finally {
-      if (current()) setRunning(false);
+      submitLockRef.current = false;
     }
   };
 
-  const startConnectionImport = async () => {
+  const startZipUpload = async (fileToUpload: File) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     const current = capture();
-    if (running || !connectionId) return;
-    const dsId = await ensureDataset(current);
-    if (!dsId || !current()) return;
-
-    setStep(3);
-    setRunning(true);
-    setConnectionJobId(null);
-    setConnectionImportError(null);
-
-    const globs = includeGlobs
-      .split(",")
-      .map((pattern) => pattern.trim())
-      .filter(Boolean);
-    const importPayload = {
-      connection_id: connectionId,
-      source_path: sourcePath.trim(),
-      recursive,
-      include_globs: globs,
-    };
-    const fingerprint = JSON.stringify({ datasetId: dsId, payload: importPayload });
-    let attempt = connectionImportAttemptRef.current;
-    if (!attempt || attempt.request !== fingerprint) {
-      attempt = {
-        request: fingerprint,
-        key: crypto.randomUUID(),
-      };
-      connectionImportAttemptRef.current = attempt;
-    }
-    const idempotencyKey = attempt.key;
+    if (state.step !== 3) dispatch({ type: "SET_SUBMITTING", submitting: true });
 
     try {
-      const res = await importFromConnection.mutateAsync({
-        datasetId: dsId,
-        payload: importPayload,
-        idempotencyKey,
-      });
-      if (!current()) return;
-      setConnectionJobId(res.job_id);
-      setConnectionImportRetryable(false);
-      connectionImportAttemptRef.current = null;
-    } catch (err) {
-      if (!current()) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      setConnectionImportError(msg);
-      setConnectionImportRetryable(
-        !(err instanceof ApiError) || err.status >= 500 || err.status === 409,
-      );
-      setRunning(false);
-      pushToast({ msg: "连接器导入提交失败", sub: msg, kind: "error" });
+      const dsId = await ensureDataset(current);
+      if (!dsId || !current()) {
+        if (current()) dispatch({ type: "SET_SUBMITTING", submitting: false });
+        return;
+      }
+
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      dispatch({ type: "BEGIN_ZIP_UPLOAD" });
+
+      let attempt = zipUploadAttemptRef.current;
+      if (!attempt || attempt.datasetId !== dsId || attempt.file !== fileToUpload) {
+        attempt = { datasetId: dsId, file: fileToUpload, key: crypto.randomUUID() };
+        zipUploadAttemptRef.current = attempt;
+      }
+
+      try {
+        const res = await datasetsApi.uploadZip(
+          dsId,
+          fileToUpload,
+          { idempotencyKey: attempt.key },
+          (pct) => {
+            if (current() && !controller.signal.aborted) {
+              dispatch({ type: "ZIP_PROGRESS", progress: pct });
+            }
+          },
+          controller.signal,
+        );
+        zipUploadAttemptRef.current = null;
+        if (!current()) return;
+        dispatch({ type: "ZIP_SUCCEEDED", result: res });
+        onUploaded?.(dsId, res.added);
+        pushToast({
+          msg: `ZIP 解包完成：新增 ${res.added} 个文件`,
+          sub: res.errors.length ? `${res.errors.length} 个失败` : undefined,
+          kind:
+            res.errors.length === 0 && res.added > 0
+              ? "success"
+              : res.added === 0
+                ? "error"
+                : "warning",
+        });
+      } catch (err) {
+        if (!current()) return;
+        const aborted = controller.signal.aborted;
+        const msg = err instanceof Error ? err.message : String(err);
+        dispatch({ type: "ZIP_FAILED", error: msg, aborted });
+        if (!aborted) {
+          pushToast({ msg: "ZIP 上传失败", sub: msg, kind: "error" });
+        }
+      } finally {
+        if (uploadAbortRef.current === controller) {
+          uploadAbortRef.current = null;
+        }
+      }
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
-  const isSubmitStep = skipCreate ? step === 1 : step === 2;
+  const startConnectionImport = async (connSource: ConnectionSource) => {
+    if (submitLockRef.current || !connSource.connectionId) return;
+    submitLockRef.current = true;
+    const current = capture();
+    if (state.step !== 3) dispatch({ type: "SET_SUBMITTING", submitting: true });
 
-  const startByMode = () => {
-    if (mode === "files") startFilesUpload();
-    else if (mode === "zip") startZipUpload();
-    else startConnectionImport();
+    try {
+      const dsId = await ensureDataset(current);
+      if (!dsId || !current()) {
+        if (current()) dispatch({ type: "SET_SUBMITTING", submitting: false });
+        return;
+      }
+
+      dispatch({ type: "BEGIN_CONNECTION_IMPORT" });
+
+      const globs = connSource.includeGlobs
+        .split(",")
+        .map((pattern) => pattern.trim())
+        .filter(Boolean);
+      const importPayload = {
+        connection_id: connSource.connectionId,
+        source_path: connSource.sourcePath.trim(),
+        recursive: connSource.recursive,
+        include_globs: globs,
+      };
+      const fingerprint = JSON.stringify({ datasetId: dsId, payload: importPayload });
+      let attempt = connectionImportAttemptRef.current;
+      if (!attempt || attempt.request !== fingerprint) {
+        attempt = {
+          request: fingerprint,
+          key: crypto.randomUUID(),
+        };
+        connectionImportAttemptRef.current = attempt;
+      }
+
+      try {
+        const res = await importFromConnection.mutateAsync({
+          datasetId: dsId,
+          payload: importPayload,
+          idempotencyKey: attempt.key,
+        });
+        if (!current()) return;
+        dispatch({ type: "CONNECTION_JOB_CREATED", jobId: res.job_id });
+        connectionImportAttemptRef.current = null;
+      } catch (err) {
+        if (!current()) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        dispatch({
+          type: "CONNECTION_SUBMIT_FAILED",
+          error: msg,
+          retryable: !(err instanceof ApiError) || err.status >= 500 || err.status === 409,
+        });
+        pushToast({ msg: "连接器导入提交失败", sub: msg, kind: "error" });
+      }
+    } finally {
+      submitLockRef.current = false;
+    }
+  };
+
+  const isSubmitStep = skipCreate ? state.step === 1 : state.step === 2;
+
+  const startBySource = (source: WizardSource) => {
+    if (source.mode === "files") {
+      if (source.files.length > 0) void startFilesUpload(source.files);
+      return;
+    }
+    if (source.mode === "zip") {
+      if (source.zipFile) void startZipUpload(source.zipFile);
+      return;
+    }
+    if (source.connectionId) {
+      void startConnectionImport(source);
+    }
   };
 
   const goNextOrSubmit = () => {
-    if (step === 1 && !skipCreate) setStep(2);
-    else if (isSubmitStep) startByMode();
+    if (state.step === 3) return;
+    if (state.step === 1 && !skipCreate) {
+      dispatch({ type: "GO_TO_STEP_2" });
+    } else if (isSubmitStep) {
+      startBySource(state.source);
+    }
   };
 
   const titleSuffix = datasetName ? ` · ${datasetName}` : "";
-
   const stepNums: Step[] = skipCreate ? [1, 3] : [1, 2, 3];
 
   return (
-    <Modal open={open} onClose={onClose} title={`导入数据集${titleSuffix}`} width={640}>
-      <Stepper current={step} steps={stepNums} />
+    <Modal
+      open={open}
+      onClose={() => {
+        void handleRequestClose();
+      }}
+      title={`导入数据集${titleSuffix}`}
+      width={640}
+    >
+      <Stepper current={state.step} steps={stepNums} />
       {draftError && (
         <p role="alert" className="text-sm text-status-danger">
           {draftError}
@@ -616,118 +641,111 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
         </section>
       )}
 
-      {step === 2 && !skipCreate && (
+      {state.step === 2 && !skipCreate && (
         <Step1
-          name={name}
-          description={description}
-          dataType={dataType}
-          setName={handleSetName}
-          setDescription={setDescription}
-          setDataType={(v) => {
-            setDataType(v);
-            setIsTemporal(false);
-          }}
-          axisConvention={axisConvention}
-          setAxisConvention={setAxisConvention}
-          isTemporal={isTemporal}
-          setIsTemporal={setIsTemporal}
+          name={state.metadata.name}
+          description={state.metadata.description}
+          dataType={state.metadata.dataType}
+          setName={(name) => dispatch({ type: "SET_NAME", name })}
+          setDescription={(description) => dispatch({ type: "SET_DESCRIPTION", description })}
+          setDataType={(dataType) => dispatch({ type: "SET_DATA_TYPE", dataType })}
+          axisConvention={state.metadata.axisConvention}
+          setAxisConvention={(axisConvention) =>
+            dispatch({ type: "SET_AXIS_CONVENTION", axisConvention })
+          }
+          isTemporal={state.metadata.isTemporal}
+          setIsTemporal={(isTemporal) => dispatch({ type: "SET_IS_TEMPORAL", isTemporal })}
           nameValid={nameValid}
         />
       )}
 
-      {step === 1 && (
+      {state.step === 1 && (
         <Step2
-          mode={mode}
-          setMode={(m) => {
-            setMode(m);
-            if (m !== "files") setFiles([]);
-            if (m !== "zip") {
-              setZipFile(null);
-              zipUploadAttemptRef.current = null;
-            }
-            if (m !== "connection") {
-              setConnectionId("");
-              setSourcePath("");
-              setIncludeGlobs("");
-              setConnectionJobId(null);
-              setConnectionImportError(null);
-            }
+          source={state.source}
+          setMode={(mode) => {
+            if (mode !== "zip") zipUploadAttemptRef.current = null;
+            dispatch({ type: "SET_MODE", mode });
           }}
-          files={files}
-          zipFile={zipFile}
-          connectionId={connectionId}
-          sourcePath={sourcePath}
-          recursive={recursive}
-          includeGlobs={includeGlobs}
           onManageStorage={manageStorage}
-          onAddFiles={handleAddFiles}
-          onSetZip={(f) => {
-            setZipFile(f);
+          onAddFiles={(incoming) => dispatch({ type: "ADD_FILES", incoming: Array.from(incoming) })}
+          onSetZip={(file) => {
             zipUploadAttemptRef.current = null;
+            dispatch({ type: "SET_ZIP_FILE", file });
           }}
-          onSetConnectionId={setConnectionId}
-          onSetSourcePath={handleSetSourcePath}
-          onSetRecursive={setRecursive}
-          onSetIncludeGlobs={setIncludeGlobs}
-          onRemove={(idx) => setFiles((arr) => arr.filter((_, i) => i !== idx))}
+          onSetConnectionId={(connectionId) =>
+            dispatch({ type: "SET_CONNECTION_ID", connectionId })
+          }
+          onSetSourcePath={(sourcePath) =>
+            dispatch({ type: "SET_SOURCE_PATH", sourcePath, autoFillName: !skipCreate })
+          }
+          onSetRecursive={(recursive) => dispatch({ type: "SET_RECURSIVE", recursive })}
+          onSetIncludeGlobs={(includeGlobs) =>
+            dispatch({ type: "SET_INCLUDE_GLOBS", includeGlobs })
+          }
+          onRemove={(index) => dispatch({ type: "REMOVE_FILE", index })}
         />
       )}
 
-      {step === 3 &&
-        (mode === "files" ? (
+      {state.step === 3 &&
+        (state.mode === "files" ? (
           <Step3
-            files={files}
-            items={items}
-            running={running}
-            onClose={onClose}
+            files={state.files}
+            items={state.items}
+            running={state.running}
+            aborted={state.aborted}
+            onClose={() => {
+              void handleRequestClose();
+            }}
             onView={viewDataset}
           />
-        ) : mode === "zip" ? (
+        ) : state.mode === "zip" ? (
           <Step3Zip
-            zipFile={zipFile!}
-            progress={zipProgress}
-            running={running}
-            result={zipResult}
-            error={zipError}
-            onRetry={startZipUpload}
-            onClose={onClose}
+            zipFile={state.zipFile}
+            progress={state.progress}
+            running={state.running}
+            result={state.result}
+            error={state.error}
+            onRetry={() => {
+              void startZipUpload(state.zipFile);
+            }}
+            onClose={() => {
+              void handleRequestClose();
+            }}
             onView={viewDataset}
           />
         ) : (
           <Step3Connection
-            jobId={connectionJobId}
-            submitError={connectionImportError}
-            retryable={connectionImportRetryable}
-            running={running}
-            onRetry={startConnectionImport}
+            jobId={state.jobId}
+            submitError={state.submitError}
+            retryable={state.retryable}
+            running={state.running}
+            onRetry={() => {
+              void startConnectionImport(state.source);
+            }}
             onSettled={(job) => {
               if (!currentOwner()) return;
-              setRunning(false);
+              dispatch({ type: "CONNECTION_SETTLED" });
               const added = connectionImportAdded(job);
               if (targetDatasetId) onUploaded?.(targetDatasetId, added);
             }}
-            onClose={onClose}
+            onClose={() => {
+              void handleRequestClose();
+            }}
             onView={viewDataset}
           />
         ))}
 
-      {step !== 3 && (
+      {state.step !== 3 && (
         <Footer
           isSubmitStep={isSubmitStep}
-          showPrev={!skipCreate && step === 2}
-          mode={mode}
-          canNext={
-            step === 1
-              ? mode === "files"
-                ? files.length > 0
-                : mode === "zip"
-                  ? !!zipFile
-                  : !!connectionId
-              : nameValid
-          }
-          loading={createDataset.isPending || importFromConnection.isPending}
-          onCancel={onClose}
-          onPrev={() => setStep(1)}
+          showPrev={!skipCreate && state.step === 2}
+          mode={state.source.mode}
+          canNext={state.step === 1 ? isSourceReady(state.source) : nameValid}
+          loading={state.submitting || createDataset.isPending || importFromConnection.isPending}
+          onCancel={() => {
+            void handleRequestClose();
+          }}
+          onPrev={() => dispatch({ type: "GO_TO_STEP_1" })}
           onNext={goNextOrSubmit}
         />
       )}
@@ -862,14 +880,8 @@ function Step1({
 }
 
 function Step2({
-  mode,
+  source,
   setMode,
-  files,
-  zipFile,
-  connectionId,
-  sourcePath,
-  recursive,
-  includeGlobs,
   onAddFiles,
   onSetZip,
   onSetConnectionId,
@@ -879,14 +891,8 @@ function Step2({
   onRemove,
   onManageStorage,
 }: {
-  mode: UploadMode;
+  source: WizardSource;
   setMode: (m: UploadMode) => void;
-  files: File[];
-  zipFile: File | null;
-  connectionId: string;
-  sourcePath: string;
-  recursive: boolean;
-  includeGlobs: string;
   onAddFiles: (files: FileList | File[]) => void;
   onSetZip: (f: File | null) => void;
   onSetConnectionId: (id: string) => void;
@@ -897,6 +903,7 @@ function Step2({
   onManageStorage: () => void;
 }) {
   const [zipError, setZipError] = useState<string | null>(null);
+  const files = source.mode === "files" ? source.files : [];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
 
   const handleZipPick = (f: File | null) => {
@@ -916,7 +923,7 @@ function Step2({
   return (
     <div className={styles.stackMedium}>
       <Tabs
-        value={mode}
+        value={source.mode}
         onValueChange={(next) => {
           if (next === "files" || next === "zip" || next === "connection") setMode(next);
         }}
@@ -936,7 +943,7 @@ function Step2({
         </TabsList>
       </Tabs>
 
-      {mode === "files" && (
+      {source.mode === "files" && (
         <>
           <FileInput
             multiple
@@ -957,13 +964,13 @@ function Step2({
             </FileInputDropzone>
           </FileInput>
 
-          {files.length > 0 && (
+          {source.files.length > 0 && (
             <div className={styles.filePanel}>
               <div className={styles.filePanelHeader}>
-                <span>已选 {files.length} 个文件</span>
+                <span>已选 {source.files.length} 个文件</span>
                 <span>{formatBytes(totalSize)}</span>
               </div>
-              {files.map((f, i) => (
+              {source.files.map((f, i) => (
                 <div key={`${f.name}-${i}`} className={styles.fileRow}>
                   <Icon name={iconForFile(f)} size={12} className={styles.mutedIcon} />
                   <span className={styles.fileName}>{f.name}</span>
@@ -983,7 +990,7 @@ function Step2({
         </>
       )}
 
-      {mode === "zip" && (
+      {source.mode === "zip" && (
         <>
           <FileInput
             accept=".zip,application/zip"
@@ -1016,11 +1023,11 @@ function Step2({
             </p>
           )}
 
-          {zipFile && (
+          {source.zipFile && (
             <div className={styles.zipFileRow}>
               <Icon name="folder" size={14} className={styles.mutedIcon} />
-              <span className={styles.fileName}>{zipFile.name}</span>
-              <span className={styles.mutedMedium}>{formatBytes(zipFile.size)}</span>
+              <span className={styles.fileName}>{source.zipFile.name}</span>
+              <span className={styles.mutedMedium}>{formatBytes(source.zipFile.size)}</span>
               <button
                 type="button"
                 onClick={() => onSetZip(null)}
@@ -1034,13 +1041,13 @@ function Step2({
         </>
       )}
 
-      {mode === "connection" && (
+      {source.mode === "connection" && (
         <ConnectionImportSource
           onManageStorage={onManageStorage}
-          connectionId={connectionId}
-          sourcePath={sourcePath}
-          recursive={recursive}
-          includeGlobs={includeGlobs}
+          connectionId={source.connectionId}
+          sourcePath={source.sourcePath}
+          recursive={source.recursive}
+          includeGlobs={source.includeGlobs}
           onSetConnectionId={onSetConnectionId}
           onSetSourcePath={onSetSourcePath}
           onSetRecursive={onSetRecursive}
@@ -1150,18 +1157,22 @@ function Step3({
   files,
   items,
   running,
+  aborted,
   onClose,
   onView,
 }: {
   files: File[];
-  items: Map<string, QueueItem>;
+  items: Record<string, QueueItem>;
   running: boolean;
+  aborted: boolean;
   onClose: () => void;
   onView: () => void;
 }) {
-  const arr = files.map((f, i) => ({ file: f, item: items.get(`${i}`) }));
+  const arr = files.map((f, i) => ({ file: f, item: items[`${i}`] }));
   const done = arr.filter((x) => x.item?.status === "done").length;
-  const failed = arr.filter((x) => x.item?.status === "error").length;
+  const failed = arr.filter(
+    (x) => x.item?.status === "error" || x.item?.status === "cancelled",
+  ).length;
   const overall =
     arr.length === 0
       ? 0
@@ -1174,49 +1185,52 @@ function Step3({
           总进度 <strong>{overall}%</strong> · 成功 {done} / 失败 {failed} / 共 {arr.length}
         </span>
         <span className={running ? styles.runningText : styles.mutedMedium}>
-          {running ? "上传中…" : "已完成"}
+          {running ? "上传中…" : aborted ? "已中止" : "已完成"}
         </span>
       </div>
 
       <div className={styles.progressPanel}>
-        {arr.map(({ file, item }, i) => (
-          <div key={i} className={styles.progressItem}>
-            <div className={styles.progressFileHeader}>
-              <Icon
-                name={
-                  item?.status === "done"
-                    ? "check"
+        {arr.map(({ file, item }, i) => {
+          const isFailed = item?.status === "error" || item?.status === "cancelled";
+          return (
+            <div key={i} className={styles.progressItem}>
+              <div className={styles.progressFileHeader}>
+                <Icon
+                  name={
+                    item?.status === "done" ? "check" : isFailed ? "warning" : iconForFile(file)
+                  }
+                  size={12}
+                  className={
+                    item?.status === "done"
+                      ? styles.successIcon
+                      : isFailed
+                        ? styles.dangerIcon
+                        : styles.mutedIcon
+                  }
+                />
+                <span className={styles.fileName}>{file.name}</span>
+                <span className={styles.mutedSmall}>
+                  {item?.status === "cancelled"
+                    ? "已取消"
                     : item?.status === "error"
-                      ? "warning"
-                      : iconForFile(file)
-                }
-                size={12}
-                className={
-                  item?.status === "done"
-                    ? styles.successIcon
-                    : item?.status === "error"
-                      ? styles.dangerIcon
-                      : styles.mutedIcon
-                }
-              />
-              <span className={styles.fileName}>{file.name}</span>
-              <span className={styles.mutedSmall}>
-                {item?.status === "error" ? "失败" : `${Math.round(item?.progress ?? 0)}%`}
-              </span>
-            </div>
-            <div className={styles.progressTrack}>
-              <ProgressFill
-                progress={item?.progress ?? 0}
-                color={item?.status === "error" ? "var(--sc-destructive)" : "var(--sc-positive)"}
-              />
-            </div>
-            {item?.error && (
-              <div className={styles.errorMessage}>
-                <CopyableError message={item.error} />
+                      ? "失败"
+                      : `${Math.round(item?.progress ?? 0)}%`}
+                </span>
               </div>
-            )}
-          </div>
-        ))}
+              <div className={styles.progressTrack}>
+                <ProgressFill
+                  progress={item?.progress ?? 0}
+                  color={isFailed ? "var(--sc-destructive)" : "var(--sc-positive)"}
+                />
+              </div>
+              {item?.error && (
+                <div className={styles.errorMessage}>
+                  <CopyableError message={item.error} />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className={styles.actions}>
@@ -1253,7 +1267,7 @@ function Footer({
     <div className={styles.footer}>
       <div>
         {showPrev && (
-          <Button onClick={onPrev}>
+          <Button onClick={onPrev} disabled={loading}>
             <Icon name="chevLeft" size={12} /> 上一步
           </Button>
         )}
@@ -1388,7 +1402,7 @@ function Step3Connection({
   onView: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
-  const { data: job, isLoading } = useAsyncJob(jobId, !!jobId);
+  const { data: job, isLoading, isError, error, refetch } = useAsyncJob(jobId, !!jobId);
   const settledRef = useRef<string | null>(null);
   const terminal =
     job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled";
@@ -1409,13 +1423,18 @@ function Step3Connection({
     }
   }, [job, onSettled, pushToast, terminal]);
 
+  const pollError = isError
+    ? error instanceof Error
+      ? error.message
+      : String(error ?? "任务状态查询失败")
+    : null;
   const progress = job?.progress_pct ?? (jobId ? 0 : running ? 5 : 0);
   const result = job?.result ?? {};
   const added = readJobNumber(result.added ?? result.imported);
   const skipped = readJobNumber(result.skipped);
   const errors = readJobNumber(result.error_count);
   const total = readJobNumber(result.total);
-  const busy = running && !terminal && !submitError;
+  const busy = running && !terminal && !submitError && !pollError;
 
   return (
     <div className={styles.stackMedium}>
@@ -1425,7 +1444,15 @@ function Step3Connection({
           {job && <> · {jobStatusLabel(job.status)}</>}
         </span>
         <span className={busy ? styles.runningText : styles.mutedMedium}>
-          {submitError ? "提交失败" : busy ? "导入中…" : terminal ? "已结束" : "等待"}
+          {submitError
+            ? "提交失败"
+            : pollError
+              ? "状态查询失败"
+              : busy
+                ? "导入中…"
+                : terminal
+                  ? "已结束"
+                  : "等待"}
         </span>
       </div>
 
@@ -1433,12 +1460,14 @@ function Step3Connection({
         <ProgressFill
           progress={progress}
           color={
-            submitError || job?.status === "failed" ? "var(--sc-destructive)" : "var(--sc-positive)"
+            submitError || pollError || job?.status === "failed"
+              ? "var(--sc-destructive)"
+              : "var(--sc-positive)"
           }
         />
       </div>
 
-      {!submitError && !job && (
+      {!submitError && !pollError && !job && (
         <div className={styles.connectionJobHint}>
           {isLoading || jobId ? "正在读取导入任务..." : "正在提交导入任务..."}
         </div>
@@ -1480,10 +1509,26 @@ function Step3Connection({
         </div>
       )}
 
+      {pollError && (
+        <div className={styles.zipError} role="alert">
+          <CopyableError message={pollError} />
+        </div>
+      )}
+
       <div className={styles.actions}>
         {submitError && retryable && (
           <Button variant="primary" onClick={onRetry} disabled={running}>
             重试提交
+          </Button>
+        )}
+        {pollError && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              void refetch();
+            }}
+          >
+            重试查询
           </Button>
         )}
         <Button onClick={onClose}>关闭</Button>

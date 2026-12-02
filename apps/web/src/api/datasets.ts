@@ -301,6 +301,7 @@ export const datasetsApi = {
     file: File,
     options: { idempotencyKey: string },
     onProgress?: (pct: number) => void,
+    signal?: AbortSignal,
   ): Promise<{
     added: number;
     deduped: number;
@@ -310,9 +311,20 @@ export const datasetsApi = {
     linked_tasks: number;
     scene_inference_notes: string[];
   }> => {
+    if (signal?.aborted) {
+      return Promise.reject(new Error("上传已取消"));
+    }
     return new Promise((resolve, reject) => {
       const token = localStorage.getItem("token");
       const xhr = new XMLHttpRequest();
+      const cleanup = () => {
+        signal?.removeEventListener?.("abort", handleAbort);
+      };
+      const handleAbort = () => {
+        xhr.abort();
+      };
+      signal?.addEventListener?.("abort", handleAbort, { once: true });
+
       xhr.open("POST", `/api/v1/datasets/${id}/items/upload-zip`);
       if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
       xhr.setRequestHeader("Idempotency-Key", options.idempotencyKey);
@@ -320,6 +332,7 @@ export const datasetsApi = {
         if (e.lengthComputable && onProgress) onProgress((e.loaded / e.total) * 100);
       };
       xhr.onload = () => {
+        cleanup();
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
             resolve(JSON.parse(xhr.responseText));
@@ -337,7 +350,14 @@ export const datasetsApi = {
           reject(new Error(detail));
         }
       };
-      xhr.onerror = () => reject(new Error("网络错误"));
+      xhr.onerror = () => {
+        cleanup();
+        reject(new Error("网络错误"));
+      };
+      xhr.onabort = () => {
+        cleanup();
+        reject(new Error("上传已取消"));
+      };
       const fd = new FormData();
       fd.append("file", file);
       xhr.send(fd);

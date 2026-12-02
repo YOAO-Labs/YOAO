@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeResponse } from "../api/auth";
 import type { OfflineOp } from "../pages/Workbench/state/offlineQueue";
 import { useAuthStore } from "../stores/authStore";
-import { clearProactiveLogout, isProactiveLogout } from "../utils/authRedirect";
 
 const mockAuthApi = vi.hoisted(() => ({
   login: vi.fn(),
@@ -129,7 +128,8 @@ describe("useLogoutAll", () => {
 describe("useLogin", () => {
   beforeEach(() => {
     localStorage.clear();
-    useAuthStore.setState({ token: null, user: null });
+    useAuthStore.getState().logout();
+    useAuthStore.getState().clearLogoutReason();
     vi.clearAllMocks();
     mockOfflineQueue.count.mockResolvedValue(0);
     mockOfflineQueue.drain.mockResolvedValue({ ok: 0, failed: 0 });
@@ -147,17 +147,26 @@ describe("useLogin", () => {
       result.current.mutate({ email: "admin", password: "123456" });
     });
 
-    await waitFor(() => expect(mockAuthApi.me).toHaveBeenCalled());
-    expect(localStorage.getItem("token")).toBe("jwt");
-    expect(useAuthStore.getState()).toMatchObject({ token: null, user: null });
+    await waitFor(() => expect(mockAuthApi.me).toHaveBeenCalledWith("jwt"));
+    expect(localStorage.getItem("token")).toBeNull();
+    expect(useAuthStore.getState()).toMatchObject({
+      token: null,
+      user: null,
+      session: { status: "anonymous" },
+    });
 
     act(() => {
       me.resolve(fakeUser);
     });
 
     await waitFor(() =>
-      expect(useAuthStore.getState()).toMatchObject({ token: "jwt", user: fakeUser }),
+      expect(useAuthStore.getState()).toMatchObject({
+        token: "jwt",
+        user: fakeUser,
+        session: { status: "authenticated", token: "jwt", user: fakeUser },
+      }),
     );
+    expect(localStorage.getItem("token")).toBe("jwt");
   });
 
   it("clears the temporary token if /auth/me fails", async () => {
@@ -185,7 +194,6 @@ describe("useLogin", () => {
 describe("useLogout", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    clearProactiveLogout();
     useAuthStore.getState().setAuth("jwt", fakeUser);
     mockOfflineQueue.count.mockResolvedValue(0);
     mockOfflineQueue.drain.mockResolvedValue({ ok: 0, failed: 0 });
@@ -433,7 +441,7 @@ describe("useLogout", () => {
     expect(useAuthStore.getState().user).toBeNull();
   });
 
-  it("取消退出撤销提前置位的主动退出标记", async () => {
+  it("待确认退出时不提前标记主动退出，取消退出返回空闲态", async () => {
     mockOfflineQueue.count.mockResolvedValue(1);
     const { result } = renderHook(() => useLogout(), { wrapper });
 
@@ -441,10 +449,54 @@ describe("useLogout", () => {
       await result.current.requestLogout();
     });
     expect(result.current.prompt).toEqual({ userId: fakeUser.id, pendingCount: 1 });
-    expect(isProactiveLogout()).toBe(true);
+    expect(useAuthStore.getState().session).toMatchObject({
+      status: "authenticated",
+      user: fakeUser,
+    });
+    expect(
+      useAuthStore.getState().session.status === "authenticated"
+        ? (useAuthStore.getState().session as { loggingOut?: boolean }).loggingOut
+        : undefined,
+    ).toBeUndefined();
 
     act(() => result.current.cancelLogout());
-    expect(isProactiveLogout()).toBe(false);
+    expect(result.current.prompt).toBeNull();
+    expect(result.current.state).toEqual({ kind: "idle" });
     expect(mockAuthApi.logout).not.toHaveBeenCalled();
+  });
+
+  it("重复触发 requestLogout 与 confirmLogout 被重入锁拒绝", async () => {
+    const countDeferred = deferred<number>();
+    mockOfflineQueue.count.mockReturnValue(countDeferred.promise);
+    const { result } = renderHook(() => useLogout(), { wrapper });
+
+    let firstReq: Promise<void> | undefined;
+    let secondReq: Promise<void> | undefined;
+    act(() => {
+      firstReq = result.current.requestLogout();
+      secondReq = result.current.requestLogout();
+    });
+    expect(mockOfflineQueue.count).toHaveBeenCalledTimes(1);
+    countDeferred.resolve(1);
+    await act(async () => {
+      await Promise.all([firstReq, secondReq]);
+    });
+
+    const drainDeferred = deferred<{ ok: number; failed: number }>();
+    mockOfflineQueue.drain.mockReturnValue(drainDeferred.promise);
+    mockOfflineQueue.count.mockResolvedValue(0);
+    let c1: Promise<void> | undefined;
+    let c2: Promise<void> | undefined;
+    act(() => {
+      c1 = result.current.confirmLogout("sync");
+      c2 = result.current.confirmLogout("keep");
+    });
+    expect(mockOfflineQueue.drain).toHaveBeenCalledTimes(1);
+    expect(mockAuthApi.logout).not.toHaveBeenCalled();
+    drainDeferred.resolve({ ok: 1, failed: 0 });
+    await act(async () => {
+      await Promise.all([c1, c2]);
+    });
+    expect(mockAuthApi.logout).toHaveBeenCalledTimes(1);
   });
 });
