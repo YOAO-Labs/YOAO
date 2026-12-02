@@ -249,22 +249,19 @@ export function AIInspectorPanel({
         floating ? "border-l-0" : "border-l border-border",
       )}
     >
-      <div className="border-b border-border bg-card px-3.5 py-3">
-        <div className="flex items-center justify-between">
-          <b className="text-sm">标注详情</b>
-          {onDetach && (
-            <button
-              type="button"
-              className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
-              onClick={onDetach}
-              aria-label="分离为浮窗"
-              title="分离为浮窗"
-            >
-              <Icon name="pictureInPicture2" size={14} />
-            </button>
-          )}
+      {onDetach && (
+        <div className="flex justify-end border-b border-border px-3.5 py-3">
+          <button
+            type="button"
+            className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
+            onClick={onDetach}
+            aria-label="分离为浮窗"
+            title="分离为浮窗"
+          >
+            <Icon name="pictureInPicture2" size={14} />
+          </button>
         </div>
-      </div>
+      )}
 
       {capabilityWarnings && capabilityWarnings.length > 0 && (
         <div
