@@ -10,14 +10,6 @@ export const WEB_ROOT = resolve(SCRIPT_PATH, "../..");
 export const SRC_ROOT = resolve(WEB_ROOT, "src");
 
 export const LEGACY_ALLOWLIST = new Map([
-  [
-    "pages/Workbench/state/useWorkbenchShellModel.tsx::settimeout-zero-nav-rollback::setTimeout0:navigate",
-    1,
-  ],
-  [
-    "pages/Workbench/state/useWorkbenchState.ts::nested-set-state-in-updater::setSelectedIds->setSelectedIdRaw",
-    2,
-  ],
   ["hooks/useCursorListPagination.ts::render-phase-set-state::useCursorListPagination:setState", 1],
   ["hooks/useListPageState.ts::render-phase-set-state::useListPageState:setState", 1],
   ["hooks/useListPagination.ts::render-phase-set-state::useListPagination:setState", 1],

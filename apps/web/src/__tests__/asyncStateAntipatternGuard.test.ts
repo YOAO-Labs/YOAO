@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   auditWorkspace,
@@ -27,15 +30,30 @@ describe("frontend async-state anti-pattern static guard (#231 §6)", () => {
       },
     ]);
 
-    const shrunkLimit = new Map(LEGACY_ALLOWLIST);
-    shrunkLimit.set(
-      "pages/Workbench/state/useWorkbenchState.ts::nested-set-state-in-updater::setSelectedIds->setSelectedIdRaw",
-      1,
-    );
-    const growthResult = auditWorkspace(SRC_ROOT, shrunkLimit);
-    expect(growthResult.unexpected.some((v) => v.message.includes("ratchet forbids growth"))).toBe(
-      true,
-    );
+    const tempSrc = mkdtempSync(join(tmpdir(), "ism-async-guard-"));
+    try {
+      mkdirSync(join(tempSrc, "hooks"), { recursive: true });
+      writeFileSync(
+        join(tempSrc, "hooks", "useDoubleRenderSet.ts"),
+        `import { useState } from "react";
+export function useDoubleRenderSet(a: boolean, b: boolean) {
+  const [v, setV] = useState(0);
+  if (a) setV(1);
+  if (b) setV(2);
+  return v;
+}
+`,
+      );
+      const allowlist = new Map([
+        ["hooks/useDoubleRenderSet.ts::render-phase-set-state::useDoubleRenderSet:setV", 1],
+      ]);
+      const growthResult = auditWorkspace(tempSrc, allowlist);
+      expect(
+        growthResult.unexpected.some((v) => v.message.includes("ratchet forbids growth")),
+      ).toBe(true);
+    } finally {
+      rmSync(tempSrc, { recursive: true, force: true });
+    }
   });
 
   it("detects nested setState calls inside React state updater callbacks", () => {
