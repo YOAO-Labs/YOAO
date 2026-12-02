@@ -186,6 +186,10 @@ class AnnotationCommentWorkflow:
         comment = await self.comments.update(
             comment, body=data.body, is_resolved=data.is_resolved
         )
+        if comment.project_id is not None:
+            await FeedbackService(self.db).sync_annotation_comment_mirror(
+                comment, actor_id=actor.id
+            )
         await self.db.commit()
         comment = await self.comments.refresh(comment)
         return comment
@@ -209,6 +213,10 @@ class AnnotationCommentWorkflow:
             operation="delete",
         )
         await self.comments.soft_delete(comment)
+        if comment.project_id is not None:
+            await FeedbackService(self.db).soft_delete_annotation_comment_mirror(
+                comment.id
+            )
         from app.services import comment_attachment_uploads as attachment_uploads
 
         await attachment_uploads.retire_for_comments(self.db, [comment_id])

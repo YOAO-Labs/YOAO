@@ -685,6 +685,9 @@ async def target_world(db_session, super_admin):
     )
     rows["training_dataset_versions"] = {"id": version.id}
     version.status = "ready"
+    version.package_key = f"datasets/retained/{version.id}.zip"
+    version.package_sha256 = SHA
+    version.size_bytes = 1024
     expected["training"] += 1
     identifier = uuid.uuid4()
     run = await add(

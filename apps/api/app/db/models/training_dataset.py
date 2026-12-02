@@ -114,6 +114,13 @@ class TrainingDatasetVersion(Base):
             "'projects/' || project_id::text || '/datasets/' || id::text || '/'",
             name="ck_training_dataset_storage_prefix",
         ),
+        CheckConstraint(
+            "status <> 'ready' OR ("
+            "package_key IS NOT NULL AND length(package_key) > 0 "
+            "AND package_sha256 IS NOT NULL AND package_sha256 ~ '^[0-9a-f]{64}$' "
+            "AND size_bytes IS NOT NULL AND size_bytes > 0)",
+            name="ck_training_dataset_ready_package",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

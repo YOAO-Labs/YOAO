@@ -1760,7 +1760,8 @@ GRANT EXECUTE ON FUNCTION
     yoao_learning_v1.training_list_gpu_leases(),
     yoao_learning_v1.training_force_release_lease(text,uuid,bigint,timestamptz,text,jsonb),
     yoao_learning_v1.training_recover_preview(uuid,text,uuid,text,boolean,text,timestamptz,text,uuid,boolean),
-    yoao_learning_v1.training_force_release_preview_lease(text,uuid,bigint,timestamptz,text)
+    yoao_learning_v1.training_force_release_preview_lease(text,uuid,bigint,timestamptz,text),
+    yoao_learning_v1.training_dataset_stalled_dispatches(timestamptz,integer)
     TO :"application_role";
 
 GRANT USAGE ON SCHEMA yoao_assets_v1 TO :"application_role";

@@ -1,6 +1,15 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Integer, String, Text, DateTime, ForeignKey, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -8,6 +17,16 @@ from app.db.base import Base
 
 class BugReport(Base):
     __tablename__ = "bug_reports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('new', 'triaged', 'in_progress', 'fixed', 'wont_fix', 'duplicate')",
+            name="ck_bug_reports_status",
+        ),
+        CheckConstraint(
+            "status <> 'duplicate' OR (duplicate_of_id IS NOT NULL AND duplicate_of_id <> id)",
+            name="ck_bug_reports_duplicate_ref",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

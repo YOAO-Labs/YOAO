@@ -6809,6 +6809,9 @@ ALTER FUNCTION yoao_learning_v1.training_recover_preview(
 ALTER FUNCTION yoao_learning_v1.training_force_release_preview_lease(
     text,uuid,bigint,timestamptz,text
 ) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_dataset_stalled_dispatches(
+    timestamptz,integer
+) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
 
 GRANT SELECT (check_expires_at, last_ready_receipt, last_ready_trial),

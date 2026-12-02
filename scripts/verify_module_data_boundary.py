@@ -493,7 +493,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_labeling_v1._raster_mask_reference_keys()": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1.spatial_quality_command(jsonb)": "0354_labeling_spatial_quality.sql",
     "yoao_labeling_v1.task_maintenance_command(jsonb)": "0383_labeling_task_delete_retention.sql",
-    "yoao_labeling_v1.discussion_command(jsonb)": "0347_labeling_discussion.sql",
+    "yoao_labeling_v1.discussion_command(jsonb)": "0534_ism_phase3_boundary_contracts.sql",
     "yoao_labeling_v1.task_event_command(jsonb)": "0347_labeling_discussion.sql",
     "yoao_labeling_v1.mask_edit_command(jsonb)": "0348_labeling_mask_edits.sql",
     "yoao_labeling_v1.mask_revision_command(jsonb)": "0422_mask_revision_digest.sql",
@@ -1409,6 +1409,16 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_assets_v1.quarantine_original_cache_entry(uuid,text,timestamptz)",
         )
     },
+    **{
+        signature: "0534_ism_phase3_boundary_contracts.sql"
+        for signature in (
+            "yoao_learning_v1.training_dataset_stalled_dispatches(timestamptz,integer)",
+            "yoao_diagnostics_v1._comment_context(public.bug_reports)",
+            "yoao_diagnostics_v1.patch_bug_report(uuid,uuid,jsonb)",
+            "yoao_diagnostics_v1.add_bug_comment(uuid,uuid,text)",
+            "yoao_diagnostics_v1.delete_bug_report(uuid,uuid)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2093,6 +2103,7 @@ CURRENT_NAMESPACE_SQL = (
     "0531_ism_deployment_lease_and_preview_recovery.sql",
     "0532_ism_video_tracker_orthogonal_states.sql",
     "0533_ism_media_leases_and_cache_quarantine.sql",
+    "0534_ism_phase3_boundary_contracts.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

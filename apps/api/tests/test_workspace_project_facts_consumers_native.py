@@ -103,6 +103,7 @@ async def _seed_ready_run(db, *, project_id, creator_id, name: str) -> None:
         manifest={"schema": 1, "classes": ["car"]},
         package_key=f"owned/{name}.zip",
         package_sha256="e" * 64,
+        size_bytes=1024,
     )
     db.add(dataset)
     await db.flush()

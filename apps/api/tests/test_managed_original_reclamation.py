@@ -103,6 +103,11 @@ async def version(db, project_id, samples, *, status="ready", **fields):
         snapshot=snapshot,
         snapshot_digest="b" * 64,
         manifest={},
+        package_key=(
+            f"datasets/retained/{uuid.uuid4()}.zip" if status == "ready" else None
+        ),
+        package_sha256="c" * 64 if status == "ready" else None,
+        size_bytes=1024 if status == "ready" else None,
     )
     db.add(row)
     await db.flush()

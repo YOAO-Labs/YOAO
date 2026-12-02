@@ -48,6 +48,25 @@ from app.services.labeling_core_read_relations import (
 
 logger = logging.getLogger(__name__)
 
+_BUG_REPORT_MIRROR_NAMESPACE = uuid.UUID("8f5c41a2-5b88-4f4c-9f2d-1a9c5a2c7c01")
+_ANNOTATION_COMMENT_MIRROR_NAMESPACE = uuid.UUID("9e6d52b3-6c99-4a5d-8e3e-2b0d6b3d8d02")
+
+
+def bug_report_mirror_feedback_id(bug_report_id: uuid.UUID) -> uuid.UUID:
+    return uuid.uuid5(_BUG_REPORT_MIRROR_NAMESPACE, str(bug_report_id))
+
+
+def annotation_comment_mirror_feedback_id(comment_id: uuid.UUID) -> uuid.UUID:
+    return uuid.uuid5(_ANNOTATION_COMMENT_MIRROR_NAMESPACE, str(comment_id))
+
+
+def bug_report_status_to_feedback_status(status: str) -> str:
+    if status == "fixed":
+        return "resolved"
+    if status in {"wont_fix", "duplicate"}:
+        return "wont_fix"
+    return "open"
+
 
 class FeedbackService:
     def __init__(self, db: AsyncSession) -> None:
@@ -316,7 +335,7 @@ class FeedbackService:
             MirrorBugReportFeedback(
                 schema=DISCUSSION_PROTOCOL,
                 operation="mirror_bug_report",
-                feedback_id=uuid.uuid4(),
+                feedback_id=bug_report_mirror_feedback_id(bug_report.id),
                 project_id=bug_report.project_id,
                 task_id=bug_report.task_id,
                 author_id=bug_report.reporter_id,
@@ -334,6 +353,43 @@ class FeedbackService:
         )
         return feedback
 
+    async def sync_bug_report_mirror(
+        self, bug_report, *, actor_id: uuid.UUID
+    ) -> AnnotationFeedback | None:
+        if bug_report.project_id is None:
+            return None
+        existing = await self.get(bug_report_mirror_feedback_id(bug_report.id))
+        if existing is None or not existing.is_active:
+            return None
+        return await self.patch(
+            existing.id,
+            actor_id=actor_id,
+            status=bug_report_status_to_feedback_status(bug_report.status),
+            severity=bug_report.severity,
+            title=bug_report.title,
+            body=bug_report.description,
+        )
+
+    async def sync_bug_report_mirror_status(
+        self, bug_report_id: uuid.UUID, *, status: str, actor_id: uuid.UUID
+    ) -> AnnotationFeedback | None:
+        existing = await self.get(bug_report_mirror_feedback_id(bug_report_id))
+        if existing is None or not existing.is_active:
+            return None
+        return await self.patch(
+            existing.id,
+            actor_id=actor_id,
+            status=bug_report_status_to_feedback_status(status),
+        )
+
+    async def soft_delete_bug_report_mirror(
+        self, bug_report_id: uuid.UUID
+    ) -> AnnotationFeedback | None:
+        existing = await self.get(bug_report_mirror_feedback_id(bug_report_id))
+        if existing is None or not existing.is_active:
+            return None
+        return await self.soft_delete(existing.id)
+
     async def mirror_annotation_comment(
         self, comment, *, task_id: uuid.UUID
     ) -> AnnotationFeedback:
@@ -347,7 +403,7 @@ class FeedbackService:
             MirrorAnnotationCommentFeedback(
                 schema=DISCUSSION_PROTOCOL,
                 operation="mirror_annotation_comment",
-                feedback_id=uuid.uuid4(),
+                feedback_id=annotation_comment_mirror_feedback_id(comment.id),
                 comment_id=comment.id,
                 annotation_id=comment.annotation_id,
                 task_id=task_id,
@@ -366,6 +422,30 @@ class FeedbackService:
             feedback.id,
         )
         return feedback
+
+    async def sync_annotation_comment_mirror(
+        self, comment, *, actor_id: uuid.UUID
+    ) -> AnnotationFeedback | None:
+        if comment.project_id is None:
+            return None
+        existing = await self.get(annotation_comment_mirror_feedback_id(comment.id))
+        if existing is None or not existing.is_active:
+            return None
+        return await self.patch(
+            existing.id,
+            actor_id=actor_id,
+            status="resolved" if comment.is_resolved else "open",
+            body=comment.body,
+            mentions=comment.mentions if comment.mentions is not None else [],
+        )
+
+    async def soft_delete_annotation_comment_mirror(
+        self, comment_id: uuid.UUID
+    ) -> AnnotationFeedback | None:
+        existing = await self.get(annotation_comment_mirror_feedback_id(comment_id))
+        if existing is None or not existing.is_active:
+            return None
+        return await self.soft_delete(existing.id)
 
     async def mirror_task_reject(
         self,

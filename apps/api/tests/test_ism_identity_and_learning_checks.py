@@ -137,6 +137,9 @@ async def test_learning_studies_policies_and_triggers_check_constraints(
         status="ready",
         snapshot={},
         snapshot_digest="a" * 64,
+        package_key="owned/ds.zip",
+        package_sha256="a" * 64,
+        size_bytes=1024,
     )
     db_session.add(dataset)
     await db_session.flush()

@@ -80,6 +80,7 @@ class BugCommentContext:
     title: str
     reopen_count: int
     status: str
+    project_id: uuid.UUID | None = None
 
     @classmethod
     def from_reply(cls, row):
@@ -91,6 +92,7 @@ class BugCommentContext:
             row["title"],
             row["reopen_count"],
             row["status"],
+            uuid.UUID(row["project_id"]) if row.get("project_id") else None,
         )
 
 
@@ -109,6 +111,10 @@ class BugReportService:
             raise HTTPException(403, denied)
         if error == "moderation":
             raise HTTPException(403, "仅管理员可修改处理状态、分派和处理结果")
+        if error == "duplicate_target_required":
+            raise HTTPException(422, "标记为重复问题时必须指定有效的其他缺陷报告")
+        if error == "duplicate_target_missing":
+            raise HTTPException(422, "指定的重复缺陷报告不存在")
         if error is not None:
             raise attachment_error(error)
         return result
@@ -161,7 +167,14 @@ class BugReportService:
             },
             denied="只能编辑自己提交的反馈",
         )
-        return BugReportOut.model_validate(result["report"]), result["old_status"]
+        report = BugReportOut.model_validate(result["report"])
+        if report.project_id is not None:
+            from app.services.feedback import FeedbackService
+
+            await FeedbackService(self.db).sync_bug_report_mirror(
+                report, actor_id=actor_id
+            )
+        return report, result["old_status"]
 
     async def list(
         self,
@@ -203,6 +216,10 @@ class BugReportService:
             {"actor": actor_id, "report": report_id},
             denied="只能删除自己提交的反馈",
         )
+        if result.get("project_id") is not None:
+            from app.services.feedback import FeedbackService
+
+            await FeedbackService(self.db).soft_delete_bug_report_mirror(report_id)
         return result["display_id"], [uuid.UUID(value) for value in result["retired"]]
 
     async def lock_for_comment(
@@ -226,10 +243,17 @@ class BugReportService:
             {"actor": author_id, "report": report_id, "body": body},
             denied="只有反馈提交者或管理员可以评论",
         )
+        context = BugCommentContext.from_reply(result["report"])
+        if result["reopened"] and context.project_id is not None:
+            from app.services.feedback import FeedbackService
+
+            await FeedbackService(self.db).sync_bug_report_mirror_status(
+                report_id, status=context.status, actor_id=author_id
+            )
         return (
             BugCommentOut.model_validate(result["comment"]),
             result["reopened"],
-            BugCommentContext.from_reply(result["report"]),
+            context,
         )
 
     async def cluster_similar(

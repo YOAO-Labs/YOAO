@@ -298,6 +298,7 @@ async def test_foreign_source_and_target_class_order_are_rejected(
         },
         package_key="owned/other.zip",
         package_sha256="e" * 64,
+        size_bytes=1024,
     )
     db_session.add(target)
     await db_session.flush()

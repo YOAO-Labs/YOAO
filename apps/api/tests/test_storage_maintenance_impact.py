@@ -585,6 +585,11 @@ async def frozen_version(db, project_id, snapshot, status):
         snapshot=snapshot,
         snapshot_digest=digest,
         manifest={},
+        package_key=(
+            f"datasets/retained/{uuid.uuid4()}.zip" if status == "ready" else None
+        ),
+        package_sha256=digest if status == "ready" else None,
+        size_bytes=1024 if status == "ready" else None,
     )
     db.add(row)
     await db.flush()

@@ -756,12 +756,14 @@ async def test_refresh_guards_release_after_exception_and_map_training_statuses(
 
     from textual.worker import WorkerState
 
-    from yoao.tui.app import _TRAINING_STATUS_STYLE
+    from yoao.tui.app import RefreshSlot, _TRAINING_STATUS_STYLE
 
     for status in ("preparing", "training", "evaluating", "uploading"):
         assert _TRAINING_STATUS_STYLE.get(status)
 
     app = _make_app()
+    assert isinstance(app._jobs_slot, RefreshSlot)
+    assert isinstance(app._training_slot, RefreshSlot)
     async with app.run_test(size=(120, 32)) as pilot:
         await _settle(app, pilot)
         original_run_worker = app.run_worker
@@ -772,7 +774,8 @@ async def test_refresh_guards_release_after_exception_and_map_training_statuses(
         monkeypatch.setattr(app, "run_worker", boom)
         with pytest.raises(RuntimeError, match="worker dispatch failed"):
             app._refresh_jobs()
-        assert app._jobs_refreshing is False
+        assert app._jobs_slot.state == "idle"
+        assert app._jobs_slot.refreshing is False
 
         monkeypatch.setattr(app, "run_worker", original_run_worker)
         app.query_one("#tabs", TabbedContent).active = "tab-training"
@@ -780,25 +783,88 @@ async def test_refresh_guards_release_after_exception_and_map_training_statuses(
         monkeypatch.setattr(app, "run_worker", boom)
         with pytest.raises(RuntimeError, match="worker dispatch failed"):
             app._refresh_training()
-        assert app._training_refreshing is False
+        assert app._training_slot.state == "idle"
+        assert app._training_slot.refreshing is False
 
         monkeypatch.setattr(app, "run_worker", original_run_worker)
         stale_worker = SimpleNamespace(group="jobs")
         active_worker = SimpleNamespace(group="jobs")
-        app._jobs_refreshing = True
-        app._jobs_refresh_pending = True
-        app._jobs_worker = active_worker
+        req_id = app._jobs_slot.begin()
+        assert req_id is not None
+        assert app._jobs_slot.bind_worker(req_id, active_worker) is True
+        assert app._jobs_slot.begin() is None
+        assert app._jobs_slot.state == "running_pending"
         app.on_worker_state_changed(
             SimpleNamespace(worker=stale_worker, state=WorkerState.CANCELLED)
         )
-        assert app._jobs_refreshing is True
-        assert app._jobs_refresh_pending is True
+        assert app._jobs_slot.state == "running_pending"
+        assert app._jobs_slot.refreshing is True
+        assert app._jobs_slot.pending is True
 
         app._render_jobs(
             JobPage(items=[_job("running")], total=1),
             offset=app._jobs_offset,
-            request=app._jobs_request,
+            request=app._jobs_slot.request_id,
         )
         await _settle(app, pilot)
-        assert app._jobs_refreshing is False
-        assert app._jobs_refresh_pending is False
+        assert app._jobs_slot.state == "idle"
+        assert app._jobs_slot.refreshing is False
+        assert app._jobs_slot.pending is False
+
+
+async def test_refresh_slot_state_machine_transitions():
+    from types import SimpleNamespace
+
+    from yoao.tui.app import RefreshSlot
+
+    slot = RefreshSlot()
+    assert slot.state == "idle"
+    assert slot.refreshing is False
+    assert slot.pending is False
+    assert slot.worker is None
+    assert slot.finish() is False
+
+    req1 = slot.begin()
+    assert req1 == 1
+    assert slot.state == "running"
+    assert slot.refreshing is True
+    assert slot.pending is False
+    assert slot.is_current(req1) is True
+    assert slot.is_current(req1 - 1) is False
+
+    w1 = SimpleNamespace(group="jobs")
+    w_stale = SimpleNamespace(group="jobs")
+    assert slot.bind_worker(req1 + 1, w_stale) is False
+    assert slot.worker is None
+    assert slot.bind_worker(req1, w1) is True
+    assert slot.worker is w1
+
+    assert slot.begin() is None
+    assert slot.state == "running_pending"
+    assert slot.pending is True
+    assert slot.begin() is None
+    assert slot.state == "running_pending"
+
+    assert slot.finish(req1 - 1) is False
+    assert slot.finish_for_worker(w_stale) is False
+    assert slot.state == "running_pending"
+    assert slot.worker is w1
+
+    assert slot.finish_for_worker(w1) is True
+    assert slot.state == "idle"
+    assert slot.worker is None
+
+    req2 = slot.begin()
+    assert req2 == 2
+    assert slot.begin() is None
+    assert slot.state == "running_pending"
+    slot.abort(req1)
+    assert slot.state == "running_pending"
+    slot.abort(req2)
+    assert slot.state == "idle"
+    assert slot.worker is None
+
+    req3 = slot.begin()
+    assert req3 == 3
+    assert slot.finish(req3) is False
+    assert slot.state == "idle"
