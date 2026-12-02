@@ -1,5 +1,5 @@
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { asyncJobsApi } from "@/api/asyncJobs";
@@ -56,6 +56,7 @@ export function DirectoryRegistrationProgress({
   const client = useQueryClient();
   const capture = useSessionGuard();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
@@ -120,7 +121,9 @@ export function DirectoryRegistrationProgress({
     scanId,
   ]);
   const act = async (work: () => Promise<unknown>) => {
+    if (busyRef.current) return false;
     const current = capture();
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -130,26 +133,30 @@ export function DirectoryRegistrationProgress({
       if (current()) setError(verifiedContentError(e));
       return false;
     } finally {
-      if (current()) {
-        await Promise.all([
-          client.invalidateQueries({ queryKey: ["directory-registration", owner, scanId] }),
-          client.invalidateQueries({ queryKey: ["directory-registration-entries", owner] }),
-          client.invalidateQueries({ queryKey: ["dataset-scan-entries", owner] }),
-          client.invalidateQueries({ queryKey: ["directory-source-changes", owner] }),
-          client.invalidateQueries({ queryKey: ["dataset-items", datasetId] }),
-          client.invalidateQueries({ queryKey: ["dataset-item", datasetId] }),
-          client.invalidateQueries({ queryKey: ["dataset-workbench", datasetId] }),
-          client.invalidateQueries({ queryKey: ["dataset", datasetId] }),
-          ...[
-            "datasets",
-            "tasks",
-            "projects",
-            "project",
-            "project-datasets",
-            "project-stats",
-            "unclassified-count",
-          ].map((key) => client.invalidateQueries({ queryKey: [key] })),
-        ]);
+      try {
+        if (current()) {
+          await Promise.all([
+            client.invalidateQueries({ queryKey: ["directory-registration", owner, scanId] }),
+            client.invalidateQueries({ queryKey: ["directory-registration-entries", owner] }),
+            client.invalidateQueries({ queryKey: ["dataset-scan-entries", owner] }),
+            client.invalidateQueries({ queryKey: ["directory-source-changes", owner] }),
+            client.invalidateQueries({ queryKey: ["dataset-items", datasetId] }),
+            client.invalidateQueries({ queryKey: ["dataset-item", datasetId] }),
+            client.invalidateQueries({ queryKey: ["dataset-workbench", datasetId] }),
+            client.invalidateQueries({ queryKey: ["dataset", datasetId] }),
+            ...[
+              "datasets",
+              "tasks",
+              "projects",
+              "project",
+              "project-datasets",
+              "project-stats",
+              "unclassified-count",
+            ].map((key) => client.invalidateQueries({ queryKey: [key] })),
+          ]);
+        }
+      } finally {
+        busyRef.current = false;
         if (current()) setBusy(false);
       }
     }

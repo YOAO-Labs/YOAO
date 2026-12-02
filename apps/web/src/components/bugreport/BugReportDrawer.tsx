@@ -1,9 +1,9 @@
 import {
   lazy,
   Suspense,
-  useState,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   type ClipboardEvent,
 } from "react";
@@ -21,7 +21,6 @@ import {
   bugReportsApi,
   uploadBugAttachment,
   type BugAttachment,
-  type BugReportResponse,
   type BugReportDetail,
 } from "@/api/bug-reports";
 import {
@@ -67,6 +66,11 @@ import { ScreenshotEditor } from "./ScreenshotEditor";
 import { MarkdownBlock } from "./MarkdownBlock";
 import type { MarkdownEditorProps } from "@/components/markdown/MarkdownEditor";
 import { BUG_SEVERITY_HELP, BUG_SEVERITY_LABELS } from "@/constants/bugReports";
+import {
+  bugReportDrawerReducer,
+  INITIAL_DRAWER_STATE,
+  type PendingAttachment,
+} from "./bugReportDrawerState";
 import styles from "./BugReportDrawer.module.css";
 
 interface Props {
@@ -74,8 +78,6 @@ interface Props {
   onClose: () => void;
   focusBugId?: string | null;
 }
-
-type ViewState = "list" | "create" | "detail" | "edit";
 
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
@@ -121,45 +123,25 @@ const severityClassName: Record<string, string> = {
   critical: styles.severityCritical,
 };
 
-interface PendingAttachment {
-  id: string;
-  blob: Blob;
-  fileName: string;
-  mimeType: string;
-}
-
 export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
-  const [view, setView] = useState<ViewState>("list");
-  const [reports, setReports] = useState<BugReportResponse[]>([]);
-  const [detail, setDetail] = useState<BugReportDetail | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [state, dispatch] = useReducer(bugReportDrawerReducer, INITIAL_DRAWER_STATE);
 
-  const [title, setTitle] = useState("");
-  const [desc, setDesc] = useState("");
-  const [severity, setSeverity] = useState<string>("medium");
-  const [submitting, setSubmitting] = useState(false);
-  const [editId, setEditId] = useState<string | null>(null);
-
-  const [commentBody, setCommentBody] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
   const detailRequestRef = useRef(0);
   const activeDetailIdRef = useRef<string | null>(null);
   const commentRequestRef = useRef(0);
+  const lastAutoFocusRef = useRef<string | null>(null);
 
-  const [screenshotBlob, setScreenshotBlob] = useState<Blob | null>(null);
-  const [screenshotEditing, setScreenshotEditing] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
-  const [screenshotUploadFail, setScreenshotUploadFail] = useState<string | null>(null);
   const revision = useSessionRevision();
   const captureSession = useSessionGuard();
   const drawerGeneration = useRef(0);
   const submitPending = useRef(false);
+  const deletePending = useRef(false);
+  const commentPending = useRef(false);
   const uploadReceipts = useRef(new Map<string, BugAttachment>());
   const previousRevision = useRef(revision);
-  const downloads = useBugAttachmentDownload(
-    open && view === "detail" ? (detail?.id ?? null) : null,
-    focusBugId,
-  );
+
+  const activeDetailId = open && state.view === "detail" ? (state.detail?.id ?? null) : null;
+  const downloads = useBugAttachmentDownload(activeDetailId, focusBugId);
 
   const pushToast = useToastStore((s) => s.push);
 
@@ -167,107 +149,97 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     const receipts = uploadReceipts.current;
     drawerGeneration.current += 1;
     submitPending.current = false;
+    deletePending.current = false;
+    commentPending.current = false;
     uploadReceipts.current.clear();
-    setSubmitting(false);
-    setScreenshotUploadFail(null);
+    if (!open) {
+      lastAutoFocusRef.current = null;
+    }
     if (previousRevision.current !== revision) {
       previousRevision.current = revision;
+      lastAutoFocusRef.current = null;
       detailRequestRef.current += 1;
       commentRequestRef.current += 1;
       activeDetailIdRef.current = null;
-      setReports([]);
-      setDetail(null);
-      setView("list");
-      setTitle("");
-      setDesc("");
-      setSeverity("medium");
-      setPendingAttachments([]);
-      setScreenshotBlob(null);
-      setScreenshotEditing(false);
-      setCommentBody("");
-      setPostingComment(false);
+      dispatch({ type: "RESET_FOR_SESSION" });
+    } else {
+      dispatch({ type: "RESET_TRANSIENT_FLAGS" });
     }
     return () => {
       drawerGeneration.current += 1;
       submitPending.current = false;
+      deletePending.current = false;
+      commentPending.current = false;
       receipts.clear();
     };
   }, [open, focusBugId, revision]);
-
-  useEffect(() => {
-    if (open && view === "list") {
-      loadMine();
-    }
-  }, [open, view, revision]);
-
-  useEffect(() => {
-    if (open && focusBugId) {
-      loadDetail(focusBugId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, focusBugId]);
 
   const loadMine = async () => {
     const owner = captureBugReportOwner();
     const generation = drawerGeneration.current;
     const current = () => generation === drawerGeneration.current && isCurrentBugReportOwner(owner);
     if (!current()) return;
-    setLoading(true);
+    dispatch({ type: "LIST_LOAD_START" });
     try {
       const data = await bugReportsApi.listMine(20);
       if (!current()) return;
-      setReports(data.items);
+      dispatch({ type: "LIST_LOAD_SUCCESS", reports: data.items });
     } catch {
-      // ignore
-    } finally {
-      if (current()) setLoading(false);
+      if (current()) dispatch({ type: "LIST_LOAD_END" });
     }
   };
 
   const invalidateDetailScope = () => {
     drawerGeneration.current += 1;
     submitPending.current = false;
+    deletePending.current = false;
+    commentPending.current = false;
     uploadReceipts.current.clear();
-    setSubmitting(false);
     downloads.invalidate();
     detailRequestRef.current += 1;
     commentRequestRef.current += 1;
     activeDetailIdRef.current = null;
-    setPostingComment(false);
+    dispatch({ type: "RESET_TRANSIENT_FLAGS" });
   };
 
   const loadDetail = async (id: string) => {
     const owner = captureBugReportOwner();
     if (!isCurrentBugReportOwner(owner)) return;
-    const previousDetailId = activeDetailIdRef.current;
     invalidateDetailScope();
     const generation = drawerGeneration.current;
     const current = () => generation === drawerGeneration.current && isCurrentBugReportOwner(owner);
     const requestId = ++detailRequestRef.current;
     commentRequestRef.current += 1;
-    if (previousDetailId !== id) setCommentBody("");
     activeDetailIdRef.current = id;
-    setPostingComment(false);
-    setLoading(true);
-    setDetail(null);
+    dispatch({ type: "DETAIL_LOAD_START", bugId: id });
     try {
       const data = await bugReportsApi.get(id);
       if (!current() || requestId !== detailRequestRef.current || activeDetailIdRef.current !== id)
         return;
-      setDetail(data);
-      setView("detail");
+      dispatch({ type: "DETAIL_LOAD_SUCCESS", detail: data });
     } catch {
       if (current() && requestId === detailRequestRef.current && activeDetailIdRef.current === id) {
         pushToast({ msg: "加载失败", kind: "error" });
-      }
-    } finally {
-      if (current() && requestId === detailRequestRef.current && activeDetailIdRef.current === id) {
-        setLoading(false);
+        dispatch({ type: "DETAIL_LOAD_ERROR", bugId: id, error: "加载失败，请重试" });
       }
     }
   };
 
+  useEffect(() => {
+    if (!open) return;
+    if (focusBugId && lastAutoFocusRef.current !== focusBugId) {
+      lastAutoFocusRef.current = focusBugId;
+      void loadDetail(focusBugId);
+      return;
+    }
+    if (state.view === "list") {
+      void loadMine();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, focusBugId, state.view, revision]);
+
   const addPendingAttachment = (blob: Blob, fileName: string) => {
+    if (state.view !== "create") return false;
     const mimeType = blob.type || "image/png";
     if (!ALLOWED_ATTACHMENT_TYPES.has(mimeType)) {
       pushToast({ msg: "仅支持 PNG / JPEG / WebP 截图", kind: "error" });
@@ -277,25 +249,26 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
       pushToast({ msg: "截图超过 10MB", kind: "error" });
       return false;
     }
-    if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+    if (state.pendingAttachments.length >= MAX_ATTACHMENTS) {
       pushToast({ msg: `最多上传 ${MAX_ATTACHMENTS} 张截图`, kind: "error" });
       return false;
     }
-    setPendingAttachments((items) => [
-      ...items,
-      {
-        id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        blob,
-        fileName,
-        mimeType,
-      },
-    ]);
-    setScreenshotUploadFail(null);
+    dispatch({
+      type: "CREATE_ADD_ATTACHMENTS",
+      attachments: [
+        {
+          id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          blob,
+          fileName,
+          mimeType,
+        },
+      ],
+    });
     return true;
   };
 
   const handlePasteImage = (e: ClipboardEvent) => {
-    if (view !== "create") return;
+    if (state.view !== "create") return;
     const files = Array.from(e.clipboardData.files).filter((file) =>
       file.type.startsWith("image/"),
     );
@@ -303,7 +276,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     e.preventDefault();
     e.stopPropagation();
     const nextAttachments: PendingAttachment[] = [];
-    let nextCount = pendingAttachments.length;
+    let nextCount = state.pendingAttachments.length;
     for (const file of files) {
       const mimeType = file.type || "image/png";
       if (!ALLOWED_ATTACHMENT_TYPES.has(mimeType)) {
@@ -328,21 +301,23 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
       nextCount += 1;
     }
     if (nextAttachments.length > 0) {
-      setPendingAttachments((items) => [...items, ...nextAttachments]);
-      setScreenshotUploadFail(null);
+      dispatch({ type: "CREATE_ADD_ATTACHMENTS", attachments: nextAttachments });
       pushToast({ msg: `已添加 ${nextAttachments.length} 张截图`, kind: "success" });
     }
   };
 
   const handleSubmit = async (skipScreenshot = false) => {
+    if (state.view !== "create") return;
     const owner = captureBugReportOwner();
     if (!open || submitPending.current || !isCurrentBugReportOwner(owner)) return;
     const sessionCurrent = captureSession();
     const generation = drawerGeneration.current;
     const current = () =>
       generation === drawerGeneration.current && sessionCurrent() && isCurrentBugReportOwner(owner);
-    const trimmedTitle = title.trim();
-    const trimmedDescription = desc.trim();
+    const trimmedTitle = state.title.trim();
+    const trimmedDescription = state.desc.trim();
+    const severityValue = state.severity;
+    const attachmentsSnapshot = state.pendingAttachments;
     if (!trimmedTitle || !trimmedDescription) return;
 
     const videoDiagnostics = getVideoWorkbenchDiagnosticsSnapshot();
@@ -380,12 +355,12 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     }
 
     submitPending.current = true;
-    setSubmitting(true);
+    dispatch({ type: "CREATE_SUBMIT_START" });
     try {
       const uploadedAttachments: BugAttachment[] = [];
-      if (!skipScreenshot && pendingAttachments.length > 0) {
+      if (!skipScreenshot && attachmentsSnapshot.length > 0) {
         try {
-          for (const item of pendingAttachments) {
+          for (const item of attachmentsSnapshot) {
             let receipt = uploadReceipts.current.get(item.id);
             if (!receipt) {
               receipt = await uploadBugAttachment(item.blob, item.fileName);
@@ -395,11 +370,14 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
             uploadedAttachments.push(receipt);
           }
           if (!current()) return;
-          setScreenshotUploadFail(null);
+          dispatch({ type: "CREATE_SET_UPLOAD_FAIL", message: null });
         } catch (e) {
           if (!current()) return;
           console.error("Bug screenshot upload failed", e);
-          setScreenshotUploadFail("请稍后重试，或跳过截图继续提交。");
+          dispatch({
+            type: "CREATE_SET_UPLOAD_FAIL",
+            message: "请稍后重试，或跳过截图继续提交。",
+          });
           return;
         }
       }
@@ -427,7 +405,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
       await bugReportsApi.create({
         title: trimmedTitle,
         description,
-        severity: severity as "low" | "medium" | "high" | "critical",
+        severity: severityValue as "low" | "medium" | "high" | "critical",
         route: location.pathname + location.search,
         browser_ua: navigator.userAgent.slice(0, 200),
         viewport: `${window.innerWidth}x${window.innerHeight}`,
@@ -439,19 +417,14 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
       });
       if (!current()) return;
       pushToast({ msg: "反馈已提交", kind: "success" });
-      setTitle("");
-      setDesc("");
-      setSeverity("medium");
-      setScreenshotBlob(null);
-      setPendingAttachments([]);
       uploadReceipts.current.clear();
-      setView("list");
+      dispatch({ type: "OPEN_LIST" });
     } catch {
       if (current()) pushToast({ msg: "提交失败，请稍后重试", kind: "error" });
     } finally {
       if (current()) {
         submitPending.current = false;
-        setSubmitting(false);
+        dispatch({ type: "CREATE_SUBMIT_END" });
       }
     }
   };
@@ -465,8 +438,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     try {
       const blob = await captureScreenshot();
       if (!current()) return;
-      setScreenshotBlob(blob);
-      setScreenshotEditing(true);
+      dispatch({ type: "CREATE_SET_SCREENSHOT_EDITOR", blob, editing: true });
     } catch (e) {
       if (!current()) return;
       pushToast({
@@ -479,106 +451,126 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
 
   const startEdit = (r: BugReportDetail) => {
     invalidateDetailScope();
-    setEditId(r.id);
-    setTitle(r.title);
-    setDesc(r.description);
-    setSeverity(r.severity);
-    setView("edit");
+    dispatch({ type: "OPEN_EDIT", report: r });
   };
 
   const handleUpdate = async () => {
-    const trimmedTitle = title.trim();
-    const description = desc.trim();
-    if (!editId || !trimmedTitle || !description) return;
+    if (state.view !== "edit") return;
+    const owner = captureBugReportOwner();
+    if (!open || submitPending.current || !isCurrentBugReportOwner(owner)) return;
+    const sessionCurrent = captureSession();
+    const generation = drawerGeneration.current;
+    const current = () =>
+      generation === drawerGeneration.current && sessionCurrent() && isCurrentBugReportOwner(owner);
+    const trimmedTitle = state.title.trim();
+    const description = state.desc.trim();
+    const targetId = state.editId;
+    const severityValue = state.severity;
+    if (!targetId || !trimmedTitle || !description) return;
     if (codePointLength(description) > MAX_DESCRIPTION_LENGTH) {
       pushToast({ msg: `描述不能超过 ${MAX_DESCRIPTION_LENGTH} 个字符`, kind: "error" });
       return;
     }
-    setSubmitting(true);
+    submitPending.current = true;
+    dispatch({ type: "EDIT_SUBMIT_START" });
     try {
-      await bugReportsApi.update(editId, {
+      await bugReportsApi.update(targetId, {
         title: trimmedTitle,
         description,
-        severity,
+        severity: severityValue,
       });
+      if (!current()) return;
       pushToast({ msg: "反馈已更新", kind: "success" });
-      setTitle("");
-      setDesc("");
-      setSeverity("medium");
-      setEditId(null);
-      setView("list");
+      dispatch({ type: "OPEN_LIST" });
     } catch {
-      pushToast({ msg: "更新失败", kind: "error" });
+      if (current()) pushToast({ msg: "更新失败", kind: "error" });
     } finally {
-      setSubmitting(false);
+      if (current()) {
+        submitPending.current = false;
+        dispatch({ type: "EDIT_SUBMIT_END" });
+      }
     }
   };
 
-  const handlePostComment = async (submittedBody = commentBody) => {
-    if (!detail || !submittedBody.trim() || postingComment) return;
-    const reportId = detail.id;
+  const handlePostComment = async (submittedBody?: string) => {
+    if (state.view !== "detail" || !state.detail) return;
+    const rawBody = submittedBody ?? state.commentBody;
+    const owner = captureBugReportOwner();
+    if (!open || !rawBody.trim() || commentPending.current || !isCurrentBugReportOwner(owner)) {
+      return;
+    }
+    const sessionCurrent = captureSession();
+    const generation = drawerGeneration.current;
+    const reportId = state.detail.id;
     const detailScope = detailRequestRef.current;
     const requestId = ++commentRequestRef.current;
-    const body = submittedBody.trim();
+    const body = rawBody.trim();
     if (codePointLength(body) > MAX_COMMENT_LENGTH) {
       pushToast({ msg: `评论不能超过 ${MAX_COMMENT_LENGTH} 个字符`, kind: "error" });
       return;
     }
-    const willReopen = ["fixed", "wont_fix", "duplicate"].includes(detail.status);
-    setPostingComment(true);
+    const isCurrentComment = () =>
+      generation === drawerGeneration.current &&
+      sessionCurrent() &&
+      isCurrentBugReportOwner(owner) &&
+      requestId === commentRequestRef.current &&
+      detailScope === detailRequestRef.current &&
+      activeDetailIdRef.current === reportId;
+
+    const willReopen = ["fixed", "wont_fix", "duplicate"].includes(state.detail.status);
+    commentPending.current = true;
+    dispatch({ type: "DETAIL_POST_COMMENT_START" });
     try {
       await bugReportsApi.addComment(reportId, body);
-      if (
-        requestId !== commentRequestRef.current ||
-        detailScope !== detailRequestRef.current ||
-        activeDetailIdRef.current !== reportId
-      ) {
-        return;
-      }
-      setCommentBody("");
+      if (!isCurrentComment()) return;
+      dispatch({ type: "DETAIL_POST_COMMENT_SENT" });
       pushToast({
         msg: willReopen ? "评论已发送，反馈已重新打开" : "评论已发送",
         kind: "success",
       });
       const fresh = await bugReportsApi.get(reportId);
-      if (
-        requestId !== commentRequestRef.current ||
-        detailScope !== detailRequestRef.current ||
-        activeDetailIdRef.current !== reportId
-      ) {
-        return;
-      }
-      setDetail(fresh);
+      if (!isCurrentComment()) return;
+      dispatch({ type: "DETAIL_REFRESH_SUCCESS", detail: fresh });
     } catch {
-      if (
-        requestId === commentRequestRef.current &&
-        detailScope === detailRequestRef.current &&
-        activeDetailIdRef.current === reportId
-      ) {
+      if (isCurrentComment()) {
         pushToast({ msg: "评论发送失败", kind: "error" });
       }
     } finally {
-      if (requestId === commentRequestRef.current) setPostingComment(false);
+      if (generation === drawerGeneration.current && requestId === commentRequestRef.current) {
+        commentPending.current = false;
+        dispatch({ type: "DETAIL_POST_COMMENT_END" });
+      }
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (
-      !(await confirmDialog({
+    const owner = captureBugReportOwner();
+    if (!open || deletePending.current || !isCurrentBugReportOwner(owner)) return;
+    const sessionCurrent = captureSession();
+    const generation = drawerGeneration.current;
+    const current = () =>
+      generation === drawerGeneration.current && sessionCurrent() && isCurrentBugReportOwner(owner);
+    deletePending.current = true;
+    try {
+      const confirmed = await confirmDialog({
         tone: "danger",
         title: "删除反馈",
         description: "反馈删除后不可恢复。",
         confirmLabel: "删除",
-      }))
-    )
-      return;
-    try {
+      });
+      if (!confirmed || !current()) return;
+      dispatch({ type: "DETAIL_DELETE_START" });
       await bugReportsApi.delete(id);
+      if (!current()) return;
       pushToast({ msg: "反馈已删除", kind: "success" });
-      setDetail(null);
-      setView("list");
+      dispatch({ type: "OPEN_LIST" });
     } catch {
-      pushToast({ msg: "删除失败", kind: "error" });
+      if (current()) pushToast({ msg: "删除失败", kind: "error" });
+    } finally {
+      if (current()) {
+        deletePending.current = false;
+        dispatch({ type: "DETAIL_DELETE_END" });
+      }
     }
   };
 
@@ -595,6 +587,15 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     invalidateDetailScope();
     onClose();
   };
+
+  const drawerTitle =
+    state.view === "list"
+      ? "我的反馈"
+      : state.view === "create"
+        ? "提交反馈"
+        : state.view === "edit"
+          ? "编辑反馈"
+          : (state.detail?.display_id ?? "详情");
 
   return (
     <Drawer
@@ -616,23 +617,14 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
       <DrawerBackdrop data-bug-drawer className={styles.overlay} />
       <DrawerContent data-bug-drawer className={styles.drawer}>
         <div className={styles.header}>
-          <DrawerTitle className={styles.title}>
-            {view === "list"
-              ? "我的反馈"
-              : view === "create"
-                ? "提交反馈"
-                : view === "edit"
-                  ? "编辑反馈"
-                  : (detail?.display_id ?? "详情")}
-          </DrawerTitle>
+          <DrawerTitle className={styles.title}>{drawerTitle}</DrawerTitle>
           <div className={styles.headerActions}>
-            {view !== "list" && (
+            {state.view !== "list" && (
               <button
                 type="button"
                 onClick={() => {
                   invalidateDetailScope();
-                  setView("list");
-                  setDetail(null);
+                  dispatch({ type: "OPEN_LIST" });
                 }}
                 className={cx(styles.button, styles.secondaryButton)}
               >
@@ -646,34 +638,25 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
         </div>
 
         <div className={styles.content}>
-          {view === "list" && (
+          {state.view === "list" && (
             <div>
               <button
                 type="button"
-                onClick={() => {
-                  setTitle("");
-                  setDesc("");
-                  setSeverity("medium");
-                  setPendingAttachments([]);
-                  setScreenshotBlob(null);
-                  setScreenshotEditing(false);
-                  setScreenshotUploadFail(null);
-                  setView("create");
-                }}
+                onClick={() => dispatch({ type: "OPEN_CREATE" })}
                 className={styles.primaryButton}
               >
                 <Icon name="plus" size={13} className={styles.plusIcon} />
                 提交新反馈
               </button>
-              {loading && <div className={styles.loadingState}>加载中...</div>}
-              {!loading && reports.length === 0 && (
+              {state.loading && <div className={styles.loadingState}>加载中...</div>}
+              {!state.loading && state.reports.length === 0 && (
                 <div className={styles.emptyState}>暂无反馈</div>
               )}
-              {reports.map((r) => (
+              {state.reports.map((r) => (
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => loadDetail(r.id)}
+                  onClick={() => void loadDetail(r.id)}
                   className={cx(styles.reportRow, "w-full text-left")}
                 >
                   <div className={styles.reportTitle}>
@@ -693,19 +676,19 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
             </div>
           )}
 
-          {view === "create" && (
+          {state.view === "create" && (
             <form
               onPasteCapture={handlePasteImage}
               onSubmit={(e) => {
                 e.preventDefault();
-                handleSubmit();
+                void handleSubmit();
               }}
             >
               <label className={styles.label}>标题 *</label>
               <input
                 required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                value={state.title}
+                onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
                 maxLength={500}
                 placeholder="发生了什么问题？"
                 className={styles.field}
@@ -713,13 +696,13 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
 
               <label className={styles.label}>描述 *</label>
               <CompactMarkdownEditor
-                value={desc}
-                onChange={setDesc}
+                value={state.desc}
+                onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
                 placeholder="详细描述问题..."
                 documentId="bug-create"
                 label="反馈描述"
                 variant="compact"
-                disabled={submitting}
+                disabled={state.submitting}
               />
 
               <label className={styles.label} htmlFor="bug-create-severity">
@@ -728,8 +711,8 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
               <select
                 id="bug-create-severity"
                 aria-describedby="bug-create-severity-help"
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value)}
+                value={state.severity}
+                onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
                 className={styles.field}
               >
                 <option value="low">低</option>
@@ -746,17 +729,23 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
 
               <div className={styles.screenshotSection}>
                 <label className={styles.strongLabel}>截图（可选）</label>
-                {screenshotEditing && screenshotBlob ? (
+                {state.screenshotEditing && state.screenshotBlob ? (
                   <ScreenshotEditor
-                    imageBlob={screenshotBlob}
+                    imageBlob={state.screenshotBlob}
                     onConfirm={(blob) => {
                       addPendingAttachment(blob, `screenshot-${Date.now()}.png`);
-                      setScreenshotBlob(null);
-                      setScreenshotEditing(false);
+                      dispatch({
+                        type: "CREATE_SET_SCREENSHOT_EDITOR",
+                        blob: null,
+                        editing: false,
+                      });
                     }}
                     onCancel={() => {
-                      setScreenshotBlob(null);
-                      setScreenshotEditing(false);
+                      dispatch({
+                        type: "CREATE_SET_SCREENSHOT_EDITOR",
+                        blob: null,
+                        editing: false,
+                      });
                     }}
                   />
                 ) : (
@@ -764,8 +753,8 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                     <div className={styles.captureRow}>
                       <button
                         type="button"
-                        onClick={handleCaptureScreenshot}
-                        disabled={pendingAttachments.length >= MAX_ATTACHMENTS}
+                        onClick={() => void handleCaptureScreenshot()}
+                        disabled={state.pendingAttachments.length >= MAX_ATTACHMENTS}
                         className={styles.captureButton}
                       >
                         <Icon name="image" size={12} /> 截取当前画面
@@ -774,9 +763,9 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                         可直接粘贴剪贴板截图，最多 {MAX_ATTACHMENTS} 张
                       </span>
                     </div>
-                    {pendingAttachments.length > 0 && (
+                    {state.pendingAttachments.length > 0 && (
                       <div className={styles.attachmentList}>
-                        {pendingAttachments.map((att, index) => (
+                        {state.pendingAttachments.map((att, index) => (
                           <div
                             key={att.id}
                             className={cx(styles.attachmentItem, styles.pendingAttachmentItem)}
@@ -789,9 +778,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                             <button
                               type="button"
                               onClick={() =>
-                                setPendingAttachments((items) =>
-                                  items.filter((item) => item.id !== att.id),
-                                )
+                                dispatch({ type: "CREATE_REMOVE_ATTACHMENT", id: att.id })
                               }
                               className={styles.removeButton}
                             >
@@ -805,15 +792,17 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 )}
               </div>
 
-              {screenshotUploadFail && (
+              {state.screenshotUploadFail && (
                 <div className={styles.uploadError}>
-                  <div className={styles.uploadErrorText}>截图上传失败：{screenshotUploadFail}</div>
+                  <div className={styles.uploadErrorText}>
+                    截图上传失败：{state.screenshotUploadFail}
+                  </div>
                   <div className={styles.inlineActions}>
                     <button
                       type="button"
                       onClick={() => {
-                        setScreenshotUploadFail(null);
-                        handleSubmit(false);
+                        dispatch({ type: "CREATE_SET_UPLOAD_FAIL", message: null });
+                        void handleSubmit(false);
                       }}
                       className={styles.smallPrimaryButton}
                     >
@@ -822,8 +811,8 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                     <button
                       type="button"
                       onClick={() => {
-                        setScreenshotUploadFail(null);
-                        handleSubmit(true);
+                        dispatch({ type: "CREATE_SET_UPLOAD_FAIL", message: null });
+                        void handleSubmit(true);
                       }}
                       className={styles.smallGhostButton}
                     >
@@ -835,37 +824,37 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
 
               <button
                 type="submit"
-                disabled={submitting || !title.trim() || !desc.trim()}
+                disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
                 className={cx(styles.primaryButton, styles.submitButton)}
               >
-                {submitting ? "提交中..." : "提交反馈"}
+                {state.submitting ? "提交中..." : "提交反馈"}
               </button>
             </form>
           )}
 
-          {view === "edit" && (
+          {state.view === "edit" && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleUpdate();
+                void handleUpdate();
               }}
             >
               <label className={styles.label}>标题 *</label>
               <input
                 required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                value={state.title}
+                onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
                 maxLength={500}
                 className={styles.field}
               />
               <label className={styles.label}>描述 *</label>
               <CompactMarkdownEditor
-                value={desc}
-                onChange={setDesc}
-                documentId={editId ? `bug-edit-${editId}` : "bug-edit"}
+                value={state.desc}
+                onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
+                documentId={`bug-edit-${state.editId}`}
                 label="反馈描述"
                 variant="compact"
-                disabled={submitting}
+                disabled={state.submitting}
               />
               <label className={styles.label} htmlFor="bug-edit-severity">
                 严重程度
@@ -873,8 +862,8 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
               <select
                 id="bug-edit-severity"
                 aria-describedby="bug-edit-severity-help"
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value)}
+                value={state.severity}
+                onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
                 className={styles.field}
               >
                 <option value="low">低</option>
@@ -890,62 +879,92 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
               </p>
               <button
                 type="submit"
-                disabled={submitting || !title.trim() || !desc.trim()}
+                disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
                 className={cx(styles.primaryButton, styles.submitButton)}
               >
-                {submitting ? "保存中..." : "保存修改"}
+                {state.submitting ? "保存中..." : "保存修改"}
               </button>
             </form>
           )}
 
-          {view === "detail" && detail && (
+          {state.view === "detail" && state.loading && (
+            <div className={styles.loadingState}>加载中...</div>
+          )}
+
+          {state.view === "detail" && !state.loading && state.loadError && (
+            <div role="alert" className={styles.uploadError}>
+              <div className={styles.uploadErrorText}>{state.loadError}</div>
+              <div className={styles.inlineActions}>
+                <button
+                  type="button"
+                  onClick={() => void loadDetail(state.bugId)}
+                  className={styles.smallPrimaryButton}
+                >
+                  重试
+                </button>
+              </div>
+            </div>
+          )}
+
+          {state.view === "detail" && state.detail && (
             <div className={styles.detail}>
               <div className={styles.detailHeader}>
-                <span className={styles.detailTitle}>{detail.title}</span>
+                <span className={styles.detailTitle}>{state.detail.title}</span>
                 <div className={styles.detailActions}>
-                  <button onClick={() => startEdit(detail)} className={styles.detailButton}>
+                  <button
+                    type="button"
+                    disabled={state.deleting}
+                    onClick={() => startEdit(state.detail!)}
+                    className={styles.detailButton}
+                  >
                     编辑
                   </button>
                   <button
-                    onClick={() => handleDelete(detail.id)}
+                    type="button"
+                    disabled={state.deleting}
+                    onClick={() => void handleDelete(state.detail!.id)}
                     className={cx(styles.detailButton, styles.dangerButton)}
                   >
-                    删除
+                    {state.deleting ? "删除中..." : "删除"}
                   </button>
                 </div>
               </div>
               <div className={styles.detailMeta}>
-                <span className={cx(styles.severity, severityClassName[detail.severity])}>
-                  {BUG_SEVERITY_LABELS[detail.severity] ?? detail.severity}
+                <span className={cx(styles.severity, severityClassName[state.detail.severity])}>
+                  {BUG_SEVERITY_LABELS[state.detail.severity] ?? state.detail.severity}
                 </span>
-                <span className={styles.badge}>{statusLabel[detail.status] ?? detail.status}</span>
-                {detail.reopen_count > 0 && (
+                <span className={styles.badge}>
+                  {statusLabel[state.detail.status] ?? state.detail.status}
+                </span>
+                {state.detail.reopen_count > 0 && (
                   <span
                     title={
-                      detail.last_reopened_at
-                        ? `最近重开：${new Date(detail.last_reopened_at).toLocaleString("zh-CN")}`
+                      state.detail.last_reopened_at
+                        ? `最近重开：${new Date(state.detail.last_reopened_at).toLocaleString("zh-CN")}`
                         : undefined
                     }
                     className={cx(styles.badge, styles.reopenBadge)}
                   >
-                    曾重开 {detail.reopen_count} 次
+                    曾重开 {state.detail.reopen_count} 次
                   </span>
                 )}
                 <span className={styles.muted}>
-                  {new Date(detail.created_at).toLocaleString("zh-CN")}
+                  {new Date(state.detail.created_at).toLocaleString("zh-CN")}
                 </span>
               </div>
               <div className={styles.routeLine}>
-                路由：<code className={styles.routeCode}>{detail.route}</code>
+                路由：<code className={styles.routeCode}>{state.detail.route}</code>
               </div>
               <div className={styles.sectionBlock}>
-                <MarkdownBlock compact>{detail.description}</MarkdownBlock>
+                <MarkdownBlock compact>{state.detail.description}</MarkdownBlock>
               </div>
-              {detail.attachments?.length > 0 && (
+              {state.detail.attachments?.length > 0 && (
                 <div className={styles.sectionBlock}>
-                  <div className={styles.sectionTitle}>截图附件 ({detail.attachments.length})</div>
+                  <div className={styles.sectionTitle}>
+                    截图附件 ({state.detail.attachments.length})
+                  </div>
                   <div className={styles.attachmentGrid}>
-                    {detail.attachments.map((att) => (
+                    {state.detail.attachments.map((att) => (
                       <div key={att.storageKey}>
                         <button
                           type="button"
@@ -971,15 +990,15 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                   </div>
                 </div>
               )}
-              {detail.resolution && (
+              {state.detail.resolution && (
                 <div className={styles.resolution}>
                   <span className={styles.resolutionLabel}>处理结果：</span>
-                  {detail.resolution}
+                  {state.detail.resolution}
                 </div>
               )}
               <div className={styles.comments}>
-                <div className={styles.sectionTitle}>评论 ({detail.comments.length})</div>
-                {detail.comments.map((c) => (
+                <div className={styles.sectionTitle}>评论 ({state.detail.comments.length})</div>
+                {state.detail.comments.map((c) => (
                   <div key={c.id} className={styles.comment}>
                     <div className={styles.commentMeta}>
                       <span className={styles.commentAuthor}>{c.author_name || "未知"}</span>
@@ -991,36 +1010,36 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                     <MarkdownBlock compact>{c.body}</MarkdownBlock>
                   </div>
                 ))}
-                {detail.comments.length === 0 && (
+                {state.detail.comments.length === 0 && (
                   <div className={styles.emptyComments}>暂无评论</div>
                 )}
 
                 <div className={styles.commentComposer}>
-                  {["fixed", "wont_fix", "duplicate"].includes(detail.status) && (
+                  {["fixed", "wont_fix", "duplicate"].includes(state.detail.status) && (
                     <div className={styles.reopenNotice}>
-                      ⚠ 当前状态为「{statusLabel[detail.status] ?? detail.status}
+                      ⚠ 当前状态为「{statusLabel[state.detail.status] ?? state.detail.status}
                       」，发送评论将自动重新打开此反馈
                     </div>
                   )}
                   <div>
                     <CompactMarkdownEditor
-                      value={commentBody}
-                      onChange={setCommentBody}
+                      value={state.commentBody}
+                      onChange={(next) => dispatch({ type: "DETAIL_SET_COMMENT_BODY", body: next })}
                       onSubmit={(next) => void handlePostComment(next)}
                       placeholder="写下你的回复 / 补充信息..."
-                      documentId={`bug-comment-${detail.id}`}
+                      documentId={`bug-comment-${state.detail.id}`}
                       label="反馈评论"
                       variant="compact"
-                      disabled={postingComment}
+                      disabled={state.postingComment}
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => void handlePostComment()}
-                    disabled={postingComment || !commentBody.trim()}
+                    disabled={state.postingComment || !state.commentBody.trim()}
                     className={styles.sendButton}
                   >
-                    {postingComment ? "发送中..." : "发送"}
+                    {state.postingComment ? "发送中..." : "发送"}
                   </button>
                 </div>
               </div>

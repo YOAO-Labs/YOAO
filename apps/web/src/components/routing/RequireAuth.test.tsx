@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useAuthStore } from "@/stores/authStore";
 import type { MeResponse } from "@/api/auth";
 import { RequireAuth } from "./RequireAuth";
-import { clearProactiveLogout, markProactiveLogout } from "@/utils/authRedirect";
 
 const user: MeResponse = {
   id: "u1",
@@ -45,28 +44,26 @@ function loginState(): unknown {
 
 describe("RequireAuth 主动退出标记", () => {
   beforeEach(() => {
-    clearProactiveLogout();
     useAuthStore.getState().setAuth("jwt", user);
   });
 
-  it("主动退出(已打标记)→ /login 不携带 state.from", () => {
+  it("主动退出(reason=proactive)→ /login 不携带 state.from", () => {
     renderProtected();
     expect(screen.getByText("DATASETS")).toBeInTheDocument();
 
-    markProactiveLogout();
     act(() => {
-      useAuthStore.setState({ token: null, user: null });
+      useAuthStore.getState().logout({ reason: "proactive" });
     });
 
     expect(screen.getByTestId("login-probe")).toBeInTheDocument();
     expect(loginState()).toBeNull();
   });
 
-  it("会话过期(无标记)→ /login 携带 state.from 保留业务页", () => {
+  it("会话过期(默认 reason=expired)→ /login 携带 state.from 保留业务页", () => {
     renderProtected();
 
     act(() => {
-      useAuthStore.setState({ token: null, user: null });
+      useAuthStore.getState().logout();
     });
 
     expect(screen.getByTestId("login-probe")).toBeInTheDocument();
@@ -74,12 +71,11 @@ describe("RequireAuth 主动退出标记", () => {
     expect(state?.from?.pathname).toBe("/datasets");
   });
 
-  it("标记粘性置位,恢复认证后清除,不影响之后的会话过期跳转", () => {
+  it("主动退出后恢复认证,不影响之后的会话过期跳转", () => {
     const { unmount } = renderProtected();
 
-    markProactiveLogout();
     act(() => {
-      useAuthStore.setState({ token: null, user: null });
+      useAuthStore.getState().logout({ reason: "proactive" });
     });
     expect(loginState()).toBeNull();
     unmount();
@@ -89,7 +85,7 @@ describe("RequireAuth 主动退出标记", () => {
     expect(screen.getByText("DATASETS")).toBeInTheDocument();
 
     act(() => {
-      useAuthStore.setState({ token: null, user: null });
+      useAuthStore.getState().logout();
     });
     const state = loginState() as { from?: { pathname?: string } } | null;
     expect(state?.from?.pathname).toBe("/datasets");

@@ -1,7 +1,7 @@
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { CopyableError } from "@/components/ui/CopyableError";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { clsx } from "clsx";
 
 import { Button } from "@/components/ui/Button";
@@ -82,6 +82,7 @@ export function PredictionImportWizard({
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<PredictionImportResult | null>(null);
   const [fileResults, setFileResults] = useState<FileImportPreview[]>([]);
+  const submittingRef = useRef(false);
 
   const reset = () => {
     setStep("select");
@@ -144,31 +145,28 @@ export function PredictionImportWizard({
     return { ...base, imageWidth: width, imageHeight: height };
   };
 
-  const runImportBatch = async (dryRun: boolean) => {
+  const runImportBatch = async (
+    dryRun: boolean,
+  ): Promise<{ result: PredictionImportResult; failedFiles: number } | null> => {
     const options = importOptions();
     if (!options) return null;
 
     if (target === "predictions") {
-      try {
-        const result = await predictionsApi.import(
-          projectId,
-          format,
-          files.length === 1 ? files[0] : files,
-          options,
-          dryRun,
-        );
-        setFileResults([]);
-        setPreview(result);
-        return result;
-      } catch (err) {
-        const fallback = failedFileResult(files.map((file) => file.name).join(", "), err, dryRun);
-        setFileResults([]);
-        setPreview(fallback);
-        return fallback;
-      }
+      const result = await predictionsApi.import(
+        projectId,
+        format,
+        files.length === 1 ? files[0] : files,
+        options,
+        dryRun,
+      );
+      setFileResults([]);
+      setPreview(result);
+      return { result, failedFiles: 0 };
     }
 
     const results: FileImportPreview[] = [];
+    let failedFiles = 0;
+    let firstError: unknown;
     for (const [index, selectedFile] of files.entries()) {
       const firstFile = index === 0;
       try {
@@ -180,6 +178,8 @@ export function PredictionImportWizard({
         );
         results.push({ fileName: selectedFile.name, result });
       } catch (err) {
+        failedFiles += 1;
+        if (firstError === undefined) firstError = err;
         results.push({
           fileName: selectedFile.name,
           result: failedFileResult(selectedFile.name, err, dryRun),
@@ -187,41 +187,53 @@ export function PredictionImportWizard({
       }
     }
 
+    if (failedFiles === files.length && firstError !== undefined) {
+      throw firstError;
+    }
+
     const merged = mergeFileResults(results);
     setFileResults(results);
     setPreview(merged);
-    return merged;
+    return { result: merged, failedFiles };
   };
 
   const doDryRun = async () => {
+    if (submittingRef.current) return;
     if (files.length === 0) {
       pushToast({ msg: "请先选择文件", kind: "warning" });
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      const res = await runImportBatch(true);
-      if (res) setStep("preview");
+      const batch = await runImportBatch(true);
+      if (batch) setStep("preview");
     } catch (err) {
       pushToast({
         msg: err instanceof Error ? err.message : "解析失败",
         kind: "error",
       });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   const doConfirm = async () => {
-    if (files.length === 0) return;
+    if (submittingRef.current || files.length === 0) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      const res = await runImportBatch(false);
-      if (res) {
+      const batch = await runImportBatch(false);
+      if (batch) {
+        const { result: res, failedFiles } = batch;
         setStep("done");
         pushToast({
-          msg: `导入完成: 写入 ${res.imported} 条, 跳过 ${res.skipped} 条`,
-          kind: "success",
+          msg:
+            failedFiles > 0
+              ? `部分文件导入失败: 写入 ${res.imported} 条, 跳过 ${res.skipped} 条`
+              : `导入完成: 写入 ${res.imported} 条, 跳过 ${res.skipped} 条`,
+          kind: failedFiles > 0 ? "warning" : "success",
         });
         onComplete?.(res);
       }
@@ -231,6 +243,7 @@ export function PredictionImportWizard({
         kind: "error",
       });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

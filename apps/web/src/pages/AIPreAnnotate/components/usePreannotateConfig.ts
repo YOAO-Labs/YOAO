@@ -29,6 +29,8 @@ export type PreannotateTaskType = "text" | "ocr" | "doc_layout";
 
 export const GEOMETRIC_TASKS = ["detect", "segment", "pose", "obb"];
 
+const EMPTY_CLASS_SELECTION = new Set<number>();
+
 export function supportsFullImageInput(m: MLModelCapability): boolean {
   const inputs = m.supported_inputs;
   return !inputs || inputs.length === 0 || hasInput(inputs, INPUT_FULL_IMAGE_ID);
@@ -468,10 +470,8 @@ function useBackendPreannotateConfig({
     identity: classIdentity,
     indices: new Set<number>(),
   }));
-  if (classSelection.identity !== classIdentity) {
-    setClassSelection({ identity: classIdentity, indices: new Set() });
-  }
-  const selectedClassIdx = classSelection.indices;
+  const selectedClassIdx =
+    classSelection.identity === classIdentity ? classSelection.indices : EMPTY_CLASS_SELECTION;
   const setSelectedClassIdx = (indices: Set<number>) =>
     setClassSelection({ identity: classIdentity, indices });
 
@@ -614,11 +614,16 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
   });
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [classes, setClasses] = useState<Set<number>>(new Set());
-  const schema = (
+  const rawSchema = (
     selectedCatalogEntry?.source === "project_trained"
       ? placement?.params
       : selectedCatalogEntry?.capabilities.params
   ) as JsonSchemaObject | undefined;
+  const schemaKey = rawSchema ? JSON.stringify(rawSchema) : "";
+  const schema = useMemo(
+    () => (schemaKey ? (JSON.parse(schemaKey) as JsonSchemaObject) : undefined),
+    [schemaKey],
+  );
   const catalogPresets = useAiParamPresets(
     selectedCatalogId ? `${backendId}:${selectedCatalogId}` : null,
     "text",
@@ -631,6 +636,7 @@ export function usePreannotateConfig(args: UsePreannotateConfigArgs) {
     selectedCatalogId,
     selectedCatalogEntry?.id,
     selectedCatalogEntry?.class_metadata.classes_digest,
+    schemaKey,
     schema,
   ]);
   const catalogReason = !selectedCatalogId

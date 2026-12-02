@@ -128,6 +128,7 @@ function DirectoryReferencePanelOwner({
   const [exclude, setExclude] = useState("");
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [browseCursor, setBrowseCursor] = useState<string | undefined>();
@@ -204,21 +205,28 @@ function DirectoryReferencePanelOwner({
       void client.invalidateQueries({ queryKey: ["dataset-scans", owner, source?.id, "complete"] });
   }, [client, owner, source?.id, latestRun?.id, latestRun?.status]);
   const activeRun = active.data?.items[0];
-  const previousActive = useRef<string | null | undefined>(undefined);
+  const previousActive = useRef<{ sourceId: string; runId: string | null } | null>(null);
   useEffect(() => {
-    if (!active.isSuccess) return;
+    previousActive.current = null;
+  }, [source?.id]);
+  useEffect(() => {
+    if (!active.isSuccess || !source?.id) return;
     const current = activeRun?.id ?? null;
-    if (previousActive.current !== undefined && previousActive.current !== current) {
-      void client.invalidateQueries({ queryKey: ["dataset-scans", owner, source?.id, "complete"] });
+    if (
+      previousActive.current !== null &&
+      previousActive.current.sourceId === source.id &&
+      previousActive.current.runId !== current
+    ) {
+      void client.invalidateQueries({ queryKey: ["dataset-scans", owner, source.id, "complete"] });
       void client.invalidateQueries({
         predicate: (query) =>
           query.queryKey[0] === "dataset-scans" &&
           query.queryKey[1] === owner &&
-          query.queryKey[2] === source?.id &&
+          query.queryKey[2] === source.id &&
           typeof query.queryKey[3] === "number",
       });
     }
-    previousActive.current = current;
+    previousActive.current = { sourceId: source.id, runId: current };
   }, [active.isSuccess, activeRun?.id, client, owner, source?.id]);
   const candidateRun = selectedScanId ? selected.data : latestRun;
   const runMismatch = !!candidateRun && candidateRun.source_id !== source?.id;
@@ -258,11 +266,13 @@ function DirectoryReferencePanelOwner({
     enabled: !!locationId && browsePath !== null,
   });
   const act = async (work: (current: () => boolean) => Promise<unknown>) => {
+    if (busyRef.current) return;
     if (archived) {
       setError("数据集已归档，来源管理保持只读。");
       return;
     }
     const current = capture();
+    busyRef.current = true;
     setBusy(true);
     setError("");
     setMessage("");
@@ -283,6 +293,7 @@ function DirectoryReferencePanelOwner({
     } catch (e) {
       if (current()) setError(verifiedContentError(e));
     } finally {
+      busyRef.current = false;
       if (current()) setBusy(false);
     }
   };

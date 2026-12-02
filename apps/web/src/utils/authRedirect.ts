@@ -21,17 +21,3 @@ export function sanitizeLoginRedirect(candidate: string | null | undefined): str
   }
   return candidate;
 }
-
-let proactiveLogoutActive = false;
-
-export function markProactiveLogout(): void {
-  proactiveLogoutActive = true;
-}
-
-export function isProactiveLogout(): boolean {
-  return proactiveLogoutActive;
-}
-
-export function clearProactiveLogout(): void {
-  proactiveLogoutActive = false;
-}

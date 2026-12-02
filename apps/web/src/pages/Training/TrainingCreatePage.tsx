@@ -1,6 +1,6 @@
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   Link,
   useLocation,
@@ -77,8 +77,17 @@ import {
   importConfiguration,
   portableConfiguration,
   valueToDraft,
-  type ParameterDrafts,
 } from "./trainingConfiguration";
+import {
+  activeWorkflowReducer,
+  getPendingRequest,
+  IDLE_WORKFLOW,
+  isFormLocked,
+  isStepNavigationBlocked,
+  type ActiveWorkflow,
+  type ActiveWorkflowAction,
+  type SwitchPreview,
+} from "./trainingCreateWorkflow";
 
 type Report = {
   snapshot: TrainingDraft;
@@ -86,33 +95,6 @@ type Report = {
   runtime: string;
   config: Record<string, unknown>;
   config_digest: string;
-};
-type SwitchPreview = {
-  snapshot: TrainingDraft;
-  schema: TrainingParameterSchema;
-  baseModel: string;
-  retained: ParameterDrafts;
-  discarded: string[];
-  runtime: string;
-};
-type ImportPreview = ReturnType<typeof importConfiguration> & { snapshot: TrainingDraft };
-type ReusePreview = {
-  snapshot: TrainingDraft;
-  candidate: TrainingReuseCandidate;
-  before: ReusableSnapshot | null;
-  schema: TrainingParameterSchema;
-  runtime: string;
-  intent?: string;
-  intentOwner?: { intent: string; key: string };
-};
-type DatasetHandoffPreview = {
-  snapshot: TrainingDraft;
-  dataset: TrainingDatasetOut;
-  schema: TrainingParameterSchema;
-  baseModel: string;
-  runtime: string;
-  keepConfiguration: boolean;
-  intentOwner: object;
 };
 const steps = ["数据与模型", "配置参数", "核对并开始"];
 const sizeLabels: Record<string, string> = {
@@ -438,39 +420,45 @@ function TrainingCreateContent({
   const client = useQueryClient();
   const [queryScope] = useState(() => randomId());
   const project = useProject(projectId);
-  const [step, setStep] = useState(() => (draft.pendingStudy ? 2 : 0));
+  const pendingRequest = getPendingRequest(draft);
+  const [step, setStep] = useState(() => (pendingRequest?.kind === "study" ? 2 : 0));
   const [studyMode, setStudyMode] = useState(
-    () => !!draft.pendingStudy || params.get("mode") === "study",
+    () => pendingRequest?.kind === "study" || params.get("mode") === "study",
   );
-  const [studyBusy, setStudyBusy] = useState(false);
-  const studyLock = useRef(false);
+  const [workflow, setWorkflow] = useState<ActiveWorkflow>(IDLE_WORKFLOW);
+  const workflowRef = useRef<ActiveWorkflow>(IDLE_WORKFLOW);
+  const transitionWorkflow = useCallback((action: ActiveWorkflowAction) => {
+    const next = activeWorkflowReducer(workflowRef.current, action);
+    if (next === workflowRef.current) return next;
+    workflowRef.current = next;
+    setWorkflow(next);
+    return next;
+  }, []);
+  const checking = workflow.kind === "checking";
+  const creating = workflow.kind === "creating";
+  const studyBusy = workflow.kind === "creating_study";
+  const readingFile = workflow.kind === "reading_file";
+  const reuseBusy =
+    workflow.kind === "reusing" || (workflow.kind === "reuse_preview" && workflow.committing);
+  const datasetHandoffBusy =
+    workflow.kind === "handoff_loading" ||
+    (workflow.kind === "handoff_preview" && workflow.committing);
+  const switchPreview = workflow.kind === "switch_preview" ? workflow.preview : null;
+  const importPreview = workflow.kind === "import_preview" ? workflow.preview : null;
+  const reusePreview = workflow.kind === "reuse_preview" ? workflow.preview : null;
+  const datasetHandoff = workflow.kind === "handoff_preview" ? workflow.preview : null;
+  const stepBlocked = isStepNavigationBlocked(workflow);
   const [error, setError] = useState("");
   const [report, setReport] = useState<Report | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [readingFile, setReadingFile] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
-  const [switchPreview, setSwitchPreview] = useState<SwitchPreview | null>(null);
-  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
-  const [reusePreview, setReusePreview] = useState<ReusePreview | null>(null);
-  const [reuseBusy, setReuseBusy] = useState(false);
   const [cloneRetry, setCloneRetry] = useState(0);
-  const [datasetHandoff, setDatasetHandoff] = useState<DatasetHandoffPreview | null>(null);
-  const [datasetHandoffBusy, setDatasetHandoffBusy] = useState(false);
   const [datasetHandoffError, setDatasetHandoffError] = useState("");
   const [datasetHandoffRetry, setDatasetHandoffRetry] = useState(0);
   const datasetHandoffAttempt = useRef<object | null>(null);
-  const datasetHandoffRequest = useRef<AbortController | null>(null);
-  const datasetHandoffLock = useRef(false);
-  const reuseLock = useRef(false);
   const cloneIntent = useRef("");
   const cloneSequence = useRef(0);
   const cloneUrl = useRef("");
   cloneUrl.current = `${params.get("clone_run") ?? ""}:${params.get("clone_attempt") ?? ""}`;
-  const preflightRequest = useRef<AbortController | null>(null);
-  const createLock = useRef(false);
-  const switchLock = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const fileSequence = useRef(0);
   const backParams = new URLSearchParams({
@@ -528,7 +516,13 @@ function TrainingCreateContent({
     );
   };
   const selectedBase = template?.base_models.find((item) => item.id === draft.baseModel);
-  const selectedTask = draft.task ?? (draft.pending?.body.task as ExperimentTask | undefined);
+  const selectedTask =
+    draft.task ??
+    (pendingRequest?.kind === "run"
+      ? (pendingRequest.body.task as ExperimentTask | undefined)
+      : pendingRequest?.kind === "study"
+        ? (pendingRequest.body.base.task as ExperimentTask | undefined)
+        : undefined);
   const schemaQuery = useQuery({
     queryKey: [
       "training-parameter-schema",
@@ -648,16 +642,7 @@ function TrainingCreateContent({
     report && schemaMatches && state.matches(report.snapshot) && report.runtime === runtime
       ? report
       : null;
-  const locked =
-    !!draft.pending ||
-    !!draft.pendingStudy ||
-    studyBusy ||
-    creating ||
-    switching ||
-    reuseBusy ||
-    datasetHandoffBusy ||
-    !!reusePreview ||
-    !!datasetHandoff;
+  const locked = isFormLocked(workflow, pendingRequest);
   const initialization = useTrainingInitializationSource(
     projectId,
     draft.framework,
@@ -738,30 +723,26 @@ function TrainingCreateContent({
     );
   };
 
-  useEffect(() => () => preflightRequest.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (workflowRef.current.kind === "checking") workflowRef.current.controller.abort();
+      if (workflowRef.current.kind === "handoff_loading") workflowRef.current.controller.abort();
+    },
+    [],
+  );
 
   const clearReview = () => {
-    preflightRequest.current?.abort();
-    preflightRequest.current = null;
-    setChecking(false);
+    if (workflowRef.current.kind === "checking") {
+      workflowRef.current.controller.abort();
+    }
+    fileSequence.current += 1;
+    transitionWorkflow({ type: "CLEAR_REVIEW" });
     setReport(null);
     setError("");
-    setImportPreview(null);
-    fileSequence.current += 1;
-    setReadingFile(false);
   };
   const update = (patch: Partial<TrainingDraft>) => {
     if (
-      createLock.current ||
-      studyLock.current ||
-      switchLock.current ||
-      reuseLock.current ||
-      reusePreview ||
-      datasetHandoffLock.current ||
-      datasetHandoffBusy ||
-      datasetHandoff ||
-      state.current.current.pending ||
-      state.current.current.pendingStudy ||
+      isFormLocked(workflowRef.current, getPendingRequest(state.current.current)) ||
       !state.ownsSession()
     )
       return;
@@ -802,8 +783,10 @@ function TrainingCreateContent({
   };
 
   const clearDatasetIntent = () => {
-    datasetHandoffRequest.current?.abort();
-    setDatasetHandoff(null);
+    if (workflowRef.current.kind === "handoff_loading") {
+      workflowRef.current.controller.abort();
+    }
+    transitionWorkflow({ type: "RESET_HANDOFF" });
     setDatasetHandoffError("");
     const next = new URLSearchParams(params);
     next.delete("dataset");
@@ -823,12 +806,17 @@ function TrainingCreateContent({
     datasetIntentOwnerRef.current === owner && state.matches(snapshot);
 
   useEffect(() => {
-    datasetHandoffRequest.current?.abort();
-    setDatasetHandoff(null);
-    setDatasetHandoffBusy(false);
+    if (workflowRef.current.kind === "handoff_loading") {
+      workflowRef.current.controller.abort();
+    }
+    transitionWorkflow({ type: "RESET_HANDOFF" });
     setDatasetHandoffError("");
-    return () => datasetHandoffRequest.current?.abort();
-  }, [datasetIntentOwner]);
+    return () => {
+      if (workflowRef.current.kind === "handoff_loading") {
+        workflowRef.current.controller.abort();
+      }
+    };
+  }, [datasetIntentOwner, transitionWorkflow]);
 
   useEffect(() => {
     if (
@@ -836,15 +824,8 @@ function TrainingCreateContent({
       !catalog.data ||
       catalog.isError ||
       cloneRun ||
-      draft.pending ||
-      draft.pendingStudy ||
-      checking ||
-      readingFile ||
-      reuseBusy ||
-      reusePreview ||
-      switchPreview ||
-      importPreview ||
-      datasetHandoffLock.current ||
+      pendingRequest ||
+      workflowRef.current.kind !== "idle" ||
       datasetHandoffAttempt.current === datasetIntentOwner
     )
       return;
@@ -852,10 +833,17 @@ function TrainingCreateContent({
     const snapshot = state.current.current;
     const owner = datasetIntentOwner;
     const controller = new AbortController();
-    datasetHandoffRequest.current = controller;
-    setDatasetHandoffBusy(true);
+    if (
+      transitionWorkflow({
+        type: "START_HANDOFF_LOADING",
+        controller,
+        intentOwner: owner,
+      }).kind !== "handoff_loading"
+    )
+      return;
     setDatasetHandoffError("");
     void (async () => {
+      let showedPreview = false;
       try {
         const value = await trainingDatasetsApi.get(projectId, datasetIntent, {
           signal: controller.signal,
@@ -893,25 +881,31 @@ function TrainingCreateContent({
           modelRuntime(selected.framework, selected.base.id) !== runtime
         )
           throw new Error("训练参数定义与数据任务或当前目录不一致，请重新核对");
-        setDatasetHandoff({
-          snapshot,
-          dataset: value,
-          schema: definition,
-          baseModel: selected.base.id,
-          runtime,
-          intentOwner: owner,
-          keepConfiguration:
-            snapshot.framework === selected.framework &&
-            snapshot.baseModel === selected.base.id &&
-            snapshot.schemaId === definition.schema_id &&
-            snapshot.schemaDigest === definition.schema_digest,
+        transitionWorkflow({
+          type: "SHOW_HANDOFF_PREVIEW",
+          controller,
+          preview: {
+            snapshot,
+            dataset: value,
+            schema: definition,
+            baseModel: selected.base.id,
+            runtime,
+            intentOwner: owner,
+            keepConfiguration:
+              snapshot.framework === selected.framework &&
+              snapshot.baseModel === selected.base.id &&
+              snapshot.schemaId === definition.schema_id &&
+              snapshot.schemaDigest === definition.schema_digest,
+          },
         });
+        showedPreview = true;
       } catch (reason) {
         if (ownsDatasetIntent(owner, snapshot) && !controller.signal.aborted)
           setDatasetHandoffError(reasonMessage(reason));
       } finally {
-        if (datasetIntentOwnerRef.current === owner && state.ownsSession())
-          setDatasetHandoffBusy(false);
+        if (!showedPreview && state.ownsSession()) {
+          transitionWorkflow({ type: "FINISH_HANDOFF_LOADING", controller });
+        }
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -921,32 +915,24 @@ function TrainingCreateContent({
     catalog.data,
     catalog.isError,
     cloneRun,
-    draft.pending,
-    draft.pendingStudy,
-    checking,
-    readingFile,
-    reuseBusy,
-    reusePreview,
-    switchPreview,
-    importPreview,
-    datasetHandoffBusy,
+    pendingRequest,
+    workflow,
     datasetHandoffRetry,
   ]);
 
   const acceptDatasetHandoff = async () => {
-    const preview = datasetHandoff;
+    const currentWorkflow = workflowRef.current;
     if (
-      !preview ||
-      datasetHandoffLock.current ||
-      createLock.current ||
-      state.current.current.pending ||
-      state.current.current.pendingStudy ||
-      !ownsDatasetIntent(preview.intentOwner, preview.snapshot)
+      currentWorkflow.kind !== "handoff_preview" ||
+      currentWorkflow.committing ||
+      getPendingRequest(state.current.current) ||
+      !ownsDatasetIntent(currentWorkflow.preview.intentOwner, currentWorkflow.preview.snapshot)
     )
       return;
-    datasetHandoffLock.current = true;
-    setDatasetHandoffBusy(true);
+    const preview = currentWorkflow.preview;
+    if (transitionWorkflow({ type: "START_COMMIT_HANDOFF" }).kind !== "handoff_preview") return;
     setDatasetHandoffError("");
+    let accepted = false;
     try {
       if (!(await freshAuthority(preview.snapshot))) return;
       const value = await trainingDatasetsApi.get(projectId, preview.dataset.id);
@@ -969,6 +955,8 @@ function TrainingCreateContent({
         definition.task !== (value.task ?? "detect")
       )
         throw new Error("训练目录或参数定义已变化，请取消后重新核对");
+      accepted = true;
+      transitionWorkflow({ type: "FINISH_COMMIT_HANDOFF", accepted: true });
       clearReview();
       state.update({
         datasetId: value.id,
@@ -990,8 +978,9 @@ function TrainingCreateContent({
       if (ownsDatasetIntent(preview.intentOwner, preview.snapshot))
         setDatasetHandoffError(reasonMessage(reason));
     } finally {
-      datasetHandoffLock.current = false;
-      if (state.ownsSession()) setDatasetHandoffBusy(false);
+      if (!accepted && state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_COMMIT_HANDOFF", accepted: false });
+      }
       if (state.ownsSession() && datasetIntentOwnerRef.current !== preview.intentOwner)
         setDatasetHandoffRetry((value) => value + 1);
     }
@@ -1018,22 +1007,15 @@ function TrainingCreateContent({
     capturedIntentOwner = intentOwnerRef.current,
   ) => {
     if (
-      reuseLock.current ||
-      createLock.current ||
-      switchLock.current ||
-      captured.pending ||
-      captured.pendingStudy ||
-      preflightRequest.current ||
-      readingFile ||
-      importPreview ||
-      switchPreview ||
+      workflowRef.current.kind !== "idle" ||
+      getPendingRequest(captured) ||
       !state.matches(captured) ||
       (intent && (cloneUrl.current !== intent || intentOwnerRef.current !== capturedIntentOwner))
     )
       return;
-    reuseLock.current = true;
-    setReuseBusy(true);
+    if (transitionWorkflow({ type: "START_REUSING" }).kind !== "reusing") return;
     setError("");
+    let showedPreview = false;
     try {
       if (!(await freshAuthority(captured))) return;
       const latest = await reloadCandidate(candidate);
@@ -1089,15 +1071,19 @@ function TrainingCreateContent({
         !catalogSchemaMatches(target)
       )
         throw new Error("来源参数定义与当前目录不一致");
-      setReusePreview({
-        snapshot: captured,
-        candidate: latest,
-        before,
-        schema: target,
-        runtime: targetRuntime,
-        intent,
-        intentOwner: intent ? capturedIntentOwner : undefined,
+      transitionWorkflow({
+        type: "SHOW_REUSE_PREVIEW",
+        preview: {
+          snapshot: captured,
+          candidate: latest,
+          before,
+          schema: target,
+          runtime: targetRuntime,
+          intent,
+          intentOwner: intent ? capturedIntentOwner : undefined,
+        },
       });
+      showedPreview = true;
     } catch (reason) {
       if (
         state.matches(captured) &&
@@ -1105,25 +1091,27 @@ function TrainingCreateContent({
       )
         setError(reasonMessage(reason));
     } finally {
-      reuseLock.current = false;
-      if (state.ownsSession()) setReuseBusy(false);
+      if (!showedPreview && state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_REUSING" });
+      }
     }
   };
   const acceptReuse = async () => {
-    const preview = reusePreview;
+    const currentWorkflow = workflowRef.current;
     if (
-      !preview ||
-      reuseLock.current ||
-      createLock.current ||
-      state.current.current.pending ||
-      !state.matches(preview.snapshot) ||
-      (preview.intent &&
-        (cloneUrl.current !== preview.intent || intentOwnerRef.current !== preview.intentOwner))
+      currentWorkflow.kind !== "reuse_preview" ||
+      currentWorkflow.committing ||
+      getPendingRequest(state.current.current) ||
+      !state.matches(currentWorkflow.preview.snapshot) ||
+      (currentWorkflow.preview.intent &&
+        (cloneUrl.current !== currentWorkflow.preview.intent ||
+          intentOwnerRef.current !== currentWorkflow.preview.intentOwner))
     )
       return;
-    reuseLock.current = true;
-    setReuseBusy(true);
+    const preview = currentWorkflow.preview;
+    if (transitionWorkflow({ type: "START_COMMIT_REUSE" }).kind !== "reuse_preview") return;
     setError("");
+    let accepted = false;
     try {
       if (!(await freshAuthority(preview.snapshot))) return;
       const latest = await reloadCandidate(preview.candidate);
@@ -1148,6 +1136,8 @@ function TrainingCreateContent({
         definition.schema_digest !== preview.schema.schema_digest
       )
         throw new Error("参数定义已变化，请重新核对");
+      accepted = true;
+      transitionWorkflow({ type: "FINISH_COMMIT_REUSE", accepted: true });
       clearReview();
       state.update({
         framework: value.framework,
@@ -1178,24 +1168,25 @@ function TrainingCreateContent({
         },
         initialization: initializationReference(value.initialization),
       });
-      setReusePreview(null);
       clearCloneIntent();
     } catch (reason) {
       if (state.matches(preview.snapshot)) setError(reasonMessage(reason));
     } finally {
-      reuseLock.current = false;
-      if (state.ownsSession()) setReuseBusy(false);
+      if (!accepted && state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_COMMIT_REUSE", accepted: false });
+      }
     }
   };
   useEffect(() => {
     if (
-      reusePreview?.intent &&
-      (reusePreview.intent !== `${cloneRun}:${cloneAttempt}` ||
-        reusePreview.intentOwner !== intentOwner) &&
-      !reuseLock.current
+      workflowRef.current.kind === "reuse_preview" &&
+      !workflowRef.current.committing &&
+      workflowRef.current.preview.intent &&
+      (workflowRef.current.preview.intent !== `${cloneRun}:${cloneAttempt}` ||
+        workflowRef.current.preview.intentOwner !== intentOwner)
     )
-      setReusePreview(null);
-  }, [cloneRun, cloneAttempt, reusePreview, reuseBusy, intentOwner]);
+      transitionWorkflow({ type: "CLOSE_REUSE_PREVIEW" });
+  }, [cloneRun, cloneAttempt, workflow, intentOwner, transitionWorkflow]);
   useEffect(() => {
     const intent = `${cloneRun}:${cloneAttempt}`;
     if (!cloneRun) {
@@ -1207,10 +1198,8 @@ function TrainingCreateContent({
       datasetIntent ||
       !catalog.data ||
       cloneIntent.current === intentOwner.key ||
-      draft.pending ||
-      draft.pendingStudy ||
-      reuseLock.current ||
-      reusePreview
+      pendingRequest ||
+      workflowRef.current.kind !== "idle"
     )
       return;
     cloneIntent.current = intentOwner.key;
@@ -1244,21 +1233,25 @@ function TrainingCreateContent({
     cloneAttempt,
     intentOwner,
     catalog.data,
-    draft.pending,
-    reusePreview,
-    reuseBusy,
+    pendingRequest,
+    workflow,
     cloneRetry,
   ]);
 
   const chooseModel = async (baseModel: string) => {
-    if (!baseModel || locked || switchLock.current || createLock.current) return;
+    if (
+      !baseModel ||
+      workflowRef.current.kind !== "idle" ||
+      getPendingRequest(state.current.current)
+    )
+      return;
     const snapshot = state.current.current;
     if (!state.matches(snapshot)) return;
     const targetRuntime = modelRuntime(snapshot.framework, baseModel);
     if (!targetRuntime) return;
-    switchLock.current = true;
-    setSwitching(true);
+    if (transitionWorkflow({ type: "START_SWITCHING" }).kind !== "switching") return;
     setError("");
+    let showedPreview = false;
     try {
       const target = await client.fetchQuery({
         queryKey: [
@@ -1282,14 +1275,19 @@ function TrainingCreateContent({
         Object.keys(snapshot.fields).length ||
         (snapshot.schemaId && snapshot.schemaDigest !== target.schema_digest)
       ) {
-        setSwitchPreview({
-          snapshot,
-          schema: target,
-          baseModel,
-          runtime: targetRuntime,
-          ...result,
+        transitionWorkflow({
+          type: "SHOW_SWITCH_PREVIEW",
+          preview: {
+            snapshot,
+            schema: target,
+            baseModel,
+            runtime: targetRuntime,
+            ...result,
+          },
         });
+        showedPreview = true;
       } else {
+        transitionWorkflow({ type: "FINISH_SWITCHING" });
         clearReview();
         state.update({
           baseModel,
@@ -1303,19 +1301,14 @@ function TrainingCreateContent({
     } catch (reason) {
       if (state.matches(snapshot)) setError(reasonMessage(reason));
     } finally {
-      switchLock.current = false;
-      if (state.ownsSession()) setSwitching(false);
+      if (!showedPreview && state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_SWITCHING" });
+      }
     }
   };
 
   const preflight = async () => {
-    if (
-      !valid ||
-      locked ||
-      preflightRequest.current ||
-      createLock.current ||
-      state.current.current.pending
-    )
+    if (!valid || workflowRef.current.kind !== "idle" || getPendingRequest(state.current.current))
       return;
     const snapshot = state.current.current;
     if (!schema || !state.matches(snapshot)) return;
@@ -1336,8 +1329,7 @@ function TrainingCreateContent({
     };
     const capturedRuntime = runtime;
     const controller = new AbortController();
-    preflightRequest.current = controller;
-    setChecking(true);
+    if (transitionWorkflow({ type: "START_CHECKING", controller }).kind !== "checking") return;
     setError("");
     setReport(null);
     try {
@@ -1365,40 +1357,41 @@ function TrainingCreateContent({
       )
         setError(reasonMessage(reason));
     } finally {
-      if (preflightRequest.current === controller) {
-        preflightRequest.current = null;
-        if (state.ownsSession()) setChecking(false);
+      if (state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_CHECKING", controller });
       }
     }
   };
 
   const create = async () => {
+    const snapshot = state.current.current;
+    const pending = getPendingRequest(snapshot);
     if (
-      createLock.current ||
-      studyLock.current ||
-      state.current.current.pendingStudy ||
-      preflightRequest.current ||
-      reuseLock.current ||
-      reusePreview
+      workflowRef.current.kind !== "idle" ||
+      pending?.kind === "study" ||
+      !state.matches(snapshot)
     )
       return;
-    const snapshot = state.current.current;
-    if (!state.matches(snapshot)) return;
     const body =
-      snapshot.pending?.body ??
-      (reviewed && valid ? { ...reviewed.body, preflight_digest: reviewed.config_digest } : null);
+      pending?.kind === "run"
+        ? pending.body
+        : reviewed && valid
+          ? { ...reviewed.body, preflight_digest: reviewed.config_digest }
+          : null;
     if (!body) return;
-    createLock.current = true;
-    setCreating(true);
+    if (transitionWorkflow({ type: "START_CREATING" }).kind !== "creating") return;
     setError("");
     try {
       if (!(await freshAuthority(snapshot))) return;
       if (
-        !snapshot.pending &&
+        !pending &&
         (!report || report.runtime !== runtimeRef.current || !schemaStillMatches(snapshot))
       )
         return;
-      if (!(await state.commit({ ...snapshot, pending: { body } })) || !state.matches(snapshot))
+      if (
+        !(await state.commit({ ...snapshot, pending: { body }, pendingStudy: undefined })) ||
+        !state.matches(snapshot)
+      )
         return;
       const run = await trainingRunsApi.create(projectId, body);
       if (!state.matches(snapshot)) return;
@@ -1411,14 +1404,15 @@ function TrainingCreateContent({
     } catch (reason) {
       if (state.matches(snapshot)) setError(reasonMessage(reason));
     } finally {
-      createLock.current = false;
-      if (state.ownsSession()) setCreating(false);
+      if (state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_CREATING" });
+      }
     }
   };
 
   const discardPending = async () => {
     const snapshot = state.current.current;
-    if (creating || studyBusy || (!snapshot.pending && !snapshot.pendingStudy)) return;
+    if (workflowRef.current.kind !== "idle" || !getPendingRequest(snapshot)) return;
     const accepted = await confirmDialog({
       title: "放弃尚未确认的创建请求",
       description:
@@ -1426,16 +1420,23 @@ function TrainingCreateContent({
       confirmLabel: "放弃此请求并编辑",
       tone: "danger",
     });
-    if (accepted && state.matches(snapshot) && !createLock.current) {
+    if (accepted && state.matches(snapshot) && workflowRef.current.kind === "idle") {
       clearReview();
-      state.update({ pending: undefined });
+      state.update({ pending: undefined, pendingStudy: undefined });
     }
   };
 
   const readFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !schema || locked || !schemaMatches) return;
+    if (
+      !file ||
+      !schema ||
+      !schemaMatches ||
+      workflowRef.current.kind !== "idle" ||
+      getPendingRequest(state.current.current)
+    )
+      return;
     const snapshot = state.current.current;
     const sequence = ++fileSequence.current;
     setError("");
@@ -1443,26 +1444,34 @@ function TrainingCreateContent({
       setError("请选择不超过 64 KiB 的 YAML 文件");
       return;
     }
-    setReadingFile(true);
+    if (transitionWorkflow({ type: "START_READING_FILE", sequence }).kind !== "reading_file")
+      return;
+    let showedPreview = false;
     try {
       const source = await file.text();
       if (
         sequence !== fileSequence.current ||
         !state.matches(snapshot) ||
-        state.current.current.pending ||
-        state.current.current.pendingStudy ||
+        getPendingRequest(state.current.current) ||
         currentSchema.current?.schema_digest !== schema.schema_digest
       )
         return;
-      setImportPreview({
-        snapshot,
-        ...importConfiguration(source, schema, snapshot.baseModel, template?.image_digest ?? ""),
+      transitionWorkflow({
+        type: "SHOW_IMPORT_PREVIEW",
+        sequence,
+        preview: {
+          snapshot,
+          ...importConfiguration(source, schema, snapshot.baseModel, template?.image_digest ?? ""),
+        },
       });
+      showedPreview = true;
     } catch (reason) {
       if (sequence === fileSequence.current && state.matches(snapshot))
         setError(reasonMessage(reason));
     } finally {
-      if (sequence === fileSequence.current && state.ownsSession()) setReadingFile(false);
+      if (!showedPreview && sequence === fileSequence.current && state.ownsSession()) {
+        transitionWorkflow({ type: "FINISH_READING_FILE", sequence });
+      }
     }
   };
 
@@ -1517,7 +1526,7 @@ function TrainingCreateContent({
           </span>
           <div className="flex flex-wrap gap-2">
             {step > 0 && (
-              <Button size="sm" disabled={studyBusy} onClick={() => setStep(step - 1)}>
+              <Button size="sm" disabled={stepBlocked} onClick={() => setStep(step - 1)}>
                 上一步
               </Button>
             )}
@@ -1525,7 +1534,7 @@ function TrainingCreateContent({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={!contextValid || locked}
+                disabled={!contextValid || locked || stepBlocked}
                 onClick={() => setStep(step + 1)}
               >
                 下一步
@@ -1534,7 +1543,7 @@ function TrainingCreateContent({
               <>
                 <Button
                   size="sm"
-                  disabled={!valid || locked || checking}
+                  disabled={!valid || locked || checking || stepBlocked}
                   onClick={() => void preflight()}
                 >
                   {checking ? "检查中…" : "检查训练配置"}
@@ -1543,7 +1552,7 @@ function TrainingCreateContent({
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={!valid || !reviewed || locked || checking}
+                    disabled={!valid || !reviewed || locked || checking || stepBlocked}
                     onClick={() => void create()}
                   >
                     {creating ? "提交中…" : "开始训练"}
@@ -1578,7 +1587,7 @@ function TrainingCreateContent({
               正在核对数据与兼容训练器…
             </p>
           )}
-          {(draft.pending || draft.pendingStudy) && (
+          {pendingRequest && (
             <p role="status" className="mt-2 text-status-caution">
               当前草稿有尚未确认的创建请求，不能替换数据版本。请先确认原请求的结果。
             </p>
@@ -1596,14 +1605,7 @@ function TrainingCreateContent({
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={
-                locked ||
-                checking ||
-                readingFile ||
-                !!importPreview ||
-                !!switchPreview ||
-                !!cloneRun
-              }
+              disabled={locked || checking || stepBlocked || !!cloneRun}
               onClick={() => {
                 datasetHandoffAttempt.current = null;
                 setDatasetHandoffRetry((value) => value + 1);
@@ -1627,7 +1629,7 @@ function TrainingCreateContent({
               type="button"
               key={label}
               aria-current={step === index ? "step" : undefined}
-              disabled={(index > 0 && !contextValid) || studyBusy}
+              disabled={(index > 0 && !contextValid) || stepBlocked}
               onClick={() => setStep(index)}
               className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 py-2.5 text-xs disabled:opacity-50 ${step === index ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}
             >
@@ -1684,7 +1686,7 @@ function TrainingCreateContent({
           </Button>
         </div>
       )}
-      {draft.pending && (
+      {pendingRequest?.kind === "run" && (
         <section
           aria-label="尚未确认的创建请求"
           className="mb-5 rounded-lg border border-status-caution bg-status-caution-soft p-4"
@@ -1696,13 +1698,13 @@ function TrainingCreateContent({
               : "请求内容已保留。重试会使用完全相同的请求身份；确认结果前，配置暂时锁定。也可先返回实验列表检查。"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" disabled={creating} onClick={() => void create()}>
+            <Button size="sm" disabled={stepBlocked} onClick={() => void create()}>
               {creating ? "确认中…" : "重试并确认创建"}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              disabled={creating}
+              disabled={stepBlocked}
               onClick={() => void discardPending()}
             >
               放弃此请求并编辑
@@ -1766,7 +1768,7 @@ function TrainingCreateContent({
           <Button
             size="sm"
             variant="default"
-            disabled={locked || checking || readingFile || !!importPreview || !!switchPreview}
+            disabled={locked || checking || stepBlocked}
             onClick={() => {
               cloneIntent.current = "";
               setCloneRetry((value) => value + 1);
@@ -1777,7 +1779,7 @@ function TrainingCreateContent({
           <Button
             size="sm"
             variant="ghost"
-            disabled={reuseBusy || !!draft.pending}
+            disabled={reuseBusy || !!pendingRequest}
             onClick={clearCloneIntent}
           >
             取消克隆意图
@@ -1786,7 +1788,7 @@ function TrainingCreateContent({
       )}
       <TrainingRecipeLibrary
         projectId={projectId}
-        disabled={locked || checking || readingFile || !!importPreview || !!switchPreview}
+        disabled={locked || checking || stepBlocked}
         onChoose={(candidate) => void previewReuse(candidate)}
       />
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
@@ -2134,7 +2136,7 @@ function TrainingCreateContent({
               </details>
             </section>
           )}
-          {step === 2 && (schema || draft.pendingStudy) && (
+          {step === 2 && (schema || pendingRequest?.kind === "study") && (
             <section aria-label="核对并开始">
               <h2 className="mb-4 text-sm font-semibold">核对训练配置</h2>
               {Object.keys(collected.errors).length > 0 && (
@@ -2151,7 +2153,7 @@ function TrainingCreateContent({
                 />
               )}
               <fieldset
-                disabled={locked || checking}
+                disabled={locked || checking || stepBlocked}
                 className="mt-4 flex flex-wrap gap-4 text-xs"
                 aria-label="开始方式"
               >
@@ -2190,26 +2192,17 @@ function TrainingCreateContent({
                       ? { ...reviewed.body, preflight_digest: reviewed.config_digest }
                       : undefined
                   }
-                  pending={draft.pendingStudy}
+                  pending={pendingRequest?.kind === "study" ? pendingRequest.body : undefined}
                   onBusy={(value) => {
-                    studyLock.current = value;
-                    setStudyBusy(value);
+                    transitionWorkflow({ type: "SET_STUDY_BUSY", busy: value });
                   }}
                   beforeStart={async () => {
-                    if (
-                      createLock.current ||
-                      preflightRequest.current ||
-                      reuseLock.current ||
-                      reusePreview ||
-                      switchLock.current ||
-                      readingFile ||
-                      switchPreview ||
-                      importPreview
-                    )
-                      return false;
+                    if (workflowRef.current.kind !== "creating_study") return false;
                     const snapshot = state.current.current;
+                    const currentPending = getPendingRequest(snapshot);
+                    if (currentPending?.kind === "run") return false;
                     if (
-                      !snapshot.pendingStudy &&
+                      currentPending?.kind !== "study" &&
                       (!reviewed ||
                         !valid ||
                         reviewed.runtime !== runtimeRef.current ||
@@ -2218,7 +2211,13 @@ function TrainingCreateContent({
                       return false;
                     return freshAuthority(snapshot);
                   }}
-                  persist={(body) => state.commit({ ...state.current.current, pendingStudy: body })}
+                  persist={(body) =>
+                    state.commit({
+                      ...state.current.current,
+                      pending: undefined,
+                      pendingStudy: body,
+                    })
+                  }
                   onCreated={async (studyId) => {
                     const snapshot = state.current.current;
                     if (!state.matches(snapshot)) return;
@@ -2352,7 +2351,7 @@ function TrainingCreateContent({
       </Modal>
       <Modal
         open={!!switchPreview}
-        onClose={() => setSwitchPreview(null)}
+        onClose={() => transitionWorkflow({ type: "CLOSE_SWITCH_PREVIEW" })}
         title="核对参数切换"
         width={600}
       >
@@ -2379,7 +2378,10 @@ function TrainingCreateContent({
               </p>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button size="sm" onClick={() => setSwitchPreview(null)}>
+              <Button
+                size="sm"
+                onClick={() => transitionWorkflow({ type: "CLOSE_SWITCH_PREVIEW" })}
+              >
                 取消
               </Button>
               <Button
@@ -2387,12 +2389,12 @@ function TrainingCreateContent({
                 variant="primary"
                 onClick={() => {
                   const preview = switchPreview;
-                  setSwitchPreview(null);
                   if (
+                    workflowRef.current.kind === "switch_preview" &&
                     switchStillMatches(preview) &&
-                    !state.current.current.pending &&
-                    !createLock.current
+                    !getPendingRequest(state.current.current)
                   ) {
+                    transitionWorkflow({ type: "CLOSE_SWITCH_PREVIEW" });
                     clearReview();
                     state.update({
                       baseModel: preview.baseModel,
@@ -2404,6 +2406,8 @@ function TrainingCreateContent({
                         ? { initialization: undefined }
                         : {}),
                     });
+                  } else {
+                    transitionWorkflow({ type: "CLOSE_SWITCH_PREVIEW" });
                   }
                 }}
               >
@@ -2415,7 +2419,7 @@ function TrainingCreateContent({
       </Modal>
       <Modal
         open={!!importPreview}
-        onClose={() => setImportPreview(null)}
+        onClose={() => transitionWorkflow({ type: "CLOSE_IMPORT_PREVIEW" })}
         title="核对 YAML 导入"
         width={680}
       >
@@ -2469,7 +2473,10 @@ function TrainingCreateContent({
               </p>
             )}
             <div className="mt-5 flex justify-end gap-2">
-              <Button size="sm" onClick={() => setImportPreview(null)}>
+              <Button
+                size="sm"
+                onClick={() => transitionWorkflow({ type: "CLOSE_IMPORT_PREVIEW" })}
+              >
                 取消
               </Button>
               <Button
@@ -2479,12 +2486,19 @@ function TrainingCreateContent({
                   !!importPreview.errors.length ||
                   !schemaMatches ||
                   !state.matches(importPreview.snapshot) ||
-                  !!draft.pending ||
-                  creating
+                  !!pendingRequest ||
+                  creating ||
+                  studyBusy
                 }
                 onClick={() => {
                   const preview = importPreview;
-                  if (!preview.errors.length && schemaMatches && state.matches(preview.snapshot))
+                  if (
+                    workflowRef.current.kind === "import_preview" &&
+                    !preview.errors.length &&
+                    schemaMatches &&
+                    state.matches(preview.snapshot) &&
+                    !getPendingRequest(state.current.current)
+                  )
                     update({
                       fields: Object.fromEntries(
                         Object.entries(preview.values).map(([key, value]) => [
@@ -2509,7 +2523,7 @@ function TrainingCreateContent({
           busy={reuseBusy}
           error={error}
           onCancel={() => {
-            setReusePreview(null);
+            transitionWorkflow({ type: "CLOSE_REUSE_PREVIEW" });
             setError("");
             clearCloneIntent();
           }}

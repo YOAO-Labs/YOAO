@@ -241,4 +241,30 @@ describe("PredictionImportWizard", () => {
     });
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
+
+  it("确认导入遇 HTTP 500 失败时停留在预览页，不报导入完成且不触发 onComplete", async () => {
+    importMock
+      .mockResolvedValueOnce({
+        imported: 2,
+        skipped: 0,
+        errors: [],
+        dry_run: true,
+      })
+      .mockRejectedValueOnce(new Error("Internal Server Error (500)"));
+
+    const onComplete = vi.fn();
+    render(
+      <PredictionImportWizard open onClose={() => {}} projectId="p-500" onComplete={onComplete} />,
+    );
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [makeFile("a.json")] } });
+    fireEvent.click(screen.getByRole("button", { name: /预览/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /确认导入 2 条/ }));
+
+    await waitFor(() => expect(importMock).toHaveBeenCalledTimes(2));
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /确认导入 2 条/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "完成" })).not.toBeInTheDocument();
+  });
 });

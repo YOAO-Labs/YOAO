@@ -68,6 +68,10 @@ describe("usePipelineComposer", () => {
     expect(result.current.selectedSid).toBe(SOURCE_SID);
     expect(cascade).toBe(1);
     expect(sidB).toBeTruthy();
+    expect(result.current.stageCapsRef.current[sidA]).toBeUndefined();
+    expect(result.current.stageCapsRef.current[sidB]).toBeUndefined();
+    expect(result.current.payloadBySid[sidA]).toBeUndefined();
+    expect(result.current.payloadBySid[sidB]).toBeUndefined();
   });
 
   it("输入节点 / 源模型 stage 不可删", () => {

@@ -8,7 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Input } from "@/components/shadcn/ui/input";
 import { Captcha } from "@/components/Captcha";
 import { ApiError } from "@/api/client";
-import { defaultHomePath, sanitizeLoginRedirect, clearProactiveLogout } from "@/utils/authRedirect";
+import { defaultHomePath, sanitizeLoginRedirect } from "@/utils/authRedirect";
 import type { UserRole } from "@/types";
 
 export function LoginPage() {
@@ -40,7 +40,7 @@ export function LoginPage() {
     login.error.detailRaw === "captcha_required";
 
   useEffect(() => {
-    clearProactiveLogout();
+    useAuthStore.getState().clearLogoutReason();
   }, []);
 
   useEffect(() => {

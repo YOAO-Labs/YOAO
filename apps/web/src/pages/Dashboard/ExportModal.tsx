@@ -1,7 +1,7 @@
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   projectsApi,
   type ExportOptions,
@@ -266,7 +266,9 @@ function ExportForm({
   const [endSegmentId, setEndSegmentId] = useState("");
   const [frameFrom, setFrameFrom] = useState("0");
   const [frameTo, setFrameTo] = useState("");
-  const [scopeLoading, setScopeLoading] = useState(false);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [loadingMoreTasks, setLoadingMoreTasks] = useState(false);
+  const [segmentsLoading, setSegmentsLoading] = useState(false);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preflight, setPreflight] = useState<MaskFormatExportPreflight | null>(null);
@@ -274,14 +276,35 @@ function ExportForm({
   const [lidarPreflightLoading, setLidarPreflightLoading] = useState(false);
   const [kittiCameraRole, setKittiCameraRole] = useState("");
   const [lossyConfirmed, setLossyConfirmed] = useState(false);
+  const mountedRef = useRef(true);
+  const exportBusyRef = useRef(false);
+  const loadMoreBusyRef = useRef(false);
+  const taskScopeGenRef = useRef(0);
+  const configGenRef = useRef(0);
   const pushToast = useToastStore((s) => s.push);
 
+  const scopeLoading = tasksLoading || segmentsLoading;
   const showFrameMode = isVideoProject && targets.includes("video_json");
 
   useEffect(() => {
-    if (!isVideoProject || scopeMode !== "task") return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      configGenRef.current += 1;
+      taskScopeGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    taskScopeGenRef.current += 1;
+    loadMoreBusyRef.current = false;
+    setLoadingMoreTasks(false);
+    if (!isVideoProject || scopeMode !== "task") {
+      setTasksLoading(false);
+      return;
+    }
     let cancelled = false;
-    setScopeLoading(true);
+    setTasksLoading(true);
     setScopeError(null);
     tasksApi
       .listByProject(projectId, { limit: 100 })
@@ -295,7 +318,7 @@ function ExportForm({
         if (!cancelled) setScopeError(error instanceof Error ? error.message : "视频任务加载失败");
       })
       .finally(() => {
-        if (!cancelled) setScopeLoading(false);
+        if (!cancelled) setTasksLoading(false);
       });
     return () => {
       cancelled = true;
@@ -305,10 +328,11 @@ function ExportForm({
   useEffect(() => {
     if (!selectedTaskId || scopeMode !== "task") {
       setSegments([]);
+      setSegmentsLoading(false);
       return;
     }
     let cancelled = false;
-    setScopeLoading(true);
+    setSegmentsLoading(true);
     setScopeError(null);
     videoTrackerApi
       .segments(selectedTaskId)
@@ -326,7 +350,7 @@ function ExportForm({
         if (!cancelled) setScopeError(error instanceof Error ? error.message : "视频分段加载失败");
       })
       .finally(() => {
-        if (!cancelled) setScopeLoading(false);
+        if (!cancelled) setSegmentsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -420,11 +444,13 @@ function ExportForm({
         };
 
   useEffect(() => {
+    configGenRef.current += 1;
     setPreflight(null);
     setLossyConfirmed(false);
   }, [
     includeAttributes,
     indexedOverlapPolicy,
+    kittiCameraRole,
     motsFrameBase,
     targets,
     videoFrameMode,
@@ -439,16 +465,24 @@ function ExportForm({
   ]);
 
   const loadMoreTasks = async () => {
-    if (!taskCursor || scopeLoading) return;
-    setScopeLoading(true);
+    if (!taskCursor || loadMoreBusyRef.current || tasksLoading) return;
+    const scopeGen = taskScopeGenRef.current;
+    loadMoreBusyRef.current = true;
+    setLoadingMoreTasks(true);
     try {
       const page = await tasksApi.listByProject(projectId, { limit: 100, cursor: taskCursor });
+      if (!mountedRef.current || taskScopeGenRef.current !== scopeGen) return;
       setVideoTasks((current) => [...current, ...page.items]);
       setTaskCursor(page.next_cursor ?? null);
     } catch (error) {
-      setScopeError(error instanceof Error ? error.message : "视频任务加载失败");
+      if (mountedRef.current && taskScopeGenRef.current === scopeGen) {
+        setScopeError(error instanceof Error ? error.message : "视频任务加载失败");
+      }
     } finally {
-      setScopeLoading(false);
+      if (taskScopeGenRef.current === scopeGen) {
+        loadMoreBusyRef.current = false;
+        if (mountedRef.current) setLoadingMoreTasks(false);
+      }
     }
   };
 
@@ -459,7 +493,10 @@ function ExportForm({
   };
 
   const handleExport = async () => {
-    if (targets.length === 0 || !scopeValid) return;
+    if (exportBusyRef.current || targets.length === 0 || !scopeValid) return;
+    const configGen = configGenRef.current;
+    const isCurrentConfig = () => mountedRef.current && configGenRef.current === configGen;
+    exportBusyRef.current = true;
     setBusy(true);
     try {
       const options: ExportOptions = {
@@ -475,6 +512,7 @@ function ExportForm({
       };
       if (isLidarProject) {
         const checked = await projectsApi.preflightLidarExport(projectId, targets, options.lidar);
+        if (!isCurrentConfig()) return;
         setLidarPreflight(checked);
         if (!checked.ready) {
           pushToast({
@@ -487,6 +525,7 @@ function ExportForm({
       } else {
         const checked =
           preflight ?? (await maskFormatsApi.preflightExport(projectId, targets, options));
+        if (!isCurrentConfig()) return;
         if (!preflight) setPreflight(checked);
         if (checked.loss_class === "unsupported") {
           pushToast({
@@ -498,9 +537,11 @@ function ExportForm({
         }
         if (checked.loss_class === "lossy" && !lossyConfirmed) return;
       }
+      if (!isCurrentConfig()) return;
       await projectsApi.exportProject(projectId, targets, {
         ...options,
       });
+      if (!mountedRef.current) return;
       pushToast({
         msg: "导出已入队",
         sub: "可在右上角任务铃查看进度并下载",
@@ -508,13 +549,16 @@ function ExportForm({
       });
       onDone();
     } catch (err) {
-      pushToast({
-        msg: "导出发起失败",
-        sub: err instanceof Error ? err.message : undefined,
-        kind: "error",
-      });
+      if (mountedRef.current) {
+        pushToast({
+          msg: "导出发起失败",
+          sub: err instanceof Error ? err.message : undefined,
+          kind: "error",
+        });
+      }
     } finally {
-      setBusy(false);
+      exportBusyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -702,10 +746,10 @@ function ExportForm({
                 <button
                   type="button"
                   onClick={loadMoreTasks}
-                  disabled={scopeLoading}
+                  disabled={tasksLoading || loadingMoreTasks}
                   className="self-start cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
                 >
-                  加载更多视频
+                  {loadingMoreTasks ? "加载中…" : "加载更多视频"}
                 </button>
               )}
               <label htmlFor="video-export-range-kind" className="text-xs text-muted-foreground">

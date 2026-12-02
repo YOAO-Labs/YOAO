@@ -278,4 +278,27 @@ describe("MaskFormatImportWizard", () => {
       ),
     );
   });
+
+  it("入队后关闭再重新打开会复位 queued 状态并恢复操作按钮", async () => {
+    vi.mocked(maskFormatsApi.preflightImport).mockResolvedValue(plan("lossless"));
+    const onClose = vi.fn();
+    const view = render(<MaskFormatImportWizard open projectId="project-1" onClose={onClose} />);
+
+    await screen.findByRole("option", { name: "COCO Instance" });
+    fireEvent.change(screen.getByLabelText("文件"), {
+      target: { files: [new File(["{}"], "coco.json", { type: "application/json" })] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "上传并预检" }));
+    expect(await screen.findByText("无损，可执行")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+    expect(await screen.findByText("任务已入队，可关闭窗口。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "上传并预检" })).not.toBeInTheDocument();
+
+    view.rerender(<MaskFormatImportWizard open={false} projectId="project-1" onClose={onClose} />);
+    view.rerender(<MaskFormatImportWizard open projectId="project-1" onClose={onClose} />);
+
+    expect(await screen.findByRole("button", { name: "上传并预检" })).toBeInTheDocument();
+    expect(screen.queryByText("任务已入队，可关闭窗口。")).not.toBeInTheDocument();
+  });
 });

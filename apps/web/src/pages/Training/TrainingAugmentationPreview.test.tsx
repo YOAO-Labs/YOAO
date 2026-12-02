@@ -271,4 +271,16 @@ describe("native augmentation preview ownership", () => {
     expect(screen.getByText(/LibreYOLO 尚未通过原生增强预览验证/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "生成原生预览" })).not.toBeInTheDocument();
   });
+
+  it("unlocks preview regeneration after a single poll error while still allowing poll retry", async () => {
+    vi.mocked(trainingPreviewsApi.create).mockImplementation(async (_project, body) =>
+      outcome(body, "queued"),
+    );
+    vi.mocked(trainingPreviewsApi.get).mockRejectedValueOnce(new Error("gateway timeout"));
+    mount();
+    await generate();
+    await screen.findByText("gateway timeout", {}, { timeout: 2500 });
+    expect(screen.getByRole("button", { name: "生成原生预览" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "重试读取预览" })).toBeEnabled();
+  });
 });
