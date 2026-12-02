@@ -53,7 +53,7 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
   const activationConsumed = useRef(false);
   const navigationInFlight = useRef(false);
   const exhaustedTaskId = useRef<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [revision, setRevision] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);

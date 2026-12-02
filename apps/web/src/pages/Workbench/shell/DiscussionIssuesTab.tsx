@@ -1,5 +1,7 @@
+import { DiscussionIssueBadges } from "./DiscussionIssueBadges";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -7,7 +9,6 @@ import { useInfiniteFeedbacks, usePatchFeedback, useDeleteFeedback } from "@/hoo
 import {
   hasPixelAnchor,
   type AnnotationFeedback,
-  type FeedbackSeverity,
   type FeedbackStatus,
   type ListFeedbacksParams,
 } from "@/api/feedbacks";
@@ -43,18 +44,6 @@ const STATUS_CARD_DIM: Record<FeedbackStatus, string> = {
   open: "",
   resolved: "opacity-60",
   wont_fix: "opacity-55",
-};
-
-const STATUS_CHIP: Record<FeedbackStatus, string> = {
-  open: "border-status-caution/60 bg-status-caution-soft text-status-caution",
-  resolved: "border-status-positive/60 bg-status-positive-soft text-status-positive",
-  wont_fix: "border-border bg-muted text-muted-foreground",
-};
-
-const SEVERITY_CHIP: Record<FeedbackSeverity, string> = {
-  info: "text-status-info-alt",
-  warn: "text-status-caution",
-  blocker: "text-status-danger",
 };
 
 function feedbackActions(issue: AnnotationFeedback) {
@@ -304,19 +293,24 @@ export function DiscussionIssuesTab({
                 <option value="project">整个项目</option>
               </FilterSelect>
             )}
-            {STATUS_FILTERS.map((f) => (
-              <FilterToggle
-                compact
-                active={statusFilter === f.key}
-                key={f.key}
-                type="button"
-                onClick={() => setStatusFilter(f.key)}
-                aria-pressed={statusFilter === f.key}
-                data-testid={`issue-status-${f.key}`}
-              >
-                {f.label}
-              </FilterToggle>
-            ))}
+            <SegmentedControl
+              aria-label="问题状态"
+              value={statusFilter}
+              onValueChange={(next) => {
+                if (next !== null) setStatusFilter(next);
+              }}
+              className="flex-wrap"
+            >
+              {STATUS_FILTERS.map((f) => (
+                <SegmentedControlItem
+                  key={f.key}
+                  value={f.key}
+                  data-testid={`issue-status-${f.key}`}
+                >
+                  {f.label}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
             <span
               className="ml-auto text-2xs text-muted-foreground"
               aria-label={`${!allowProjectScope || scope === "task" ? "当前任务" : "整个项目"}已加载问题数量`}
@@ -400,7 +394,6 @@ export function DiscussionIssuesTab({
             const hasPin = pixelAnchor !== null;
             const videoContext = readVideoIssueContext(it);
             const actions = feedbackActions(it);
-            const severity = it.severity ?? "warn";
             const pending = pendingMutation !== null;
             const isDeleteCandidate = deleteCandidate === it.id;
             const openLabel = `打开问题：${it.title?.trim() || it.body}`;
@@ -419,24 +412,7 @@ export function DiscussionIssuesTab({
                 data-testid={`discussion-issue-card-${it.id}`}
               >
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span
-                    className={cn(
-                      "rounded-[10px] border px-2 py-px text-2xs",
-                      STATUS_CHIP[it.status],
-                    )}
-                    aria-label={`问题状态：${it.status === "open" ? "未解决" : it.status === "resolved" ? "已解决" : "搁置"}`}
-                  >
-                    {it.status === "open" ? "未解决" : it.status === "resolved" ? "已解决" : "搁置"}
-                  </span>
-                  <span
-                    className={cn(
-                      "rounded-[10px] border border-border px-2 py-px text-2xs",
-                      SEVERITY_CHIP[severity],
-                    )}
-                    aria-label={`问题严重度：${severity === "blocker" ? "阻断" : severity === "warn" ? "警告" : "提示"}`}
-                  >
-                    {severity === "blocker" ? "阻断" : severity === "warn" ? "警告" : "提示"}
-                  </span>
+                  <DiscussionIssueBadges issue={it} />
                   {hasPin && (
                     <span className="text-2xs text-muted-foreground" title="像素锚点">
                       <Icon name="crosshair" size={11} /> ({pixelAnchor.x.toFixed(2)},{" "}
@@ -471,7 +447,7 @@ export function DiscussionIssuesTab({
                 </div>
                 <button
                   type="button"
-                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-xs font-semibold text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   onClick={() => activateDetail(it)}
                   data-testid={`discussion-issue-open-${it.id}`}
                   aria-label={openLabel}

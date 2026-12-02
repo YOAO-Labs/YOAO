@@ -23,8 +23,8 @@ export function StatCard({
   hint,
 }: StatCardProps) {
   return (
-    <div className="surface-shadow-sm surface-shadow-md-on-hover rounded-lg border border-border bg-card px-4 py-3.5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-px">
-      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+    <div className="min-w-0 px-4 py-3 first:pl-0 last:pr-0">
+      <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         {icon && <Icon name={icon} size={13} className="shrink-0" />}
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
           {label}
@@ -53,6 +53,26 @@ export function StatCard({
           <Sparkline values={sparkValues} color={sparkColor} width={240} />
         </div>
       )}
+    </div>
+  );
+}
+
+export function StatStrip({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-slot="stat-strip"
+      className={cn(
+        "mb-5 grid grid-cols-2 divide-border border-y border-border sm:divide-x lg:grid-cols-4",
+        className,
+      )}
+    >
+      {children}
     </div>
   );
 }

@@ -5,11 +5,11 @@ import { CopyableError } from "@/components/ui/CopyableError";
 
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
 import type {
   PreannotateQueueItem,
   BulkClearMode,
@@ -121,6 +121,8 @@ export function HistoryTable({ items, isLoading }: Props) {
   const pageBatchIds = pageItems.map((it) => it.batch_id);
   const allOnPageSelected =
     pageBatchIds.length > 0 && pageBatchIds.every((id) => selectedIds.has(id));
+  const someOnPageSelected =
+    pageBatchIds.length > 0 && pageBatchIds.some((id) => selectedIds.has(id));
   const togglePageAll = () => {
     setSelectedIds((s) => {
       const n = new Set(s);
@@ -136,9 +138,9 @@ export function HistoryTable({ items, isLoading }: Props) {
   const clearSelection = () => setSelectedIds(new Set());
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
 
-  const openConfirm = (mode: BulkClearMode) => {
+  const openConfirm = (mode: BulkClearMode, triggerEl?: HTMLElement | null) => {
     confirmTriggerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setConfirmMode(mode);
     setReasonInput("");
     setBulkResult(null);
@@ -192,7 +194,7 @@ export function HistoryTable({ items, isLoading }: Props) {
   };
 
   return (
-    <Card>
+    <section>
       <div className={styles.cardHeader}>
         <span>AI 预标已就绪批次（{filtered.length}）</span>
         <input
@@ -221,10 +223,10 @@ export function HistoryTable({ items, isLoading }: Props) {
                   <thead>
                     <tr className={styles.headerRow}>
                       <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>
-                        <input
-                          type="checkbox"
+                        <SelectionCheckbox
                           aria-label="全选当前页"
                           checked={allOnPageSelected}
+                          indeterminate={someOnPageSelected && !allOnPageSelected}
                           onChange={togglePageAll}
                         />
                       </th>
@@ -265,9 +267,14 @@ export function HistoryTable({ items, isLoading }: Props) {
                       const totalTasks = g.batches.reduce((s, b) => s + b.total_tasks, 0);
                       return (
                         <Fragment key={g.id}>
-                          <tr onClick={() => toggleProject(g.id)} className={styles.groupRow}>
+                          <tr className={styles.groupRow}>
                             <td colSpan={8} className={styles.groupCell}>
-                              <span className={styles.groupLabel}>
+                              <button
+                                type="button"
+                                aria-expanded={!isCollapsed}
+                                onClick={() => toggleProject(g.id)}
+                                className={`${styles.groupLabel} w-full cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit`}
+                              >
                                 <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                                 <strong>{g.name}</strong>
                                 {g.displayId && (
@@ -279,7 +286,7 @@ export function HistoryTable({ items, isLoading }: Props) {
                                     <span className={styles.failedCount}>· {totalFailed} 失败</span>
                                   )}
                                 </span>
-                              </span>
+                              </button>
                             </td>
                           </tr>
                           {!isCollapsed &&
@@ -288,11 +295,11 @@ export function HistoryTable({ items, isLoading }: Props) {
                               return (
                                 <tr
                                   key={it.batch_id}
+                                  data-selected={isSel || undefined}
                                   className={isSel ? styles.selectedRow : undefined}
                                 >
                                   <td className={styles.tableCell}>
-                                    <input
-                                      type="checkbox"
+                                    <SelectionCheckbox
                                       aria-label={`选择 ${it.batch_name}`}
                                       checked={isSel}
                                       onChange={() => toggleOne(it.batch_id)}
@@ -370,14 +377,31 @@ export function HistoryTable({ items, isLoading }: Props) {
         />
       </div>
 
-      {selectedIds.size > 0 && (
-        <BulkActionBar
-          count={selectedIds.size}
-          onClear={clearSelection}
-          onReactivate={() => openConfirm("predictions_only")}
-          onReset={() => openConfirm("reset_to_draft")}
-        />
-      )}
+      <SelectionBar
+        placement="floating"
+        count={selectedIds.size}
+        label={`已选 ${selectedIds.size} 项`}
+        ariaLabel="已就绪批次批量操作"
+        onClear={clearSelection}
+        clearLabel="清除"
+      >
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={(e) => openConfirm("predictions_only", e.currentTarget)}
+          title="清空预测；已预标批次恢复为进行中"
+        >
+          <Icon name="refresh" size={11} /> 批量重激活
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={(e) => openConfirm("reset_to_draft", e.currentTarget)}
+          title="重置批次状态并清理预标结果"
+        >
+          <Icon name="trash" size={11} /> 批量重置为草稿
+        </Button>
+      </SelectionBar>
 
       <Modal
         open={confirmMode !== null}
@@ -403,43 +427,7 @@ export function HistoryTable({ items, isLoading }: Props) {
           />
         )}
       </Modal>
-    </Card>
-  );
-}
-
-function BulkActionBar(props: {
-  count: number;
-  onClear: () => void;
-  onReactivate: () => void;
-  onReset: () => void;
-}) {
-  return (
-    <div className={styles.bulkActionBar}>
-      <div className={styles.bulkActionSummary}>
-        <strong>已选 {props.count} 项</strong>
-        <Button size="sm" variant="ghost" onClick={props.onClear}>
-          清除
-        </Button>
-      </div>
-      <div className={styles.bulkActionButtons}>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={props.onReactivate}
-          title="清空预测；已预标批次恢复为进行中"
-        >
-          <Icon name="refresh" size={11} /> 批量重激活
-        </Button>
-        <Button
-          size="sm"
-          variant="danger"
-          onClick={props.onReset}
-          title="重置批次状态并清理预标结果"
-        >
-          <Icon name="trash" size={11} /> 批量重置为草稿
-        </Button>
-      </div>
-    </div>
+    </section>
   );
 }
 

@@ -41,12 +41,12 @@ describe("DataManagerFilterBar", () => {
       "lucide-funnel",
     );
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    await user.type(screen.getByRole("textbox", { name: "搜索筛选字段" }), "模型");
+    await user.type(screen.getByRole("combobox", { name: "搜索筛选字段" }), "模型");
 
     expect(screen.queryByText("标注来源")).not.toBeInTheDocument();
     expect(screen.getByText("AI 追溯")).toBeInTheDocument();
     await user.click(
-      screen.getByRole("button", {
+      screen.getByRole("option", {
         name: "历史预测模型版本 prediction.model_version",
       }),
     );

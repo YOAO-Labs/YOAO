@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { StorageLocationAccessFields } from "@/components/connections/StorageLocationAccessFields";
 import { StorageCacheFields } from "@/components/connections/StorageCacheFields";
@@ -27,7 +28,7 @@ import { originalCacheValues, type CachePolicy } from "@/utils/cachePolicy";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 const hint = "text-xs leading-relaxed text-muted-foreground";
 const STATES = {
   pending: ["待配对", "outline"],
@@ -285,7 +286,7 @@ function SiteAgentsOwner() {
   return (
     <>
       <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4">
           <div className="min-w-0">
             <h2 className="text-md font-semibold">站点与 Agent</h2>
             <p className={`mt-1 ${hint}`}>管理站点连接，再将 Agent 报告的受控根登记为存储位置。</p>
@@ -301,48 +302,35 @@ function SiteAgentsOwner() {
             </Button>
           </div>
         </div>
-        <div className="grid gap-2 border-b border-border p-4 sm:max-w-md">
-          <label className="grid gap-1 text-sm">
-            站点筛选
-            <select
-              className={field}
-              value={siteId}
-              aria-describedby={siteHint}
-              onChange={(e) => patch({ agent_site: e.target.value || null, agents_page: null })}
-            >
-              <option value="">全部站点</option>
-              {siteId && !siteOptions.some((site) => site.id === siteId) && (
-                <option value={siteId}>{siteId}</option>
-              )}
-              {siteOptions.map((site) => (
-                <option key={site.id} value={site.id}>
-                  {site.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="grid gap-2 p-4 sm:max-w-md">
+          <div className="grid gap-1 text-sm">
+            <span>站点筛选</span>
+            <AsyncPaginatedCombobox
+              label="站点筛选"
+              value={siteId || null}
+              onValueChange={(next) => patch({ agent_site: next || null, agents_page: null })}
+              options={siteOptions.map((site) => ({
+                value: site.id,
+                label: site.name,
+                keywords: [site.id],
+              }))}
+              selectedFallbackLabel={siteId || undefined}
+              placeholder="全部站点"
+              emptyText="没有匹配的站点"
+              describedBy={siteHint}
+              clearable
+              clearLabel="清除站点筛选"
+              loading={sites.isPending}
+              loadingMore={sites.isFetchingNextPage}
+              hasMore={!!sites.hasNextPage}
+              onLoadMore={() => void sites.fetchNextPage()}
+              loadMoreLabel="加载更多站点"
+              error={sites.error ? `无法读取站点。${errorMessage(sites.error)}` : null}
+            />
+          </div>
           <p id={siteHint} className={hint}>
             站点按页加载；未找到目标时可继续加载站点。
           </p>
-          {sites.hasNextPage && (
-            <Button
-              size="sm"
-              disabled={sites.isFetchingNextPage}
-              onClick={() => void sites.fetchNextPage()}
-            >
-              加载更多站点
-            </Button>
-          )}
-          {sites.isPending && (
-            <p role="status" className={hint}>
-              正在加载站点…
-            </p>
-          )}
-          {sites.error && (
-            <p role="alert" className="text-xs text-status-danger">
-              无法读取站点。{errorMessage(sites.error)}
-            </p>
-          )}
         </div>
         {agents.isPending ? (
           <p role="status" className="p-4 text-sm text-muted-foreground">
@@ -603,7 +591,7 @@ function SiteAgentsOwner() {
                   暂停派发后不再领取新任务；已有任务可完成。轮换身份须等待活动任务结束。
                 </p>
               )}
-              <section className="space-y-2 border-t border-border pt-4">
+              <section className="space-y-2">
                 <h3 className="text-sm font-semibold">受控根</h3>
                 {!agent.roots.length ? (
                   <p className={hint}>
@@ -612,11 +600,11 @@ function SiteAgentsOwner() {
                       : "尚未报告受控根，请启动 Agent 并等待心跳。"}
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border rounded-md border border-border">
+                  <ul className="divide-y divide-border">
                     {agent.roots.map((root) => (
                       <li
                         key={root.root_handle}
-                        className="flex flex-wrap items-center justify-between gap-2 p-3"
+                        className="flex flex-wrap items-center justify-between gap-2 py-3"
                       >
                         <div className="min-w-0">
                           <span className="break-all font-medium">{root.root_handle}</span>
@@ -634,7 +622,7 @@ function SiteAgentsOwner() {
                   </ul>
                 )}
               </section>
-              <section className="space-y-2 border-t border-border pt-4">
+              <section className="space-y-2">
                 <h3 className="text-sm font-semibold">关联存储位置</h3>
                 {locations.isPending ? (
                   <p role="status" className={hint}>
@@ -666,7 +654,7 @@ function SiteAgentsOwner() {
                           >
                             <div className="min-w-0">
                               <Link
-                                className="break-all text-brand underline"
+                                className="break-all text-foreground underline decoration-border-strong underline-offset-2"
                                 to={locationLink(location.id)}
                               >
                                 {location.name}

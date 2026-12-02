@@ -18,7 +18,7 @@ import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { useAuthStore } from "@/stores/authStore";
 
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground disabled:opacity-50";
 const hint = "text-xs leading-relaxed text-muted-foreground";
 const kinds = { backup: "备份保留", migration: "迁移观察" };
 const date = (value: string) => new Date(value).toLocaleString("zh-CN");
@@ -59,11 +59,8 @@ export function ManagedOriginalRetentionPanel(props: Props) {
 function RetentionDisclosure(props: Props) {
   const [open, setOpen] = useState(false);
   return (
-    <details
-      className="rounded-md border border-border"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">保留设置与要求</summary>
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer py-2 text-sm font-medium">保留设置与要求</summary>
       {open && <RetentionNavigation {...props} />}
     </details>
   );
@@ -72,7 +69,7 @@ function RetentionDisclosure(props: Props) {
 function RetentionNavigation(props: Props) {
   const [id, setId] = useState(props.retirementId);
   return (
-    <div className="min-w-0 border-t border-border p-3">
+    <div className="min-w-0 py-2">
       {id !== props.retirementId && (
         <Button size="sm" onClick={() => setId(props.retirementId)}>
           返回原记录的设置
@@ -441,7 +438,7 @@ function RetentionControls({
         </Button>
       </div>
       {editor && !denied && (
-        <div className="space-y-3 rounded-md border border-border p-3">
+        <div className="space-y-3 pt-1">
           <h3 className="text-sm font-medium">
             {editor === "policy"
               ? "调整本条保留期限"

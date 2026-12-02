@@ -72,15 +72,11 @@ function renderModal() {
 }
 
 function userButton(name: string) {
-  return screen.getByRole("button", { name: new RegExp(name) });
+  return screen.getByRole("option", { name: new RegExp(name) });
 }
 
 function summary() {
   return screen.getByTestId("assign-member-summary");
-}
-
-function confirmButton() {
-  return screen.getByRole("button", { name: /确认指派|指派中/ });
 }
 
 function deferred<T>() {
@@ -119,7 +115,7 @@ describe("AssignMemberModal", () => {
     fireEvent.click(userButton("Alice"));
     fireEvent.click(userButton("Bob"));
 
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
     fireEvent.click(userButton("Rita"));
 
     expect(summary()).toHaveTextContent("标注员 2 名");
@@ -142,7 +138,7 @@ describe("AssignMemberModal", () => {
     fireEvent.click(userButton("Alice"));
     fireEvent.click(userButton("Bob"));
 
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
     expect(summary()).toHaveTextContent("标注员 2 名");
     expect(summary()).toHaveTextContent("共 2 人");
 
@@ -155,10 +151,10 @@ describe("AssignMemberModal", () => {
     fireEvent.change(screen.getByPlaceholderText("按姓名、邮箱、分组搜索"), {
       target: { value: "" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "标注员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "标注员" }));
 
-    expect(userButton("Alice")).toHaveAttribute("aria-pressed", "true");
-    expect(userButton("Bob")).toHaveAttribute("aria-pressed", "true");
+    expect(userButton("Alice")).toHaveAttribute("aria-selected", "true");
+    expect(userButton("Bob")).toHaveAttribute("aria-selected", "true");
     expect(summary()).toHaveTextContent("标注员 2 名");
     expect(summary()).toHaveTextContent("审核员 1 名");
     expect(summary()).toHaveTextContent("共 3 人");
@@ -170,26 +166,26 @@ describe("AssignMemberModal", () => {
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     fireEvent.click(userButton("Alice"));
 
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
 
     const alice = userButton("Alice");
-    expect(alice).toBeDisabled();
+    expect(alice).toHaveAttribute("aria-disabled", "true");
     expect(within(alice).getByText("已选为标注员")).toBeInTheDocument();
 
     fireEvent.click(alice);
     expect(summary()).toHaveTextContent("标注员 1 名");
     expect(summary()).toHaveTextContent("审核员 0 名");
 
-    fireEvent.click(screen.getByRole("button", { name: "标注员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "标注员" }));
     fireEvent.click(userButton("Alice"));
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
-    expect(userButton("Alice")).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
+    expect(userButton("Alice")).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("keeps the single-role reviewer path unchanged", async () => {
     const { onClose } = renderModal();
 
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
     expect(await screen.findByText("Rita")).toBeInTheDocument();
     fireEvent.click(userButton("Rita"));
 
@@ -211,7 +207,7 @@ describe("AssignMemberModal", () => {
 
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     fireEvent.click(userButton("Alice"));
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
     fireEvent.click(userButton("Rita"));
 
     fireEvent.click(screen.getByRole("button", { name: /确认指派 2 人/ }));
@@ -222,7 +218,7 @@ describe("AssignMemberModal", () => {
 
     expect(summary()).toHaveTextContent("标注员 0 名");
     expect(summary()).toHaveTextContent("审核员 1 名");
-    expect(screen.getByRole("button", { name: "审核员" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "审核员" })).toBeChecked();
 
     mockMutateAsync.mockResolvedValue({});
     fireEvent.click(screen.getByRole("button", { name: /确认指派 1 人/ }));
@@ -242,7 +238,7 @@ describe("AssignMemberModal", () => {
 
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     fireEvent.click(userButton("Alice"));
-    fireEvent.click(screen.getByRole("button", { name: "审核员" }));
+    fireEvent.click(screen.getByRole("radio", { name: "审核员" }));
     fireEvent.click(userButton("Rita"));
 
     fireEvent.click(screen.getByRole("button", { name: /确认指派 2 人/ }));
@@ -251,9 +247,9 @@ describe("AssignMemberModal", () => {
     const pending = screen.getByRole("button", { name: "指派中..." });
     expect(pending).toBeDisabled();
     fireEvent.click(pending);
-    fireEvent.click(screen.getByRole("button", { name: "标注员" }));
-    expect(screen.getByRole("button", { name: "标注员" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "审核员" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "标注员" }));
+    expect(screen.getByRole("radio", { name: "标注员" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("radio", { name: "审核员" })).toBeChecked();
     expect(mockMutateAsync).toHaveBeenCalledTimes(2);
 
     await act(async () => {
@@ -283,7 +279,7 @@ describe("AssignMemberModal", () => {
 
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(summary()).toHaveTextContent("共 0 人");
-    expect(userButton("Alice")).toHaveAttribute("aria-pressed", "false");
+    expect(userButton("Alice")).toHaveAttribute("aria-selected", "false");
   });
 
   it("ignores a late completion from a previous context", async () => {
@@ -309,7 +305,7 @@ describe("AssignMemberModal", () => {
     });
 
     expect(onClose).not.toHaveBeenCalled();
-    expect(userButton("Bob")).toHaveAttribute("aria-pressed", "true");
+    expect(userButton("Bob")).toHaveAttribute("aria-selected", "true");
     expect(summary()).toHaveTextContent("共 1 人");
   });
 
@@ -337,7 +333,7 @@ describe("AssignMemberModal", () => {
 
     expect(onClose).not.toHaveBeenCalled();
     expect(mockPushToast).not.toHaveBeenCalled();
-    expect(userButton("Bob")).toHaveAttribute("aria-pressed", "true");
+    expect(userButton("Bob")).toHaveAttribute("aria-selected", "true");
     expect(summary()).toHaveTextContent("共 1 人");
   });
 });

@@ -18,7 +18,7 @@ function bytes(value: number) {
 export function StorageUsageBreakdown({ value }: { value?: Breakdown | null }) {
   const measured = value && value.coverage !== "none";
   return (
-    <section aria-label="平台对象分类" className="border-t border-border px-4 py-3">
+    <section aria-label="平台对象分类" className="px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">对象分类</h3>
         {measured && (

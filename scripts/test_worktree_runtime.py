@@ -635,5 +635,53 @@ class WorkerQueueTests(unittest.TestCase):
         self.assertFalse(worker_queues_match(node, "default,media", queues[:1]))
 
 
+class AcceptanceCredentialsTests(unittest.TestCase):
+    def test_filtering_acceptance_guide_uses_simple_credentials_and_namespace_ids(self):
+        import sys
+
+        api_root = Path(__file__).resolve().parents[1] / "apps/api"
+        if str(api_root) not in sys.path:
+            sys.path.insert(0, str(api_root))
+        from worktree_filtering import MANUAL_NAMESPACE, acceptance_guide
+
+        manifest = {
+            "user_emails": {"admin": "admin", "anno": "anno", "rev": "rev"},
+            "image": {"project_id": "img-proj"},
+            "video": {"project_id": "vid-proj", "task_ids": {"both": "vid-both"}},
+            "paging": {"project_id": "page-proj"},
+            "lidar": {"project_id": "lidar-proj"},
+        }
+        guide = acceptance_guide(
+            manifest, namespace=MANUAL_NAMESPACE, password="123456"
+        )
+        self.assertEqual(
+            guide["accounts"],
+            [
+                {"role": "管理员", "email": "admin", "password": "123456"},
+                {"role": "标注员", "email": "anno", "password": "123456"},
+                {"role": "审核员", "email": "rev", "password": "123456"},
+            ],
+        )
+        self.assertIn(
+            f"T-FI-I-SAME-{MANUAL_NAMESPACE}", guide["scenarios"][1]["expected"]
+        )
+
+    def test_seed_script_accepts_users_only_flag(self):
+        import sys
+
+        api_scripts = Path(__file__).resolve().parents[1] / "apps/api/scripts"
+        if str(api_scripts) not in sys.path:
+            sys.path.insert(0, str(api_scripts))
+        import seed
+
+        original_argv = sys.argv
+        try:
+            sys.argv = ["seed.py", "--users-only"]
+            args = seed.parse_args()
+        finally:
+            sys.argv = original_argv
+        self.assertTrue(args.users_only)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,7 +8,6 @@ import {
 } from "@/api/videoTracker";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { cn } from "@/lib/utils";
 
 function metric(value: unknown): string {
   return typeof value === "number" ? value.toFixed(3) : "暂无";
@@ -152,23 +152,20 @@ export function VideoTrackQualitySidebar({
           {runsQuery.data?.length ?? 0} boundaries
         </span>
       </div>
-      <div className="flex gap-1 overflow-x-auto pb-1">
+      <SegmentedControl
+        aria-label="质量分析记录"
+        value={selectedRunId}
+        onValueChange={(next) => {
+          if (next !== null) setRunId(next);
+        }}
+        className="overflow-x-auto"
+      >
         {(runsQuery.data ?? []).map((item, index) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setRunId(item.id)}
-            className={cn(
-              "min-h-10 shrink-0 rounded border px-2 text-xs active:scale-95 focus-visible:ring-2 focus-visible:ring-ring",
-              item.id === selectedRunId
-                ? "border-brand bg-brand/10 text-brand"
-                : "border-border bg-card text-muted-foreground",
-            )}
-          >
+          <SegmentedControlItem key={item.id} value={item.id} className="h-10 px-2">
             B{index + 1} · {item.status}
-          </button>
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
       {run && (
         <>
           <div className="grid grid-cols-4 gap-px overflow-hidden rounded bg-border">
@@ -200,7 +197,7 @@ export function VideoTrackQualitySidebar({
                           [key]: event.target.value as "same_track" | "different_track",
                         }))
                       }
-                      className="h-8 rounded border border-border bg-card px-1 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-8 rounded border border-border bg-card px-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
                       <option value="same_track">同一轨迹</option>
                       <option value="different_track">不同轨迹</option>
@@ -290,7 +287,7 @@ export function VideoTrackQualitySidebar({
                   onSeekFrame(issue.frame_start);
                   onPreviewIssue?.(run, issue);
                 }}
-                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-xs text-muted-foreground active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-10 w-full items-center gap-2 border-b border-border px-1 text-left text-xs text-muted-foreground active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <Icon name="crosshair" size={11} />
                 <span className="min-w-0 flex-1 truncate">{issue.code}</span>

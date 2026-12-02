@@ -82,7 +82,9 @@ export function WorkbenchBanners({
       )}
 
       {mode === "annotate" && task?.status === "review" && (
-        <div className={`${BANNER_BASE} gap-2.5 bg-brand/10 px-3.5 py-2 text-brand`}>
+        <div
+          className={`${BANNER_BASE} gap-2.5 bg-status-caution-soft px-3.5 py-2 text-status-caution`}
+        >
           <Icon name="check" size={13} />
           <span className="flex-1">
             已提交质检 · 等待审核

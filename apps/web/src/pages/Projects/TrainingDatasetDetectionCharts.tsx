@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from "react";
-import { Button } from "@/components/ui/Button";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
   TrainingDatasetDetectionStatistics,
   TrainingDatasetStatisticHeatmap,
@@ -45,19 +45,37 @@ function Heatmap({
       setLocked((value) => !value);
       return;
     }
-    const directions: Record<string, [number, number]> = {
-      ArrowLeft: [-1, 0],
-      ArrowRight: [1, 0],
-      ArrowUp: [0, -1],
-      ArrowDown: [0, 1],
-    };
-    const direction = directions[event.key];
-    if (!direction || !width || !height) return;
+    if (!width || !height) return;
+    let nextPoint: { x: number; y: number } | null = null;
+    if (event.key === "Home") {
+      nextPoint = event.ctrlKey || event.metaKey ? { x: 0, y: 0 } : { x: 0, y: point.y };
+    } else if (event.key === "End") {
+      nextPoint =
+        event.ctrlKey || event.metaKey
+          ? { x: width - 1, y: height - 1 }
+          : { x: width - 1, y: point.y };
+    } else if (event.key === "PageUp") {
+      nextPoint = { x: point.x, y: 0 };
+    } else if (event.key === "PageDown") {
+      nextPoint = { x: point.x, y: height - 1 };
+    } else {
+      const directions: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const direction = directions[event.key];
+      if (direction) {
+        nextPoint = {
+          x: Math.max(0, Math.min(width - 1, point.x + direction[0])),
+          y: Math.max(0, Math.min(height - 1, point.y + direction[1])),
+        };
+      }
+    }
+    if (!nextPoint) return;
     event.preventDefault();
-    setActive({
-      x: Math.max(0, Math.min(width - 1, point.x + direction[0])),
-      y: Math.max(0, Math.min(height - 1, point.y + direction[1])),
-    });
+    setActive(nextPoint);
     setLocked(true);
   };
   return (
@@ -66,25 +84,25 @@ function Heatmap({
         {title}
       </figcaption>
       <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{description}</p>
-      <div role="group" aria-label={`${title}色阶`} className="mt-3 flex gap-1">
+      <SegmentedControl
+        aria-label={`${title}色阶`}
+        value={scale}
+        onValueChange={(next) => {
+          if (next === "linear" || next === "sqrt") setScale(next);
+        }}
+        className="mt-3"
+      >
         {(
           [
             ["linear", "线性色阶"],
             ["sqrt", "增强稀疏区域"],
           ] as const
         ).map(([value, label]) => (
-          <Button
-            key={value}
-            size="xs"
-            variant="ghost"
-            aria-pressed={scale === value}
-            className={scale === value ? "bg-muted text-foreground" : "text-muted-foreground"}
-            onClick={() => setScale(value)}
-          >
+          <SegmentedControlItem key={value} value={value} className="h-7">
             {label}
-          </Button>
+          </SegmentedControlItem>
         ))}
-      </div>
+      </SegmentedControl>
       <div className={`mx-auto mt-3 max-w-64 ${color}`}>
         <p className="mb-1 text-2xs text-muted-foreground">{yLabel} ↓</p>
         <svg
@@ -96,7 +114,7 @@ function Heatmap({
           aria-rowcount={height}
           aria-colcount={width}
           aria-activedescendant={active ? `${id}-${active.x}-${active.y}` : undefined}
-          className="aspect-square w-full rounded-md bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="aspect-square w-full rounded-md bg-muted/40"
           onKeyDown={keyboard}
           onFocus={() => {
             if (!active && width && height) setActive({ x: 0, y: 0 });
@@ -166,7 +184,7 @@ function Heatmap({
           </span>
         </div>
       </div>
-      <div id={`${id}-detail`} className="mt-3 min-h-20 rounded-lg bg-muted/50 p-3 text-xs">
+      <div id={`${id}-detail`} className="mt-3 min-h-20 text-xs">
         {active && selected !== undefined ? (
           <>
             <p className="flex justify-between gap-2 font-medium tabular-nums">
@@ -182,7 +200,7 @@ function Heatmap({
             </p>
             {locked && (
               <button
-                className="mt-1 text-2xs text-chart-1 underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring"
+                className="mt-1 text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                 onClick={() => {
                   setLocked(false);
                   setActive(null);
@@ -296,7 +314,7 @@ export function TrainingDatasetDetectionCharts({
               <button
                 aria-label={`${item.label} 个目标：${item.count} 张图片`}
                 aria-pressed={selected === item.key}
-                className="group w-full rounded-lg p-2 text-center text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group w-full rounded-lg p-2 text-center text-xs transition-colors hover:bg-muted"
                 onPointerEnter={() => setSelected(item.key)}
                 onFocus={() => setSelected(item.key)}
                 onClick={() => setSelected(item.key)}
@@ -329,10 +347,7 @@ export function TrainingDatasetDetectionCharts({
             </li>
           ))}
         </ul>
-        <p
-          role="status"
-          className="mt-3 rounded-md bg-muted/40 px-3 py-2 text-2xs text-muted-foreground"
-        >
+        <p role="status" className="mt-3 text-2xs text-muted-foreground">
           {bin
             ? `${bin.label} 个目标的图片：${bin.count} 张，占已知标注图片 ${density.analyzed_members ? ((bin.count / density.analyzed_members) * 100).toFixed(1) : "0.0"}%。`
             : "悬停或点击柱子查看该组数量与占比。"}{" "}

@@ -1,6 +1,7 @@
 import { forwardRef } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 
+import { badgeVariants } from "@/components/shadcn/ui/badge";
 import { cn } from "@/lib/utils";
 
 import { useElementStyle } from "./useElementStyle";
@@ -20,7 +21,7 @@ const variantClassNames: Record<NonNullable<BadgeProps["variant"]>, string> = {
   danger: "bg-status-danger-soft text-status-danger",
   accent: "bg-status-info-alt-soft text-status-info-alt",
   ai: "bg-status-info-soft text-status-info",
-  outline: "border border-border text-foreground",
+  outline: "border-border text-foreground",
 };
 
 export const Badge = forwardRef<HTMLSpanElement, BadgeProps>(function Badge(
@@ -30,13 +31,10 @@ export const Badge = forwardRef<HTMLSpanElement, BadgeProps>(function Badge(
   const styleRef = useElementStyle<HTMLSpanElement>(style, forwardedRef);
   return (
     <span
+      data-slot="badge"
       {...spanProps}
       ref={styleRef}
-      className={cn(
-        "inline-flex w-fit shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-        variantClassNames[variant],
-        className,
-      )}
+      className={cn(badgeVariants({ variant: "ghost" }), variantClassNames[variant], className)}
     >
       {dot && <span className="size-1.5 rounded-full bg-current opacity-90" />}
       {children}

@@ -91,7 +91,7 @@ test("图片与视频在三种高度和原生页面缩放下保留全部工具�
         await expect(stage).toBeVisible();
         const originalStage = await stage.elementHandle();
         const tail = video ? "mask-track" : "mask";
-        if (video) await page.getByRole("button", { name: "轨迹范围", exact: true }).click();
+        if (video) await page.getByRole("radio", { name: "轨迹范围", exact: true }).click();
         const button = page.getByTestId(`${video ? "video-tool" : "tool"}-btn-${tail}`);
         if (await button.isVisible()) await button.click();
         else {

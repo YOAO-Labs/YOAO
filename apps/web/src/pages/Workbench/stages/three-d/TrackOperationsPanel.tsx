@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+const LazyTrackOperationControl = lazy(() => import("./TrackOperationControl"));
 
 import { ApiError } from "@/api/client";
 import {
@@ -272,7 +274,7 @@ export function TrackOperationsPanel({
                 {detailQuery.data.intervals.map((interval) => (
                   <span
                     key={interval.id}
-                    className="rounded-sm bg-brand/10 px-1.5 py-0.5 text-brand"
+                    className="rounded-sm bg-secondary px-1.5 py-0.5 text-secondary-foreground"
                   >
                     {intervalLabel(interval.start_frame, interval.end_frame)}
                   </span>
@@ -286,20 +288,17 @@ export function TrackOperationsPanel({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label="轨迹生命周期操作">
-            {(Object.keys(OPERATION_LABEL) as Operation[]).map((item) => (
-              <Button
-                key={item}
-                size="sm"
-                variant={operation === item ? "primary" : "default"}
-                aria-pressed={operation === item}
-                disabled={readOnly || (!detailQuery.isLoading && !availableCommands.includes(item))}
-                onClick={() => selectOperation(item)}
-              >
-                {OPERATION_LABEL[item]}
-              </Button>
-            ))}
-          </div>
+          <Suspense fallback={null}>
+            <LazyTrackOperationControl
+              value={operation}
+              options={(Object.keys(OPERATION_LABEL) as Operation[]).map((item) => ({
+                value: item,
+                label: OPERATION_LABEL[item],
+                disabled: readOnly || (!detailQuery.isLoading && !availableCommands.includes(item)),
+              }))}
+              onChange={(next) => selectOperation(next as Operation)}
+            />
+          </Suspense>
 
           <div className="space-y-3">
             {operation === "split" && (
@@ -429,7 +428,10 @@ export function TrackOperationsPanel({
       )}
 
       {preview && commandRequest && (
-        <div className="space-y-3 rounded-md border border-brand/30 bg-brand/5 p-3" role="status">
+        <div
+          className="space-y-3 rounded-md border border-status-caution/30 bg-status-caution-soft p-3"
+          role="status"
+        >
           <div className="flex items-center gap-2">
             <Badge variant="accent">待确认</Badge>
             <span className="text-xs font-medium text-foreground">

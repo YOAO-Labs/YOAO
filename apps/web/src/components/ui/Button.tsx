@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { useElementStyle } from "./useElementStyle";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "default" | "primary" | "ghost" | "ai" | "danger";
+  variant?: "default" | "primary" | "ghost" | "danger";
   size?: "xs" | "sm" | "md";
   children: ReactNode;
 }
@@ -18,13 +18,10 @@ const VARIANT_MAP: Record<
   default: { base: "outline" },
   primary: { base: "default" },
   ghost: { base: "ghost" },
-  ai: {
-    base: "outline",
-    extra: "border-violet-500/30 bg-status-info-soft text-status-info hover:bg-violet-500/15",
-  },
   danger: {
     base: "outline",
-    extra: "border-rose-500/30 text-status-danger hover:bg-status-danger-soft",
+    extra:
+      "border-status-danger/30 text-status-danger hover:bg-status-danger-soft hover:text-status-danger",
   },
 };
 

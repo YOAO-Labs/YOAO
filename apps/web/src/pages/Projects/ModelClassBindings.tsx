@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/Button";
 
 const PAGE_SIZE = 10;
 const controlClass =
-  "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground";
 
 export function ModelClassBindings({
   nativeClasses,

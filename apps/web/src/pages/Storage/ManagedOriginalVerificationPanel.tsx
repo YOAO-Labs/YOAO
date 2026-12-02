@@ -118,11 +118,8 @@ export function ManagedOriginalVerificationPanel(props: Props) {
 function VerificationDisclosure(props: Props) {
   const [open, setOpen] = useState(false);
   return (
-    <details
-      className="rounded-md border border-border"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">原件完整核验</summary>
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-2 text-sm font-medium">原件完整核验</summary>
       {open && <VerificationOwner {...props} />}
     </details>
   );
@@ -257,7 +254,7 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
   };
 
   return (
-    <div className="min-w-0 space-y-3 border-t border-border p-3 text-sm">
+    <div className="min-w-0 space-y-3 py-2 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className={hint}>
           核验单条记录的完整字节，保存本次观测。历史结果不证明独占所有权、最小副本或物理删除许可。

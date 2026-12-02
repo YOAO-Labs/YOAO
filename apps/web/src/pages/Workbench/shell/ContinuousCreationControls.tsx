@@ -22,7 +22,7 @@ export interface ContinuousCreationControlsProps {
 }
 
 const INPUT_CLASS =
-  "w-full min-w-0 rounded-sm border border-input bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full min-w-0 rounded-sm border border-input bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 const EMPTY_CLASSES: string[] = [];
 
 export function ContinuousCreationControls({
@@ -105,7 +105,7 @@ export function ContinuousCreationControls({
                 disabled={readOnly}
                 onClick={() => onPickClass(cls)}
                 className={cn(
-                  "w-full cursor-pointer appearance-none break-words rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-xs text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "w-full cursor-pointer appearance-none break-words rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-xs text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
                   activeClass === cls && "bg-muted font-medium",
                 )}
               >

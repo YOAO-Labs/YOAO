@@ -46,10 +46,10 @@ const STATE_LABELS: Record<FrameContext["state"], string> = {
 };
 
 const STATE_CLASSES: Record<FrameContext["state"], string> = {
-  keyframe: "text-status-positive",
+  keyframe: "text-chart-emerald",
   interpolated: "text-status-info",
-  held: "text-status-caution",
-  outside: "text-status-danger",
+  held: "text-chart-amber",
+  outside: "text-chart-rose",
   unavailable: "text-muted-foreground",
 };
 

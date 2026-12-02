@@ -54,7 +54,7 @@ describe("VideoTrackQualitySidebar", () => {
 
   it("replaces a selected run before requesting detail for the next task", () => {
     const view = render(<VideoTrackQualitySidebar taskId="task-1" onSeekFrame={vi.fn()} />);
-    fireEvent.click(view.getByRole("button", { name: "B1 · completed" }));
+    fireEvent.click(view.getByRole("radio", { name: "B1 · completed" }));
 
     view.rerender(<VideoTrackQualitySidebar taskId="task-2" onSeekFrame={vi.fn()} />);
 

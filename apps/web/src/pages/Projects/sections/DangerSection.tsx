@@ -26,7 +26,7 @@ export function DangerSection({ project }: { project: ProjectResponse }) {
   return (
     <>
       <div className="rounded-lg border border-rose-500 bg-card">
-        <div className="border-b border-border px-4 py-3.5">
+        <div className="px-4 py-3.5">
           <h3 className="text-sm font-semibold text-status-danger">危险操作</h3>
         </div>
         <div className="flex flex-col gap-3 p-4">

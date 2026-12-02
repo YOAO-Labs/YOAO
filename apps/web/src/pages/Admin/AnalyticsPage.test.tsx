@@ -57,7 +57,7 @@ describe("AnalyticsPage", () => {
 
     renderPage();
 
-    expect(await screen.findByText("离线分析（DuckDB）")).toBeInTheDocument();
+    expect(await screen.findByText("离线分析")).toBeInTheDocument();
     expect(screen.getByText("团队日吞吐（task_events.kind=annotate）")).toBeInTheDocument();
     expect(screen.getByText("Reject 原因分布")).toBeInTheDocument();
     expect(screen.getByText("标注耗时分布")).toBeInTheDocument();

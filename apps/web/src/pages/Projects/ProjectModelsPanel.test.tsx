@@ -937,7 +937,7 @@ it("unifies row details, publication, usage records and model notes without leav
   await screen.findByRole("heading", { name: "来源记录" });
   expect(screen.getByTestId("location")).toHaveTextContent("/learning/models/model-1?");
   expect(modelLineageApi.decisions).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "发布记录" }));
+  await user.click(screen.getByRole("radio", { name: "发布记录" }));
   await waitFor(() =>
     expect(modelLineageApi.get).toHaveBeenLastCalledWith(
       "project-1",

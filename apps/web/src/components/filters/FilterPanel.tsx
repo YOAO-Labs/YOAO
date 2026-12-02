@@ -68,7 +68,7 @@ export function FilterPanel({
         type="button"
         aria-label="关闭筛选"
         onClick={() => onOpenChange(false)}
-        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Icon name="x" className="size-4" />
       </button>

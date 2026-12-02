@@ -232,7 +232,7 @@ export function RegisteredBackendsTab(): ReactNode {
       <Icon name="alert-triangle" size={12} />
       问题中心
       {issueCount > 0 && issueMaxSeverity && !issueCountPending && (
-        <Badge variant={SEVERITY_TOKENS[issueMaxSeverity].variant} className="ml-1 text-2xs">
+        <Badge variant={SEVERITY_TOKENS[issueMaxSeverity].variant} className="ml-1">
           {issueCount}
         </Badge>
       )}
@@ -255,7 +255,7 @@ export function RegisteredBackendsTab(): ReactNode {
             <SummaryItem label="待处理问题">{issueCountPending ? "…" : issueCount}</SummaryItem>
           )}
           {partialData && (
-            <Badge variant="warning" className="text-2xs">
+            <Badge variant="warning">
               <Icon name="alert-triangle" size={11} />
               数据部分可用
             </Badge>

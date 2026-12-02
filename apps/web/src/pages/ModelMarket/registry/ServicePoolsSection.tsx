@@ -5,8 +5,15 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
+import { Icon, type IconName } from "@/components/ui/Icon";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuItemIcon,
+  MenuSeparator,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
 import {
   Table,
   TableBody,
@@ -251,7 +258,7 @@ export function ServicePoolsSection({
         <button
           type="button"
           onClick={() => patchUrl({ poolHealth: "all" })}
-          className="text-2xs text-brand no-underline hover:underline"
+          className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           清除条件
         </button>
@@ -498,7 +505,7 @@ function PoolRow({
             <div className="flex items-center gap-2">
               <span className="font-medium">{pool.name}</span>
               {poolOrdinal && (
-                <Badge variant="outline" className="text-2xs">
+                <Badge variant="outline">
                   同名服务池 {poolOrdinal.index}/{poolOrdinal.total}
                 </Badge>
               )}
@@ -507,11 +514,7 @@ function PoolRow({
                 kind="id"
                 label={poolOrdinal ? `复制服务池「${poolIdentity}」ID` : "复制服务池 ID"}
               />
-              {pool.enabled ? null : (
-                <Badge variant="outline" className="text-2xs">
-                  已停用
-                </Badge>
-              )}
+              {pool.enabled ? null : <Badge variant="outline">已停用</Badge>}
               {affectedCount > 0 && <AffectedCountChip count={affectedCount} />}
             </div>
             <div className="flex items-center gap-2">
@@ -531,14 +534,10 @@ function PoolRow({
             </span>
             <div className="flex flex-wrap gap-1">
               {pool.availability.draining > 0 && (
-                <Badge variant="warning" className="text-2xs">
-                  {pool.availability.draining} 停流
-                </Badge>
+                <Badge variant="warning">{pool.availability.draining} 停流</Badge>
               )}
               {pool.availability.offline > 0 && (
-                <Badge variant="danger" className="text-2xs">
-                  {pool.availability.offline} 离线
-                </Badge>
+                <Badge variant="danger">{pool.availability.offline} 离线</Badge>
               )}
             </div>
           </div>
@@ -616,9 +615,7 @@ function PoolStatusCell({
         <RuntimeStatusBadge axis="routing" value={effectiveRouting} prefix="路由" />
       </div>
       <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
-        <Badge variant="outline" className="text-2xs">
-          mode · {routerMode}
-        </Badge>
+        <Badge variant="outline">mode · {routerMode}</Badge>
         {routerFreshness && <FreshnessIndicator source={routerFreshness} />}
         {topologyFreshness && <FreshnessIndicator source={topologyFreshness} />}
       </div>
@@ -665,7 +662,7 @@ function PoolMembersSubRows({
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <span className="font-medium">{m.name}</span>
                   {memberOrdinal && (
-                    <Badge variant="outline" className="text-2xs">
+                    <Badge variant="outline">
                       同名实例 {memberOrdinal.index}/{memberOrdinal.total}
                     </Badge>
                   )}
@@ -675,9 +672,7 @@ function PoolMembersSubRows({
                     label={memberOrdinal ? `复制实例「${memberIdentity}」ID` : "复制实例 ID"}
                   />
                 </span>
-                <Badge variant="outline" className="text-2xs">
-                  {trafficStateLabel(m.traffic_state)}
-                </Badge>
+                <Badge variant="outline">{trafficStateLabel(m.traffic_state)}</Badge>
                 <span className="text-muted-foreground">
                   权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
                 </span>
@@ -788,7 +783,10 @@ function PoolActionsMenu({
     );
   };
 
-  const items: DropdownItem[] = [
+  type ActionEntry =
+    | { id: string; divider: true }
+    | { id: string; label: string; icon: IconName; disabled?: boolean; onSelect: () => void };
+  const items: ActionEntry[] = [
     {
       id: "view-instances",
       label: "查看实例",
@@ -813,7 +811,7 @@ function PoolActionsMenu({
         setRenameOpen(true);
       },
     },
-    { id: "div-1", divider: true, label: "" },
+    { id: "div-1", divider: true },
     {
       id: "drain",
       label: "暂停接流（全部 active 成员）",
@@ -828,7 +826,7 @@ function PoolActionsMenu({
       disabled: !anyDraining || resume.isPending,
       onSelect: onResumeAll,
     },
-    { id: "div-2", divider: true, label: "" },
+    { id: "div-2", divider: true },
     {
       id: "toggle-enabled",
       label: pool.enabled ? "停用服务池" : "启用服务池",
@@ -864,28 +862,51 @@ function PoolActionsMenu({
 
   return (
     <>
-      <DropdownMenu
-        minWidth={200}
-        items={items}
-        trigger={({ open, toggle, ref }) => (
-          <Button
-            ref={ref as never}
-            size="sm"
-            variant="ghost"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle();
-            }}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-label={poolIdentity !== pool.name ? `服务池操作：${poolIdentity}` : undefined}
-            title="服务池操作"
-          >
-            <Icon name="more" size={11} />
-            操作
-          </Button>
-        )}
-      />
+      <Menu modal={false}>
+        <MenuTrigger
+          render={(props) => (
+            <Button
+              {...props}
+              size="sm"
+              variant="ghost"
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onClick?.(e);
+              }}
+              aria-label={poolIdentity !== pool.name ? `服务池操作：${poolIdentity}` : undefined}
+              title="服务池操作"
+            >
+              <Icon name="more" size={11} />
+              操作
+            </Button>
+          )}
+        />
+        <MenuContent
+          align="end"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-popover max-h-[var(--available-height)] min-w-[200px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
+        >
+          {items.map((item) =>
+            "divider" in item ? (
+              <MenuSeparator key={item.id} className="my-1 h-px bg-border" />
+            ) : (
+              <MenuItem
+                key={item.id}
+                label={item.label}
+                disabled={item.disabled}
+                onSelect={item.onSelect}
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+              >
+                <MenuItemIcon>
+                  <Icon name={item.icon} size={13} />
+                </MenuItemIcon>
+                {item.label}
+              </MenuItem>
+            ),
+          )}
+        </MenuContent>
+      </Menu>
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>
           <DialogHeader>

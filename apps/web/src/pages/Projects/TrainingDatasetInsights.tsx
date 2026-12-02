@@ -1,3 +1,5 @@
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { randomId } from "@/utils/id";
@@ -26,7 +28,7 @@ import { instanceMaskBridge } from "../Training/trainingDatasetBridges";
 import { useTrainingSessionRevision } from "../Training/trainingViewOwner";
 
 const inputClass =
-  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground";
 const changes: Record<DatasetSampleChange, string> = {
   all: "全部包内样本",
   added: "新增内容",
@@ -96,7 +98,7 @@ function Distribution({
   rows: { key: string; label: string; train: number; val: number }[];
 }) {
   return (
-    <section className="rounded-lg border border-border p-4">
+    <section className="min-w-0 overflow-x-auto">
       <h3 className="mb-2 text-xs font-semibold">{title}</h3>
       <table className={listStyles.table}>
         <thead className="text-muted-foreground">
@@ -394,10 +396,7 @@ function InsightsContent({
         ? baselineChoices.error || baseline.error || compared.error
         : baseline.error || samples.error || filterClasses.error || selectedClass.error;
   return (
-    <section
-      className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5"
-      aria-label="数据版本详情"
-    >
+    <section className="min-w-0" aria-label="数据版本详情">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="break-words text-lg font-semibold tracking-tight">{version.name}</h2>
@@ -462,7 +461,7 @@ function InsightsContent({
               data.counts.unique_contents,
             ],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-lg border border-border bg-muted/30 p-3">
+            <div key={label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
             </div>
@@ -478,7 +477,7 @@ function InsightsContent({
           </p>
           {!datasetParentReason(version, version.task ?? "detect") ? (
             <Link
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
               to={`/projects/${projectId}/learning/new?${new URLSearchParams({ dataset: version.id, tab: "data", return_tab: "data", return_dataset: version.id, data_task: version.task ?? "detect" })}`}
             >
               使用此版本新建实验
@@ -490,30 +489,29 @@ function InsightsContent({
           )}
         </div>
       )}
-      <nav className="mt-4 flex gap-2 border-b border-border pb-3" aria-label="数据洞察视图">
-        {(
-          [
-            ["overview", "概览与类别"],
-            ["samples", "冻结样本"],
-            ["compare", "版本比较"],
-          ] as const
-        ).map(([value, label]) => (
-          <Button
-            key={value}
-            size="sm"
-            variant="ghost"
-            className={
-              view === value
-                ? "bg-chart-1/10 text-chart-1 hover:bg-chart-1/15"
-                : "text-muted-foreground"
-            }
-            aria-pressed={view === value}
-            onClick={() => update({ data_view: value })}
-          >
-            {label}
-          </Button>
-        ))}
-      </nav>
+      <Tabs
+        activation="manual"
+        value={view}
+        onValueChange={(next) => {
+          if (next === "overview" || next === "samples" || next === "compare") {
+            update({ data_view: next });
+          }
+        }}
+      >
+        <TabsList className="mt-4" aria-label="数据洞察视图">
+          {(
+            [
+              ["overview", "概览与类别"],
+              ["samples", "冻结样本"],
+              ["compare", "版本比较"],
+            ] as const
+          ).map(([value, label]) => (
+            <TabsTab key={value} value={value}>
+              {label}
+            </TabsTab>
+          ))}
+        </TabsList>
+      </Tabs>
       {!ready && (
         <p className="mt-4 text-sm text-muted-foreground">
           版本构建完成后可查看冻结数据洞察。
@@ -616,70 +614,68 @@ function InsightsContent({
               )}
               <details className="mt-3 text-xs">
                 <summary className="cursor-pointer text-muted-foreground">完整类别明细</summary>
-                <div className={listStyles.surface}>
-                  <div className={listStyles.scroll}>
-                    <table className={listStyles.table}>
-                      <thead className="text-muted-foreground">
-                        <tr>
-                          <th className="py-2 font-medium">冻结类别</th>
-                          <th className="py-2 text-right font-medium">训练图片</th>
-                          <th className="py-2 text-right font-medium">验证图片</th>
-                          <th className="py-2 text-right font-medium">训练实例</th>
-                          <th className="py-2 text-right font-medium">验证实例</th>
+                <div className={`${listStyles.scroll} mt-2`}>
+                  <table className={listStyles.table}>
+                    <thead className="text-muted-foreground">
+                      <tr>
+                        <th className="py-2 font-medium">冻结类别</th>
+                        <th className="py-2 text-right font-medium">训练图片</th>
+                        <th className="py-2 text-right font-medium">验证图片</th>
+                        <th className="py-2 text-right font-medium">训练实例</th>
+                        <th className="py-2 text-right font-medium">验证实例</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {classes.data?.items.map((row) => (
+                        <tr key={row.index} className="border-t border-border">
+                          <td className="py-3 pr-3">
+                            <button
+                              className="cursor-pointer text-left underline decoration-border-strong underline-offset-2 hover:decoration-foreground text-foreground"
+                              onClick={() =>
+                                showSamples({ data_class: String(row.index), data_change: "all" })
+                              }
+                            >
+                              {row.name}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">
+                            <button
+                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
+                              aria-label={`查看 ${row.name} 训练图片`}
+                              disabled={!row.train_images}
+                              onClick={() =>
+                                showSamples({
+                                  data_class: String(row.index),
+                                  data_split: "train",
+                                  data_change: "all",
+                                })
+                              }
+                            >
+                              {row.train_images}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">
+                            <button
+                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
+                              aria-label={`查看 ${row.name} 验证图片`}
+                              disabled={!row.val_images}
+                              onClick={() =>
+                                showSamples({
+                                  data_class: String(row.index),
+                                  data_split: "val",
+                                  data_change: "all",
+                                })
+                              }
+                            >
+                              {row.val_images}
+                            </button>
+                          </td>
+                          <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
+                          <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {classes.data?.items.map((row) => (
-                          <tr key={row.index} className="border-t border-border">
-                            <td className="py-3 pr-3">
-                              <button
-                                className="cursor-pointer text-left hover:underline"
-                                onClick={() =>
-                                  showSamples({ data_class: String(row.index), data_change: "all" })
-                                }
-                              >
-                                {row.name}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">
-                              <button
-                                className="cursor-pointer hover:underline disabled:cursor-default"
-                                aria-label={`查看 ${row.name} 训练图片`}
-                                disabled={!row.train_images}
-                                onClick={() =>
-                                  showSamples({
-                                    data_class: String(row.index),
-                                    data_split: "train",
-                                    data_change: "all",
-                                  })
-                                }
-                              >
-                                {row.train_images}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">
-                              <button
-                                className="cursor-pointer hover:underline disabled:cursor-default"
-                                aria-label={`查看 ${row.name} 验证图片`}
-                                disabled={!row.val_images}
-                                onClick={() =>
-                                  showSamples({
-                                    data_class: String(row.index),
-                                    data_split: "val",
-                                    data_change: "all",
-                                  })
-                                }
-                              >
-                                {row.val_images}
-                              </button>
-                            </td>
-                            <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
-                            <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </details>
               {classes.data?.items.length === 0 && (
@@ -701,7 +697,7 @@ function InsightsContent({
           {data.task_statistics?.task === "detect" && (
             <TrainingDatasetDetectionCharts data={data.task_statistics} />
           )}
-          <details className="rounded-xl border border-border p-4 text-xs">
+          <details className="text-xs">
             <summary className="cursor-pointer font-medium">统计口径与冻结证据</summary>
             <div className="mt-3 space-y-3 leading-relaxed text-muted-foreground">
               <p>
@@ -713,7 +709,7 @@ function InsightsContent({
                 {data.observations.unknown_contents ?? 0} 张，划分未知{" "}
                 {data.observations.unknown_split ?? 0} 张。
               </p>
-              <div className="rounded-lg bg-muted p-3 text-xs text-foreground">
+              <div className="text-foreground">
                 {data.preparation.recorded ? (
                   <p>
                     冻结准备记录：选中 {data.preparation.summary?.selected ?? 0} · 合格{" "}
@@ -742,7 +738,7 @@ function InsightsContent({
               </p>
             </div>
           </details>
-          <details className="rounded-xl border border-border p-4 text-xs">
+          <details className="text-xs">
             <summary className="cursor-pointer font-medium">尺寸与面积分布明细</summary>
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
               <Distribution title="图片逻辑尺寸分布（张）" rows={data.dimension_bins} />
@@ -895,7 +891,7 @@ function InsightsContent({
                   .map(([key, label]) => (
                     <button
                       key={key}
-                      className="cursor-pointer rounded-lg border border-border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                      className="cursor-pointer rounded-lg border border-border p-3 text-left hover:bg-muted"
                       onClick={() => showSamples({ data_change: key })}
                     >
                       <span className="text-xs text-muted-foreground">
@@ -1019,53 +1015,37 @@ function InsightsContent({
                 ))}
               </select>
             </label>
-            <label className="grid gap-1.5 text-xs">
-              冻结类别
-              <select
-                className={inputClass}
-                value={rawClass}
-                onChange={(event) => update({ data_class: event.target.value, data_page: "0" })}
-              >
-                <option value="">全部冻结类别</option>
-                {classIndex !== undefined &&
-                  !filterClasses.data?.items.some((row) => row.index === classIndex) && (
-                    <option value={rawClass}>
-                      {selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`}
-                    </option>
-                  )}
-                {filterClasses.data?.items.map((row) => (
-                  <option key={row.index} value={row.index}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">查找更多冻结类别</summary>
-            <label className="mt-2 block">
-              搜索冻结类别
-              <input
-                className={`${inputClass} mt-1 max-w-sm`}
-                value={filterSearch}
-                onChange={(event) => {
-                  setFilterSearch(event.target.value);
-                  setFilterPage(0);
-                }}
-              />
-            </label>
-            <Pages
-              label="筛选类别"
-              size={filterPageSize}
-              onSizeChange={(value) =>
-                update({ data_filter_page_size: String(value), data_filter_page: "0" })
+            <AsyncPaginatedCombobox
+              label="冻结类别"
+              value={rawClass}
+              onValueChange={(next) => update({ data_class: next ?? "", data_page: "0" })}
+              staticOptions={[{ value: "", label: "全部冻结类别" }]}
+              selectedFallbackLabel={
+                classIndex !== undefined
+                  ? (selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`)
+                  : undefined
               }
-              page={filterPage}
-              total={filterClasses.data?.total ?? 0}
+              options={(filterClasses.data?.items ?? []).map((row) => ({
+                value: String(row.index),
+                label: row.name,
+              }))}
+              placeholder="搜索或选择冻结类别"
+              clearable={Boolean(rawClass)}
+              clearLabel="清除冻结类别筛选"
+              search={filterSearch}
+              onSearchChange={(next) => {
+                setFilterSearch(next);
+                setFilterPage(0);
+              }}
               loading={filterClasses.isFetching}
-              onChange={setFilterPage}
+              page={filterPage}
+              pageCount={Math.max(1, Math.ceil((filterClasses.data?.total ?? 0) / filterPageSize))}
+              total={filterClasses.data?.total ?? 0}
+              onPageChange={setFilterPage}
+              previousPageLabel="上一页筛选类别"
+              nextPageLabel="下一页筛选类别"
             />
-          </details>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
               筛选在服务端分页前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。
@@ -1202,7 +1182,7 @@ function InsightsContent({
         </div>
       )}
       <details
-        className="mt-5 border-t border-border pt-4 text-xs text-muted-foreground"
+        className="mt-5 text-xs text-muted-foreground"
         onToggle={(event) => setRawOpen(event.currentTarget.open)}
       >
         <summary className="cursor-pointer">查看原始训练与验证清单</summary>

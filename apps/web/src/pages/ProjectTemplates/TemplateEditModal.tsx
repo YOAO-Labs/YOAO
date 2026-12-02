@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -179,18 +180,15 @@ export function TemplateEditModal({ open, onClose, initial }: Props) {
   return (
     <Modal open={open} onClose={onClose} title={isEdit ? "编辑模板" : "新建模板"} width={680}>
       <div className={styles.modalBody}>
-        <div className={styles.tabs}>
-          {(["basic", "tools", "rendering"] as Tab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={t === tab ? styles.tabActive : styles.tab}
-              onClick={() => setTab(t)}
-            >
-              {t === "basic" ? "基础信息" : t === "tools" ? "工具与类别" : "渲染配置"}
-            </button>
-          ))}
-        </div>
+        <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} activation="manual">
+          <TabsList className="mb-3.5" aria-label="模板配置分类">
+            {(["basic", "tools", "rendering"] as Tab[]).map((t) => (
+              <TabsTab key={t} value={t}>
+                {t === "basic" ? "基础信息" : t === "tools" ? "工具与类别" : "渲染配置"}
+              </TabsTab>
+            ))}
+          </TabsList>
+        </Tabs>
 
         {tab === "basic" && (
           <>
@@ -250,7 +248,7 @@ export function TemplateEditModal({ open, onClose, initial }: Props) {
               {!annotationGuide.trim() && (
                 <button
                   type="button"
-                  className={styles.tab}
+                  className={styles.insertGuideButton}
                   onClick={() => setAnnotationGuide(ANNOTATION_GUIDE_STARTER)}
                   disabled={submitting}
                 >

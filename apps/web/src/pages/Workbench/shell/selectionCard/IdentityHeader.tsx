@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/Badge";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
 import type { AnnotationResponse } from "@/types";
@@ -22,9 +23,6 @@ export function annotationSourceKind(ann: AnnotationResponse): SourceKind {
 const HEADER_CLASS = "flex min-w-0 items-center gap-1.5";
 const DOT_CLASS = "flex-none size-2.5 rounded-full";
 const NAME_CLASS = "truncate text-sm font-semibold text-foreground";
-const BADGE_CLASS =
-  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-2xs font-medium whitespace-nowrap";
-const CONF_PILL_CLASS = "flex-none rounded-full px-1.5 py-px text-xs font-semibold tabular-nums";
 
 const SOURCE_META: Record<
   SourceKind,
@@ -78,16 +76,16 @@ export function IdentityHeader({
       <span className={NAME_CLASS} title={displayClassName(className)}>
         {displayClassName(className)}
       </span>
-      <span className={`${BADGE_CLASS} ${meta.badgeClass}`}>
+      <Badge className={meta.badgeClass}>
         <Icon name={meta.icon} size={9} />
         {meta.label}
-      </span>
+      </Badge>
       <span className="flex-1" />
       {trailing}
       {showConf && (
-        <span className={`${CONF_PILL_CLASS} ${TONE_CLASS[confidenceTone(confidence!)]}`}>
+        <Badge className={`tabular-nums ${TONE_CLASS[confidenceTone(confidence!)]}`}>
           {(confidence! * 100).toFixed(0)}%
-        </span>
+        </Badge>
       )}
     </div>
   );

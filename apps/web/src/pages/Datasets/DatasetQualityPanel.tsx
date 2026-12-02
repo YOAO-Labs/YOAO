@@ -12,6 +12,7 @@ import {
 } from "@/hooks/useDatasetQuality";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -21,7 +22,7 @@ import { DatasetQualityBulkReview } from "./DatasetQualityBulkReview";
 import { clampDatasetPage, pageNumber } from "./datasetsUrlState";
 
 const input =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
 const defaults: QualityConfig = {
   min_width: 64,
   min_height: 64,
@@ -138,6 +139,8 @@ export function DatasetQualityPanel({
   }
   const pageIds =
     results.data?.items.filter((row) => row.state !== "pending").map((row) => row.id) ?? [];
+  const allPageSelected = !!pageIds.length && pageIds.every((id) => selectedIds.includes(id));
+  const somePageSelected = pageIds.some((id) => selectedIds.includes(id));
   const operation = useRef(0);
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -304,7 +307,7 @@ export function DatasetQualityPanel({
               </p>
             )}
             {!active && (
-              <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 border-t border-border pt-3 text-sm tabular-nums">
+              <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 text-sm tabular-nums">
                 {Object.entries({
                   checked_count: "已检测",
                   skipped_count: "未检测",
@@ -403,13 +406,11 @@ export function DatasetQualityPanel({
                 <thead>
                   <tr>
                     <th>
-                      <input
-                        type="checkbox"
+                      <SelectionCheckbox
                         aria-label="勾选本页可复核结果"
                         disabled={active || !pageIds.length}
-                        checked={
-                          !!pageIds.length && pageIds.every((id) => selectedIds.includes(id))
-                        }
+                        checked={allPageSelected}
+                        indeterminate={somePageSelected && !allPageSelected}
                         onChange={(e) => toggleRows(pageIds, e.target.checked)}
                       />
                     </th>
@@ -421,84 +422,86 @@ export function DatasetQualityPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {results.data?.items.map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`勾选 ${row.file_name}`}
-                          checked={selectedIds.includes(row.id)}
-                          disabled={
-                            active ||
-                            row.state === "pending" ||
-                            (selectedIds.length >= 200 && !selectedIds.includes(row.id))
-                          }
-                          onChange={(e) => toggleRows([row.id], e.target.checked)}
-                        />
-                      </td>
-                      <td>
-                        <button
-                          className="max-w-64 break-all text-left text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => patch({ item: row.item_id })}
-                        >
-                          {row.file_name}
-                        </button>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {row.stale ? "历史证据 · 当前绑定已变化或删除" : date(row.observed_at)}
-                        </p>
-                      </td>
-                      <td>
-                        <div className="space-y-1">
-                          {row.state === "pending" ? (
-                            "等待检测"
-                          ) : row.state === "skipped" ? (
-                            <span className="text-muted-foreground">
-                              未检测 · {reasons[row.reason_code ?? ""] ?? row.reason_code}
-                            </span>
-                          ) : row.findings.length ? (
-                            row.findings.map((code) => (
-                              <p key={code} className="text-status-caution">
-                                {findings[code] ?? code}
+                  {results.data?.items.map((row) => {
+                    const isSelected = selectedIds.includes(row.id);
+                    return (
+                      <tr key={row.id} data-selected={isSelected || undefined}>
+                        <td>
+                          <SelectionCheckbox
+                            aria-label={`勾选 ${row.file_name}`}
+                            checked={isSelected}
+                            disabled={
+                              active ||
+                              row.state === "pending" ||
+                              (selectedIds.length >= 200 && !isSelected)
+                            }
+                            onChange={(e) => toggleRows([row.id], e.target.checked)}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            className="max-w-64 break-all text-left text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                            onClick={() => patch({ item: row.item_id })}
+                          >
+                            {row.file_name}
+                          </button>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {row.stale ? "历史证据 · 当前绑定已变化或删除" : date(row.observed_at)}
+                          </p>
+                        </td>
+                        <td>
+                          <div className="space-y-1">
+                            {row.state === "pending" ? (
+                              "等待检测"
+                            ) : row.state === "skipped" ? (
+                              <span className="text-muted-foreground">
+                                未检测 · {reasons[row.reason_code ?? ""] ?? row.reason_code}
+                              </span>
+                            ) : row.findings.length ? (
+                              row.findings.map((code) => (
+                                <p key={code} className="text-status-caution">
+                                  {findings[code] ?? code}
+                                </p>
+                              ))
+                            ) : (
+                              "解码与尺寸正常"
+                            )}
+                            {row.duplicate_count > 1 && (
+                              <p>
+                                <button
+                                  className="text-sm text-status-caution underline"
+                                  onClick={() =>
+                                    patch({
+                                      quality_sha: row.sha256 ?? undefined,
+                                      quality_page: undefined,
+                                    })
+                                  }
+                                >
+                                  精确重复 · {row.duplicate_count} 个成员
+                                </button>
                               </p>
-                            ))
-                          ) : (
-                            "解码与尺寸正常"
-                          )}
-                          {row.duplicate_count > 1 && (
-                            <p>
-                              <button
-                                className="text-sm text-status-caution underline"
-                                onClick={() =>
-                                  patch({
-                                    quality_sha: row.sha256 ?? undefined,
-                                    quality_page: undefined,
-                                  })
-                                }
-                              >
-                                精确重复 · {row.duplicate_count} 个成员
-                              </button>
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap tabular-nums">
-                        {row.width && row.height ? `${row.width} × ${row.height}` : "—"}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        {reviews[row.review_state] ?? row.review_state}
-                      </td>
-                      <td>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={pending || row.state === "pending"}
-                          onClick={(e) => openReview(row, e.currentTarget)}
-                        >
-                          复核详情
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                            )}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap tabular-nums">
+                          {row.width && row.height ? `${row.width} × ${row.height}` : "—"}
+                        </td>
+                        <td className="whitespace-nowrap">
+                          {reviews[row.review_state] ?? row.review_state}
+                        </td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={pending || row.state === "pending"}
+                            onClick={(e) => openReview(row, e.currentTarget)}
+                          >
+                            复核详情
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {!results.isLoading && !results.data?.items.length && (
                     <tr>
                       <td colSpan={6} className={listStyles.empty}>

@@ -82,19 +82,15 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
   );
   const visibleIds = new Set(pagination.items.map((batch) => batch.batch_id));
   return (
-    <section aria-label="审核批次列表" className={listStyles.surface}>
-      <div className={`${styles.root} p-4`}>
+    <section aria-label="审核批次列表" className={listStyles.pane}>
+      <div className={`${styles.root} ${listStyles.viewport} p-4`}>
         {groups
           .filter((group) => group.items.some((batch) => visibleIds.has(batch.batch_id)))
           .map((g) => (
             <div key={g.project_id} className={styles.projectSection}>
               <div className={styles.projectHeader}>
                 <span className={styles.projectName}>{g.project_name}</span>
-                {g.pending > 0 && (
-                  <span className={styles.remainingBadge}>
-                    <Badge variant="warning">待审 {g.pending}</Badge>
-                  </span>
-                )}
+                {g.pending > 0 && <Badge variant="warning">待审 {g.pending}</Badge>}
               </div>
               <div className={styles.grid}>
                 {g.items
@@ -119,11 +115,9 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
                         <div className={styles.body}>
                           <div className={styles.cardTop}>
                             <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <span className={styles.cardStatus}>
-                              <Badge variant="warning" dot>
-                                审核中
-                              </Badge>
-                            </span>
+                            <Badge variant="warning" dot className="ml-auto">
+                              审核中
+                            </Badge>
                           </div>
                           <div className={styles.cardName}>{b.batch_name}</div>
                           {b.annotator && (
@@ -145,7 +139,7 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
                               count={b.completed_tasks}
                               total={total}
                               pct={pctOf(b.completed_tasks)}
-                              color="var(--sc-positive)"
+                              color="var(--sc-chart-2)"
                             />
                           </div>
                         </div>

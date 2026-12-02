@@ -220,7 +220,7 @@ function ChangeOwner({ location, payload, label, disabled, onApplied, onDenied }
               </p>
             </div>
             {preview.changes.length ? (
-              <dl className="divide-y divide-border rounded-md border border-border px-3">
+              <dl className="divide-y divide-border">
                 {preview.changes.map((change) => (
                   <div
                     key={change.field}
@@ -280,11 +280,11 @@ function ChangeOwner({ location, payload, label, disabled, onApplied, onDenied }
               已保存关系：{counts.sources} 个来源 · {counts.datasets} 个数据集 · {counts.projects}{" "}
               个项目 · {counts.tasks} 个任务 · {counts.annotations} 条标注。
             </p>
-            <details className="rounded-md border border-border">
-              <summary className="cursor-pointer px-3 py-2 text-xs font-medium">
+            <details>
+              <summary className="cursor-pointer py-2 text-xs font-medium">
                 查看完整影响盘点与统计范围
               </summary>
-              <div className="border-t border-border p-3">
+              <div className="py-1">
                 <StorageMaintenanceDetails data={preview.impact} />
               </div>
             </details>

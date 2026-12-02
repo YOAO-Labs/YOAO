@@ -1,3 +1,19 @@
+import {
+  Autocomplete,
+  AutocompleteContent,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+} from "@ui-sdk/react/autocomplete";
+import {
+  Combobox,
+  ComboboxClear,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@ui-sdk/react/combobox";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
@@ -173,47 +189,88 @@ export function InviteUserModal({ open, onClose }: Props) {
           </Field>
 
           <Field label="数据组（可选）">
-            <input
-              type="text"
-              list="invite-group-options"
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              placeholder="例如：标注组A"
-              className={styles.input}
-            />
-            <datalist id="invite-group-options">
-              {groups.map((group) => (
-                <option key={group.id} value={group.name} />
-              ))}
-            </datalist>
+            <Autocomplete value={groupName} onValueChange={setGroupName}>
+              <AutocompleteInput
+                aria-label="数据组"
+                placeholder="例如：标注组A"
+                className={styles.input}
+              />
+              {groups.length > 0 && (
+                <AutocompleteContent
+                  sideOffset={4}
+                  className="z-popover max-h-48 w-[var(--anchor-width)] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md"
+                >
+                  <AutocompleteList>
+                    {groups.map((group) => (
+                      <AutocompleteItem
+                        key={group.id}
+                        value={group.name}
+                        className="cursor-pointer rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                      >
+                        {group.name}
+                      </AutocompleteItem>
+                    ))}
+                  </AutocompleteList>
+                </AutocompleteContent>
+              )}
+            </Autocomplete>
           </Field>
 
           <Field label="目标项目（可选）">
-            <input
-              type="text"
-              list="invite-project-options"
-              value={projectQuery}
-              onChange={(e) => {
-                const value = e.target.value;
-                const project = projects.find(
-                  (candidate) =>
-                    candidate.id === value ||
-                    candidate.name === value ||
-                    candidate.display_id === value,
-                );
-                setProjectQuery(value);
-                setProjectId(project?.id ?? "");
+            <Combobox
+              value={projectId || null}
+              onValueChange={(next) => {
+                setProjectId(next ?? "");
+                const matched = projects.find((candidate) => candidate.id === next);
+                setProjectQuery(matched?.name ?? "");
               }}
-              placeholder="输入或选择项目名称"
-              className={styles.input}
-            />
-            <datalist id="invite-project-options">
-              {projects.map((project) => (
-                <option key={project.id} value={project.name}>
-                  {project.display_id}
-                </option>
-              ))}
-            </datalist>
+              query={projectQuery}
+              onQueryChange={(text) => {
+                setProjectQuery(text);
+                if (!text.trim()) setProjectId("");
+              }}
+              itemToLabel={(id) => projects.find((p) => p.id === id)?.name ?? id}
+            >
+              <div className="relative flex items-center">
+                <ComboboxInput
+                  aria-label="目标项目"
+                  placeholder="输入或选择项目名称"
+                  className={styles.input}
+                />
+                {projectId && (
+                  <ComboboxClear
+                    aria-label="清空目标项目"
+                    className="absolute right-2 cursor-pointer border-0 bg-transparent text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <Icon name="x" size={12} />
+                  </ComboboxClear>
+                )}
+              </div>
+              <ComboboxContent
+                sideOffset={4}
+                className="z-popover max-h-56 w-[var(--anchor-width)] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md"
+              >
+                <ComboboxList>
+                  {projects.map((project) => (
+                    <ComboboxItem
+                      key={project.id}
+                      value={project.id}
+                      label={project.name}
+                      keywords={[project.display_id, project.id]}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                    >
+                      <span className="truncate">{project.name}</span>
+                      <span className="font-mono text-2xs text-muted-foreground">
+                        {project.display_id}
+                      </span>
+                    </ComboboxItem>
+                  ))}
+                </ComboboxList>
+                <ComboboxEmpty className="px-2.5 py-3 text-center text-xs text-muted-foreground">
+                  无匹配项目
+                </ComboboxEmpty>
+              </ComboboxContent>
+            </Combobox>
             <div className={styles.fieldHint}>
               留空表示接受后再分配项目。指定项目时需同时选择项目职责；平台观察者只能是观察者，管理员通过项目负责人身份管理项目而非成员职责。
             </div>

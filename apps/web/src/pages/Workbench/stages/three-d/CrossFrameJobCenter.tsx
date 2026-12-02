@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+const LazyCrossFrameViewTabs = lazy(() => import("./CrossFrameViewTabs"));
 
 import { asyncJobsApi, type AsyncJob, type CrossFrameJobCreate } from "@/api/asyncJobs";
 import { Badge } from "@/components/ui/Badge";
@@ -183,26 +185,11 @@ export function CrossFrameJobCenter({
 
   return (
     <Modal open={open} onClose={onClose} title="3D 跨帧任务中心" width={720} backdropBlur={false}>
-      <div className="mb-4 grid grid-cols-2 gap-2" role="tablist" aria-label="跨帧任务类型">
-        <Button
-          size="sm"
-          variant={view === "propagate" ? "primary" : "default"}
-          role="tab"
-          aria-selected={view === "propagate"}
-          onClick={() => setView("propagate")}
-        >
-          批量传播
-        </Button>
-        <Button
-          size="sm"
-          variant={view === "track" ? "primary" : "default"}
-          role="tab"
-          aria-selected={view === "track"}
-          onClick={() => setView("track")}
-        >
-          轨迹生命周期
-        </Button>
-      </div>
+      {open && (
+        <Suspense fallback={null}>
+          <LazyCrossFrameViewTabs view={view} onChange={setView} />
+        </Suspense>
+      )}
       {view === "propagate" ? (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           <section className="space-y-4" aria-label="新建跨帧任务">

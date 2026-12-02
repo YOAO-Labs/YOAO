@@ -23,7 +23,7 @@ import {
 } from "@/api/trainingDatasets";
 import { useProject } from "@/hooks/useProjects";
 import { useProjectDatasets } from "@/hooks/useDatasets";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -74,11 +74,11 @@ const isDatasetTaskFilter = (value: unknown): value is DatasetTaskFilter =>
   value === "all" || isDatasetTask(value);
 
 export type ProjectLearningOutletContext = {
-  createButtonRef: RefObject<HTMLButtonElement>;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
 };
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const exclusionReasons: Record<string, string> = {
   unsupported_media: "不是图片任务",
   unusable_sample: "本轮标记为损坏、模糊或不可用",
@@ -153,7 +153,7 @@ function ProjectLearningContent({
 }: {
   projectId: string;
   scope: string;
-  createButtonRef: RefObject<HTMLButtonElement>;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [params, setParams] = useSearchParams();
   const { owner, owns, assert } = useTrainingViewOwner(projectId, scope);
@@ -1018,10 +1018,10 @@ function ProjectLearningContent({
   }, [params, browseTask, activateTask]);
 
   return (
-    <PageContainer>
+    <Page>
       {params.get("returnTo") && (
         <Link
-          className="mb-4 inline-block text-xs text-primary hover:underline"
+          className="mb-4 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           to={lineageReturn(projectId, params.get("returnTo"))}
         >
           返回来源与使用记录
@@ -1031,7 +1031,7 @@ function ProjectLearningContent({
         <div className="min-w-0">
           <Link
             to="/training"
-            className="inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
             训练队列
@@ -1050,7 +1050,7 @@ function ProjectLearningContent({
         </div>
         <Link
           to={`/projects/${projectId}/settings`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <Settings2 aria-hidden="true" className="size-3.5" />
           项目设置
@@ -1062,11 +1062,7 @@ function ProjectLearningContent({
         </div>
       )}
       <Tabs value={tab} activationMode="manual" onValueChange={changeTab}>
-        <TabsList
-          variant="line"
-          aria-label="项目训练功能"
-          className="mb-5 w-full justify-start gap-1 overflow-x-auto border-b border-border pb-2 sm:gap-4"
-        >
+        <TabsList aria-label="项目训练功能" className="mb-5 gap-1 sm:gap-4">
           <TabsTrigger
             value="training"
             className="flex-1 px-1 text-xs sm:flex-none sm:px-2 sm:text-sm"
@@ -1252,7 +1248,7 @@ function ProjectLearningContent({
             taskFilter={
               <select
                 aria-label="数据类型筛选"
-                className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
                 value={browseTask}
                 disabled={busy}
                 onChange={(event) => chooseTask(event.target.value as DatasetTaskFilter)}
@@ -1846,7 +1842,7 @@ function ProjectLearningContent({
                             to={samplePath}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="ml-2 inline-flex text-sm text-primary hover:underline"
+                            className="ml-2 inline-flex text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           >
                             处理原图来源（新标签页）
                           </Link>
@@ -1949,6 +1945,6 @@ function ProjectLearningContent({
           )}
         </TabsContent>
       </Tabs>
-    </PageContainer>
+    </Page>
   );
 }

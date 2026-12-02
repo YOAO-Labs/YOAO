@@ -24,8 +24,6 @@ class CommentTokensTests(unittest.TestCase):
         paths = {
             ".agents/skills/yoao-runtime/scripts/helper.sh": "bash",
             ".agents/skills/agent-browser/scripts/copied.mjs": None,
-            ".agents/skills/design-taste-frontend/demo.tsx": None,
-            ".agents/skills/redesign-existing-projects/demo.css": None,
             ".agents/skills/shadcn/demo.tsx": None,
             "apps/api/app/vendor/copied.py": None,
             "a/third_party/fixture.yml": None,

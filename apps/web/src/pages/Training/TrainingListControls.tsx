@@ -14,7 +14,7 @@ export type TrainingListFilters = {
 };
 const keys = ["q", "status", "framework", "task", "created_from", "created_to"] as const;
 const controlClass =
-  "min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground";
 
 export function useTrainingListFilters(prefix: "run" | "data_list" | "model") {
   const [params, setParams] = useSearchParams();

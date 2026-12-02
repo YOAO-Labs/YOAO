@@ -40,20 +40,23 @@ export function ForgotPasswordPage() {
     <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
       <div className="w-[min(380px,100%)]">
         <div className="mb-8 flex items-center justify-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-brand text-white">
+          <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
             <Icon name="key" size={16} />
           </div>
-          <span className="text-lg font-bold">忘记密码</span>
+          <span className="text-lg font-semibold">忘记密码</span>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card px-8 py-7 shadow-xl">
+        <div className="px-8 py-7">
           {sent ? (
             <div className="text-center">
               <div className="mb-4 text-left text-sm text-muted-foreground">
                 <p className="m-0">如果该邮箱已注册，您将收到一封包含重置链接的邮件。</p>
                 <p className="mt-2 m-0">若未收到，请联系管理员协助重置。</p>
               </div>
-              <Link to="/login" className="text-sm text-brand hover:underline">
+              <Link
+                to="/login"
+                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              >
                 返回登录
               </Link>
             </div>
@@ -84,7 +87,10 @@ export function ForgotPasswordPage() {
               </Button>
 
               <div className="mt-2.5 text-center">
-                <Link to="/login" className="text-xs text-brand hover:underline">
+                <Link
+                  to="/login"
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                >
                   返回登录
                 </Link>
               </div>

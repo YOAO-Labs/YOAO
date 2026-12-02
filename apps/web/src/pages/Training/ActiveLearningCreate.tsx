@@ -15,7 +15,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useMLBackends } from "@/hooks/useMLBackends";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { trainingInputClass } from "./TrainingParameterField";
 import { PickerPage } from "./SampleEvaluationCreate";
 import { useTrainingViewOwner } from "./trainingViewOwner";
@@ -255,7 +255,7 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
     { label: "NMS IoU", value: nms, set: setNms, min: 0.001, max: 1, step: 0.01 },
   ];
   return (
-    <PageContainer>
+    <Page>
       <Link
         className="inline-flex items-center gap-2 text-xs text-muted-foreground"
         to={`/projects/${projectId}/learning/active-learning`}
@@ -552,6 +552,6 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
           </p>
         </section>
       )}
-    </PageContainer>
+    </Page>
   );
 }

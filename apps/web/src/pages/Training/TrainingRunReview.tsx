@@ -233,7 +233,7 @@ export function TrainingRunReview({
               {renderFields(changedCount ? fields.filter(changed) : fields)}
               {changedCount > 0 && changedCount < fields.length && (
                 <details className="text-xs">
-                  <summary className="cursor-pointer py-3 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <summary className="cursor-pointer py-3 text-muted-foreground">
                     {fields.length - changedCount} 项默认参数
                   </summary>
                   <div className="divide-y divide-border">

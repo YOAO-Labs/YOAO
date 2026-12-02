@@ -7,9 +7,9 @@ export const ISSUE_PIN_HIGHLIGHT_RING_PX = 3;
 export const ISSUE_PIN_SYMBOL_PX = 10;
 
 const SEVERITY_COLOR_VAR: Record<FeedbackSeverity, string> = {
-  info: "--sc-status-info-alt",
-  warn: "--sc-status-caution",
-  blocker: "--sc-status-danger",
+  info: "--sc-chart-sky",
+  warn: "--sc-chart-amber",
+  blocker: "--sc-chart-rose",
 };
 
 const SEVERITY_LABEL: Record<FeedbackSeverity, string> = {
@@ -28,8 +28,8 @@ export function issuePinColorVar(
   status: FeedbackStatus,
   severity: FeedbackSeverity | null | undefined,
 ): string {
-  if (status === "resolved") return "--sc-status-positive";
-  if (status === "wont_fix") return "--sc-muted-foreground";
+  if (status === "resolved") return "--sc-chart-emerald";
+  if (status === "wont_fix") return "--sc-canvas-muted-foreground";
   return severity ? SEVERITY_COLOR_VAR[severity] : SEVERITY_COLOR_VAR.warn;
 }
 

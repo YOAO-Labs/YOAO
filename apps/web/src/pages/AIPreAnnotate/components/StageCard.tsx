@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { hasInput, INPUT_BBOX_PROMPT_ID, INPUT_CROP_ID } from "@/api/capabilityInputs";
 import { useCropRecognitionConfig, usePreannotateConfig } from "./usePreannotateConfig";
@@ -287,7 +286,7 @@ export function StageCard({
   const okPct = targeted > 0 ? ((stat?.ok ?? 0) / targeted) * 100 : 0;
 
   return (
-    <Card className={cx(styles.stageCard, hidden && styles.stageHidden)}>
+    <section className={cx(styles.stageCard, hidden && styles.stageHidden)}>
       <div className={styles.stageCardHeader}>
         <span className={styles.stageRole}>
           <Icon name="brain" size={13} />
@@ -438,17 +437,15 @@ export function StageCard({
       )}
 
       <div className={styles.field}>
-        <span className={styles.fieldLabel}>父框类别（留空=对全部父框跑；按检测框类名匹配）</span>
         <ChipMultiSelect
+          label="父框类别（留空=对全部父框跑；按检测框类名匹配）"
           options={(parentClassOptions?.length ? parentClassOptions : projectClasses).map((c) => ({
             value: c,
             label: c,
           }))}
           selected={classFilter}
           onChange={setClassFilter}
-          allowFreeText
-          freeTextPlaceholder="输入类名添加（匹配检测框类名）"
-          emptyHint="留空=对全部父框跑"
+          createPlaceholder="搜索或添加类名"
         />
       </div>
 
@@ -487,13 +484,15 @@ export function StageCard({
 
       {!isGeometryDownstream && (
         <div className={styles.field}>
-          <span className={styles.fieldLabel}>
-            写回属性键（留空=接收下游返回的全部键）
-            {backendAttrOptions.length === 0 && attrKeyOptions.length > 0 && (
-              <span className={styles.fieldHint}> · 选项来自项目属性定义</span>
-            )}
-          </span>
           <ChipMultiSelect
+            label={
+              <>
+                写回属性键（留空=接收下游返回的全部键）
+                {backendAttrOptions.length === 0 && attrKeyOptions.length > 0 && (
+                  <span className={styles.fieldHint}> · 选项来自项目属性定义</span>
+                )}
+              </>
+            }
             options={attrKeyOptions}
             selected={writeKeys}
             onChange={setWriteKeys}
@@ -518,6 +517,6 @@ export function StageCard({
         hideClassWhitelist={!isCropDetectGeometry}
         stageParameters={isOcrRecognize ? cropConfig : undefined}
       />
-    </Card>
+    </section>
   );
 }

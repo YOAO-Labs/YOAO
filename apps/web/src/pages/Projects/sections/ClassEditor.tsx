@@ -161,7 +161,7 @@ export function ClassEditor({
       )}
 
       {value.length > 0 && (
-        <div className="flex min-h-0 max-h-[1150px] flex-col gap-2.5 overflow-y-auto pr-0.5">
+        <div className="flex min-h-0 max-h-[1150px] flex-col overflow-y-auto pr-0.5">
           {value.map((r, i) => {
             const linked = !!r.aliasTo;
             const linkedVisual = linked && resolveLinked ? resolveLinked(r.aliasTo!) : undefined;
@@ -169,7 +169,7 @@ export function ClassEditor({
             return (
               <div
                 key={r.name}
-                className="grid shrink-0 grid-cols-[auto_24px_minmax(0,1.4fr)_minmax(0,1.2fr)_70px_auto] items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5"
+                className="grid shrink-0 grid-cols-[auto_24px_minmax(0,1.4fr)_minmax(0,1.2fr)_70px_auto] items-center gap-2 px-2.5 py-2"
               >
                 <span className="w-5 text-right text-xs text-muted-foreground">{i + 1}</span>
                 <svg

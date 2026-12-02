@@ -143,7 +143,7 @@ test("AI 候选和多选不会作为标注身份查询隐藏讨论面板", async
     await expect(discussion).toHaveAttribute("aria-hidden", "true");
     const candidate = page.getByTestId(`box-list-item-pred-${prediction.prediction_id}-0`);
     await candidate.click();
-    await expect(candidate).toHaveClass(/border-brand/);
+    await expect(candidate).toHaveAttribute("data-selected", "true");
     await expect(readScope).toHaveValue("task");
     await expect(editor).toHaveCount(1);
     await layoutCommand(page, "讨论");
@@ -537,9 +537,10 @@ test("任务队列突出当前任务，切换工作台主题后保留任务", as
   await layoutCommand(page, "标准标注布局");
   const queue = page.getByRole("tabpanel", { name: "任务队列", exact: true });
   await expect(queue.getByText("1 / 5", { exact: true })).toBeVisible();
-  const currentTask = queue.getByText(taskDisplayId, { exact: true });
+  const currentTask = queue
+    .locator('[aria-current="true"]')
+    .getByText(taskDisplayId, { exact: true });
   await expect(currentTask).toBeVisible();
-  await expect(currentTask).toHaveClass(/text-brand/);
   await expect(queue.getByText("task-1.png", { exact: true })).toBeVisible();
 
   const theme = page.locator("html");
@@ -548,7 +549,6 @@ test("任务队列突出当前任务，切换工作台主题后保留任务", as
   await page.getByRole("button", { name: /当前.*切到/ }).click();
   await expect(theme).toHaveAttribute("data-theme", initialTheme === "light" ? "dark" : "light");
   await expect(currentTask).toBeVisible();
-  await expect(currentTask).toHaveClass(/text-brand/);
 });
 
 test("命名布局预设随账号保存，可跨刷新应用与删除", async ({ page, seed }) => {

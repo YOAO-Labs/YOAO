@@ -126,12 +126,14 @@ export function WorkbenchPet({
         <div
           className={cn(
             "absolute bottom-full left-1/2 mb-1 w-max max-w-[200px] -translate-x-1/2 border bg-card px-2.5 py-1.5 text-xs text-foreground shadow-md",
-            canExpand ? "rounded-md border-brand" : "rounded-lg border-border",
+            canExpand ? "rounded-md border-strong" : "rounded-lg border-border",
             mood === "warning" &&
               "border-status-caution bg-status-caution-soft text-status-caution",
             mood === "offline" && "border-status-danger bg-status-danger-soft text-status-danger",
-            mood === "aiRunning" && "border-brand bg-status-info-soft text-status-info",
-            mood === "candidateReady" && "border-brand bg-status-info-soft text-status-info",
+            mood === "aiRunning" &&
+              "border-status-positive/30 bg-status-positive-soft text-status-positive",
+            mood === "candidateReady" &&
+              "border-status-info/30 bg-status-info-soft text-status-info",
             styles.bubble,
           )}
         >

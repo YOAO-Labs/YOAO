@@ -43,7 +43,7 @@ import {
 } from "@/pages/Training/trainingViewOwner";
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
 const labels: Record<string, string> = {
   disabled: "已关闭",
   waiting: "等待变化",
@@ -588,7 +588,7 @@ function ProjectLearningPolicyContent({
           </option>
         </select>
       </label>
-      <div className="space-y-5 rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="space-y-5">
         {(policy.error || catalog.error || history.error || error) && (
           <p role="alert" className="text-sm text-status-danger">
             <CopyableError
@@ -641,9 +641,9 @@ function ProjectLearningPolicyContent({
               ].map(([label, value, unit]) => (
                 <div key={String(label)}>
                   <dt className="text-2xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 font-mono text-md tabular-nums">
+                  <dd className="mt-1 font-sans text-md font-semibold tabular-nums">
                     {value ?? "—"}
-                    <span className="ml-1 font-sans text-2xs text-muted-foreground">{unit}</span>
+                    <span className="ml-1 text-2xs font-normal text-muted-foreground">{unit}</span>
                   </dd>
                 </div>
               ))}
@@ -766,7 +766,7 @@ function ProjectLearningPolicyContent({
                 。解除配方来源会保留权重选择；更换权重请在配置工作区另存配方后采用。
               </p>
             )}
-            <fieldset disabled={busy} className="space-y-4 rounded-md border border-border p-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <h3 className="text-xs font-semibold sm:col-span-2 lg:col-span-3">
                   数据与训练模板
@@ -862,9 +862,7 @@ function ProjectLearningPolicyContent({
                       ))}
                   </select>
                 </label>
-                <h3 className="mt-1 border-t border-border pt-4 text-xs font-semibold sm:col-span-2 lg:col-span-3">
-                  触发规则
-                </h3>
+                <h3 className="mt-2 text-xs font-semibold sm:col-span-2 lg:col-span-3">触发规则</h3>
                 {[
                   ["threshold", "变化样本门槛", 1, 20000],
                   ["interval", "检查间隔（分钟）", 1, 1440],
@@ -885,9 +883,7 @@ function ProjectLearningPolicyContent({
                     />
                   </label>
                 ))}
-                <h3 className="mt-1 border-t border-border pt-4 text-xs font-semibold sm:col-span-2 lg:col-span-3">
-                  训练参数
-                </h3>
+                <h3 className="mt-2 text-xs font-semibold sm:col-span-2 lg:col-span-3">训练参数</h3>
                 {(
                   [
                     ["epochs", "自动训练轮数"],
@@ -1015,8 +1011,8 @@ function ProjectLearningPolicyContent({
             onAccept={() => void acceptRecipe()}
           />
         )}
-        <details className="border-t border-border pt-4">
-          <summary className="cursor-pointer rounded-sm text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <details>
+          <summary className="cursor-pointer rounded-sm text-xs font-medium">
             自动触发记录（{history.data?.total ?? 0}）
           </summary>
           <div className="mt-3 space-y-3">

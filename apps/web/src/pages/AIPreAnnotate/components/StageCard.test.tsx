@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const mockCfg: any = {
   backendId: "bk2",
@@ -55,13 +56,19 @@ describe("StageCard 阶段配置与运行态", () => {
     mockCfg.buildArgs = () => ({ ml_backend_id: "bk2", params: {} });
   });
 
-  it("父框类别 chip 来自项目类别, 可点选", () => {
-    renderCard();
-    expect(screen.getByRole("button", { name: "car" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "person" })).toBeInTheDocument();
+  it("父框类别包含项目类别，可搜索后用键盘选择", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderCard({ onChange });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
+    await user.type(input, "per");
+    expect(await screen.findByRole("option", { name: "person" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "car" })).toBeNull();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toEqual(["person"]);
   });
 
-  it("backend 自报属性 schema 时, 写回属性键 chip 取 schema key", () => {
+  it("按属性键搜索 schema 选项，只提交键并保留并行冲突提示", async () => {
     mockCfg.capabilitiesQ = {
       isLoading: false,
       data: {
@@ -72,14 +79,24 @@ describe("StageCard 阶段配置与运行态", () => {
         ],
       },
     };
-    renderCard();
-    expect(screen.getByRole("button", { name: "车辆颜色" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "color" })).toBeNull();
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderCard({ onChange, conflictKeys: new Set(["vehicle_color"]) });
+    const input = await screen.findByRole("combobox", { name: /^写回属性键/ });
+    await user.type(input, "vehicle");
+    await user.click(await screen.findByRole("option", { name: "车辆颜色" }));
+    expect(onChange.mock.lastCall?.[1].write.keys).toEqual(["vehicle_color"]);
+    expect(screen.getByTitle("属性键 vehicle_color 与其它并行阶段冲突")).toBeVisible();
+    await user.type(input, "新属性");
+    expect(screen.queryByRole("option", { name: /添加/ })).toBeNull();
+    await user.keyboard("{Enter}{Escape}");
+    expect(onChange.mock.lastCall?.[1].write.keys).toEqual(["vehicle_color"]);
   });
 
-  it("模型未声明输出属性时，写回键回落项目属性", () => {
+  it("模型未声明输出属性时，写回键回落项目属性", async () => {
     renderCard();
-    expect(screen.getByRole("button", { name: "color" })).toBeInTheDocument();
+    await userEvent.type(await screen.findByRole("combobox", { name: /^写回属性键/ }), "color");
+    expect(await screen.findByRole("option", { name: "color" })).toBeVisible();
   });
 
   it("运行态徽标 + 计数: running 显「运行中」+ 成功/失败/几何跳过", () => {
@@ -268,25 +285,37 @@ describe("StageCard 阶段配置与运行态", () => {
     expect(onChange).toHaveBeenLastCalledWith("s1", null);
   });
 
-  it("父框类别优先用 parentClassOptions(上游筛完类别), 自由文本可加任意名", () => {
+  it("优先使用上游类别，自定义类名须明确添加，移除或清空保留原有语义", async () => {
+    const user = userEvent.setup();
     const onChange = vi.fn();
-    renderCard({ onChange, parentClassOptions: ["person", "car"] });
-    expect(screen.getByRole("button", { name: "person" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "car" })).toBeInTheDocument();
-    const input = screen.getByPlaceholderText("输入类名添加（匹配检测框类名）");
-    fireEvent.change(input, { target: { value: "forklift" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    const calls = onChange.mock.calls;
-    const lastPayload = calls[calls.length - 1]?.[1];
-    expect(lastPayload?.parent_class_filter).toContain("forklift");
+    renderCard({ onChange, parentClassOptions: ["truck"] });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
+    await user.type(input, "truck");
+    await user.click(await screen.findByRole("option", { name: "truck" }));
+    await user.type(input, "叉车");
+    await user.click(await screen.findByRole("option", { name: "添加“叉车”" }));
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toEqual(["truck", "叉车"]);
+    await user.click(screen.getByRole("button", { name: "移除叉车" }));
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toEqual(["truck"]);
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toBeUndefined();
   });
 
-  it("点类别 chip 选中后再点清空", () => {
-    renderCard();
-    const carChip = screen.getByRole("button", { name: "car" });
-    fireEvent.click(carChip);
-    expect(screen.getByRole("button", { name: /✓.*car/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "清空" }));
-    expect(screen.queryByRole("button", { name: /✓/ })).toBeNull();
+  it("确认中文输入法、Escape 或移走焦点均不创建类名", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderCard({ onChange });
+    const input = await screen.findByRole("combobox", { name: /^父框类别/ });
+    await user.type(input, "叉车");
+    await user.keyboard("{ArrowDown}");
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
+    fireEvent.compositionEnd(input, { data: "叉车" });
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toBeUndefined();
+    await user.keyboard("{Escape}");
+    expect(input).toHaveFocus();
+    await user.type(input, "货车");
+    await user.tab();
+    expect(onChange.mock.lastCall?.[1].parent_class_filter).toBeUndefined();
   });
 });

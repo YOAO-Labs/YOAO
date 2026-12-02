@@ -1,13 +1,9 @@
-import { useState, useEffect, lazy, useRef, Suspense } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
-import { TopBar } from "@/components/shell/TopBar";
+import { useEffect, lazy, useRef, Suspense } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
-import { PerfHud, usePerfHudStore } from "@/components/PerfHud";
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
-import { Sidebar } from "@/components/shell/Sidebar";
-import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
-import { ToastRack, useToastStore } from "@/components/ui/Toast";
+import { ToastRack } from "@/components/ui/Toast";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { useDecisionDialogStore } from "@/components/ui/decisionDialog";
 import { LoginPage } from "@/pages/Login/LoginPage";
@@ -16,6 +12,10 @@ import { ResetPasswordPage } from "@/pages/Login/ResetPasswordPage";
 import { VerifyEmailPage } from "@/pages/Login/VerifyEmailPage";
 import { RegisterPage } from "@/pages/Register/RegisterPage";
 import { UnauthorizedPage } from "@/pages/Unauthorized/UnauthorizedPage";
+
+const AppShell = lazy(() =>
+  import("@/components/shell/AppShell").then((m) => ({ default: m.AppShell })),
+);
 
 const DashboardPage = lazy(() =>
   import("@/pages/Dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
@@ -162,9 +162,7 @@ import { RequirePagePermission } from "@/components/routing/RequirePagePermissio
 import { RequireProjectAccess } from "@/components/routing/RequireProjectAccess";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
-import { useAppStore } from "@/stores/appStore";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { BugReportFAB } from "@/components/bugreport/BugReportFAB";
 import { useFabAutoHideDriver } from "@/stores/fabRevealStore";
 import { initBugReportCapture, patchFetchForBugCapture } from "@/utils/bugReportCapture";
 import { PageLoader } from "@/components/PageLoader";
@@ -208,73 +206,11 @@ function DefaultLandingRedirect() {
   return <Navigate to={defaultHomePath(role)} replace />;
 }
 
-function AppShell() {
-  const workspace = useAppStore((s) => s.workspace);
-  const pushToast = useToastStore((s) => s.push);
-  const compact = useMediaQuery("(max-width: 1023px)");
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const bugDrawerOpen = useBugDrawerStore((s) => s.open);
-  const bugDrawerFocusId = useBugDrawerStore((s) => s.focusBugId);
-  const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
-  const closeBugDrawer = useBugDrawerStore((s) => s.close);
-
-  useEffect(() => {
-    patchFetchForBugCapture();
-    initBugReportCapture();
-  }, []);
-
-  useHeartbeat();
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && (e.key === "P" || e.key === "p")) {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        if (tag === "input" || tag === "textarea" || target?.isContentEditable) return;
-        e.preventDefault();
-        usePerfHudStore.getState().toggle();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
+function LazyAppShell() {
   return (
-    <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
-      <TopBar
-        workspace={workspace}
-        onWorkspaceChange={() => pushToast({ msg: "切换工作区面板已展开" })}
-        showHamburger={compact}
-        onOpenDrawer={() => setDrawerOpen(true)}
-      />
-      {compact ? (
-        <>
-          <aside className={styles.hiddenSidebarSlot} aria-hidden="true" />
-          <SidebarDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-            <Sidebar reviewCount={0} drawer />
-          </SidebarDrawer>
-        </>
-      ) : (
-        <Sidebar reviewCount={0} />
-      )}
-      <main className={styles.main}>
-        <Suspense fallback={<PageLoader />}>
-          <Outlet />
-        </Suspense>
-      </main>
-      <ToastRack />
-      <DecisionDialogHost />
-      <BugReportFAB onClick={() => openBugDrawer()} />
-      {bugDrawerOpen && (
-        <Suspense fallback={null}>
-          <BugReportDrawer
-            open={bugDrawerOpen}
-            focusBugId={bugDrawerFocusId}
-            onClose={closeBugDrawer}
-          />
-        </Suspense>
-      )}
-      <PerfHud />
-    </div>
+    <Suspense fallback={<PageLoader />}>
+      <AppShell />
+    </Suspense>
   );
 }
 
@@ -299,11 +235,17 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
     patchFetchForBugCapture();
     initBugReportCapture();
   }, []);
+  useEffect(() => {
+    document.documentElement.dataset.density = "workbench";
+    return () => {
+      delete document.documentElement.dataset.density;
+    };
+  }, []);
   useHeartbeat();
   useFabAutoHideDriver();
 
   return (
-    <div className={styles.fullScreenWorkbench}>
+    <div className={styles.fullScreenWorkbench} data-density="workbench">
       <Suspense fallback={<PageLoader />}>
         <WorkbenchPage mode={mode} />
       </Suspense>
@@ -376,7 +318,7 @@ export function App() {
           element={
             <RequireAuth>
               <RequireProjectAccess capability="project.read">
-                <AppShell />
+                <LazyAppShell />
               </RequireProjectAccess>
             </RequireAuth>
           }
@@ -387,7 +329,7 @@ export function App() {
         <Route
           element={
             <RequireAuth>
-              <AppShell />
+              <LazyAppShell />
             </RequireAuth>
           }
         >

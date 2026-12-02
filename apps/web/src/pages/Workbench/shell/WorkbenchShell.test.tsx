@@ -103,7 +103,7 @@ describe("WorkbenchShell", () => {
       },
     });
     renderWithProviders(<WorkbenchShell />);
-    const dialog = within(screen.getByRole("dialog", { name: "标记问题" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "标记问题" }));
     const submit = dialog.getByRole("button", { name: "提交" });
     expect(submit).toBeDisabled();
     fireEvent.change(dialog.getByPlaceholderText("描述问题位置 / 现象 / 期望行为"), {

@@ -1,17 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from "@ui-sdk/react/slider";
 import type { ProjectRenderingConfig } from "@/api/projects";
 import { LABEL_CLASS } from "./formClasses";
 
-function cn(...xs: Array<string | false | null | undefined>): string {
-  return xs.filter(Boolean).join(" ");
-}
-
-const ROW_CLASS = "flex flex-col gap-1.5 border-b border-border py-2.5";
+const ROW_CLASS = "flex flex-col gap-1.5 py-2.5";
 const OVERRIDE_TOGGLE_CLASS =
   "inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground";
 const INLINE_CHOICE_CLASS = "inline-flex gap-2 text-sm";
 const FOLLOWS_HINT_CLASS = "text-xs italic text-muted-foreground";
-const CHECKBOX_CLASS = "cursor-pointer accent-brand";
+const CHECKBOX_CLASS = "cursor-pointer accent-primary";
 const TEXT_INPUT_CLASS =
   "w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none [font:inherit]";
 const NUMBER_INPUT_CLASS =
@@ -42,6 +45,12 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
   const [trackerInput, setTrackerInput] = useState<string>(
     value.trackerDefaultModel ?? DEFAULTS.trackerDefaultModel,
   );
+  const [controlPointsDraft, setControlPointsDraft] = useState<number>(
+    value.controlPointsSize ?? DEFAULTS.controlPointsSize,
+  );
+  useEffect(() => {
+    setControlPointsDraft(value.controlPointsSize ?? DEFAULTS.controlPointsSize);
+  }, [value.controlPointsSize]);
 
   const isOverridden = (key: keyof ProjectRenderingConfig) =>
     value[key] !== null && value[key] !== undefined;
@@ -122,7 +131,7 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
       <div className={ROW_CLASS}>
         <span className={LABEL_CLASS}>
           控制点大小（顶点拖拽手柄半径）
-          {isOverridden("controlPointsSize") ? `：${value.controlPointsSize}px` : ""}
+          {isOverridden("controlPointsSize") ? `：${controlPointsDraft}px` : ""}
         </span>
         <label className={OVERRIDE_TOGGLE_CLASS}>
           <input
@@ -134,14 +143,26 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
           <span>覆盖用户偏好</span>
         </label>
         {isOverridden("controlPointsSize") ? (
-          <input
-            type="range"
+          <Slider
             min={2}
             max={20}
-            value={value.controlPointsSize ?? 6}
-            onChange={(e) => commit({ ...value, controlPointsSize: Number(e.target.value) })}
-            className="w-full cursor-pointer accent-brand"
-          />
+            step={1}
+            value={controlPointsDraft}
+            disabled={disabled}
+            onValueChange={(next) => setControlPointsDraft(next)}
+            onValueCommit={(next) => commit({ ...value, controlPointsSize: next })}
+            className="w-full"
+          >
+            <SliderControl className="flex h-6 w-full cursor-pointer items-center touch-none">
+              <SliderTrack className="relative h-1.5 w-full rounded-full bg-border">
+                <SliderIndicator className="h-full rounded-full bg-primary" />
+                <SliderThumb
+                  aria-label="控制点大小"
+                  className="size-4 rounded-full border-2 border-primary bg-card shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                />
+              </SliderTrack>
+            </SliderControl>
+          </Slider>
         ) : (
           <span className={FOLLOWS_HINT_CLASS}>跟随用户偏好</span>
         )}
@@ -242,7 +263,7 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
         )}
       </div>
 
-      <div className={cn(ROW_CLASS, "border-b-0")}>
+      <div className={ROW_CLASS}>
         <span className={LABEL_CLASS}>AI 追踪默认模型</span>
         <label className={OVERRIDE_TOGGLE_CLASS}>
           <input

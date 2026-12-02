@@ -7,6 +7,13 @@ import {
   useRef,
   type ClipboardEvent,
 } from "react";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+} from "@ui-sdk/react/drawer";
 import { Icon } from "@/components/ui/Icon";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
@@ -584,19 +591,32 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     duplicate: "重复",
   };
 
-  if (!open) return null;
-
   const handleClose = () => {
     invalidateDetailScope();
     onClose();
   };
 
   return (
-    <>
-      <div data-bug-drawer className={styles.overlay} onClick={handleClose} />
-      <div data-bug-drawer className={styles.drawer}>
+    <Drawer
+      open={open}
+      side="right"
+      modal="trap-focus"
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (
+          (details.reason === "escape-key" || details.reason === "outside-press") &&
+          document.querySelector('[role="alertdialog"]')
+        ) {
+          details.cancel();
+          return;
+        }
+        handleClose();
+      }}
+    >
+      <DrawerBackdrop data-bug-drawer className={styles.overlay} />
+      <DrawerContent data-bug-drawer className={styles.drawer}>
         <div className={styles.header}>
-          <span className={styles.title}>
+          <DrawerTitle className={styles.title}>
             {view === "list"
               ? "我的反馈"
               : view === "create"
@@ -604,10 +624,11 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 : view === "edit"
                   ? "编辑反馈"
                   : (detail?.display_id ?? "详情")}
-          </span>
+          </DrawerTitle>
           <div className={styles.headerActions}>
             {view !== "list" && (
               <button
+                type="button"
                 onClick={() => {
                   invalidateDetailScope();
                   setView("list");
@@ -618,9 +639,9 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 返回
               </button>
             )}
-            <button aria-label="关闭反馈" onClick={handleClose} className={styles.closeButton}>
+            <DrawerClose aria-label="关闭反馈" className={styles.closeButton}>
               <Icon name="x" size={16} />
-            </button>
+            </DrawerClose>
           </div>
         </div>
 
@@ -628,6 +649,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
           {view === "list" && (
             <div>
               <button
+                type="button"
                 onClick={() => {
                   setTitle("");
                   setDesc("");
@@ -648,7 +670,12 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 <div className={styles.emptyState}>暂无反馈</div>
               )}
               {reports.map((r) => (
-                <div key={r.id} onClick={() => loadDetail(r.id)} className={styles.reportRow}>
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => loadDetail(r.id)}
+                  className={cx(styles.reportRow, "w-full text-left")}
+                >
                   <div className={styles.reportTitle}>
                     {r.display_id}: {r.title}
                   </div>
@@ -661,7 +688,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                     {" · "}
                     <span>{new Date(r.created_at).toLocaleDateString("zh-CN")}</span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -1000,7 +1027,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
             </div>
           )}
         </div>
-      </div>
-    </>
+      </DrawerContent>
+    </Drawer>
   );
 }

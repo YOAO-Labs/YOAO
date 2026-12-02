@@ -1,5 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -417,17 +418,17 @@ export function MaskQcPanel({
       )}
 
       <FilterGroup label="范围" compact className="gap-1" aria-label="问题范围">
-        {(["task", "project"] as const).map((value) => (
-          <FilterToggle
-            compact
-            active={scope === value}
-            key={value}
-            type="button"
-            onClick={() => setScope(value)}
-          >
-            {value === "task" ? "当前任务" : "整个项目"}
-          </FilterToggle>
-        ))}
+        <SegmentedControl
+          aria-label="问题范围"
+          value={scope}
+          onValueChange={(next) => {
+            if (next !== null) setScope(next);
+          }}
+          className="flex-wrap"
+        >
+          <SegmentedControlItem value="task">当前任务</SegmentedControlItem>
+          <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
+        </SegmentedControl>
         {scope === "project" && (
           <span className="ml-auto self-center text-2xs text-muted-foreground">
             已加载 {issues.length} 条
@@ -436,25 +437,28 @@ export function MaskQcPanel({
       </FilterGroup>
 
       <FilterGroup label="状态" compact className="gap-1">
-        {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
-          <FilterToggle
-            compact
-            active={status === value}
-            key={value}
-            type="button"
-            onClick={() => setStatus(value)}
-          >
-            {value === "all"
-              ? "全部"
-              : value === "open"
-                ? "未解决"
-                : value === "resolved"
-                  ? "已解决"
-                  : value === "wont_fix"
-                    ? "搁置"
-                    : "已过期"}
-          </FilterToggle>
-        ))}
+        <SegmentedControl
+          aria-label="问题状态"
+          value={status}
+          onValueChange={(next) => {
+            if (next !== null) setStatus(next);
+          }}
+          className="flex-wrap"
+        >
+          {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
+            <SegmentedControlItem key={value} value={value}>
+              {value === "all"
+                ? "全部"
+                : value === "open"
+                  ? "未解决"
+                  : value === "resolved"
+                    ? "已解决"
+                    : value === "wont_fix"
+                      ? "搁置"
+                      : "已过期"}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </FilterGroup>
 
       <div className="grid grid-cols-2 gap-1">
@@ -522,7 +526,8 @@ export function MaskQcPanel({
               data-disabled={!repairEligible}
               className={cx(
                 "items-start gap-2 rounded-md border border-border bg-muted p-2",
-                activeIssue?.id === issue.id && "border-brand",
+                activeIssue?.id === issue.id &&
+                  "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
               )}
             >
               <Checkbox
@@ -594,7 +599,7 @@ export function MaskQcPanel({
       )}
 
       {activeIssue && (
-        <div className="mt-1 flex flex-col gap-2 rounded-md border border-border bg-card p-2">
+        <div className="mt-1 flex flex-col gap-2 pt-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">问题对比</span>
             <button
@@ -607,7 +612,7 @@ export function MaskQcPanel({
             </button>
           </div>
           {stale && (
-            <div className="rounded border border-border bg-muted px-2 py-1 text-2xs text-muted-foreground">
+            <div className="border-l-2 border-status-caution pl-2 text-2xs text-muted-foreground">
               此问题引用旧版本，仅可查看，不能修改状态。
             </div>
           )}
@@ -689,41 +694,41 @@ export function MaskQcPanel({
           {compare && (
             <>
               <div className="grid grid-cols-2 gap-1 text-2xs">
-                <div className="rounded bg-muted px-2 py-1">
+                <div className="py-1">
                   当前 v{compare.current.annotation_version} · {compare.current.source}
                 </div>
-                <div className="rounded bg-muted px-2 py-1">
+                <div className="py-1">
                   基线 v{compare.baseline.annotation_version} · {compare.baseline.source}
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-1 text-center text-2xs">
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">IoU</div>
                   <div className="font-semibold text-foreground">{(iou! * 100).toFixed(1)}%</div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">Dice</div>
                   <div className="font-semibold text-foreground">{(dice! * 100).toFixed(1)}%</div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">变化</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.changed_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">当前面积</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.current_area_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">基线面积</div>
                   <div className="font-semibold text-foreground">
                     {compare.metrics.baseline_area_pixels}
                   </div>
                 </div>
-                <div className="rounded bg-muted px-1 py-1">
+                <div className="py-1">
                   <div className="text-muted-foreground">帧</div>
                   <div className="font-semibold text-foreground">
                     {compare.current.frame_index ?? "图片"}
@@ -733,25 +738,24 @@ export function MaskQcPanel({
               {compare.loss.length > 0 && (
                 <div className="text-2xs text-status-caution">损失：{compare.loss.join("、")}</div>
               )}
-              <div className="flex flex-wrap gap-1">
+              <SegmentedControl
+                aria-label="遮罩对比模式"
+                value={mode}
+                onValueChange={(next) => {
+                  if (next !== null) onSetMode(next);
+                }}
+                className="flex-wrap"
+              >
                 {MODE_LABELS.map((item) => (
-                  <button
-                    key={item.mode}
-                    type="button"
-                    onClick={() => onSetMode(item.mode)}
-                    className={cx(
-                      "cursor-pointer rounded border border-border bg-transparent px-2 py-0.5 text-2xs text-muted-foreground",
-                      mode === item.mode && "border-brand text-foreground",
-                    )}
-                  >
+                  <SegmentedControlItem key={item.mode} value={item.mode} className="h-7 px-2">
                     {item.label}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             </>
           )}
           {canDecideTrackerRegion && (
-            <div className="flex flex-col gap-1 rounded border border-border bg-muted p-2">
+            <div className="flex flex-col gap-1 pt-1">
               <span className="text-2xs text-muted-foreground">
                 只处理质检区域内的追踪候选差异；区域外与其它帧候选保持待审。
               </span>
@@ -839,10 +843,7 @@ export function MaskQcPanel({
               <span className="text-2xs text-muted-foreground">当前区域暂无评论。</span>
             )}
             {issueComments.map((feedback) => (
-              <div
-                key={feedback.id}
-                className="rounded border border-border bg-muted px-2 py-1.5 text-2xs"
-              >
+              <div key={feedback.id} className="py-1.5 text-2xs">
                 <div className="flex items-center gap-1 text-muted-foreground">
                   <span>{feedback.author_name ?? "未知用户"}</span>
                   {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}
@@ -860,7 +861,7 @@ export function MaskQcPanel({
                   )}
                   <button
                     type="button"
-                    className="ml-auto cursor-pointer border-0 bg-transparent text-brand"
+                    className="ml-auto cursor-pointer border-0 bg-transparent text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                     onClick={() => {
                       const locator = feedback.anchor_position?.compare_locator;
                       if (locator) onReplayFeedback(activeIssue, locator);
@@ -892,7 +893,7 @@ export function MaskQcPanel({
               onChange={(event) => setComment(event.target.value)}
               placeholder={stale ? "旧版本问题仅可查看" : "记录区域评论"}
               disabled={stale}
-              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-brand"
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             />
             <Button
               variant="ghost"

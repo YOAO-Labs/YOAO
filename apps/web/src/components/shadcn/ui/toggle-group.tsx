@@ -2,11 +2,40 @@
 
 import * as React from "react";
 import { type VariantProps } from "class-variance-authority";
+import {
+  SegmentedControl as SegmentedRoot,
+  SegmentedControlItem as SegmentedItem,
+} from "@ui-sdk/react/segmented-control";
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { toggleVariants } from "@/components/shadcn/ui/toggle";
 import styles from "./toggle-group.module.css";
+
+const groupClass =
+  "inline-flex w-fit max-w-full items-center rounded-md border border-border bg-background p-0.5 data-[orientation=vertical]:flex-col";
+const itemClass = "min-w-0 shrink-0 rounded-sm px-2.5 text-muted-foreground focus-visible:z-base";
+
+type SegmentProps<P> = Omit<P, "className" | "render"> & { className?: string };
+
+function SegmentedControl<T extends string>({
+  className,
+  ...props
+}: SegmentProps<React.ComponentProps<typeof SegmentedRoot<T>>>) {
+  return <SegmentedRoot<T> className={cn(groupClass, className)} {...props} />;
+}
+
+function SegmentedControlItem({
+  className,
+  ...props
+}: SegmentProps<React.ComponentProps<typeof SegmentedItem>>) {
+  return (
+    <SegmentedItem
+      className={cn(toggleVariants({ size: "sm" }), itemClass, className)}
+      {...props}
+    />
+  );
+}
 
 const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
@@ -37,11 +66,7 @@ function ToggleGroup({
       data-spacing={spacing}
       // eslint-disable-next-line no-restricted-syntax -- spacing is a bounded CSS custom property consumed by the local module.
       style={{ "--toggle-group-gap": spacing } as React.CSSProperties}
-      className={cn(
-        "group/toggle-group flex w-fit items-center rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs",
-        styles.root,
-        className,
-      )}
+      className={cn(groupClass, styles.root, className)}
       {...props}
     >
       <ToggleGroupContext.Provider value={{ variant, size, spacing }}>
@@ -71,8 +96,7 @@ function ToggleGroupItem({
           variant: context.variant || variant,
           size: context.size || size,
         }),
-        "w-auto min-w-0 shrink-0 px-3 focus:z-(--sc-z-base) focus-visible:z-(--sc-z-base)",
-        "data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l",
+        itemClass,
         className,
       )}
       {...props}
@@ -82,4 +106,4 @@ function ToggleGroupItem({
   );
 }
 
-export { ToggleGroup, ToggleGroupItem };
+export { SegmentedControl, SegmentedControlItem, ToggleGroup, ToggleGroupItem };

@@ -213,7 +213,7 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
   };
 
   return (
-    <div className={styles.root}>
+    <div className={`${styles.root} ${listStyles.pane}`}>
       <div className={styles.panelHeader}>
         <div className={styles.muted}>
           密钥用于程序化访问 API（CI / 脚本 /
@@ -333,7 +333,7 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
         ) : null}
       </Modal>
 
-      <div className={styles.tableShell}>
+      <div className={listStyles.viewport}>
         <table className={`${styles.table} ${listStyles.table}`}>
           <thead>
             <tr>

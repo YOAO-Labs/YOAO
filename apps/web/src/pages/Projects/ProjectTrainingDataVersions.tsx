@@ -158,7 +158,7 @@ export function ProjectTrainingDataVersions({
                 <tr
                   key={version.id}
                   aria-selected={selectedId === version.id}
-                  className="hover:bg-muted/30 aria-selected:bg-primary/5"
+                  className="hover:bg-muted/30 aria-selected:bg-selected"
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -170,7 +170,7 @@ export function ProjectTrainingDataVersions({
                       <Link
                         aria-label={`查看详情：${version.name}`}
                         title={version.name}
-                        className="max-w-64 truncate rounded-sm text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="max-w-64 truncate rounded-sm text-left font-medium text-foreground underline-offset-4 underline decoration-border-strong hover:decoration-foreground"
                         to={href(version.id)}
                       >
                         {version.name}

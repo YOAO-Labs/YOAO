@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { useQuery } from "@tanstack/react-query";
+import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -77,18 +79,6 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
   const reviewerCount = selected.reviewer.length;
   const totalCount = annotatorCount + reviewerCount;
 
-  const toggleSelected = (userId: string) => {
-    if (submitting) return;
-    setSelected((prev) => {
-      if (prev[otherRole(role)].includes(userId)) return prev;
-      const inRole = prev[role].includes(userId);
-      return {
-        ...prev,
-        [role]: inRole ? prev[role].filter((id) => id !== userId) : [...prev[role], userId],
-      };
-    });
-  };
-
   const onConfirm = async () => {
     if (submitting || totalCount === 0) return;
     const payloads = ROLES.flatMap((r) =>
@@ -136,20 +126,19 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
   return (
     <Modal open={open} onClose={onClose} title="添加项目成员" width={560}>
       <div className={styles.stack}>
-        <div className={styles.roleTabs} aria-label="成员角色">
+        <SegmentedControl
+          aria-label="成员角色"
+          value={role}
+          disabled={submitting}
+          onValueChange={(next) => setRole(next as MemberRole)}
+          className="grid w-full grid-cols-2"
+        >
           {ROLES.map((nextRole) => (
-            <button
-              key={nextRole}
-              type="button"
-              onClick={() => setRole(nextRole)}
-              disabled={submitting}
-              aria-pressed={role === nextRole}
-              className={clsx(styles.roleButton, role === nextRole && styles.roleButtonActive)}
-            >
+            <SegmentedControlItem key={nextRole} value={nextRole}>
               {ROLE_LABEL[nextRole]}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -161,44 +150,59 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
           {!isLoading && candidates.length === 0 && (
             <div className={styles.emptyState}>没有可添加的{ROLE_LABEL[role]}</div>
           )}
-          {candidates.map((u) => {
-            const active = selected[role].includes(u.id);
-            const takenBy = otherRole(role);
-            const takenByOther = selected[takenBy].includes(u.id);
-            return (
-              <button
-                key={u.id}
-                type="button"
-                onClick={() => toggleSelected(u.id)}
-                disabled={takenByOther || submitting}
-                aria-pressed={active}
-                title={takenByOther ? `已选为${ROLE_LABEL[takenBy]}` : undefined}
-                className={clsx(
-                  styles.userButton,
-                  active && styles.userButtonActive,
-                  takenByOther && styles.userButtonDisabled,
-                )}
-              >
-                <span
-                  aria-hidden
-                  className={clsx(styles.checkbox, active && styles.checkboxActive)}
-                >
-                  {active && <Icon name="check" size={12} />}
-                </span>
-                <UserAvatar user={u} size="sm" />
-                <div className={styles.userBody}>
-                  <div className={styles.userName}>{u.name}</div>
-                  <div className={styles.userMeta}>
-                    {u.email}
-                    {u.group_name ? ` · ${u.group_name}` : ""}
-                  </div>
-                </div>
-                {takenByOther && (
-                  <span className={styles.otherRoleHint}>已选为{ROLE_LABEL[takenBy]}</span>
-                )}
-              </button>
-            );
-          })}
+          {!isLoading && candidates.length > 0 && (
+            <Listbox
+              multiple
+              aria-label={`选择${ROLE_LABEL[role]}`}
+              disabled={submitting}
+              value={selected[role]}
+              onValueChange={(next) => {
+                if (submitting) return;
+                setSelected((prev) => ({
+                  ...prev,
+                  [role]: next.filter((id) => !prev[otherRole(role)].includes(id)),
+                }));
+              }}
+            >
+              {candidates.map((u) => {
+                const active = selected[role].includes(u.id);
+                const takenBy = otherRole(role);
+                const takenByOther = selected[takenBy].includes(u.id);
+                return (
+                  <ListboxItem
+                    key={u.id}
+                    value={u.id}
+                    label={`${u.name} ${u.email}`}
+                    disabled={takenByOther || submitting}
+                    title={takenByOther ? `已选为${ROLE_LABEL[takenBy]}` : undefined}
+                    className={clsx(
+                      styles.userButton,
+                      active && styles.userButtonActive,
+                      takenByOther && styles.userButtonDisabled,
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={clsx(styles.checkbox, active && styles.checkboxActive)}
+                    >
+                      {active && <Icon name="check" size={12} />}
+                    </span>
+                    <UserAvatar user={u} size="sm" />
+                    <div className={styles.userBody}>
+                      <div className={styles.userName}>{u.name}</div>
+                      <div className={styles.userMeta}>
+                        {u.email}
+                        {u.group_name ? ` · ${u.group_name}` : ""}
+                      </div>
+                    </div>
+                    {takenByOther && (
+                      <span className={styles.otherRoleHint}>已选为{ROLE_LABEL[takenBy]}</span>
+                    )}
+                  </ListboxItem>
+                );
+              })}
+            </Listbox>
+          )}
         </div>
         <div
           className={styles.selectionSummary}

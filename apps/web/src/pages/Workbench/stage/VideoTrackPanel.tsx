@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { useInspectorDockHost } from "../shell/inspectorDockHost";
 import type { DiffMode } from "../modes/types";
 import { displayClassName, getTrackColor } from "./colors";
 import { deriveTrackNumber, resolveTrackAtFrame, shortTrackId } from "./videoStageGeometry";
@@ -67,9 +69,8 @@ function cn(...classes: Array<string | false | null | undefined>): string {
 
 function sourceChipClass(source: VideoFrameEntry["source"] | null): string | null {
   if (source === "prediction") return "text-status-info border-violet-500/40";
-  if (source === "interpolated") return "text-status-caution border-amber-500/45";
-  if (source === "manual" || source === "legacy")
-    return "text-status-positive border-emerald-500/40";
+  if (source === "interpolated") return "text-chart-amber border-amber-500/45";
+  if (source === "manual" || source === "legacy") return "text-chart-emerald border-emerald-500/40";
   return null;
 }
 
@@ -154,6 +155,8 @@ export function VideoTrackPanel({
   const batchMutationDisabled = readOnly || batchSelectionDisabled;
   const canAggregateBboxes =
     !readOnly && selectedBboxCount > 1 && Boolean(onAggregateSelectedBboxes);
+  const showBatchDock = selectedBboxCount > 1 || batchCount > 1;
+  const inspectorDockHost = useInspectorDockHost();
   const [joinOpen, setJoinOpen] = useState(false);
   const [colorPickerTrackId, setColorPickerTrackId] = useState<string | null>(null);
   const [actionsPinnedId, setActionsPinnedId] = useState<string | null>(null);
@@ -169,6 +172,132 @@ export function VideoTrackPanel({
     [frameIndex, reviewDisplayMode, trackFilter, videoTracks],
   );
   const trackNumbers = useMemo(() => deriveTrackNumber(videoTracks), [videoTracks]);
+
+  const batchDockNode = showBatchDock ? (
+    <div
+      className={cn(
+        "pointer-events-auto grid gap-1.5 rounded-lg border border-strong bg-popover/95 p-2 shadow-lg backdrop-blur-overlay",
+        !inspectorDockHost && "sticky bottom-2 z-local-1",
+      )}
+    >
+      {selectedBboxCount > 1 && (
+        <Button
+          size="sm"
+          className="!w-full !justify-center !rounded-lg !py-1 !px-2"
+          disabled={!canAggregateBboxes}
+          title="把已多选的单帧 video_bbox 聚合为一条 video_track"
+          onClick={onAggregateSelectedBboxes}
+        >
+          <Icon name="link" size={13} />
+          聚合 {selectedBboxCount} 个框
+        </Button>
+      )}
+      {batchCount > 1 && trackFilter !== "current" && (
+        <div data-testid="video-track-batch-hint" className="text-xs text-muted-foreground">
+          已选 {batchCount} 条轨迹 · 切换到「当前帧」可批量操作
+        </div>
+      )}
+      {batchCount > 1 && trackFilter === "current" && (
+        <div data-testid="video-track-batch-toolbar" className="grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <b className="text-xs font-semibold tabular-nums">已选 {batchCount} 条轨迹</b>
+            <select
+              aria-label="批量改类"
+              value=""
+              disabled={batchMutationDisabled || !onBatchRenameTracks || !classes?.length}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                onBatchRenameTracks?.(e.target.value);
+                e.target.value = "";
+              }}
+              className="appearance-none min-w-24 border border-border rounded-md bg-background text-foreground text-xs py-1 px-1.5"
+            >
+              <option value="" disabled hidden>
+                改类
+              </option>
+              {(classes ?? []).map((cls) => (
+                <option key={cls} value={cls}>
+                  {cls}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              title="批量延展 · 对选中的多条轨迹一次发起，各自回填原轨迹"
+              aria-label="批量延展轨迹"
+              disabled={batchMutationDisabled || !onBatchTrackTracks}
+              onClick={onBatchTrackTracks}
+            >
+              <Icon name="bot" size={14} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title={allSelectedTracksHidden ? "显示" : "隐藏"}
+              aria-label={allSelectedTracksHidden ? "显示" : "隐藏"}
+              aria-pressed={allSelectedTracksHidden}
+              disabled={!onToggleSelectedTracksHidden}
+              onClick={onToggleSelectedTracksHidden}
+            >
+              <Icon name={allSelectedTracksHidden ? "eyeOff" : "eye"} size={14} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title={allSelectedTracksLocked ? "解锁" : "锁定"}
+              aria-label={allSelectedTracksLocked ? "解锁" : "锁定"}
+              aria-pressed={allSelectedTracksLocked}
+              disabled={batchSelectionDisabled || !onToggleSelectedTracksLocked}
+              onClick={onToggleSelectedTracksLocked}
+            >
+              <Icon name={allSelectedTracksLocked ? "lock" : "unlock"} size={14} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title={
+                canMergeSelectedTracks
+                  ? "合并两条同类且不重叠的轨迹"
+                  : (mergeDisabledReason ?? "只支持合并两条同类轨迹")
+              }
+              aria-label="合并"
+              disabled={batchMutationDisabled || !canMergeSelectedTracks || !onMergeSelectedTracks}
+              onClick={onMergeSelectedTracks}
+            >
+              <Icon name="layers" size={14} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title={
+                canJoinSelectedTracks
+                  ? "跳连两条同类且帧号不重叠的轨迹 (补 gap)"
+                  : (joinDisabledReason ?? "只支持跳连两条同类且帧号不重叠的轨迹")
+              }
+              aria-label="跳连"
+              disabled={batchMutationDisabled || !canJoinSelectedTracks || !onJoinSelectedTracks}
+              onClick={() => setJoinOpen(true)}
+            >
+              <Icon name="link" size={14} />
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              title="批量删除"
+              aria-label="批量删除"
+              disabled={batchMutationDisabled || !onBatchDeleteTracks}
+              onClick={onBatchDeleteTracks}
+            >
+              <Icon name="trash" size={14} />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div className="grid gap-3 py-0.5 pb-2">
@@ -209,135 +338,9 @@ export function VideoTrackPanel({
             <Icon name="plus" size={13} />
           </Button>
         </div>
-        {!collapsed && selectedBboxCount > 1 && (
-          <Button
-            size="sm"
-            className="!w-full !justify-center !rounded-lg !py-1 !px-2"
-            disabled={!canAggregateBboxes}
-            title="把已多选的单帧 video_bbox 聚合为一条 video_track"
-            onClick={onAggregateSelectedBboxes}
-          >
-            <Icon name="link" size={13} />
-            聚合 {selectedBboxCount} 个框
-          </Button>
-        )}
       </div>
       {!collapsed && (
         <div className={cn("grid gap-2", selectedTrack && "order-2")}>
-          {batchCount > 1 && trackFilter !== "current" && (
-            <div
-              data-testid="video-track-batch-hint"
-              className="px-2 py-1.5 border border-dashed border-brand/30 rounded-lg bg-brand/5 text-muted-foreground text-xs"
-            >
-              已选 {batchCount} 条轨迹 · 切换到「当前帧」可批量操作
-            </div>
-          )}
-          {batchCount > 1 && trackFilter === "current" && (
-            <div
-              data-testid="video-track-batch-toolbar"
-              className="grid gap-2 px-2 py-1.5 border border-brand/30 rounded-lg bg-brand/5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <b className="text-xs">已选 {batchCount} 条轨迹</b>
-                <select
-                  aria-label="批量改类"
-                  value=""
-                  disabled={batchMutationDisabled || !onBatchRenameTracks || !classes?.length}
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    onBatchRenameTracks?.(e.target.value);
-                    e.target.value = "";
-                  }}
-                  className="appearance-none min-w-24 border border-border rounded-md bg-background text-foreground text-xs py-1 px-1.5"
-                >
-                  <option value="" disabled hidden>
-                    改类
-                  </option>
-                  {(classes ?? []).map((cls) => (
-                    <option key={cls} value={cls}>
-                      {cls}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title="批量延展 · 对选中的多条轨迹一次发起，各自回填原轨迹"
-                  aria-label="批量延展轨迹"
-                  disabled={batchMutationDisabled || !onBatchTrackTracks}
-                  onClick={onBatchTrackTracks}
-                >
-                  <Icon name="bot" size={14} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title={allSelectedTracksHidden ? "显示" : "隐藏"}
-                  aria-label={allSelectedTracksHidden ? "显示" : "隐藏"}
-                  aria-pressed={allSelectedTracksHidden}
-                  disabled={!onToggleSelectedTracksHidden}
-                  onClick={onToggleSelectedTracksHidden}
-                >
-                  <Icon name={allSelectedTracksHidden ? "eyeOff" : "eye"} size={14} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title={allSelectedTracksLocked ? "解锁" : "锁定"}
-                  aria-label={allSelectedTracksLocked ? "解锁" : "锁定"}
-                  aria-pressed={allSelectedTracksLocked}
-                  disabled={batchSelectionDisabled || !onToggleSelectedTracksLocked}
-                  onClick={onToggleSelectedTracksLocked}
-                >
-                  <Icon name={allSelectedTracksLocked ? "lock" : "unlock"} size={14} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title={
-                    canMergeSelectedTracks
-                      ? "合并两条同类且不重叠的轨迹"
-                      : (mergeDisabledReason ?? "只支持合并两条同类轨迹")
-                  }
-                  aria-label="合并"
-                  disabled={
-                    batchMutationDisabled || !canMergeSelectedTracks || !onMergeSelectedTracks
-                  }
-                  onClick={onMergeSelectedTracks}
-                >
-                  <Icon name="layers" size={14} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title={
-                    canJoinSelectedTracks
-                      ? "跳连两条同类且帧号不重叠的轨迹 (补 gap)"
-                      : (joinDisabledReason ?? "只支持跳连两条同类且帧号不重叠的轨迹")
-                  }
-                  aria-label="跳连"
-                  disabled={
-                    batchMutationDisabled || !canJoinSelectedTracks || !onJoinSelectedTracks
-                  }
-                  onClick={() => setJoinOpen(true)}
-                >
-                  <Icon name="link" size={14} />
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  title="批量删除"
-                  aria-label="批量删除"
-                  disabled={batchMutationDisabled || !onBatchDeleteTracks}
-                  onClick={onBatchDeleteTracks}
-                >
-                  <Icon name="trash" size={14} />
-                </Button>
-              </div>
-            </div>
-          )}
           <div className="grid gap-2">
             {filteredVideoTracks.map((ann) => {
               const track = ann.geometry;
@@ -376,8 +379,10 @@ export function VideoTrackPanel({
                   }}
                   className={cn(
                     "grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center p-2 px-2.5 border border-border rounded-lg bg-transparent cursor-pointer select-none",
-                    selected && "!border-brand bg-brand/10",
-                    primarySelected && batchCount > 1 && "shadow-[inset_3px_0_0_var(--sc-brand)]",
+                    selected && "bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
+                    primarySelected &&
+                      batchCount > 1 &&
+                      "shadow-[inset_4px_0_0_var(--sc-foreground)]!",
                   )}
                 >
                   <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1 gap-x-2 items-center min-w-0">
@@ -426,7 +431,7 @@ export function VideoTrackPanel({
                       <span
                         className={cn(
                           "mono",
-                          "shrink-0 inline-flex items-center text-xs font-semibold px-1.5 py-px rounded text-brand bg-brand/10",
+                          "shrink-0 inline-flex items-center text-xs font-semibold px-1.5 py-px rounded text-secondary-foreground bg-secondary",
                         )}
                       >
                         #{trackNumbers.get(ann.id) ?? "?"}
@@ -436,10 +441,10 @@ export function VideoTrackPanel({
                       </b>
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-2xs font-medium whitespace-nowrap",
+                          "inline-flex items-center gap-1 px-1.5 py-px rounded-full text-xs font-medium whitespace-nowrap",
                           ann.source === "prediction_based"
                             ? "bg-muted text-muted-foreground"
-                            : "bg-brand/10 text-brand",
+                            : "bg-secondary text-secondary-foreground",
                         )}
                       >
                         {sourceLabel}
@@ -579,6 +584,8 @@ export function VideoTrackPanel({
               <div className="text-muted-foreground text-xs leading-relaxed">当前帧暂无轨迹。</div>
             )}
           </div>
+          {batchDockNode &&
+            (inspectorDockHost ? createPortal(batchDockNode, inspectorDockHost) : batchDockNode)}
         </div>
       )}
       <VideoTrackComposeDialog

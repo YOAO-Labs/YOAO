@@ -7,7 +7,7 @@ import { CAMERA_AUTO_COLLAPSE_WIDTH } from "./ThreeDWorkbench.helpers";
 interface UseCameraPanelsParams {
   cameraPanels: Record<string, CameraPanelState>;
   onWorkbenchLayoutChange: (patch: WorkbenchLayoutPatch) => void;
-  viewportWrapRef: RefObject<HTMLDivElement>;
+  viewportWrapRef: RefObject<HTMLDivElement | null>;
 }
 
 export function useCameraPanels({

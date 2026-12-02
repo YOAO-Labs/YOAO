@@ -196,17 +196,23 @@ async def _seed_filtering(suite_id: UUID, run_id: UUID):
                 "namespace": MANUAL_NAMESPACE,
                 "suite_id": str(suite_id),
                 "run_id": str(run_id),
+                "simple_accounts": True,
             },
         }
     )
 
 
-def acceptance_guide(manifest: dict) -> dict:
+def acceptance_guide(
+    manifest: dict, *, namespace: str | None = None, password: str = "123456"
+) -> dict:
     image, video = manifest["image"], manifest["video"]
 
-    prefix, _, domain = manifest["user_emails"]["admin"].partition("@")
-    namespace = prefix.removeprefix("admin-") if prefix.startswith("admin-") else None
-    if namespace and domain == "e2e.test":
+    if namespace is None:
+        prefix, _, domain = manifest["user_emails"]["admin"].partition("@")
+        namespace = (
+            prefix.removeprefix("admin-") if prefix.startswith("admin-") else None
+        )
+    if namespace:
         from app.api.v1._test_seed_filters import (
             _FILTER_OWNED_IDS,
             _FILTER_OWNED_PARAMETRIC,
@@ -241,7 +247,7 @@ def acceptance_guide(manifest: dict) -> dict:
             {
                 "role": role,
                 "email": manifest["user_emails"][key],
-                "password": "Test1234",
+                "password": password,
             }
             for key, role in (
                 ("admin", "管理员"),
@@ -310,7 +316,7 @@ async def prepare_filtering(resources: dict, manifest_path: Path) -> dict:
     from app.db.models.fixture_run import FixtureRun, FixtureRunResource
     from app.services.labeling_e2e_fixture_writes import LabelingE2EFixtureWrites
     from app.services.workspace_seed_data import seed_projects
-    from scripts.fixture_suite_coordinator import (
+    from fixture_suite_coordinator import (
         prepare_fixture_suite,
         verified_fixture_owner_url,
     )
@@ -431,7 +437,9 @@ async def prepare_filtering(resources: dict, manifest_path: Path) -> dict:
                 "suite_id": str(suite_id),
                 "run_id": str(run_id),
                 "manifest": payload,
-                "guide": acceptance_guide(payload),
+                "guide": acceptance_guide(
+                    payload, namespace=MANUAL_NAMESPACE, password="123456"
+                ),
             }
             atomic_json(manifest_path, document)
             return document
@@ -441,7 +449,7 @@ async def prepare_filtering(resources: dict, manifest_path: Path) -> dict:
 
 async def cleanup_filtering(resources: dict, manifest_path: Path) -> None:
     """Clean only the suite recorded by this manual session."""
-    from scripts.fixture_suite_coordinator import verified_fixture_owner_url
+    from fixture_suite_coordinator import verified_fixture_owner_url
 
     if os.environ.get("YOAO_WORKTREE_MODE") != "e2e" or resources["mode"] != "e2e":
         raise WorktreeError("精确清理要求当前 e2e 工作树")

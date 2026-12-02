@@ -27,7 +27,7 @@ describe("frozen data charts", () => {
     );
     expect(screen.getByRole("button", { name: "按类别图查看 车辆 12 个实例" })).toBeVisible();
     expect(screen.getByText(/仅展示已知数量/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "图片" }));
+    await user.click(screen.getByRole("radio", { name: "图片" }));
     await user.selectOptions(screen.getByLabelText("类别图划分"), "val");
     await user.click(screen.getByRole("button", { name: "按类别图查看 车辆 1 张图片" }));
     expect(onSelect).toHaveBeenCalledWith(4, "val");

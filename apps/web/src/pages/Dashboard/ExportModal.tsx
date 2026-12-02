@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { useEffect, useState, type RefObject } from "react";
 import {
   projectsApi,
   type ExportOptions,
@@ -16,8 +19,10 @@ import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 
 const OPTION_BUTTON_CLASS =
-  "flex min-w-0 cursor-pointer appearance-none flex-row items-start gap-2.5 rounded-md border border-border bg-muted px-3 py-2.5 text-left text-xs font-normal leading-snug text-foreground hover:border-border hover:bg-muted";
-const OPTION_BUTTON_ACTIVE_CLASS = "border-brand bg-brand/10 font-semibold text-brand";
+  "flex min-w-0 appearance-none flex-row items-start gap-2.5 rounded-md border px-3 py-2.5 text-left text-xs font-normal leading-snug text-foreground";
+const OPTION_BUTTON_IDLE_CLASS =
+  "cursor-pointer border-border bg-card hover:border-border-strong hover:bg-accent";
+const OPTION_BUTTON_ACTIVE_CLASS = "cursor-pointer border-strong bg-selected font-semibold";
 const OPTION_LABEL_CLASS = "font-semibold text-inherit";
 
 function cn(...xs: Array<string | false | null | undefined>): string {
@@ -161,14 +166,22 @@ export function ExportModal({
   onClose,
   projectId,
   projectDataType,
+  returnFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
   projectId: string;
   projectDataType?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   return (
-    <Modal open={open} title="导出标注数据" width={520} onClose={onClose}>
+    <Modal
+      open={open}
+      title="导出标注数据"
+      width={520}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+    >
       <ExportForm
         projectId={projectId}
         projectDataType={projectDataType}
@@ -189,31 +202,31 @@ function CheckCard({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      disabled={option.disabled}
-      aria-pressed={active}
+    <label
       className={cn(
         OPTION_BUTTON_CLASS,
-        active && OPTION_BUTTON_ACTIVE_CLASS,
-        option.disabled && "cursor-not-allowed opacity-55",
+        option.disabled
+          ? "cursor-not-allowed border-border bg-card opacity-55"
+          : active
+            ? OPTION_BUTTON_ACTIVE_CLASS
+            : OPTION_BUTTON_IDLE_CLASS,
       )}
     >
-      <span
-        className={cn(
-          "mt-px flex size-4 flex-shrink-0 items-center justify-center rounded-sm border-[1.5px] border-border bg-card",
-          active && "border-brand bg-brand text-card",
-        )}
-        aria-hidden
+      <Checkbox
+        checked={active}
+        disabled={option.disabled}
+        onCheckedChange={() => onToggle()}
+        className="mt-px flex size-4 flex-shrink-0 items-center justify-center rounded-sm border-[1.5px] border-border bg-card data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
       >
-        {active && <Icon name="check" size={12} />}
-      </span>
+        <CheckboxIndicator>
+          <Icon name="check" size={12} />
+        </CheckboxIndicator>
+      </Checkbox>
       <span className="flex min-w-0 flex-col gap-1">
         <span className={OPTION_LABEL_CLASS}>{option.label}</span>
         <span className="text-xs font-normal text-muted-foreground">{option.description}</span>
       </span>
-    </button>
+    </label>
   );
 }
 
@@ -528,22 +541,14 @@ function ExportForm({
                     onToggle={() => toggleTarget(o.value)}
                   />
                 ) : (
-                  <div
-                    key={o.label}
-                    className="overflow-hidden rounded-md border border-border bg-muted"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setYoloExpanded((v) => !v)}
-                      aria-expanded={yoloExpanded}
-                      className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted"
-                    >
+                  <Collapsible key={o.label} open={yoloExpanded} onOpenChange={setYoloExpanded}>
+                    <CollapsibleTrigger className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted">
                       <Icon name={yoloExpanded ? "chevDown" : "chevRight"} size={14} />
                       <span className={OPTION_LABEL_CLASS}>{o.label}</span>
                       {(() => {
                         const n = o.members.filter((m) => targets.includes(m.value)).length;
                         return n > 0 ? (
-                          <span className="rounded-full bg-brand/10 px-1.5 py-px text-2xs font-semibold text-brand">
+                          <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold text-secondary-foreground">
                             {n}/{o.members.length}
                           </span>
                         ) : null;
@@ -551,20 +556,18 @@ function ExportForm({
                       <span className="text-xs font-normal text-muted-foreground">
                         {o.description}
                       </span>
-                    </button>
-                    {yoloExpanded && (
-                      <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
-                        {o.members.map((m) => (
-                          <CheckCard
-                            key={m.value}
-                            option={m}
-                            active={targets.includes(m.value)}
-                            onToggle={() => toggleTarget(m.value)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel className="flex flex-col gap-1.5 pl-4">
+                      {o.members.map((m) => (
+                        <CheckCard
+                          key={m.value}
+                          option={m}
+                          active={targets.includes(m.value)}
+                          onToggle={() => toggleTarget(m.value)}
+                        />
+                      ))}
+                    </CollapsiblePanel>
+                  </Collapsible>
                 ),
               )}
         </div>
@@ -582,7 +585,7 @@ function ExportForm({
         (targets.includes("coco-multicamera") ||
           targets.includes("kitti") ||
           targets.includes("nuscenes")) && (
-          <div className="flex flex-col gap-2 rounded-md border border-border bg-muted px-3 py-2.5">
+          <div className="flex flex-col gap-2 pt-3">
             {targets.includes("kitti") && (
               <>
                 <label
@@ -700,7 +703,7 @@ function ExportForm({
                   type="button"
                   onClick={loadMoreTasks}
                   disabled={scopeLoading}
-                  className="self-start cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs font-semibold text-brand disabled:opacity-60"
+                  className="self-start cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
                 >
                   加载更多视频
                 </button>
@@ -788,36 +791,43 @@ function ExportForm({
       )}
       {showFrameMode && (
         <div className="flex flex-col gap-2">
-          <div className="text-xs font-semibold text-foreground">帧模式（单选）</div>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup">
+          <div id="export-frame-mode-label" className="text-xs font-semibold text-foreground">
+            帧模式（单选）
+          </div>
+          <RadioGroup
+            aria-labelledby="export-frame-mode-label"
+            value={videoFrameMode}
+            onValueChange={(next) => {
+              if (next === "keyframes" || next === "all_frames") setVideoFrameMode(next);
+            }}
+            className="grid grid-cols-2 gap-2"
+          >
             {FRAME_MODES.map((item) => {
               const on = videoFrameMode === item.value;
               return (
-                <button
+                <label
                   key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setVideoFrameMode(item.value)}
-                  className={cn(OPTION_BUTTON_CLASS, on && OPTION_BUTTON_ACTIVE_CLASS)}
+                  className={cn(
+                    OPTION_BUTTON_CLASS,
+                    on ? OPTION_BUTTON_ACTIVE_CLASS : OPTION_BUTTON_IDLE_CLASS,
+                  )}
                 >
-                  <span
-                    className={cn(
-                      "mt-px size-4 flex-shrink-0 rounded-full border-[1.5px] border-border bg-card",
-                      on && "border-[4px] border-brand",
-                    )}
-                    aria-hidden
-                  />
+                  <Radio
+                    value={item.value}
+                    className="mt-px flex size-4 flex-shrink-0 items-center justify-center rounded-full border-[1.5px] border-border bg-card data-checked:border-[4px] data-checked:border-primary"
+                  >
+                    <RadioIndicator />
+                  </Radio>
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className={OPTION_LABEL_CLASS}>{item.label}</span>
                     <span className="text-xs font-normal text-muted-foreground">
                       {item.description}
                     </span>
                   </span>
-                </button>
+                </label>
               );
             })}
-          </div>
+          </RadioGroup>
         </div>
       )}
       {targets.includes("indexed-png") && (
@@ -976,7 +986,7 @@ function ExportForm({
                 !lidarPreflight?.ready))
           }
           onClick={handleExport}
-          className="cursor-pointer appearance-none rounded-sm border border-brand bg-brand px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-brand/90 disabled:cursor-wait disabled:opacity-60"
+          className="cursor-pointer appearance-none rounded-sm border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-wait disabled:opacity-60"
         >
           {busy
             ? "检查中…"
