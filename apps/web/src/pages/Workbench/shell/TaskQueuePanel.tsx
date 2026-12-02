@@ -349,13 +349,15 @@ export function TaskQueuePanel({
           )}
 
           {isOwner && (!batches || batches.length === 0) && onGoToBatchSettings && (
-            <div className="flex items-center justify-between gap-2 mx-3.5 mt-1.5 px-2.5 py-2 border border-dashed border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground text-xs">
-              <span>未分批次 · 任务统一在「未归类」</span>
+            <div className="mx-3 mt-1.5 flex h-8 shrink-0 items-center justify-between gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate" title="未分批次 · 任务统一在「未归类」">
+                未分批次 · 任务统一在「未归类」
+              </span>
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 onClick={onGoToBatchSettings}
-                className="!px-1.5 !py-0.5 !text-sm"
+                className="shrink-0 whitespace-nowrap px-1.5"
               >
                 前往分批
               </Button>
@@ -363,8 +365,11 @@ export function TaskQueuePanel({
           )}
 
           {!isOwner && (!batches || batches.length === 0) && (
-            <div className="mx-3.5 mt-1.5 px-2.5 py-2 border border-dashed border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground text-sm">
-              暂未被分派到批次 · 联系项目管理员分配
+            <div
+              className="mx-3 mt-1.5 flex h-8 shrink-0 items-center rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground"
+              title="暂未被分派到批次 · 联系项目管理员分配"
+            >
+              <span className="min-w-0 flex-1 truncate">暂未被分派到批次 · 联系项目管理员分配</span>
             </div>
           )}
 
