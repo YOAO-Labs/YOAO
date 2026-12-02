@@ -1,5 +1,5 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import select, func, or_, and_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,7 @@ from app.api.v1.tasks._shared import (
     _SEQ_NULL_SENTINEL,
 )
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.identity_read_relations import account_profiles
 from app.services.assets_spatial_views import spatial_item_references
 from app.services.labeling_core_read_relations import (
     annotation_row,
@@ -290,6 +291,35 @@ async def get_task(
         owner_source_reference=source_references.get(task.id),
         owner_source_reference_loaded=task.dataset_item_id is not None
         or task.file_type == "image",
+    )
+
+
+@router.get("/{task_id}/participant-presence", response_model=list[uuid.UUID])
+async def get_task_participant_presence(
+    task_id: uuid.UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: IdentityActorFacts = Depends(get_current_user),
+):
+    """Return the IDs of online participants on a visible task."""
+    task = await _load_task_or_404(db, task_id)
+    await task_access.assert_task_visible(db, task, current_user.id)
+    response.headers["Cache-Control"] = "private, no-store"
+    participant_ids = [
+        user_id
+        for user_id in (task.assignee_id, task.reviewer_id)
+        if user_id is not None
+    ]
+    if not participant_ids:
+        return []
+    return list(
+        await db.scalars(
+            select(account_profiles.c.id).where(
+                account_profiles.c.id.in_(participant_ids),
+                account_profiles.c.is_active.is_(True),
+                account_profiles.c.status == "online",
+            )
+        )
     )
 
 

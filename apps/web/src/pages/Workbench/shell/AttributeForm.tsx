@@ -8,7 +8,7 @@ import type { DirtyTracker } from "../state/useDirtyTracker";
 const LazyAttributeDescriptionPopover = lazy(() => import("./AttributeDescriptionPopover"));
 
 const INPUT_CLASS =
-  "appearance-none rounded-[3px] border border-border bg-card px-1.5 py-1 text-xs text-foreground";
+  "appearance-none rounded-[3px] border border-border bg-card px-1.5 py-1 text-sm text-foreground";
 
 export interface AttributeFormProps {
   schema: AttributeSchema | undefined;
@@ -194,8 +194,8 @@ export function AttributeForm({
           isMissing && "border-rose-400/60 bg-status-danger-soft",
         )}
       >
-        <span className="inline-flex items-center gap-1.5 text-xs text-foreground">
-          {f.label}
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-foreground">
+          <span className="[overflow-wrap:anywhere]">{f.label}</span>
           {f.required && <span className="ml-1 text-status-danger">*</span>}
           {attributesMeta?.[f.key]?.origin === "ai" && (
             <Badge
@@ -218,7 +218,7 @@ export function AttributeForm({
           {f.description && <DescriptionPopover description={f.description} />}
           {f.hotkey && (f.type === "boolean" || f.type === "select") && (
             <span
-              className="mono rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-px text-2xs font-semibold text-foreground"
+              className="mono rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-px text-xs font-semibold text-foreground"
               title={hotkeyBadgeTitle(f.hotkey)}
             >
               ⌨ {f.hotkey}
@@ -303,9 +303,9 @@ export function AttributeForm({
               disabled={readOnly}
               onChange={(e) => setValue(Number(e.target.value))}
               data-attribute-key={f.key}
-              className="flex-1 accent-primary"
+              className="min-w-0 flex-1 accent-primary"
             />
-            <span className="mono min-w-[2.5ch] text-right text-xs text-muted-foreground">
+            <span className="mono min-w-[2.5ch] text-right text-sm text-muted-foreground">
               {typeof v === "number" ? v : (f.min ?? 0)}
             </span>
           </div>
@@ -321,7 +321,7 @@ export function AttributeForm({
     >
       {batchCount && batchCount > 1 && (
         <div
-          className="rounded border border-amber-500 bg-status-caution-soft px-2.5 py-1.5 text-xs text-status-caution"
+          className="rounded border border-amber-500 bg-status-caution-soft px-2.5 py-1.5 text-sm text-status-caution"
           data-testid="attribute-form-batch-banner"
           role="status"
         >
@@ -329,7 +329,7 @@ export function AttributeForm({
         </div>
       )}
       {!hideHeading && (
-        <div className="text-xs font-semibold uppercase tracking-[0.4px] text-muted-foreground">
+        <div className="text-sm font-semibold uppercase tracking-[0.4px] text-muted-foreground">
           属性{" "}
           {missing.length > 0 && (
             <span className="text-status-danger">· {missing.length} 项必填未填</span>
@@ -342,7 +342,7 @@ export function AttributeForm({
             type="button"
             data-testid="attribute-shortcut-region-heading"
             onClick={() => regionRef.current?.focus()}
-            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-2xs font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="w-fit appearance-none rounded-sm bg-transparent p-0 text-sm font-semibold uppercase tracking-[0.4px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             title="点击启用属性快捷键；焦点离开区域自动停用"
           >
             属性快捷键
@@ -372,7 +372,7 @@ export function AttributeForm({
           >
             {fieldsList}
             <span
-              className="px-1 pb-0.5 text-2xs"
+              className="px-1 pb-0.5 text-xs"
               role="status"
               data-testid="attribute-shortcut-region-hint"
             >
@@ -405,7 +405,7 @@ function DescriptionPopover({ description }: { description: string }) {
         setEngaged(true);
       }}
       aria-label={`查看说明：${description.slice(0, 50)}`}
-      className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
+      className="inline-flex size-5 shrink-0 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-sm font-semibold text-muted-foreground"
     >
       i
     </button>

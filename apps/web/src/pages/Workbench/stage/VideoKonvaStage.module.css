@@ -47,7 +47,8 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
 }
 
 .loadingState {
@@ -67,7 +68,8 @@
   transform: translateX(-50%);
   padding: 6px 12px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
   color: var(--sc-destructive);
   background: color-mix(in srgb, var(--sc-destructive) 14%, transparent);
 }

@@ -1,3 +1,4 @@
+import { Switch } from "@/components/shadcn/ui/switch";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
@@ -64,7 +65,9 @@ interface TaskQueuePanelProps {
   floatingSection?: "queue" | "palette";
   classPickable?: boolean;
   onPickClass?: (cls: string) => void;
-  continuousCreation?: ContinuousCreationControlsProps;
+  continuousCreation?: ContinuousCreationControlsProps & {
+    onEnabledChange: (enabled: boolean) => void;
+  };
   bboxCreation?: {
     mode: BboxCreationMode;
     onChange: (mode: BboxCreationMode) => void;
@@ -138,8 +141,13 @@ function TaskItem({
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-1">
-          <span className="mono text-xs font-semibold text-foreground">{task.display_id}</span>
-          <div className="flex items-center gap-1">
+          <span
+            className="mono min-w-0 truncate text-sm font-semibold text-foreground"
+            title={task.display_id}
+          >
+            {task.display_id}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
             {isLocked && (
               <span
                 title={task.status === "review" ? "已提交质检 · 已锁定" : "已通过审核 · 已锁定"}
@@ -155,12 +163,12 @@ function TaskItem({
             )}
           </div>
         </div>
-        <div className="mt-0.5 overflow-hidden text-muted-foreground text-xs truncate">
+        <div className="mt-0.5 truncate text-sm text-muted-foreground" title={task.file_name}>
           {task.file_name}
         </div>
         <div
           className={cn(
-            "inline-flex items-center gap-1 mt-[3px] text-2xs font-medium",
+            "inline-flex items-center gap-1 mt-[3px] text-xs font-medium",
             statusClassName(task),
           )}
         >
@@ -316,11 +324,16 @@ export function TaskQueuePanel({
     return null;
   }
 
+  const continuousCreationDisabled =
+    continuousCreation &&
+    (continuousCreation.readOnly ||
+      (!continuousCreation.enabled && continuousCreation.units.length === 0));
+
   return (
     <div
       ref={rootStyleRef}
       className={cn(
-        "relative flex flex-col overflow-hidden border-r border-border bg-card",
+        "@container relative flex flex-col overflow-hidden border-r border-border bg-card",
         floating && "h-full border-r-0",
         showQueue !== showPalette && "[--left-palette-height:auto]",
       )}
@@ -369,7 +382,7 @@ export function TaskQueuePanel({
                 variant="ghost"
                 size="sm"
                 onClick={onGoToBatchSettings}
-                className="!px-1.5 !py-0.5 !text-xs"
+                className="!px-1.5 !py-0.5 !text-sm"
               >
                 前往分批
               </Button>
@@ -377,13 +390,13 @@ export function TaskQueuePanel({
           )}
 
           {!isOwner && (!batches || batches.length === 0) && (
-            <div className="mx-3.5 mt-1.5 px-2.5 py-2 border border-dashed border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground text-xs">
+            <div className="mx-3.5 mt-1.5 px-2.5 py-2 border border-dashed border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground text-sm">
               暂未被分派到批次 · 联系项目管理员分配
             </div>
           )}
 
           <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
+            <div className="flex items-center gap-1.5 text-sm font-semibold">
               任务队列
               {selectedBatchId && batches && (
                 <span className="text-muted-foreground text-xs font-normal">· 当前批次</span>
@@ -448,7 +461,7 @@ export function TaskQueuePanel({
               })}
               {isFetchingNextPage && (
                 <VirtualRow start={virtualizer.getTotalSize()}>
-                  <div className="px-2.5 py-2 text-muted-foreground text-xs text-center">
+                  <div className="px-2.5 py-2 text-muted-foreground text-sm text-center">
                     加载更多...
                   </div>
                 </VirtualRow>
@@ -461,11 +474,13 @@ export function TaskQueuePanel({
       {showPalette && (
         <div
           className={cn(
-            "relative overflow-y-auto px-3.5 py-4 pt-4 pb-2.5 border-border",
+            "relative overflow-y-auto py-4 pt-4 pb-2.5 border-border",
+            continuousCreation ? "px-2 @min-[200px]:px-3.5" : "px-3.5",
             showQueue
               ? "flex-[0_1_var(--left-palette-height)] min-h-[112px] max-h-[min(45%,420px)] border-t"
               : "min-h-0 flex-1",
           )}
+          data-testid={continuousCreation ? "continuous-creation-controls" : undefined}
         >
           {!floating && showQueue && (
             <ResizeHandle
@@ -477,14 +492,38 @@ export function TaskQueuePanel({
               resetTo={PALETTE_HEIGHT_DEFAULT}
             />
           )}
-          <div className="flex items-center justify-between gap-2 mb-0.5">
-            <div className="flex items-center gap-1 text-muted-foreground text-xs">
-              <span className="inline-flex items-center gap-1 text-foreground font-semibold">
+          <div className="mb-0.5 flex items-start justify-between gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+              <span
+                className={cn(
+                  "inline-flex min-w-0 items-center gap-1 text-sm font-semibold text-foreground",
+                  !!continuousCreation && "h-6",
+                )}
+              >
                 <Icon name={toolIcon} size={12} />
-                {toolLabel}
+                <span className="truncate" title={toolLabel}>
+                  {toolLabel}
+                </span>
               </span>
-              <span className="text-muted-foreground">· {classes.length} 个类别</span>
+              <span>· {classes.length} 个类别</span>
             </div>
+            {continuousCreation && (
+              <label
+                className={cn(
+                  "inline-flex h-6 shrink-0 select-none items-center gap-1 whitespace-nowrap text-sm text-foreground",
+                  continuousCreationDisabled && "cursor-not-allowed opacity-50",
+                )}
+              >
+                <Switch
+                  size="sm"
+                  checked={continuousCreation.enabled}
+                  onCheckedChange={continuousCreation.onEnabledChange}
+                  disabled={continuousCreationDisabled}
+                  data-testid="continuous-creation-toggle"
+                />
+                连续创建
+              </label>
+            )}
             {onDetachPalette && !floating && (
               <button
                 type="button"
@@ -498,7 +537,10 @@ export function TaskQueuePanel({
             )}
           </div>
           {bboxCreation && (
-            <div className="mb-2 flex items-center gap-2 text-xs" data-testid="bbox-creation-mode">
+            <div
+              className="mb-2 flex flex-wrap items-center gap-2 text-sm"
+              data-testid="bbox-creation-mode"
+            >
               <span className="shrink-0 text-muted-foreground">画框起点</span>
               <SegmentedControl
                 aria-label="画框起点"

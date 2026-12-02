@@ -193,13 +193,13 @@ export function FloatingPanelShell({
         {headerContent ?? (
           <div className="inline-flex min-w-0 items-center gap-1.5">
             <Icon name="move" size={14} />
-            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-semibold text-foreground">
+            <span className="min-w-0 truncate text-sm font-semibold text-foreground" title={title}>
               {title}
             </span>
           </div>
         )}
         <div
-          className="inline-flex items-center gap-1"
+          className="inline-flex shrink-0 items-center gap-1"
           data-floating-panel-no-drag
           onPointerDown={(event) => event.stopPropagation()}
         >

@@ -99,6 +99,7 @@ watched_tags = ["*"]
 "GET /api/v1/tasks/{task_id}/mask-capabilities" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/neighbor-annotations" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/neighbors" = { status = "covered" }
+"GET /api/v1/tasks/{task_id}/participant-presence" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/point-cloud/camera-members" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/point-cloud/cameras/{camera_role}/calibration" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/point-cloud/manifest" = { status = "covered" }

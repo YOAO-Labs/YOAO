@@ -214,7 +214,7 @@ export function MaskConversionDialog({
       >
         <DialogContent className="max-h-[85vh] overflow-y-auto" showCloseButton={!busy}>
           <DialogHeader>
-            <DialogTitle>标注转换中心</DialogTitle>
+            <DialogTitle className="text-md">标注转换中心</DialogTitle>
             <DialogDescription>
               先冻结对象版本并生成逐项报告，再以单事务执行；任何对象漂移都会使整批失败。
             </DialogDescription>
@@ -357,9 +357,9 @@ export function MaskConversionDialog({
                     key={item.source_annotation_id}
                     className="rounded-md border border-border p-3 text-xs"
                   >
-                    <div className="flex items-center gap-2 font-medium text-foreground">
+                    <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <span
-                        className="font-mono text-muted-foreground"
+                        className="font-mono text-xs text-muted-foreground"
                         title={item.source_annotation_id}
                       >
                         {item.source_annotation_id.slice(0, 8)}
@@ -388,7 +388,7 @@ export function MaskConversionDialog({
                       </span>
                     </div>
                     {item.reasons.length ? (
-                      <div className="mt-2 text-status-caution">
+                      <div className="mt-2 text-sm text-status-caution">
                         {item.reasons.map(reasonLabel).join("；")}
                       </div>
                     ) : null}
@@ -442,7 +442,7 @@ export function MaskConversionDialog({
       <AlertDialog open={confirmOpen} onOpenChange={(next) => !executing && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>确认执行转换？</AlertDialogTitle>
+            <AlertDialogTitle className="text-md">确认执行转换？</AlertDialogTitle>
             <AlertDialogDescription>
               {operation === "replace" ? "来源对象会被替换；" : ""}
               {(preview?.summary.lossy_count ?? 0) > 0

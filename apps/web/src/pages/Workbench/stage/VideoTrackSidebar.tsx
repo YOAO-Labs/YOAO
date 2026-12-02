@@ -712,9 +712,9 @@ export function VideoTrackSidebar({
       />
       {maskTracks.length > 0 && (
         <section className="border-t border-border px-2 py-2" aria-label="Mask 轨迹">
-          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-foreground">
+          <div className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
             <span>Mask 轨迹</span>
-            <span className="text-2xs font-normal text-muted-foreground">
+            <span className="text-xs font-normal text-muted-foreground">
               {maskTracks.length} 条 · 帧间保持
             </span>
           </div>
@@ -739,10 +739,10 @@ export function VideoTrackSidebar({
                       (onSelectVideoObject ?? onSelect)(annotation.id, { shift: event.shiftKey })
                     }
                   >
-                    <span className="block truncate text-xs font-medium text-foreground">
+                    <span className="block break-all text-sm font-medium text-foreground">
                       {annotation.class_name}
                     </span>
-                    <span className="block text-2xs text-muted-foreground">
+                    <span className="block text-xs text-muted-foreground">
                       {annotation.geometry.keyframes.length} 关键帧 ·{" "}
                       {resolved ? `保持 F${resolved.keyframeFrame}` : "当前 outside"}
                     </span>

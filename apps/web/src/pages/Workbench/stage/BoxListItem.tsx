@@ -2,6 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import type { Annotation } from "@/types";
 import { predictionSourceLabel, type AiBox } from "../state/transforms";
 import { classColor, displayClassName } from "./colors";
@@ -241,6 +242,10 @@ export function BoxListItem({
               label: baseToolMeta.label,
               detail: `${rasterMaskStatus.backendReason ?? rasterMaskStatus.reason} · ${rasterMaskStatus.message}`,
             };
+  const rasterMaskIssue =
+    rasterMaskStatus?.state === "error" || rasterMaskStatus?.state === "deferred"
+      ? rasterMaskStatus
+      : null;
   const predictionSource = isAi ? getPredictionSource(b) : null;
   const ocrText = isAi ? ocrTextSummary(b) : null;
   const layoutBadge = isAi ? docLayoutBadge(b) : null;
@@ -259,10 +264,8 @@ export function BoxListItem({
         <svg className="row-span-2 w-2.5 h-2.5 rounded-full" viewBox="0 0 10 10" aria-hidden="true">
           <circle cx="5" cy="5" r="5" fill={color} />
         </svg>
-        <div className="flex items-center gap-[7px] min-w-0">
-          <b className="overflow-hidden text-sm text-ellipsis whitespace-nowrap">
-            {displayClassName(b.cls)}
-          </b>
+        <div className="flex flex-wrap items-center gap-[7px] min-w-0">
+          <b className="min-w-0 break-all text-sm">{displayClassName(b.cls)}</b>
           {isAi ? (
             <span
               className={cn(
@@ -314,31 +317,29 @@ export function BoxListItem({
           )}
         </div>
         <div className="flex gap-1.5 items-center min-w-0 text-muted-foreground text-xs">
-          <span className="shrink-0 px-1.5 py-px border border-border rounded bg-muted text-muted-foreground font-[inherit]">
+          <span className="shrink-0 px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-sm">
             {toolMeta.label}
           </span>
-          <span className="overflow-hidden text-ellipsis whitespace-nowrap">
-            {rasterMaskStatus?.state === "error" || rasterMaskStatus?.state === "deferred" ? (
+          <span className={cn("min-w-0 truncate", rasterMaskIssue && "text-sm")}>
+            {rasterMaskIssue ? (
               <CopyableError message={toolMeta.detail} truncate />
             ) : (
               toolMeta.detail
             )}
           </span>
-          {(rasterMaskStatus?.state === "error" || rasterMaskStatus?.state === "deferred") &&
-            rasterMaskStatus.retryable &&
-            onRetryRasterMask && (
-              <button
-                type="button"
-                className="shrink-0 rounded border border-border px-1.5 py-px text-2xs hover:bg-muted"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRetryRasterMask();
-                }}
-                aria-label={`重试 Mask ${b.id}`}
-              >
-                重试
-              </button>
-            )}
+          {rasterMaskIssue?.retryable && onRetryRasterMask && (
+            <button
+              type="button"
+              className="shrink-0 rounded border border-border px-1.5 py-px text-sm hover:bg-muted"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRetryRasterMask();
+              }}
+              aria-label={`重试 Mask ${b.id}`}
+            >
+              重试
+            </button>
+          )}
         </div>
         {ocrText && (
           <div
@@ -369,6 +370,7 @@ export function BoxListItem({
               "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-lg border border-border bg-card py-0.5 pl-1.5 pr-1 shadow-md",
               "pointer-events-none translate-x-1.5 opacity-0 transition-all duration-200 ease-out",
               "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
+              "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
               actionsPinned && "!pointer-events-auto !translate-x-0 !opacity-100",
             )}
           >
@@ -424,38 +426,42 @@ export function BoxListItem({
               <>
                 {onToggleFlag && (
                   <>
-                    <Button
-                      size="sm"
-                      title={b.is_hidden ? "显示 (H)" : "隐藏 (H)"}
-                      aria-label={b.is_hidden ? "显示" : "隐藏"}
-                      aria-pressed={!!b.is_hidden}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFlag("is_hidden");
-                      }}
-                      className={cn(
-                        "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
-                        !b.is_hidden && "!opacity-55",
-                      )}
-                    >
-                      <Icon name={b.is_hidden ? "eyeOff" : "eye"} size={12} />
-                    </Button>
-                    <Button
-                      size="sm"
-                      title={b.is_locked ? "解锁 (L)" : "锁定 (L)"}
-                      aria-label={b.is_locked ? "解锁" : "锁定"}
-                      aria-pressed={!!b.is_locked}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFlag("is_locked");
-                      }}
-                      className={cn(
-                        "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
-                        !b.is_locked && "!opacity-55",
-                      )}
-                    >
-                      <Icon name={b.is_locked ? "lock" : "unlock"} size={12} />
-                    </Button>
+                    <Tooltip name={b.is_hidden ? "显示" : "隐藏"} side="top" hotkey="H">
+                      <Button
+                        size="sm"
+                        aria-keyshortcuts="H"
+                        aria-label={b.is_hidden ? "显示" : "隐藏"}
+                        aria-pressed={!!b.is_hidden}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFlag("is_hidden");
+                        }}
+                        className={cn(
+                          "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
+                          !b.is_hidden && "!opacity-55",
+                        )}
+                      >
+                        <Icon name={b.is_hidden ? "eyeOff" : "eye"} size={12} />
+                      </Button>
+                    </Tooltip>
+                    <Tooltip name={b.is_locked ? "解锁" : "锁定"} side="top" hotkey="L">
+                      <Button
+                        size="sm"
+                        aria-keyshortcuts="L"
+                        aria-label={b.is_locked ? "解锁" : "锁定"}
+                        aria-pressed={!!b.is_locked}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFlag("is_locked");
+                        }}
+                        className={cn(
+                          "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
+                          !b.is_locked && "!opacity-55",
+                        )}
+                      >
+                        <Icon name={b.is_locked ? "lock" : "unlock"} size={12} />
+                      </Button>
+                    </Tooltip>
                   </>
                 )}
                 {onChangeClass && (

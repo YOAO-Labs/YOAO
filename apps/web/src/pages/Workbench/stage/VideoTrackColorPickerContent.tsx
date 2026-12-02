@@ -153,7 +153,7 @@ export default function VideoTrackColorPickerContent({
       {hasOverride ? (
         <button
           type="button"
-          className="cursor-pointer rounded border border-border bg-transparent px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="cursor-pointer rounded border border-border bg-transparent px-1.5 py-0.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             onReset();

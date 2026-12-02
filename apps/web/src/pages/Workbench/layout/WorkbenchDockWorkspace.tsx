@@ -171,7 +171,7 @@ function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
       {id === "camera-view" && (
         <button
           type="button"
-          className="rounded-sm px-1 text-xs text-muted-foreground hover:bg-accent disabled:opacity-50"
+          className="rounded-sm px-1 text-sm text-muted-foreground hover:bg-accent disabled:opacity-50"
           disabled={layout?.disabled}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -191,15 +191,20 @@ function PanelTab({ api }: IDockviewPanelHeaderProps) {
   const { hide, disabled, context } = useContext(PanelCloseContext);
   const title = workbenchPanelTitle(id, context);
   return (
-    <div className="flex h-full items-center gap-1 pl-2 text-xs" data-workbench-layout-control>
-      <span>{title}</span>
+    <div
+      className="flex h-full min-w-0 items-center gap-1 pl-2 text-sm"
+      data-workbench-layout-control
+    >
+      <span className="truncate" title={title}>
+        {title}
+      </span>
       {WORKBENCH_PANEL_REGISTRY[id].capabilities.hide && (
         <Tooltip name={`隐藏${title}`} side="bottom">
           <button
             type="button"
             aria-label={`隐藏${title}`}
             disabled={disabled}
-            className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
@@ -936,7 +941,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
+          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
         >
           <span className="@max-[1100px]:hidden">布局</span>
           <Icon name="grid" size={14} className="hidden @max-[1100px]:block" />
@@ -978,7 +983,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           {(owner.error || owner.readOnlyReason) && (
             <div
               role="status"
-              className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-xs text-muted-foreground"
+              className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-sm text-muted-foreground"
             >
               {owner.error ? (
                 <CopyableError message={owner.error} />

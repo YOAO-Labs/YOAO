@@ -211,7 +211,7 @@ export function VariantSelector({
             field.options.find((option) => option.value === current) ?? field.options[0]!;
           return (
             <div key={field.key} className="flex shrink-0 items-center gap-1">
-              <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground">
+              <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground workbench:text-sm">
                 {field.title}
               </span>
               <select
@@ -219,7 +219,7 @@ export function VariantSelector({
                 value={selected.value}
                 disabled={disabled}
                 onChange={(e) => handleChange(field.key, e.target.value)}
-                className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-1.5 py-1 text-xs text-foreground"
+                className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-1.5 py-1 text-xs text-foreground workbench:text-sm"
                 title={field.title}
               >
                 {field.options.map((option) => (

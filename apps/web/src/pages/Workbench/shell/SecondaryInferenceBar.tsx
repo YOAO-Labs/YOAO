@@ -39,7 +39,7 @@ interface Props {
 }
 
 const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const CONFIDENCE_KEYS = new Set([
   "confidence",
   "conf",
@@ -302,6 +302,7 @@ export function SecondaryInferenceBar({
           {wantsText && (promptByKey[selKey] ?? "").trim() && (
             <span
               className="max-w-20 truncate text-muted-foreground"
+              title={promptByKey[selKey].trim()}
               data-testid="secondary-summary-prompt"
             >
               {promptByKey[selKey].trim()}
@@ -321,7 +322,7 @@ export function SecondaryInferenceBar({
               </span>
               <div className="min-w-0">
                 <h2 className="m-0 text-sm font-semibold">二次推理</h2>
-                <p className="mb-0 mt-1 text-2xs leading-relaxed text-muted-foreground">
+                <p className="mb-0 mt-1 text-xs text-muted-foreground">
                   {selected.writeTarget === "attributes"
                     ? "识别选中对象，补全属性"
                     : "在选中区域内识别并创建子对象"}
@@ -367,7 +368,7 @@ export function SecondaryInferenceBar({
             </label>
             <div className="flex min-w-0 flex-col gap-1.5">
               <span className={FIELD_LABEL_CLASS}>当前对象</span>
-              <span className="flex h-8 min-w-0 items-center gap-2 text-xs">
+              <span className="flex h-8 min-w-0 items-center gap-2 text-sm">
                 <Icon name="scan" size={14} />
                 <span className="min-w-0 truncate" title={displayClassName(annotation.class_name)}>
                   {displayClassName(annotation.class_name)}
@@ -392,7 +393,7 @@ export function SecondaryInferenceBar({
             )}
           </div>
           {missing.length > 0 && onEnsureAttributeFields && (
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-status-caution-soft p-2 text-xs text-status-caution">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-status-caution-soft p-2 text-sm text-status-caution">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Icon name="warning" size={13} />
                 缺少 {missing.length} 个属性字段
@@ -421,11 +422,14 @@ export function SecondaryInferenceBar({
                 data-testid="secondary-params-toggle"
                 aria-expanded={paramsOpen}
                 aria-controls="secondary-params-panel"
-                className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40"
+                className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40"
               >
                 <Icon name="settings" size={13} />
                 <span className="font-medium">推理参数</span>
-                <span className="ml-auto max-w-36 truncate text-2xs text-muted-foreground">
+                <span
+                  className="ml-auto max-w-36 truncate text-xs text-muted-foreground"
+                  title={selected.backendName}
+                >
                   {selected.backendName}
                 </span>
                 <Icon name={paramsOpen ? "chevUp" : "chevDown"} size={12} />

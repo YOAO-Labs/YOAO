@@ -33,7 +33,7 @@
 
 .button {
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--sc-workbench-body, 12px);
   cursor: pointer;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);

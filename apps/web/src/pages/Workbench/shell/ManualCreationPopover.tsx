@@ -197,13 +197,13 @@ export function ManualCreationPopover({
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <div id={titleId} className="text-xs font-semibold">
+        <div id={titleId} className="text-sm font-semibold">
           {saving ? "保存对象" : phase === "error" ? "保存未完成" : "补全必填属性"}
         </div>
-        <div className="break-words text-xs text-muted-foreground">类别：{className}</div>
+        <div className="break-words text-sm text-muted-foreground">类别：{className}</div>
       </div>
       {phase === "error" && (
-        <div role="alert" className="break-words text-xs text-status-danger">
+        <div role="alert" className="break-words text-sm text-status-danger">
           <CopyableError message={error || "保存失败，请重试。"} />
         </div>
       )}

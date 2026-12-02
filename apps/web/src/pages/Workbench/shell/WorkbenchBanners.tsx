@@ -3,7 +3,7 @@ import { Icon } from "@/components/ui/Icon";
 import type { ReactNode } from "react";
 import type { TaskLockConflictDetail, TaskResponse } from "@/types";
 
-const BANNER_BASE = "flex items-center gap-1.5 border-b border-border px-3.5 py-1.5 text-xs";
+const BANNER_BASE = "flex items-center gap-1.5 border-b border-border px-3.5 py-1.5 text-sm";
 
 interface WorkbenchBannersProps {
   mode: "annotate" | "review";
@@ -88,7 +88,9 @@ export function WorkbenchBanners({
           <Icon name="check" size={13} />
           <span className="flex-1">
             已提交质检 · 等待审核
-            {task.reviewer_claimed_at && <span className="ml-2 opacity-70">· 审核员已介入</span>}
+            {task.reviewer_claimed_at && (
+              <span className="ml-2 text-xs opacity-70">· 审核员已介入</span>
+            )}
           </span>
           <Button
             size="sm"
@@ -108,7 +110,7 @@ export function WorkbenchBanners({
           <span className="flex-1">
             已通过审核 · 任务已锁定
             {task.reopened_count > 0 && (
-              <span className="ml-2 opacity-70">· 历史重开 {task.reopened_count} 次</span>
+              <span className="ml-2 text-xs opacity-70">· 历史重开 {task.reopened_count} 次</span>
             )}
           </span>
           <Button size="sm" disabled={isReopening} onClick={onReopen}>

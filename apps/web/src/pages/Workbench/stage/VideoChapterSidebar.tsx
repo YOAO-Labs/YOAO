@@ -254,11 +254,11 @@ export function VideoChapterSidebar({
       )}
 
       {isLoading && sortedChapters.length === 0 && (
-        <div className="text-muted-foreground text-xs">载入中…</div>
+        <div className="text-muted-foreground text-sm">载入中…</div>
       )}
 
       {sortedChapters.length === 0 && !isLoading && !editing && (
-        <div className="text-muted-foreground text-xs leading-relaxed">
+        <div className="text-muted-foreground text-xs">
           暂无章节。用 PageDown / PageUp 在章节之间跳转。
         </div>
       )}
@@ -290,7 +290,7 @@ export function VideoChapterSidebar({
                 onClick={() => onSeekFrame?.(chapter.start_frame)}
                 className="grid gap-0.5 items-start min-w-0 p-0 border-0 bg-transparent text-foreground cursor-pointer text-left"
               >
-                <b className="overflow-hidden text-sm text-ellipsis whitespace-nowrap">
+                <b className="min-w-0 break-all text-sm">
                   {idx + 1}. {chapter.title}
                   {chapter.source === "sampled" && (
                     <span
@@ -349,8 +349,8 @@ export function VideoChapterSidebar({
             }
             className="py-1.5 px-2 text-sm border border-border rounded-md bg-background text-foreground"
           />
-          <div className="grid grid-cols-2 gap-1.5 items-center">
-            <label className="grid gap-0.5 text-muted-foreground text-xs">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-1.5 items-center">
+            <label className="grid min-w-0 gap-0.5 text-muted-foreground text-sm">
               起始帧
               <div className="flex gap-1">
                 <input
@@ -363,7 +363,7 @@ export function VideoChapterSidebar({
                       prev ? { ...prev, startFrame: Number(e.target.value) } : prev,
                     )
                   }
-                  className="flex-1 py-1 px-1.5 text-xs border border-border rounded-md bg-background text-foreground"
+                  className="min-w-0 flex-1 py-1 px-1.5 text-sm border border-border rounded-md bg-background text-foreground"
                 />
                 <Button
                   size="sm"
@@ -377,7 +377,7 @@ export function VideoChapterSidebar({
                 </Button>
               </div>
             </label>
-            <label className="grid gap-0.5 text-muted-foreground text-xs">
+            <label className="grid min-w-0 gap-0.5 text-muted-foreground text-sm">
               结束帧
               <div className="flex gap-1">
                 <input
@@ -390,7 +390,7 @@ export function VideoChapterSidebar({
                       prev ? { ...prev, endFrame: Number(e.target.value) } : prev,
                     )
                   }
-                  className="flex-1 py-1 px-1.5 text-xs border border-border rounded-md bg-background text-foreground"
+                  className="min-w-0 flex-1 py-1 px-1.5 text-sm border border-border rounded-md bg-background text-foreground"
                 />
                 <Button
                   size="sm"
@@ -405,7 +405,7 @@ export function VideoChapterSidebar({
               </div>
             </label>
           </div>
-          <label className="grid gap-0.5 text-muted-foreground text-xs">
+          <label className="grid gap-0.5 text-muted-foreground text-sm">
             颜色
             <div className="flex flex-wrap gap-1.5">
               {CHAPTER_PALETTE.map((c) => (
@@ -419,7 +419,7 @@ export function VideoChapterSidebar({
             </div>
           </label>
           {error && (
-            <div className="text-status-danger text-xs">
+            <div className="text-status-danger text-sm">
               <CopyableError message={error} />
             </div>
           )}

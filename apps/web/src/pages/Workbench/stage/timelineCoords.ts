@@ -63,3 +63,19 @@ export function niceFrameStep(span: number): number {
   const candidate = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((c) => c >= target);
   return Math.max(1, Math.round(candidate ?? 10 * pow));
 }
+
+export function spacedRulerLabels(
+  ticks: number[],
+  window: TimelineWindow,
+  rulerWidth: number,
+  labelWidth: number,
+): number[] {
+  if (rulerWidth <= 0 || labelWidth <= 0) return [];
+  const minFrameGap = ((labelWidth + 4) * (window.to - window.from)) / rulerWidth;
+  let nextFrame = -Infinity;
+  return ticks.filter((frame) => {
+    if (frame < nextFrame) return false;
+    nextFrame = frame + minFrameGap;
+    return true;
+  });
+}

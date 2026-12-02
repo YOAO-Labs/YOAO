@@ -927,7 +927,7 @@ export function CommentsPanel({
             aria-selected={tab === "comments"}
             aria-controls={commentsPanelId}
             onClick={() => setTab("comments")}
-            className="tab-trigger h-7 text-xs"
+            className="tab-trigger h-7 text-sm"
           >
             评论{total !== undefined && ` (${total})`}
           </button>
@@ -938,7 +938,7 @@ export function CommentsPanel({
             aria-selected={tab === "history"}
             aria-controls={historyPanelId}
             onClick={() => setTab("history")}
-            className="tab-trigger h-7 text-xs"
+            className="tab-trigger h-7 text-sm"
           >
             历史
           </button>
@@ -978,7 +978,7 @@ export function CommentsPanel({
       )}
 
       {scopeNotice && tab === "comments" && (
-        <div className="shrink-0 text-xs text-status-caution" role="status">
+        <div className="shrink-0 text-sm text-status-caution" role="status">
           {scopeNotice}
         </div>
       )}
@@ -1004,31 +1004,31 @@ export function CommentsPanel({
           />
         ) : activeQuery.isPending ? (
           <div
-            className="flex min-h-24 items-center justify-center text-xs text-muted-foreground"
+            className="flex min-h-24 items-center justify-center text-sm text-muted-foreground"
             role="status"
           >
             正在加载讨论…
           </div>
         ) : activeQuery.isError ? (
           <div
-            className="flex min-h-24 flex-col items-center justify-center gap-2 px-2 text-center text-xs text-status-danger"
+            className="flex min-h-24 flex-col items-center justify-center gap-2 px-2 text-center text-sm text-status-danger"
             role="alert"
           >
             <span>无法加载讨论，请重试。</span>
             <button
               type="button"
               onClick={() => void activeQuery.refetch()}
-              className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-xs text-secondary-foreground [font:inherit] active:scale-[0.96]"
+              className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-sm text-secondary-foreground active:scale-[0.96]"
             >
               重试
             </button>
           </div>
         ) : !taskContext && !annotationEligible ? (
-          <div className="px-2 py-3 text-xs text-muted-foreground" role="status">
+          <div className="px-2 py-3 text-sm text-muted-foreground" role="status">
             当前选择不是可评论的已保存标注。
           </div>
         ) : discussionItems.length === 0 ? (
-          <div className="px-2 py-3 text-xs text-muted-foreground/80" role="status">
+          <div className="px-2 py-3 text-sm text-muted-foreground/80" role="status">
             暂无讨论
           </div>
         ) : (
@@ -1091,17 +1091,17 @@ export function CommentsPanel({
                 >
                   <div className="mb-1 flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-medium text-foreground">
+                      <span className="text-sm font-medium text-foreground">
                         {data.author_name ?? "—"}
                       </span>
                       <span
                         data-testid="discussion-source-chip"
-                        className="rounded-[3px] bg-muted px-1 py-px text-2xs text-muted-foreground"
+                        className="rounded-[3px] bg-muted px-1 py-px text-xs text-muted-foreground"
                       >
                         {isAnnotation ? "标注评论" : "任务留言"}
                       </span>
                       {isResolved && (
-                        <span className="text-2xs text-status-positive">
+                        <span className="text-xs text-status-positive">
                           {isAnnotation
                             ? "已解决"
                             : feedbackStatusLabel(feedbackData?.status ?? "open")}
@@ -1150,7 +1150,7 @@ export function CommentsPanel({
                       data-testid="comment-annotation-chip"
                       onClick={() => onSelectAnnotation?.(rowAnnotationId)}
                       disabled={!onSelectAnnotation || !rowAnnotationAvailable}
-                      className="mb-1 inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded border border-border bg-muted px-1.5 py-px text-2xs text-muted-foreground [font:inherit] hover:border-strong hover:text-foreground disabled:cursor-default"
+                      className="mb-1 inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded border border-border bg-muted px-1.5 py-px text-sm text-muted-foreground hover:border-strong hover:text-foreground disabled:cursor-default"
                       title={
                         rowAnnotationAvailable
                           ? "跳转到该评论绑定的标注框"
@@ -1160,7 +1160,7 @@ export function CommentsPanel({
                       }
                     >
                       <Icon name="crosshair" size={11} />
-                      <span className="overflow-hidden text-ellipsis whitespace-nowrap">
+                      <span className="min-w-0 text-left [overflow-wrap:anywhere]">
                         {rowAnnotationAvailable
                           ? (annotationClassById?.[rowAnnotationId] ?? "标注框")
                           : isNavigationAnnotation
@@ -1170,7 +1170,7 @@ export function CommentsPanel({
                     </button>
                   )}
 
-                  <div className="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
+                  <div className="whitespace-pre-wrap text-sm text-foreground">
                     {renderCommentBody(
                       data.body,
                       (data.mentions ?? []) as CommentMention[],
@@ -1184,7 +1184,7 @@ export function CommentsPanel({
                       data-testid="comment-anchor-chip"
                       onClick={() => onSeekFrame?.(annotationData.anchor!.frameIndex)}
                       className={cn(
-                        "mt-1.5 inline-flex appearance-none items-center gap-1.5 rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground [font:inherit]",
+                        "mt-1.5 inline-flex appearance-none items-center gap-1.5 rounded border border-border bg-muted px-1.5 py-0.5 text-sm text-muted-foreground",
                         onSeekFrame ? "cursor-pointer" : "cursor-default",
                       )}
                       title="跳转到评论锚定的视频帧"
@@ -1208,7 +1208,7 @@ export function CommentsPanel({
 
                   {rowActionState?.error && (
                     <div
-                      className="mt-1 text-2xs text-status-danger"
+                      className="mt-1 text-sm text-status-danger"
                       role="alert"
                       data-testid="discussion-row-error"
                     >
@@ -1247,7 +1247,7 @@ export function CommentsPanel({
                               )
                             }
                             disabled={attachmentDownloadState?.pending}
-                            className="inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-[3px] border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground [font:inherit] disabled:cursor-default disabled:opacity-60"
+                            className="inline-flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-[3px] border border-border bg-muted px-1.5 py-0.5 text-sm text-foreground disabled:cursor-default disabled:opacity-60"
                             title={label}
                           >
                             <Icon name="folder" size={11} />
@@ -1258,11 +1258,11 @@ export function CommentsPanel({
                         ) : (
                           <span
                             key={`${meta.name}-${index}`}
-                            className="inline-flex max-w-full items-center gap-1 rounded-[3px] border border-dashed border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+                            className="inline-flex max-w-full items-center gap-1 rounded-[3px] border border-dashed border-border bg-muted px-1.5 py-0.5 text-sm text-muted-foreground"
                             title="当前来源暂不支持附件下载"
                           >
                             <Icon name="folder" size={11} />
-                            <span className="max-w-[140px] overflow-hidden text-ellipsis whitespace-nowrap">
+                            <span className="max-w-[140px] truncate" title={meta.name}>
                               {meta.name}（暂不支持下载）
                             </span>
                           </span>
@@ -1281,7 +1281,7 @@ export function CommentsPanel({
                     );
                   }) && (
                     <div
-                      className="mt-1 text-2xs text-status-danger"
+                      className="mt-1 text-sm text-status-danger"
                       role="alert"
                       data-testid="discussion-attachment-error"
                     >
@@ -1301,7 +1301,7 @@ export function CommentsPanel({
                     </div>
                   )}
 
-                  <div className="mt-1 text-2xs text-muted-foreground/70">
+                  <div className="mt-1 text-xs text-muted-foreground/70">
                     {new Date(data.created_at).toLocaleString()}
                   </div>
                 </div>
@@ -1313,7 +1313,7 @@ export function CommentsPanel({
                 onClick={() => void activeQuery.fetchNextPage()}
                 disabled={activeQuery.isFetchingNextPage}
                 data-testid="comments-load-more"
-                className="mt-1 min-h-8 cursor-pointer appearance-none self-center rounded-[3px] border border-border bg-transparent px-2.5 py-1 text-xs text-muted-foreground [font:inherit] active:scale-[0.96]"
+                className="mt-1 min-h-8 cursor-pointer appearance-none self-center rounded-[3px] border border-border bg-transparent px-2.5 py-1 text-sm text-muted-foreground active:scale-[0.96]"
               >
                 {activeQuery.isFetchingNextPage ? "加载中…" : "加载更早评论"}
               </button>
@@ -1325,13 +1325,13 @@ export function CommentsPanel({
       {tab === "comments" && (taskContext || annotationId) && (
         <div className="flex shrink-0 flex-col gap-1.5 border-t border-border pt-2">
           {taskContext && sendTarget && sendTargetOptions.length > 0 && (
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
               <span>发送到</span>
               <select
                 aria-label="发送目标"
                 value={activeTargetKey}
                 onChange={(event) => handleSendTargetChange(event.target.value)}
-                className="min-h-7 min-w-0 flex-1 cursor-pointer rounded border border-border bg-background px-1.5 text-xs text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="min-h-7 min-w-0 flex-1 cursor-pointer rounded border border-border bg-background px-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 {sendTargetOptions.map((target) => (
                   <option key={discussionTargetKey(target)} value={discussionTargetKey(target)}>

@@ -23,7 +23,7 @@
   --dv-context-menu-background-color: var(--sc-popover);
   --dv-context-menu-color: var(--sc-foreground);
   --dv-tabs-and-actions-container-height: 32px;
-  --dv-tab-font-size: 12px;
+  --dv-tab-font-size: var(--sc-text-sm);
   --dv-border-radius: 0;
   min-width: 0;
   min-height: 0;

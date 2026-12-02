@@ -172,7 +172,7 @@ export function VideoMaskCorrectionDialog({
     >
       <DialogContent showCloseButton={!submitting}>
         <DialogHeader>
-          <DialogTitle>保存 Mask 纠错帧</DialogTitle>
+          <DialogTitle className="text-md">保存 Mask 纠错帧</DialogTitle>
           <DialogDescription>
             当前帧 F{frameIndex} 会先保存为人工关键帧；重传播仅生成待审候选。
           </DialogDescription>

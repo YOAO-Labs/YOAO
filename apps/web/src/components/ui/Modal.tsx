@@ -87,7 +87,7 @@ export function Modal({
         >
           {title !== undefined ? (
             <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3.5">
-              <DialogPrimitive.Title className="text-sm font-semibold text-foreground">
+              <DialogPrimitive.Title className="text-sm font-semibold text-foreground workbench:text-md">
                 {title}
               </DialogPrimitive.Title>
               <DialogPrimitive.Close

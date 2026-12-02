@@ -245,13 +245,13 @@ export function TrackOperationsPanel({
     <section className="space-y-4" aria-label="3D 轨迹生命周期">
       <div>
         <h3 className="text-sm font-semibold text-foreground">轨迹生命周期</h3>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           统一管理身份、存在区间和帧成员。所有修改先预览、写入操作账本，并可在无后续修改时撤销。
         </p>
       </div>
 
       {!selectedTrackId ? (
-        <p className="rounded-md border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">
+        <p className="rounded-md border border-dashed border-border px-3 py-5 text-center text-sm text-muted-foreground">
           请先在当前帧选择一个已有跨帧轨迹的 3D 框。
         </p>
       ) : (
@@ -302,12 +302,12 @@ export function TrackOperationsPanel({
 
           <div className="space-y-3">
             {operation === "split" && (
-              <p className="text-xs leading-5 text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 F{currentFrame} 及之前保留原身份；之后的区间与成员迁移到新轨迹。
               </p>
             )}
             {operation === "merge" && (
-              <label className="block space-y-1 text-xs text-muted-foreground">
+              <label className="block space-y-1 text-sm text-muted-foreground">
                 合并候选
                 <select
                   aria-label="合并候选轨迹"
@@ -317,7 +317,7 @@ export function TrackOperationsPanel({
                     setSecondaryTrackId(event.target.value);
                     setPreview(null);
                   }}
-                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
                 >
                   <option value="" disabled hidden>
                     {candidatesQuery.isLoading
@@ -342,8 +342,8 @@ export function TrackOperationsPanel({
               </label>
             )}
             {operation === "mark_absent" && (
-              <div className="space-y-2 text-xs text-muted-foreground">
-                <p className="leading-5">
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p className="text-xs">
                   从 F{currentFrame} 起移出存在区间；对应活跃成员将作为隐藏历史停用。
                 </p>
                 <label className="flex items-center gap-2">
@@ -371,19 +371,19 @@ export function TrackOperationsPanel({
                         setResumeFrame(Number(event.target.value));
                         setPreview(null);
                       }}
-                      className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                      className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
                     />
                   </label>
                 )}
               </div>
             )}
             {operation === "terminate" && (
-              <p className="text-xs leading-5 text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 保留 F{currentFrame}，关闭全部后续存在区间并停用未来成员。
               </p>
             )}
             {operation === "resume" && (
-              <label className="block space-y-1 text-xs text-muted-foreground">
+              <label className="block space-y-1 text-sm text-muted-foreground">
                 恢复帧
                 <input
                   aria-label="轨迹恢复帧"
@@ -395,23 +395,23 @@ export function TrackOperationsPanel({
                     setResumeFrame(Number(event.target.value));
                     setPreview(null);
                   }}
-                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
                 />
-                <span className="block leading-5">
+                <span className="block text-xs">
                   从当前所选框复制几何，在缺席帧创建新的人工关键帧；不会猜测成新对象。
                 </span>
               </label>
             )}
             {operation === "resume" && !selectedAnnotationId && (
-              <p className="text-xs text-status-caution">
+              <p className="text-sm text-status-caution">
                 恢复需要选中一个可作为几何来源的 3D 框。
               </p>
             )}
             {readOnly && (
-              <p className="text-xs text-status-caution">当前任务只读，不能修改轨迹。</p>
+              <p className="text-sm text-status-caution">当前任务只读，不能修改轨迹。</p>
             )}
             {!readOnly && !operationAvailable && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 该操作不适用于轨迹当前的存在区间和成员状态。
               </p>
             )}
@@ -434,18 +434,18 @@ export function TrackOperationsPanel({
         >
           <div className="flex items-center gap-2">
             <Badge variant="accent">待确认</Badge>
-            <span className="text-xs font-medium text-foreground">
+            <span className="text-sm font-medium text-foreground">
               {OPERATION_LABEL[preview.kind as Operation]}
             </span>
           </div>
-          <p className="text-xs leading-5 text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             影响 {preview.affected_members.total} 个成员
             {preview.affected_members.frames.length > 0 &&
               ` · F${preview.affected_members.frames[0]}–F${
                 preview.affected_members.frames[preview.affected_members.frames.length - 1]
               }`}
           </p>
-          <div className="flex flex-wrap gap-1.5 text-2xs">
+          <div className="flex flex-wrap gap-1.5 text-xs">
             {Object.entries(preview.affected_members.by_temporal_role).map(([role, count]) => (
               <span key={role} className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
                 {role} {count}
@@ -453,7 +453,7 @@ export function TrackOperationsPanel({
             ))}
           </div>
           {needsConfirmation && (
-            <label className="flex items-start gap-2 rounded-md border border-status-caution/40 bg-status-caution-soft p-2 text-xs text-status-caution">
+            <label className="flex items-start gap-2 rounded-md border border-status-caution/40 bg-status-caution-soft p-2 text-sm text-status-caution">
               <input
                 type="checkbox"
                 checked={confirmDeactivation}
@@ -489,8 +489,8 @@ export function TrackOperationsPanel({
         <div className="border-t border-border pt-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-medium text-foreground">最近操作</p>
-              <p className="mt-0.5 text-2xs text-muted-foreground">
+              <p className="text-sm font-medium text-foreground">最近操作</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
                 {latestUndoable
                   ? `${OPERATION_LABEL[latestUndoable.kind as Operation]} · ${new Date(
                       latestUndoable.created_at,
@@ -508,7 +508,7 @@ export function TrackOperationsPanel({
             </Button>
           </div>
           {historyQuery.isError && (
-            <p className={cn("mt-2 text-xs", "text-status-danger")}>操作历史加载失败。</p>
+            <p className={cn("mt-2 text-sm", "text-status-danger")}>操作历史加载失败。</p>
           )}
         </div>
       )}

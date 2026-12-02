@@ -323,6 +323,9 @@ export const tasksApi = {
 
   get: (id: string, init?: RequestInit) => apiClient.get<TaskResponse>(`/tasks/${id}`, init),
 
+  getParticipantPresence: (id: string, init?: RequestInit) =>
+    apiClient.silentGet<string[]>(`/tasks/${id}/participant-presence`, init),
+
   getMaskCapabilities: (id: string, init?: RequestInit) =>
     apiClient.get<TaskMaskCapabilitiesResponse>(`/tasks/${id}/mask-capabilities`, init),
 

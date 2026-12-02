@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from yoao._http import HttpTransport, _drop_none
 from yoao.task_workflow_models import (
     NeighborAnnotations,
@@ -14,6 +16,7 @@ from yoao.task_workflow_models import (
 )
 
 IdLike = str | UUID
+_ONLINE_PARTICIPANT_IDS = TypeAdapter(list[UUID])
 
 
 class TaskContext:
@@ -65,6 +68,11 @@ class TaskContext:
     def mask_capabilities(self, task_id: IdLike) -> TaskMaskCapabilities:
         resp = self._http.request("GET", f"/tasks/{task_id}/mask-capabilities")
         return TaskMaskCapabilities.model_validate(resp.json())
+
+    def participant_presence(self, task_id: IdLike) -> list[UUID]:
+        """Return the online participant IDs for a visible task."""
+        resp = self._http.request("GET", f"/tasks/{task_id}/participant-presence")
+        return _ONLINE_PARTICIPANT_IDS.validate_python(resp.json())
 
     def predictions(
         self,

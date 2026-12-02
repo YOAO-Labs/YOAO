@@ -17,6 +17,7 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
   const search = dialog.getByRole("textbox", { name: "搜索设置" });
   await expect(dialog.getByTestId("setting-field-common.leftWidthPct")).toBeVisible();
   const canvasTab = dialog.getByRole("tab", { name: "画布与视角", exact: true });
+  await expect(canvasTab).toHaveCSS("font-size", "13px");
   await expect(canvasTab).toBeInViewport();
   expect((await canvasTab.boundingBox())!.height).toBeLessThanOrEqual(44);
   await expect(dialog.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText([
@@ -140,8 +141,11 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
   await dialog.getByRole("button", { name: "返回工作台" }).click();
   await expect(dialog).toBeHidden();
 
-  await page.goto("/settings");
   await page.setViewportSize({ width: 1440, height: 900 });
+  await trigger.click();
+  await dialog.getByRole("link", { name: "个人设置页" }).click();
+  await expect(page).toHaveURL(/\/settings(?:\?|$)/);
+  await expect(page.locator("body")).toHaveCSS("font-size", "14px");
   await page.getByRole("button", { name: "标注偏好", exact: true }).click();
   await expect(page.getByTestId(/^setting-field-/)).toHaveCount(45);
   await expect(page.getByTestId("setting-field-common.showAnnotationComments")).toHaveCount(1);

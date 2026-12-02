@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { useInspectorDockHost } from "../shell/inspectorDockHost";
 import type { DiffMode } from "../modes/types";
 import { displayClassName, getTrackColor } from "./colors";
@@ -199,7 +200,7 @@ export function VideoTrackPanel({
       )}
       {batchCount > 1 && trackFilter === "current" && (
         <div data-testid="video-track-batch-toolbar" className="grid gap-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <b className="text-xs font-semibold tabular-nums">已选 {batchCount} 条轨迹</b>
             <select
               aria-label="批量改类"
@@ -210,7 +211,7 @@ export function VideoTrackPanel({
                 onBatchRenameTracks?.(e.target.value);
                 e.target.value = "";
               }}
-              className="appearance-none min-w-24 border border-border rounded-md bg-background text-foreground text-xs py-1 px-1.5"
+              className="appearance-none min-w-24 max-w-full border border-border rounded-md bg-background text-foreground text-sm py-1 px-1.5"
             >
               <option value="" disabled hidden>
                 改类
@@ -427,7 +428,7 @@ export function VideoTrackPanel({
                         </div>
                       )}
                     </button>
-                    <div className="flex items-center gap-[7px] min-w-0">
+                    <div className="flex flex-wrap items-center gap-[7px] min-w-0">
                       <span
                         className={cn(
                           "mono",
@@ -436,7 +437,7 @@ export function VideoTrackPanel({
                       >
                         #{trackNumbers.get(ann.id) ?? "?"}
                       </span>
-                      <b className="text-sm overflow-hidden text-ellipsis whitespace-nowrap">
+                      <b className="min-w-0 break-all text-sm">
                         {displayClassName(ann.class_name)}
                       </b>
                       <span
@@ -465,7 +466,7 @@ export function VideoTrackPanel({
                     <div className="col-start-2 flex flex-wrap gap-1 min-w-0 mt-0.5">
                       <span
                         className={cn(
-                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-2xs whitespace-nowrap",
+                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-xs whitespace-nowrap",
                           outside && "text-status-danger",
                         )}
                       >
@@ -474,7 +475,7 @@ export function VideoTrackPanel({
                       <span
                         data-testid="video-track-current-source"
                         className={cn(
-                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-2xs whitespace-nowrap",
+                          "inline-flex items-center px-1.5 py-px border border-border rounded bg-muted text-muted-foreground text-xs whitespace-nowrap",
                           sourceChipClass(currentSource),
                         )}
                       >
@@ -489,42 +490,47 @@ export function VideoTrackPanel({
                           "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-lg border border-border bg-card py-0.5 pl-1.5 pr-1 shadow-md",
                           "pointer-events-none translate-x-1.5 opacity-0 transition-all duration-200 ease-out",
                           "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
+                          "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
                           actionsPinnedId === ann.id &&
                             "!pointer-events-auto !translate-x-0 !opacity-100",
                         )}
                       >
-                        <Button
-                          size="sm"
-                          title={hidden ? "显示轨迹 (H)" : "隐藏轨迹 (H)"}
-                          aria-label={hidden ? "显示轨迹" : "隐藏轨迹"}
-                          aria-pressed={hidden}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleHiddenTrack(track.track_id);
-                          }}
-                          className={cn(
-                            "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
-                            !hidden && "!opacity-55",
-                          )}
-                        >
-                          <Icon name={hidden ? "eyeOff" : "eye"} size={12} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          title={locked ? "解锁轨迹 (L)" : "锁定轨迹 (L)"}
-                          aria-label={locked ? "解锁轨迹" : "锁定轨迹"}
-                          aria-pressed={locked}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleLockedTrack(track.track_id);
-                          }}
-                          className={cn(
-                            "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
-                            !locked && "!opacity-55",
-                          )}
-                        >
-                          <Icon name={locked ? "lock" : "unlock"} size={12} />
-                        </Button>
+                        <Tooltip name={hidden ? "显示轨迹" : "隐藏轨迹"} side="top" hotkey="H">
+                          <Button
+                            size="sm"
+                            aria-keyshortcuts="H"
+                            aria-label={hidden ? "显示轨迹" : "隐藏轨迹"}
+                            aria-pressed={hidden}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleHiddenTrack(track.track_id);
+                            }}
+                            className={cn(
+                              "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
+                              !hidden && "!opacity-55",
+                            )}
+                          >
+                            <Icon name={hidden ? "eyeOff" : "eye"} size={12} />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip name={locked ? "解锁轨迹" : "锁定轨迹"} side="top" hotkey="L">
+                          <Button
+                            size="sm"
+                            aria-keyshortcuts="L"
+                            aria-label={locked ? "解锁轨迹" : "锁定轨迹"}
+                            aria-pressed={locked}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleLockedTrack(track.track_id);
+                            }}
+                            className={cn(
+                              "!w-[24px] !h-[24px] !justify-center !p-0 !rounded-md [&_svg]:!size-3",
+                              !locked && "!opacity-55",
+                            )}
+                          >
+                            <Icon name={locked ? "lock" : "unlock"} size={12} />
+                          </Button>
+                        </Tooltip>
                         <Button
                           size="sm"
                           title="重命名轨迹类别"
@@ -576,12 +582,12 @@ export function VideoTrackPanel({
               );
             })}
             {videoTracks.length === 0 && (
-              <div className="text-muted-foreground text-xs leading-relaxed">
+              <div className="text-muted-foreground text-xs">
                 暂无轨迹。暂停后画框会创建第一条轨迹。
               </div>
             )}
             {videoTracks.length > 0 && filteredVideoTracks.length === 0 && (
-              <div className="text-muted-foreground text-xs leading-relaxed">当前帧暂无轨迹。</div>
+              <div className="text-muted-foreground text-sm">当前帧暂无轨迹。</div>
             )}
           </div>
           {batchDockNode &&

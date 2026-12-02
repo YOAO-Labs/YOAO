@@ -24,7 +24,8 @@
 }
 
 .emptyStateText {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
 }
 
 .pyramidStatus {
@@ -41,7 +42,8 @@
   background: var(--sc-card);
   color: var(--sc-muted-foreground);
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
   box-shadow: var(--shadow-sm);
 }
 
@@ -77,7 +79,8 @@
   top: var(--sam-refine-top);
   transform: translateX(-100%);
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
   background: var(--sc-card);
   border: 1px solid #a855f7;
   border-radius: 4px;
@@ -91,7 +94,8 @@
 
 .samRefineKey {
   margin-left: 4px;
-  font-size: 9px;
+  font-size: var(--sc-text-xs);
+  line-height: var(--sc-leading-xs);
   opacity: 0.7;
 }
 
@@ -146,9 +150,9 @@
   background: var(--sc-card);
   color: var(--sc-muted-foreground);
   box-shadow: var(--shadow-sm);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
   font-weight: 600;
-  line-height: 1;
+  line-height: var(--sc-leading-xs);
 }
 
 .annotationCommentBadge:hover .annotationCommentBadgeBubble,

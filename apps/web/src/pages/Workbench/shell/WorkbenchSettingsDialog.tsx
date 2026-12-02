@@ -238,7 +238,6 @@ export function WorkbenchSettingsDialog({
           }
         }}
       >
-        <DialogTitle className="sr-only">工作台设置</DialogTitle>
         <Tabs
           value={category}
           onValueChange={changeCategory}
@@ -251,7 +250,7 @@ export function WorkbenchSettingsDialog({
               返回工作台
             </Button>
             <div className="flex flex-col gap-2">
-              <span className="text-sm font-semibold">工作台设置</span>
+              <DialogTitle className="text-md leading-6">工作台设置</DialogTitle>
               <div className="relative">
                 <Search
                   aria-hidden="true"
@@ -297,7 +296,7 @@ export function WorkbenchSettingsDialog({
               <Link
                 to="/settings"
                 onClick={close}
-                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
                 个人设置页 ↗
               </Link>
@@ -307,10 +306,10 @@ export function WorkbenchSettingsDialog({
           <TabsContent value={category} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-5 md:px-8 md:py-6">
               <div className="flex min-w-0 flex-col gap-1">
-                <h2 className="text-xl font-semibold">
+                <h2 className="text-sm font-semibold">
                   {searching ? "搜索结果" : WORKBENCH_SETTING_GROUPS[category].label}
                 </h2>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {searching
                     ? "搜索全部工作台设置。"
                     : WORKBENCH_SETTING_GROUPS[category].description}
@@ -330,7 +329,7 @@ export function WorkbenchSettingsDialog({
               ) : loadError ? (
                 <Empty>
                   <EmptyHeader>
-                    <EmptyTitle>无法加载设置</EmptyTitle>
+                    <EmptyTitle className="text-sm">无法加载设置</EmptyTitle>
                   </EmptyHeader>
                   <Button variant="outline" onClick={retryLoad}>
                     重试
@@ -343,7 +342,7 @@ export function WorkbenchSettingsDialog({
               ) : !resultGroups.length && !notificationSearchMatch ? (
                 <Empty>
                   <EmptyHeader>
-                    <EmptyTitle>没有找到相关设置</EmptyTitle>
+                    <EmptyTitle className="text-sm">没有找到相关设置</EmptyTitle>
                   </EmptyHeader>
                   <Button variant="outline" onClick={() => setQuery("")}>
                     清空搜索
@@ -356,7 +355,7 @@ export function WorkbenchSettingsDialog({
                       <FieldSet key={key} className="gap-0 py-3">
                         <FieldLegend
                           variant="legend"
-                          className="data-[variant=legend]:text-md mb-3 w-full border-b border-border pb-2 font-semibold"
+                          className="data-[variant=legend]:text-sm mb-3 w-full border-b border-border pb-2 font-semibold"
                         >
                           {searching && (
                             <span className="mr-1 text-xs font-normal text-muted-foreground">
@@ -392,7 +391,7 @@ export function WorkbenchSettingsDialog({
                     <FieldSet className="gap-0 py-3">
                       <FieldLegend
                         variant="legend"
-                        className="data-[variant=legend]:text-md mb-3 w-full border-b border-border pb-2 font-semibold"
+                        className="data-[variant=legend]:text-sm mb-3 w-full border-b border-border pb-2 font-semibold"
                       >
                         <span className="mr-1 text-xs font-normal text-muted-foreground">
                           通知 /
@@ -409,7 +408,7 @@ export function WorkbenchSettingsDialog({
             </div>
             <footer className="flex shrink-0 justify-between border-t border-border px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-muted-foreground md:hidden">
               <span>更改自动保存</span>
-              <Link to="/settings" onClick={close}>
+              <Link className="text-sm" to="/settings" onClick={close}>
                 个人设置页 ↗
               </Link>
             </footer>

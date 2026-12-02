@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { Switch } from "@/components/ui/Switch";
 import { cn } from "@/lib/utils";
 import { ClassPalette } from "./ClassPalette";
 import type { ClassesConfig } from "@/api/projects";
@@ -9,7 +8,6 @@ export interface ContinuousCreationControlsProps {
   toolUnitId: string;
   units: { id: string; label: string; classes: string[] }[];
   activeClass: string;
-  onEnabledChange: (enabled: boolean) => void;
   onSelectUnit: (unitId: string) => void;
   onPickClass: (cls: string) => void;
   readOnly?: boolean;
@@ -22,7 +20,7 @@ export interface ContinuousCreationControlsProps {
 }
 
 const INPUT_CLASS =
-  "w-full min-w-0 rounded-sm border border-input bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full min-w-0 rounded-sm border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 const EMPTY_CLASSES: string[] = [];
 
 export function ContinuousCreationControls({
@@ -30,7 +28,6 @@ export function ContinuousCreationControls({
   toolUnitId,
   units,
   activeClass,
-  onEnabledChange,
   onSelectUnit,
   onPickClass,
   readOnly = false,
@@ -50,20 +47,13 @@ export function ContinuousCreationControls({
   useEffect(() => setQuery(""), [toolUnitId, enabled]);
 
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="continuous-creation-controls">
-      <Switch
-        label="连续创建"
-        checked={enabled}
-        onChange={onEnabledChange}
-        disabled={readOnly || (!enabled && units.length === 0)}
-        data-testid="continuous-creation-toggle"
-      />
+    <div className="flex min-w-0 flex-col gap-2">
       {!enabled && (
         <ClassPalette classes={classes} activeClass={activeClass} {...legend} readOnly />
       )}
       {enabled && (
         <>
-          <label htmlFor={unitInputId} className="flex min-w-0 flex-col gap-1 text-xs">
+          <label htmlFor={unitInputId} className="flex min-w-0 flex-col gap-1 text-sm">
             <span className="text-muted-foreground">创建工具</span>
             <select
               id={unitInputId}
@@ -85,7 +75,7 @@ export function ContinuousCreationControls({
               ))}
             </select>
           </label>
-          <div className="text-xs text-muted-foreground">选择下一对象的类别</div>
+          <div className="text-sm text-muted-foreground">选择下一对象的类别</div>
           {classes.length > 9 && (
             <input
               aria-label="搜索创建类别"
@@ -105,7 +95,7 @@ export function ContinuousCreationControls({
                 disabled={readOnly}
                 onClick={() => onPickClass(cls)}
                 className={cn(
-                  "w-full cursor-pointer appearance-none break-words rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-xs text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "w-full cursor-pointer appearance-none break-words rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
                   activeClass === cls && "bg-muted font-medium",
                 )}
               >
@@ -113,7 +103,7 @@ export function ContinuousCreationControls({
               </button>
             ))}
             {visibleClasses.length === 0 && (
-              <div className="px-2 py-1.5 text-xs text-muted-foreground">
+              <div className="px-2 py-1.5 text-sm text-muted-foreground">
                 {query.trim() ? "没有匹配的类别" : "当前工具没有可用类别"}
               </div>
             )}

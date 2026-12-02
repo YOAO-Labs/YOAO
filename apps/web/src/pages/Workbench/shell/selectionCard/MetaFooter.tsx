@@ -35,7 +35,7 @@ function formatTime(iso: string): string {
 
 const FOOTER_CLASS = "group border-t border-border pt-1.5";
 const SUMMARY_CLASS =
-  "flex cursor-pointer select-none list-none items-center gap-1 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden hover:text-foreground";
+  "flex cursor-pointer select-none list-none items-center gap-1 text-sm text-muted-foreground [&::-webkit-details-marker]:hidden hover:text-foreground";
 const CHEV_CLASS =
   "inline-flex text-muted-foreground transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none";
 const ROWS_CLASS = "mt-1.5 grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-[3px]";
@@ -65,7 +65,7 @@ export function MetaFooter({ id, source, createdAt, updatedAt, zOrder, extra }: 
             <dt className={ROW_LABEL_CLASS}>{r.label}</dt>
             <dd
               className={r.mono ? `${ROW_VALUE_CLASS} mono` : ROW_VALUE_CLASS}
-              title={r.label === "ID" ? id : undefined}
+              title={r.label === "ID" ? id : r.value}
             >
               {r.value}
             </dd>

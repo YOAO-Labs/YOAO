@@ -179,7 +179,7 @@ describe("MaskToolbar", () => {
     await user.click(view.getByTitle("Mask 高级工具"));
     expect(screen.queryByRole("menuitem", { name: "直线切割为两个实例" })).toBeNull();
   });
-  it("阶段变化沿用工作台紧凑字号和按钮尺寸", () => {
+  it("已保存时保留紧凑按钮和状态提示", () => {
     const view = render(<MaskToolbar {...toolbarProps()} />);
 
     expect(view.getByTestId("mask-toolbar").className).toContain("px-3");
@@ -190,7 +190,6 @@ describe("MaskToolbar", () => {
       view.getByTestId("mask-secondary-action"),
     ]) {
       expect(button.className).toContain("h-6");
-      expect(button.className).toContain("text-xs");
       expect(button.className).toContain(":size-3");
     }
     expect(view.getByTitle("笔刷 (B)").parentElement?.className).toContain("[&_svg]:size-3");

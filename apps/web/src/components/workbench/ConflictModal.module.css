@@ -30,15 +30,16 @@
 
 .title {
   color: var(--sc-foreground);
-  font-size: 15px;
+  font-size: var(--sc-text-md);
+  line-height: var(--sc-leading-md);
   font-weight: 600;
 }
 
 .description {
   margin: 0 0 20px;
   color: var(--sc-body);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
 }
 
 .actions {
@@ -49,7 +50,7 @@
 
 .button {
   padding: 7px 16px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 500;
   cursor: pointer;
   border-radius: var(--radius-md);

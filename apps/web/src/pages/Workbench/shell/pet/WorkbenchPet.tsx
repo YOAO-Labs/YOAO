@@ -125,7 +125,7 @@ export function WorkbenchPet({
       {bubbleText && (
         <div
           className={cn(
-            "absolute bottom-full left-1/2 mb-1 w-max max-w-[200px] -translate-x-1/2 border bg-card px-2.5 py-1.5 text-xs text-foreground shadow-md",
+            "absolute bottom-full left-1/2 mb-1 w-max max-w-[200px] -translate-x-1/2 border bg-card px-2.5 py-1.5 text-sm text-foreground shadow-md",
             canExpand ? "rounded-md border-strong" : "rounded-lg border-border",
             mood === "warning" &&
               "border-status-caution bg-status-caution-soft text-status-caution",
@@ -137,7 +137,7 @@ export function WorkbenchPet({
             styles.bubble,
           )}
         >
-          <span className="block overflow-hidden text-ellipsis whitespace-nowrap font-medium">
+          <span className="block truncate font-medium" title={bubbleText}>
             {bubbleText}
           </span>
           {canExpand && <span className="text-muted-foreground">▸ 点我展开</span>}

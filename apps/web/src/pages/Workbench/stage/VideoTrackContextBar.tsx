@@ -62,7 +62,7 @@ const SOURCE_LABELS: Record<FrameContext["source"], string> = {
 
 const BUTTON_CLASS = "hover:translate-y-0 transition-none";
 const KEY_CLASS =
-  "rounded border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground";
+  "rounded border border-border bg-muted px-1 font-mono text-xs text-muted-foreground";
 
 export function VideoTrackContextBar({
   frameIndex,
@@ -109,7 +109,7 @@ export function VideoTrackContextBar({
                 <svg className="size-2 shrink-0" aria-hidden="true" viewBox="0 0 10 10">
                   <circle cx="5" cy="5" r="5" fill={track.color} />
                 </svg>
-                <span className="min-w-0 break-words font-medium">{track.className}</span>
+                <span className="min-w-0 break-all text-sm font-medium">{track.className}</span>
               </span>
               <span className="break-all text-muted-foreground">{track.shortId}</span>
               <span
@@ -153,7 +153,7 @@ export function VideoTrackContextBar({
               )}
             </>
           ) : (
-            <span className="text-muted-foreground">选择轨迹查看当前帧状态</span>
+            <span className="text-sm text-muted-foreground">选择轨迹查看当前帧状态</span>
           )}
           {track && (
             <div className="flex flex-wrap items-center gap-1">
@@ -202,7 +202,7 @@ export function VideoTrackContextBar({
         {trackerReview && (
           <div
             data-workbench-tracker-review
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs"
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
           >
             <span
               data-testid="video-track-review-scope"
@@ -241,7 +241,7 @@ export function VideoTrackContextBar({
           </div>
         )}
         {(shortcuts.length > 0 || (track && stickyHint)) && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-2xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
             {shortcuts.slice(0, 5).map((shortcut) => (
               <span
                 key={`${shortcut.key}:${shortcut.label}`}

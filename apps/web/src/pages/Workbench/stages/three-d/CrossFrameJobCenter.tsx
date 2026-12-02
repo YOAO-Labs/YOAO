@@ -195,14 +195,14 @@ export function CrossFrameJobCenter({
           <section className="space-y-4" aria-label="新建跨帧任务">
             <div>
               <h3 className="text-sm font-semibold text-foreground">传播 3D 框</h3>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 从当前 F{currentFrame} 传播；每个目标帧独立提交，取消会保留已完成帧。
               </p>
             </div>
 
             <fieldset className="space-y-2">
-              <legend className="text-xs font-medium text-foreground">对象范围</legend>
-              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-foreground">
+              <legend className="text-sm font-medium text-foreground">对象范围</legend>
+              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-sm text-foreground">
                 <span>已选择对象 ({selectedAnnotationIds.length})</span>
                 <input
                   type="radio"
@@ -213,7 +213,7 @@ export function CrossFrameJobCenter({
                   onChange={() => setScope("selected")}
                 />
               </label>
-              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-foreground">
+              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-sm text-foreground">
                 <span>当前帧全部框 ({boxCount})</span>
                 <input
                   type="radio"
@@ -227,13 +227,13 @@ export function CrossFrameJobCenter({
             </fieldset>
 
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-xs text-muted-foreground">
+              <label className="space-y-1 text-sm text-muted-foreground">
                 方向
                 <select
                   aria-label="传播方向"
                   value={direction}
                   onChange={(event) => setNextDirection(event.target.value as Direction)}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
                 >
                   <option value="forward" disabled={currentFrame >= sceneEndFrame}>
                     向后
@@ -243,7 +243,7 @@ export function CrossFrameJobCenter({
                   </option>
                 </select>
               </label>
-              <label className="space-y-1 text-xs text-muted-foreground">
+              <label className="space-y-1 text-sm text-muted-foreground">
                 结束帧
                 <input
                   aria-label="传播结束帧"
@@ -252,18 +252,18 @@ export function CrossFrameJobCenter({
                   max={sceneEndFrame}
                   value={targetEnd}
                   onChange={(event) => setTargetEnd(Number(event.target.value))}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
                 />
               </label>
             </div>
 
-            <label className="block space-y-1 text-xs text-muted-foreground">
+            <label className="block space-y-1 text-sm text-muted-foreground">
               冲突策略
               <select
                 aria-label="冲突策略"
                 value="skip_existing"
                 disabled
-                className="h-8 w-full rounded-md border border-border bg-muted px-2 text-xs text-foreground"
+                className="h-8 w-full rounded-md border border-border bg-muted px-2 text-sm text-foreground"
               >
                 <option value="skip_existing">跳过已有同轨迹框</option>
               </select>
@@ -274,10 +274,10 @@ export function CrossFrameJobCenter({
               {!targetValid && <span className="ml-2 text-status-danger">范围必须为 1–100 帧</span>}
             </div>
             {readOnly && (
-              <p className="text-xs text-status-caution">当前任务只读，不能启动写任务。</p>
+              <p className="text-sm text-status-caution">当前任务只读，不能启动写任务。</p>
             )}
             {sourceCount > 500 && (
-              <p className="text-xs text-status-caution">
+              <p className="text-sm text-status-caution">
                 单个任务最多传播 500 个 3D 框，请缩小已选范围。
               </p>
             )}
@@ -297,9 +297,9 @@ export function CrossFrameJobCenter({
               </Button>
             </div>
             {jobsQuery.isError ? (
-              <p className="text-xs text-status-danger">任务列表加载失败</p>
+              <p className="text-sm text-status-danger">任务列表加载失败</p>
             ) : jobs.length === 0 ? (
-              <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
+              <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
                 暂无跨帧任务
               </p>
             ) : (
@@ -312,20 +312,20 @@ export function CrossFrameJobCenter({
                       className="rounded-md border border-border bg-background p-3"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-foreground">
+                        <span className="text-sm font-medium text-foreground">
                           {frameRange(job)}
                         </span>
                         <Badge variant={job.status === "failed" ? "warning" : "outline"}>
                           {STATUS_LABEL[job.status]}
                         </Badge>
-                        <span className="ml-auto text-2xs tabular-nums text-muted-foreground">
+                        <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                           {job.progress_pct}%
                         </span>
                       </div>
                       <div className="mt-2">
                         <ProgressBar value={job.progress_pct} />
                       </div>
-                      <p className="mt-2 text-2xs text-muted-foreground">{jobSummary(job)}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">{jobSummary(job)}</p>
                       {(active || hasRetryableFrames(job)) && (
                         <div className="mt-2 flex justify-end gap-2">
                           {active && (

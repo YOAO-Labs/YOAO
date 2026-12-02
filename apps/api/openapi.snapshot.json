@@ -116460,6 +116460,60 @@
         ]
       }
     },
+    "/api/v1/tasks/{task_id}/participant-presence": {
+      "get": {
+        "description": "Return the IDs of online participants on a visible task.",
+        "operationId": "get_task_participant_presence_api_v1_tasks__task_id__participant_presence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "title": "Response Get Task Participant Presence Api V1 Tasks  Task Id  Participant Presence Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Task Participant Presence",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}/point-cloud/camera-members": {
       "get": {
         "operationId": "get_camera_members_api_v1_tasks__task_id__point_cloud_camera_members_get",

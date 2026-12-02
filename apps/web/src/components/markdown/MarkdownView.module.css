@@ -24,19 +24,19 @@
 
 .root h1 {
   margin: 0 0 14px;
-  font-size: 1.55em;
+  font-size: var(--sc-workbench-title, 1.55em);
 }
 
 .root h2 {
   margin: 20px 0 10px;
   padding-bottom: 5px;
   border-bottom: 1px solid var(--sc-border);
-  font-size: 1.3em;
+  font-size: var(--sc-workbench-body, 1.3em);
 }
 
 .root h3 {
   margin: 16px 0 8px;
-  font-size: 1.15em;
+  font-size: var(--sc-workbench-body, 1.15em);
 }
 
 .root h4,
@@ -157,7 +157,7 @@
   padding: 1px 4px;
   color: var(--sc-code-fg);
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: var(--sc-workbench-meta, 0.92em);
   background: var(--sc-code-bg);
   border: 1px solid var(--sc-border);
   border-radius: 3px;
@@ -180,7 +180,7 @@
   min-height: 29px;
   padding: 4px 7px 4px 10px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-workbench-meta, 11px);
   border-bottom: 1px solid var(--sc-border);
 }
 
@@ -198,6 +198,7 @@
   padding: 2px 6px;
   color: var(--sc-muted-foreground);
   font: inherit;
+  font-size: var(--sc-workbench-body, inherit);
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
@@ -234,7 +235,7 @@
 
 .root[data-compact="true"] .pre {
   padding: 8px;
-  font-size: 11px;
+  font-size: var(--sc-workbench-meta, 11px);
 }
 
 .pre code {
@@ -360,5 +361,5 @@
   padding-top: 8px;
   border-top: 1px solid var(--sc-border);
   color: var(--sc-muted-foreground);
-  font-size: 0.9em;
+  font-size: var(--sc-workbench-meta, 0.9em);
 }

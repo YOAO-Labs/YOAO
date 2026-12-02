@@ -40,7 +40,7 @@ export function VideoAttributesEditor({
       <div className="text-sm font-semibold">可变属性</div>
 
       <section className="grid gap-1">
-        <div className="flex items-baseline justify-between gap-2 text-xs font-semibold text-foreground">
+        <div className="flex items-baseline justify-between gap-2 text-sm font-semibold text-foreground">
           轨迹默认值
           <span className="text-xs font-normal text-muted-foreground">整条轨迹生效</span>
         </div>
@@ -55,7 +55,7 @@ export function VideoAttributesEditor({
       </section>
 
       <section className="grid gap-1">
-        <div className="flex items-baseline justify-between gap-2 text-xs font-semibold text-foreground">
+        <div className="flex items-baseline justify-between gap-2 text-sm font-semibold text-foreground">
           当前帧覆盖
           <span className="text-xs font-normal text-muted-foreground">仅 F{frameIndex} 生效</span>
         </div>
@@ -76,7 +76,7 @@ export function VideoAttributesEditor({
             </div>
           </>
         ) : (
-          <div className="text-xs text-muted-foreground">当前帧无关键帧, 无法设置逐帧覆盖</div>
+          <div className="text-sm text-muted-foreground">当前帧无关键帧, 无法设置逐帧覆盖</div>
         )}
       </section>
     </div>

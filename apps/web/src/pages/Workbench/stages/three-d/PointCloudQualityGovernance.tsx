@@ -166,17 +166,17 @@ export function PointCloudQualityGovernance({
           <FlaskConical className="size-4 text-foreground" />
           候选阈值
         </div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           只允许用既有问题安全重放的放宽方向。收紧阈值需要先运行新的质量扫描。
         </p>
         {canGovern ? (
           <>
-            <label className="mt-3 block text-xs text-muted-foreground" htmlFor="quality-scope">
+            <label className="mt-3 block text-sm text-muted-foreground" htmlFor="quality-scope">
               应用范围
             </label>
             <select
               id="quality-scope"
-              className="mt-1 h-8 w-full rounded-md border border-border bg-card px-2 text-xs text-foreground"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-card px-2 text-sm text-foreground"
               value={scope}
               onChange={(event) => setScope(event.target.value)}
             >
@@ -189,7 +189,7 @@ export function PointCloudQualityGovernance({
             </select>
             <div className="mt-3 grid grid-cols-2 gap-2">
               {THRESHOLD_FIELDS.map((field) => (
-                <label key={field.key} className="text-xs text-muted-foreground">
+                <label key={field.key} className="text-sm text-muted-foreground">
                   {field.label}
                   <input
                     aria-label={field.label}
@@ -213,7 +213,7 @@ export function PointCloudQualityGovernance({
               {createEvaluation.isPending ? "正在冻结样本…" : "生成候选评估"}
             </Button>
             {createEvaluation.isError && (
-              <p className="mt-2 text-xs text-status-danger">
+              <p className="mt-2 text-sm text-status-danger">
                 评估失败。请检查候选是否为可重放的放宽方向，以及配置 revision 是否仍为最新。
               </p>
             )}
@@ -250,16 +250,16 @@ export function PointCloudQualityGovernance({
           )}
         </div>
         {evaluationsQuery.isLoading && (
-          <p className="mt-3 text-xs text-muted-foreground">正在加载评估…</p>
+          <p className="mt-3 text-sm text-muted-foreground">正在加载评估…</p>
         )}
         {latest && targets.length === 0 && (
-          <p className="mt-3 text-xs text-muted-foreground">
+          <p className="mt-3 text-sm text-muted-foreground">
             {REASON_LABEL[String(latest.gate_reasons[0]?.reason)] ?? "候选没有可晋级的阈值变更"}
           </p>
         )}
         <div className="mt-3">
           {targets.map((target) => (
-            <div key={`${target.code}:${target.class_name ?? "all"}`} className="py-2 text-xs">
+            <div key={`${target.code}:${target.class_name ?? "all"}`} className="py-2 text-sm">
               <div className="flex items-center justify-between gap-2 font-medium text-foreground">
                 <span>
                   {RULE_LABEL[target.code] ?? target.code}
@@ -273,7 +273,7 @@ export function PointCloudQualityGovernance({
                       : "样本不足"}
                 </span>
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-1 text-muted-foreground">
+              <div className="mt-2 grid grid-cols-3 gap-1 text-xs text-muted-foreground">
                 <span>可判定 {target.baseline.decidable_count}</span>
                 <span>误报 {rate(target.candidate.observed_false_positive_rate)}</span>
                 <span>保留 {rate(target.candidate.confirmed_retention)}</span>
@@ -286,7 +286,7 @@ export function PointCloudQualityGovernance({
             </div>
           ))}
         </div>
-        <p className="mt-3 text-xs leading-5 text-muted-foreground">
+        <p className="mt-3 text-xs text-muted-foreground">
           “保留”仅表示候选仍命中多少已确认问题，不是召回率；绝对召回率需要独立 Ground Truth。
         </p>
         {latest && canGovern && latest.gate_status === "promote" && !latest.promoted_at && (
@@ -302,7 +302,7 @@ export function PointCloudQualityGovernance({
           </Button>
         )}
         {promoteEvaluation.isError && (
-          <p className="mt-2 text-xs text-status-danger">
+          <p className="mt-2 text-sm text-status-danger">
             晋级失败，baseline 可能已经变化；请基于最新配置重新评估。
           </p>
         )}

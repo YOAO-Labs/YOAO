@@ -217,6 +217,12 @@ def test_task_context_forwards_cursor_segment_track_and_prediction_filters(
     caps = TaskContext(client._http).mask_capabilities(TASK_ID)
     assert caps.reason == "task_locked" and not caps.write_enabled
 
+    participant_id = uuid4()
+    respx_mock.get(f"{API}/tasks/{TASK_ID}/participant-presence").mock(
+        return_value=httpx.Response(200, json=[str(participant_id)])
+    )
+    assert client.task_context.participant_presence(TASK_ID) == [participant_id]
+
     predictions_route = respx_mock.get(f"{API}/tasks/{TASK_ID}/predictions").mock(
         return_value=httpx.Response(
             200,

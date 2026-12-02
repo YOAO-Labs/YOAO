@@ -160,14 +160,12 @@ describe("WorkbenchSettingsDialog", () => {
     expect(overlay).toHaveClass("bg-black/25");
   });
 
-  it("highlights matched terms and keeps section legends above field labels", async () => {
+  it("highlights search matches inside the named settings group", async () => {
     mount();
     const user = userEvent.setup();
-    const legend = document.querySelector('[data-slot="field-legend"]');
-    expect(legend).toHaveAttribute("data-variant", "legend");
-    expect(legend?.className).toContain("data-[variant=legend]:text-md");
     await user.type(screen.getByRole("textbox", { name: "搜索设置" }), "Gamma");
-    expect(screen.getAllByText("Gamma", { selector: "mark" }).length).toBeGreaterThan(0);
+    const colorGroup = screen.getByRole("group", { name: /点云相机与上色/ });
+    expect(within(colorGroup).getByText("Gamma", { selector: "mark" })).toBeVisible();
   });
 
   it("writes every local experiment and both special settings without a modality filter", async () => {

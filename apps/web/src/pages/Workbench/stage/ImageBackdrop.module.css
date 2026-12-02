@@ -20,11 +20,13 @@
 }
 
 .emptyText {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
 }
 
 .retryButton {
-  font-size: 12px;
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
   padding: 4px 10px;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);

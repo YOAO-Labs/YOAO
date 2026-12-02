@@ -21,20 +21,18 @@ import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolD
 const ROOT_CLASS =
   "relative flex flex-col items-center gap-1.5 border-r border-border bg-card px-1 py-2.5";
 const TOOL_BTN_CLASS =
-  "relative flex size-[38px] shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border transition-colors";
+  "relative flex size-[38px] shrink-0 cursor-pointer appearance-none items-center justify-center gap-px rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const TOOL_BTN_IDLE = "border-transparent bg-transparent text-muted-foreground";
 const TOOL_BTN_HOVER = "hover:bg-muted hover:text-foreground";
 const TOOL_BTN_ACTIVE = "border-primary bg-primary text-primary-foreground shadow-sm";
-const TOOL_BTN_DISABLED = "cursor-not-allowed opacity-40";
+const TOOL_BTN_DISABLED = "pointer-events-none opacity-40";
 const HOTKEY_BADGE_CLASS =
-  "pointer-events-none absolute bottom-px right-[3px] text-3xs font-semibold leading-none text-muted-foreground";
+  "pointer-events-none mb-px self-end text-xs font-semibold text-muted-foreground";
 const HOTKEY_BADGE_ACTIVE = "text-primary-foreground/80";
 const DIVIDER_CLASS = "my-1.5 h-px w-[26px] shrink-0 bg-border";
 const VIDEO_SECTION_CLASS = "flex shrink-0 flex-col items-center gap-1.5";
-const VIDEO_SECTION_LABEL_CLASS =
-  "mb-0.5 text-2xs font-semibold leading-none text-muted-foreground";
-const VIDEO_SUBSECTION_LABEL_CLASS =
-  "mt-1 text-3xs font-medium leading-none tracking-wide text-muted-foreground";
+const VIDEO_SECTION_LABEL_CLASS = "mb-0.5 text-sm font-semibold text-muted-foreground";
+const VIDEO_SUBSECTION_LABEL_CLASS = "mt-1 text-sm font-medium tracking-wide text-muted-foreground";
 
 interface ToolDockProps {
   tool: ToolId;
@@ -362,8 +360,8 @@ function AdaptiveToolDock({
 
   const restoreFocus = () => {
     const fallback =
-      rootRef.current?.querySelector<HTMLButtonElement>(`[data-tool-dock-entry="${activeId}"]`) ??
-      rootRef.current?.querySelector<HTMLButtonElement>('[data-tool-dock-entry="select"]');
+      rootRef.current?.querySelector<HTMLElement>(`[data-tool-dock-entry="${activeId}"]`) ??
+      rootRef.current?.querySelector<HTMLElement>('[data-tool-dock-entry="select"]');
     (moreRef.current ?? fallback)?.focus({ preventScroll: true });
   };
   useLayoutEffect(() => {
@@ -384,6 +382,33 @@ function AdaptiveToolDock({
 
   const renderTool = (tool: DockTool) => {
     const active = tool.id === activeId;
+    const button = (
+      <button
+        type="button"
+        onClick={() => {
+          if (!tool.disabledReason) tool.onSelect();
+        }}
+        aria-label={tool.label}
+        aria-pressed={active}
+        aria-disabled={!!tool.disabledReason || undefined}
+        disabled={!!tool.disabledReason}
+        data-testid={tool.testId}
+        data-tool-dock-entry={tool.disabledReason ? undefined : tool.id}
+        data-workbench-video-tool-command={video ? "" : undefined}
+        className={cn(
+          TOOL_BTN_CLASS,
+          active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, !tool.disabledReason && TOOL_BTN_HOVER),
+          tool.disabledReason && TOOL_BTN_DISABLED,
+        )}
+      >
+        <Icon name={tool.icon} size={17} />
+        {tool.hotkey?.length === 1 && (
+          <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
+            {tool.hotkey}
+          </span>
+        )}
+      </button>
+    );
     return (
       <Tooltip
         key={tool.id}
@@ -393,29 +418,20 @@ function AdaptiveToolDock({
         side="right"
         delay={250}
       >
-        <button
-          type="button"
-          onClick={() => {
-            if (!tool.disabledReason) tool.onSelect();
-          }}
-          aria-label={tool.label}
-          aria-pressed={active}
-          aria-disabled={!!tool.disabledReason || undefined}
-          disabled={!!tool.disabledReason}
-          data-testid={tool.testId}
-          data-tool-dock-entry={tool.id}
-          data-workbench-video-tool-command={video ? "" : undefined}
-          className={cn(
-            TOOL_BTN_CLASS,
-            active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, !tool.disabledReason && TOOL_BTN_HOVER),
-            tool.disabledReason && TOOL_BTN_DISABLED,
-          )}
-        >
-          <Icon name={tool.icon} size={17} />
-          <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
-            {tool.hotkey}
+        {tool.disabledReason ? (
+          <span
+            role="group"
+            aria-label={tool.label}
+            tabIndex={0}
+            data-tool-dock-entry={tool.id}
+            data-workbench-video-tool-command={video ? "" : undefined}
+            className="inline-flex shrink-0 cursor-not-allowed rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            {button}
           </span>
-        </button>
+        ) : (
+          button
+        )}
       </Tooltip>
     );
   };
@@ -513,12 +529,7 @@ function AdaptiveToolDock({
               data-workbench-tool-menu-trigger
               data-workbench-video-tool-command={video ? "" : undefined}
               data-tool-dock-entry="more"
-              className={cn(
-                TOOL_BTN_CLASS,
-                TOOL_BTN_IDLE,
-                TOOL_BTN_HOVER,
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              )}
+              className={cn(TOOL_BTN_CLASS, TOOL_BTN_IDLE, TOOL_BTN_HOVER)}
             >
               <Icon name="more" size={17} />
             </button>
@@ -543,7 +554,7 @@ function AdaptiveToolDock({
                   {(index === 0 || overflowTools[index - 1].group !== tool.group) && (
                     <>
                       {index > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuLabel className="text-xs text-muted-foreground">
+                      <DropdownMenuLabel className="text-sm text-muted-foreground">
                         {GROUP_LABELS[tool.group]}
                       </DropdownMenuLabel>
                     </>
@@ -565,7 +576,7 @@ function AdaptiveToolDock({
                       {tool.disabledReason && (
                         <span
                           id={`dock-tool-reason-${tool.id}`}
-                          className="block text-xs text-muted-foreground"
+                          className="block text-sm text-muted-foreground"
                         >
                           {tool.disabledReason}
                         </span>

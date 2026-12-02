@@ -26,7 +26,7 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
         <Icon name={model.emptyState.icon} size={40} />
-        <div className="text-md">{model.emptyState.message}</div>
+        <div className="text-sm">{model.emptyState.message}</div>
         <Button onClick={model.emptyState.onBack}>
           <Icon name="chevLeft" size={12} />
           返回
@@ -49,7 +49,7 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
               model.issueSection.stageKind !== "3d" &&
               !model.issueSection.issuePinsComplete && (
                 <div
-                  className="absolute bottom-8 right-4 z-workbench-top flex max-w-sm items-center gap-2 rounded border border-border bg-card px-2 py-1.5 text-xs text-muted-foreground shadow-lg"
+                  className="absolute bottom-8 right-4 z-workbench-top flex max-w-sm items-center gap-2 rounded border border-border bg-card px-2 py-1.5 text-sm text-muted-foreground shadow-lg"
                   role="status"
                   data-testid="issue-pin-coverage"
                   data-status={model.issueSection.issuePinsError ? "error" : "loading"}
@@ -73,7 +73,7 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
             {model.issueSection?.stageKind === "video" &&
               model.issueSection.issueNavigation.status !== "idle" && (
                 <div
-                  className="absolute bottom-20 right-4 z-workbench-top flex max-w-sm items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg"
+                  className="absolute bottom-20 right-4 z-workbench-top flex max-w-sm items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground shadow-lg"
                   role="status"
                   aria-live="polite"
                   data-testid="issue-frame-navigation"
@@ -135,7 +135,7 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
               >
                 <Icon name="flag" size={14} />
                 {(count === null || count > 0) && (
-                  <span className="absolute -right-1 -top-1 min-w-4 rounded-[10px] bg-status-caution-soft px-1.5 py-px text-center text-2xs text-status-caution">
+                  <span className="absolute -right-1 -top-1 min-w-4 rounded-[10px] bg-status-caution-soft px-1.5 py-px text-center text-xs text-status-caution">
                     {model.issueSection.openIssueCountError ? "?" : (count ?? "…")}
                   </span>
                 )}

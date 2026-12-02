@@ -26,6 +26,7 @@ test("快捷键面板：几何、搜索、改绑、冲突与焦点恢复", async
   expect(Math.abs(width - 1120)).toBeLessThanOrEqual(2);
   const search = dialog.getByRole("textbox", { name: "搜索快捷键" });
   await expect(search).toBeFocused();
+  await expect(search).toHaveCSS("font-size", "13px");
   const tabs = dialog.getByRole("tablist", { name: "快捷键分类" });
   await expect(tabs.getByRole("tab")).toHaveText([
     "常用",
@@ -74,7 +75,8 @@ test("快捷键面板：几何、搜索、改绑、冲突与焦点恢复", async
   await expect(boxTool).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Shift+g");
   await expect(boxTool).toHaveAttribute("aria-pressed", "true");
-  await expect(boxTool).toContainText("Shift+G");
+  await boxTool.focus();
+  await expect(page.getByRole("tooltip")).toContainText("Shift+G");
 
   await trigger.click();
   await expect(dialog).toBeVisible();

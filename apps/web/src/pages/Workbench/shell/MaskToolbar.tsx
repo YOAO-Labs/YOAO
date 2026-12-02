@@ -204,7 +204,7 @@ export function MaskToolbar({
         <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <Icon name="brush" size={13} />
         </span>
-        <b className="text-xs font-semibold tracking-wide">Mask 编辑</b>
+        <b className="text-sm font-semibold tracking-wide">Mask 编辑</b>
         <span
           className={cn(
             "rounded-full bg-muted px-2 py-0.5 text-xs font-medium",
@@ -225,7 +225,7 @@ export function MaskToolbar({
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2" data-testid="mask-toolbar-controls">
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <ToggleGroup
             type="single"
             value={tool}
@@ -292,7 +292,7 @@ export function MaskToolbar({
                 填充命中孔洞
               </DropdownMenuItem>
               <DropdownMenuLabel className="flex items-center gap-2 font-normal">
-                <span className="text-xs text-muted-foreground">面积阈值</span>
+                <span className="text-sm text-muted-foreground">面积阈值</span>
                 <Input
                   type="number"
                   min={1}
@@ -416,7 +416,7 @@ export function MaskToolbar({
                 {largeCanvas ? "形态学（当前视口 ROI）" : "形态学"}
               </DropdownMenuLabel>
               <DropdownMenuLabel className="flex items-center gap-2 font-normal">
-                <span className="text-xs text-muted-foreground">半径</span>
+                <span className="text-sm text-muted-foreground">半径</span>
                 <Input
                   type="number"
                   min={1}
@@ -496,7 +496,7 @@ export function MaskToolbar({
                 className="h-5 min-w-12 flex-1 border-0 px-0 py-0 shadow-none"
                 data-testid="mask-radius-slider"
               />
-              <span className="mono min-w-8 text-right text-2xs tabular-nums text-foreground">
+              <span className="mono min-w-8 text-right text-sm tabular-nums text-foreground">
                 {radius}px
               </span>
             </Field>
@@ -533,30 +533,30 @@ export function MaskToolbar({
         </div>
       </div>
       {!canEdit && editBlockReason && (
-        <span className="basis-full text-2xs text-status-caution" role="status">
+        <span className="basis-full text-sm text-status-caution" role="status">
           不可编辑：{MASK_EDIT_BLOCK_REASON_LABELS[editBlockReason]}
         </span>
       )}
       {largeCanvas && (
-        <span className="basis-full text-2xs text-muted-foreground" role="status">
+        <span className="basis-full text-sm text-muted-foreground" role="status">
           大画布分块模式：形态学仅作用当前视口，全图扫描工具已禁用
         </span>
       )}
       {tool === "slice_mask" && !instanceOperationPreview && (
-        <span className="basis-full text-2xs text-muted-foreground" role="status">
+        <span className="basis-full text-xs text-muted-foreground" role="status">
           拖动两点定义直线，松手预览两块；较大块保留来源，像素相等时沿切线左侧保留。
         </span>
       )}
 
       {operationPreview && (
-        <div className="flex basis-full items-center gap-2 rounded-md border border-border bg-muted px-2 py-1">
-          <span className="text-2xs font-medium text-foreground">
+        <div className="flex basis-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-2 py-1">
+          <span className="text-sm font-medium text-foreground">
             {operationLabel[operationPreview.name] ?? operationPreview.name}
           </span>
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             变化 {operationPreview.report.changedPixels} px
           </span>
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             面积 {operationPreview.report.beforeArea}→{operationPreview.report.afterArea}· 组件{" "}
             {operationPreview.report.beforeComponents}→{operationPreview.report.afterComponents}·
             孔洞 {operationPreview.report.beforeHoles}→{operationPreview.report.afterHoles}
@@ -565,7 +565,7 @@ export function MaskToolbar({
       )}
       {instanceOperationPreview && (
         <div className="flex max-w-3xl basis-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-2 py-1">
-          <span className="text-2xs font-medium text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {instanceOperationPreview.plan.kind === "copy_component"
               ? "复制组件"
               : instanceOperationPreview.plan.kind === "copy_keyframe"
@@ -578,12 +578,12 @@ export function MaskToolbar({
                       ? "直线切割"
                       : "拆分组件"}
           </span>
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {instanceOperationPreview.plan.sourceCount} 个来源 →{" "}
             {instanceOperationPreview.plan.resultCount} 个结果
           </span>
           {instancePreviewDetail && (
-            <span className="text-2xs text-muted-foreground">{instancePreviewDetail}</span>
+            <span className="text-xs text-muted-foreground">{instancePreviewDetail}</span>
           )}
           {instancePreviewRows.length > 0 && (
             <div
@@ -591,7 +591,7 @@ export function MaskToolbar({
               aria-label="受影响 Mask 对象"
             >
               {instancePreviewRows.map((row) => (
-                <span key={row.annotationId} className="text-2xs text-muted-foreground">
+                <span key={row.annotationId} className="text-xs text-muted-foreground">
                   {row.annotationId.slice(0, 8)}·v{row.version ?? "?"}
                   {row.changedPixels === null ? "" : `·${row.changedPixels}px`}·
                   {row.status === "delete"
@@ -605,7 +605,7 @@ export function MaskToolbar({
               ))}
             </div>
           )}
-          <span className="text-2xs text-status-caution">待原子提交</span>
+          <span className="text-xs text-status-caution">待原子提交</span>
         </div>
       )}
       {instanceCommitError && (
@@ -613,7 +613,7 @@ export function MaskToolbar({
           className="flex basis-full items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1"
           role="alert"
         >
-          <span className="text-2xs text-destructive">
+          <span className="text-sm text-destructive">
             <CopyableError message={instanceCommitError} />
           </span>
         </div>
@@ -623,7 +623,7 @@ export function MaskToolbar({
           className="flex basis-full items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1"
           role="alert"
         >
-          <span className="text-2xs text-destructive">
+          <span className="text-sm text-destructive">
             高级操作失败：
             <CopyableError
               message={
@@ -644,11 +644,11 @@ export function MaskToolbar({
           role="status"
           aria-live="polite"
           data-testid="mask-action-hint"
-          className="min-w-0 flex-1 text-2xs leading-relaxed text-muted-foreground"
+          className="min-w-0 flex-1 text-xs text-muted-foreground"
         >
           {actions.hint}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button
             data-testid="mask-secondary-action"
             type="button"
@@ -702,7 +702,7 @@ export function MaskToolbar({
         <>
           <CurrentToolIcon className="size-3.5 text-primary" />
           {(tool === "brush" || tool === "erase") && (
-            <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
               {radius}
               <span className="ml-0.5">px</span>
             </span>

@@ -5,10 +5,10 @@ import { ActionBar } from "./selectionCard/ActionBar";
 import { VideoTrackComposeDialog, type VideoTrackGapMode } from "../stage/VideoTrackComposeDialog";
 
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
-const SUMMARY_CLASS = "flex items-center justify-between gap-2 text-sm text-foreground";
-const COUNT_CLASS = "text-foreground tabular-nums";
+const SUMMARY_CLASS = "flex flex-wrap items-center justify-between gap-2 text-sm text-foreground";
+const COUNT_CLASS = "text-xs text-foreground tabular-nums";
 const SELECT_CLASS =
-  "appearance-none min-w-24 border border-border rounded-md bg-background text-foreground text-xs py-1 px-1.5";
+  "appearance-none min-w-24 max-w-full border border-border rounded-md bg-background text-foreground text-sm py-1 px-1.5";
 
 export interface VideoTrackBatchCardContentProps {
   count: number;

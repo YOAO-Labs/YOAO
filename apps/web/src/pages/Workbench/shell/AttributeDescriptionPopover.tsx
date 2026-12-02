@@ -24,7 +24,7 @@ export default function AttributeDescriptionPopover({
         <PopoverTrigger
           onClick={(e) => e.stopPropagation()}
           aria-label={`查看说明：${description.slice(0, 50)}`}
-          className="inline-flex size-3.5 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-micro font-semibold text-muted-foreground"
+          className="inline-flex size-5 shrink-0 cursor-help appearance-none items-center justify-center rounded-full border border-border bg-muted p-0 text-sm font-semibold text-muted-foreground"
         >
           i
         </PopoverTrigger>
@@ -34,7 +34,7 @@ export default function AttributeDescriptionPopover({
           collisionPadding={8}
           initialFocus="none"
           aria-label="属性说明"
-          className="z-workbench-modal min-w-[180px] max-w-[280px] rounded border border-border bg-card px-2.5 py-2 text-xs leading-normal text-foreground shadow-lg outline-none [pointer-events:auto]"
+          className="z-workbench-modal min-w-[180px] max-w-[280px] rounded border border-border bg-card px-2.5 py-2 text-xs text-foreground shadow-lg outline-none [pointer-events:auto]"
         >
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}

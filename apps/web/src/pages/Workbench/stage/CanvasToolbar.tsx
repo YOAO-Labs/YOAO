@@ -36,7 +36,7 @@ export function CanvasToolbar({
       className="absolute top-3 right-3 flex items-center gap-2 px-2.5 py-1.5 bg-card border border-border rounded-md shadow-md z-local-5"
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <span className="text-xs text-muted-foreground">颜色</span>
+      <span className="text-sm text-muted-foreground">颜色</span>
       {SWATCHES.map((c) => (
         <button
           key={c.value}

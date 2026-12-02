@@ -45,6 +45,42 @@ test("collapsed metadata leaves the track clear; expanded transport remains anch
   await expect(page.getByRole("button", { name: "展开时间轴详情" })).toBeFocused();
 });
 
+test("six-digit frame ruler stays legible as the timeline narrows without changing frame steps", async ({
+  page,
+}) => {
+  await page.goto(`${fixture}?long`);
+  await page.getByRole("button", { name: "展开时间轴详情" }).click();
+  const bar = page.getByTestId("video-timeline-bottom-bar");
+  const ticks = page.getByTestId("video-timeline-details").getByText(/^(?:0|[1-9]\d{4,})$/);
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.getByTestId("video-time-readout")).toHaveCSS("font-size", "12px");
+    await expect
+      .poll(() =>
+        ticks.evaluateAll((elements) => {
+          const boxes = elements
+            .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+            .map((el) => {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              return { rect: range.getBoundingClientRect(), size: getComputedStyle(el).fontSize };
+            })
+            .sort((a, b) => a.rect.left - b.rect.left);
+          return (
+            boxes.length >= 2 &&
+            boxes.every(
+              ({ rect, size }, index) =>
+                size === "12px" && rect.left >= (boxes[index - 1]?.rect.right ?? -Infinity),
+            )
+          );
+        }),
+      )
+      .toBe(true);
+  }
+  await bar.getByRole("button", { name: "下一帧", exact: true }).click();
+  await expect(bar.getByText("F 987654 / 987654", { exact: true })).toBeVisible();
+});
+
 for (const [purpose, draft] of [
   ["chapter-draft", "video-timeline-chapter-draft"],
   ["propagate-range", "video-timeline-propagate-draft"],

@@ -5644,7 +5644,7 @@ export function useWorkbenchShellModel({
                 </span>
                 <button
                   type="button"
-                  className="rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="rounded-sm px-1.5 py-0.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() => setContinuousEnabled(false)}
                 >
                   退出连续创建

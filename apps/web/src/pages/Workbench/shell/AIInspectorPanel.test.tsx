@@ -175,12 +175,13 @@ describe("AIInspectorPanel", () => {
 
   it("open=false → 不渲染任何内容", () => {
     renderUI({ open: false });
-    expect(screen.queryByText("标注详情")).toBeNull();
+    expect(screen.queryByTestId("ai-inspector-panel")).not.toBeInTheDocument();
   });
 
-  it("open=true → 渲染面板标题", () => {
+  it("open=true → 面板内不重复显示 Dockview 标签标题", () => {
     renderUI();
-    expect(screen.getByText("标注详情")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-inspector-panel")).toBeVisible();
+    expect(screen.queryByText("标注详情")).not.toBeInTheDocument();
   });
 
   it("AI 待审与人工标题在空列表时仍常驻并显示 0", () => {

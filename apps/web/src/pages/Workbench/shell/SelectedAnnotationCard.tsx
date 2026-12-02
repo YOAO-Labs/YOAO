@@ -20,23 +20,23 @@ const COLLAPSE_EXIT_MS = 160;
 const SHELL_CLASS = "z-popover-elevated";
 const PET_LINKED_SHELL_CLASS = `z-overlay-high ring-1 ring-border-strong shadow-xl ${petStyles.carriedPanel}`;
 const TAB_CLASS =
-  "group fixed left-[var(--selection-tab-x)] top-[var(--selection-tab-y)] z-popover-elevated grid h-10 w-[var(--selection-tab-w)] cursor-grab touch-none select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-border bg-card px-2 text-xs text-foreground shadow-lg transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-px hover:border-strong hover:bg-muted hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:translate-y-0 active:scale-[0.99] motion-reduce:transition-none";
+  "group fixed left-[var(--selection-tab-x)] top-[var(--selection-tab-y)] z-popover-elevated grid h-10 w-[var(--selection-tab-w)] cursor-grab touch-none select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-border bg-card px-2 text-sm text-foreground shadow-lg transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-px hover:border-strong hover:bg-muted hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:translate-y-0 active:scale-[0.99] motion-reduce:transition-none";
 const TAB_DRAGGING_CLASS = "cursor-grabbing border-strong shadow-xl";
 const TAB_ICON_CLASS =
   "inline-flex size-6 flex-none items-center justify-center rounded border border-border bg-muted text-foreground transition-[border-color,background-color] duration-200 group-hover:border-strong group-hover:bg-card";
 const TAB_TITLE_CLASS =
-  "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold leading-4 text-foreground";
+  "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold text-foreground";
 const TAB_ACTION_CLASS =
   "inline-flex size-5 flex-none items-center justify-center rounded border border-border bg-card text-muted-foreground transition-[background-color,border-color,color] duration-200 group-hover:border-strong group-hover:text-foreground";
 const PANEL_HEADER_CLASS = "inline-flex min-w-0 items-center gap-2";
 const PANEL_HEADER_ICON_CLASS =
   "inline-flex size-6 flex-none items-center justify-center rounded border border-strong bg-secondary text-secondary-foreground";
 const PANEL_HEADER_TEXT_CLASS = "flex min-w-0 flex-col";
-const PANEL_HEADER_META_CLASS = "text-[11px] leading-3 text-muted-foreground";
+const PANEL_HEADER_META_CLASS = "text-xs text-muted-foreground";
 const PANEL_HEADER_TITLE_CLASS =
-  "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-semibold text-foreground";
+  "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold text-foreground";
 const BODY_CLASS = "px-3 py-2.5";
-const SUMMARY_CLASS = "m-0 text-xs leading-[1.5] text-muted-foreground";
+const SUMMARY_CLASS = "m-0 text-sm text-muted-foreground";
 
 type SelectionCardStyle = CSSProperties & {
   "--selection-tab-x"?: string;
@@ -190,7 +190,9 @@ export function SelectedAnnotationCard({
         <span className={TAB_ICON_CLASS} aria-hidden="true">
           <Icon name="tag" size={14} />
         </span>
-        <span className={TAB_TITLE_CLASS}>{title}</span>
+        <span className={TAB_TITLE_CLASS} title={title}>
+          {title}
+        </span>
         <span className={TAB_ACTION_CLASS} aria-hidden="true">
           <Icon name="chevUp" size={13} />
         </span>
@@ -235,7 +237,9 @@ export function SelectedAnnotationCard({
           </span>
           <span className={PANEL_HEADER_TEXT_CLASS}>
             <span className={PANEL_HEADER_META_CLASS}>选中对象</span>
-            <span className={PANEL_HEADER_TITLE_CLASS}>{title}</span>
+            <span className={PANEL_HEADER_TITLE_CLASS} title={title}>
+              {title}
+            </span>
           </span>
         </div>
       }
