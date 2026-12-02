@@ -59,10 +59,10 @@ from app.services.identity_contracts import IdentityActorFacts
 from app.services.workspace_read_relations import project_facts, project_rows
 
 from app.services.labeling_core_read_relations import (
-    VideoTaskDecisionBusy,
+    TaskDecisionBusy,
     get_core_row,
     lock_task_for_core_read,
-    lock_task_for_video_decision,
+    lock_task_for_decision,
     task_row,
 )
 
@@ -254,10 +254,10 @@ async def _lock_task_for_job_mutation(
                 db, task_id, nowait=True, populate_existing=True
             )
         else:
-            task = await lock_task_for_video_decision(
+            task = await lock_task_for_decision(
                 db, task_id, project_id=decision_project_id
             )
-    except VideoTaskDecisionBusy as exc:
+    except TaskDecisionBusy as exc:
         raise HTTPException(409, detail={"reason": "task_busy"}) from exc
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) in {"55P03", "40P01", "40001"}:

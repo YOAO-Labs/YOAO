@@ -34,12 +34,12 @@ from yoao_workspace_contract.access import ProjectAccess
 from app.services.project_access import lock_current_project_access
 from app.services.task_lock import TaskLockService
 from app.services.labeling_core_read_relations import (
-    VideoTaskDecisionBusy,
+    TaskDecisionBusy,
     get_core_row,
     lock_annotation_rows_for_core_read,
     lock_batch_rows_for_core_read,
     lock_task_for_core_read,
-    lock_task_for_video_decision,
+    lock_task_for_decision,
     task_row,
 )
 
@@ -201,7 +201,7 @@ async def _locked_core_row(db: AsyncSession, operation, *, reason: str):
     """Map contention from a fixed Labeling row-lock capability."""
     try:
         return await operation()
-    except VideoTaskDecisionBusy as exc:
+    except TaskDecisionBusy as exc:
         raise _conflict(reason) from exc
     except DBAPIError as exc:
         sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(
@@ -430,7 +430,7 @@ async def lock_labeling_write(
             )
             task = await _locked_core_row(
                 db,
-                lambda: lock_task_for_video_decision(
+                lambda: lock_task_for_decision(
                     db, scope.task_id, project_id=scope.project_id
                 ),
                 reason="task_busy",
