@@ -972,7 +972,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 799,
+  "operation_count": 800,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -25394,6 +25394,61 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NeighborsResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /api/v1/tasks/{task_id}/participant-presence",
+      "method": "GET",
+      "path": "/api/v1/tasks/{task_id}/participant-presence",
+      "operation_id": "get_task_participant_presence_api_v1_tasks__task_id__participant_presence_get",
+      "summary": "Get Task Participant Presence",
+      "description": "Return the IDs of online participants on a visible task.",
+      "tags": [
+        "tasks"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "task_context.participant_presence"
+      ],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Task Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Task Participant Presence Api V1 Tasks  Task Id  Participant Presence Get",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
               }
             }
           }
@@ -71193,6 +71248,32 @@
       "cli_aliases": [
         "task-context.neighbors"
       ]
+    },
+    {
+      "name": "task_context.participant_presence",
+      "module": "yoao.task_context",
+      "class": "TaskContext",
+      "method": "participant_presence",
+      "parameters": [
+        {
+          "name": "task_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "list[UUID]",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "GET /api/v1/tasks/{task_id}/participant-presence"
+      ],
+      "api_operations": [
+        "GET /api/v1/tasks/{task_id}/participant-presence"
+      ],
+      "calls": [],
+      "external_http": false
     },
     {
       "name": "task_context.predictions",

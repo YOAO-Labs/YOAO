@@ -53,6 +53,7 @@
 
 ### Changed
 
+- 标注和审核工作台的顶栏改用头像组显示任务负责人。在线成员的头像带绿点，悬停可查看姓名和角色。
 - 图片标注工作台的「连续创建」开关与当前工具名称同一行显示，无需先选择矩形框工具。
 - 图片标注工作台的「连续创建」开关移到「角点 / 中心」右侧，可在同一行操作。
 - 完成后端边界状态机收敛、Python SDK TUI 刷新状态机统一与数据库状态形状契约 CI 架构守卫（`ISM-19`、`ISM-20` 后端、`ISM-23` TUI，迁移 `bo0534`）：消除 `SampleEvaluationRun` 在 `lost` 叠加删除请求时的围栏／清理死锁并避免 `retry_run` 重复将同一 `async_job` 标失败；为 `ActiveLearningCandidate`、`TrainingDatasetVersion`、`BugReport` 与 `AnnotationComment` 补齐跨列及状态值域 PostgreSQL `CHECK` 约束；为 `TrainingDatasetService.dispatch_dataset()` 写入 `dispatch_state` 与启动恢复 Beat 任务（`recover-pending-training-datasets`）闭合崩溃滞留 `pending` 窗口；`BugReport` 终态重开统一清空 `fixed_at`／`fixed_in_version`／`resolution`／`duplicate_of_id` 并将每日重开 Redis 配额扣减移至数据库提交成功后执行；对齐 `BugReport` 与 `AnnotationComment` 的 `annotation_feedbacks` 镜像状态更新与软删；Python SDK `TuiApp` 将任务与训练轮询状态统一收敛至 `RefreshSlot` 显式状态机；新增后端数据库状态形状契约 CI 测试（`test_db_state_shape_contracts.py`），以只减不增基线白名单锁定全部生命周期表的状态值域与跨列形状约束。

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.user import User
 from app.services.system_settings_service import SystemSettingsService
 from app.workers.presence import mark_inactive_offline_with_session
+from tests.factory import create_project, create_task
 
 
 pytestmark = pytest.mark.asyncio
@@ -78,6 +79,46 @@ async def test_heartbeat_updates_last_seen_at(httpx_client, annotator):
     assert profile.status_code == 200, profile.text
     assert profile.json()["status"] == "online"
     assert profile.json()["last_seen_at"] is not None
+
+
+async def test_task_presence_reports_only_online_participants_to_visible_viewers(
+    httpx_client, db_session, super_admin, auth_headers, annotator, reviewer
+):
+    owner, _ = super_admin
+    assignee, assignee_token = annotator
+    review_user, reviewer_token = reviewer
+    project = await create_project(db_session, owner_id=owner.id)
+    task = await create_task(db_session, project_id=project.id)
+    empty_task = await create_task(db_session, project_id=project.id)
+    task.assignee_id = assignee.id
+    task.reviewer_id = review_user.id
+    await db_session.flush()
+
+    url = f"/api/v1/tasks/{task.id}/participant-presence"
+    response = await httpx_client.get(url, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+
+    for headers in (auth_headers, {"Authorization": f"Bearer {assignee_token}"}):
+        heartbeat = await httpx_client.post(
+            "/api/v1/auth/me/heartbeat", headers=headers
+        )
+        assert heartbeat.status_code == 204, heartbeat.text
+
+    response = await httpx_client.get(url, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == [str(assignee.id)]
+
+    forbidden = await httpx_client.get(
+        url, headers={"Authorization": f"Bearer {reviewer_token}"}
+    )
+    assert forbidden.status_code == 404, forbidden.text
+
+    empty = await httpx_client.get(
+        f"/api/v1/tasks/{empty_task.id}/participant-presence", headers=auth_headers
+    )
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == []
 
 
 async def test_mark_inactive_offline_flips_stale_users(db_session: AsyncSession):

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
-import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { SkipTaskModal, type SkipReason } from "./SkipTaskModal";
 import { BatchStatusBadge } from "@/components/badges/BatchStatusBadge";
 import { useTheme } from "@/hooks/useTheme";
@@ -12,6 +11,7 @@ import type { VideoSegment } from "@/api/videoTracker";
 import type { GuardedNavigate } from "@/utils/workbenchNavigation";
 import type { WorkspaceSide, WorkspaceSideState } from "../layout/workbenchLayoutExecutor";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
+import { TaskParticipantAvatars } from "./TaskParticipantAvatars";
 
 const NotificationsPopover = lazy(() =>
   import("@/components/shell/NotificationsPopover").then((m) => ({
@@ -276,18 +276,17 @@ export function Topbar({
                 {indexLabel}
               </span>
             )}
-            <div className="flex shrink-0 items-center gap-2.5 @max-[1400px]:hidden">
-              {batchStatus === "pre_annotated" && <BatchStatusBadge status="pre_annotated" />}
-              {(task?.assignee || task?.reviewer) && (
+            {batchStatus === "pre_annotated" && (
+              <div className="shrink-0 @max-[1400px]:hidden">
+                <BatchStatusBadge status="pre_annotated" />
+              </div>
+            )}
+            {(task?.assignee || task?.reviewer) && (
+              <div className="flex shrink-0 items-center gap-2.5 @max-[900px]:hidden">
                 <span className="shrink-0 w-px h-4 bg-border" />
-              )}
-              {task?.assignee && (
-                <AssigneeAvatarStack users={[task.assignee]} label="标注" max={1} />
-              )}
-              {task?.reviewer && (
-                <AssigneeAvatarStack users={[task.reviewer]} label="审核" max={1} />
-              )}
-            </div>
+                <TaskParticipantAvatars task={task} />
+              </div>
+            )}
             {videoSegmentSelect}
           </div>
           <span className="shrink-0 w-px h-4 bg-border @max-[700px]:hidden" />
