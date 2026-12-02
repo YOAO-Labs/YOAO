@@ -1894,7 +1894,7 @@ export function ImageStage({
         <div
           role="status"
           data-testid="polygon-auto-points-status"
-          className="pointer-events-none absolute bottom-3 left-3 z-local-overlay rounded border border-border bg-card px-3 py-2 text-2xs text-muted-foreground"
+          className="pointer-events-none absolute bottom-3 left-3 z-local-overlay rounded border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
         >
           {(polygonDraft?.points.length ?? 0) >= POLYGON_AUTO_POINT_LIMIT
             ? "已达 20,000 点，自动落点已暂停；Backspace 撤一点，Esc 取消草稿"
@@ -3055,7 +3055,7 @@ export function ImageStage({
         </Stage>
         {rasterMaskIssues.length > 0 && (
           <div
-            className="pointer-events-auto absolute right-3 top-3 z-popover max-w-80 rounded-md border border-border bg-card p-2 text-xs text-foreground shadow-md"
+            className="pointer-events-auto absolute right-3 top-3 z-popover max-w-80 rounded-md border border-border bg-card p-2 text-sm text-foreground shadow-md"
             role="status"
             aria-label="Mask 加载状态"
           >

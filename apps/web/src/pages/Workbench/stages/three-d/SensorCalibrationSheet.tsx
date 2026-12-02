@@ -294,7 +294,7 @@ export function SensorCalibrationSheet({
         <SheetHeader>
           <div className="flex flex-wrap items-start justify-between gap-3 pr-12">
             <div className="flex min-w-0 flex-col gap-1">
-              <SheetTitle>相机标定</SheetTitle>
+              <SheetTitle className="text-md">相机标定</SheetTitle>
               <SheetDescription>
                 {cameraName} · {cameraRole}
               </SheetDescription>

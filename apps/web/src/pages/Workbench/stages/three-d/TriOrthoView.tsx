@@ -28,8 +28,8 @@ const TRI_OVERLAY_INTERACTIVE =
 const TRI_OVERLAY_INACTIVE = "pointer-events-none";
 const TRI_ANGLE_HUD =
   "absolute left-1/2 top-1/2 z-local-3 min-w-[104px] flex items-baseline justify-center gap-[7px] px-2.5 py-1.5 -translate-x-1/2 -translate-y-1/2 border border-canvas-selection rounded-sm bg-black/56 shadow-[0_0_14px_var(--sc-canvas-selection)]/20 text-canvas-selection font-mono pointer-events-none before:absolute before:left-2 before:right-2 before:h-px before:top-1 before:bg-canvas-selection/45 before:content-[''] after:absolute after:left-2 after:right-2 after:h-px after:bottom-[3px] after:bg-canvas-selection/45 after:content-['']";
-const TRI_ANGLE_LABEL = "text-2xs text-muted-foreground";
-const TRI_ANGLE_VALUE = "text-ui font-semibold text-canvas-selection";
+const TRI_ANGLE_LABEL = "text-xs text-muted-foreground";
+const TRI_ANGLE_VALUE = "text-xs font-semibold text-canvas-selection";
 
 interface TriOrthoViewProps {
   view: TriView;

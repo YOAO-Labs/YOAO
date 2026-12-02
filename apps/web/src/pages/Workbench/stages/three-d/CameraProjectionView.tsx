@@ -25,7 +25,7 @@ const CAMERA_IMG = "block";
 const CAMERA_IMG_THUMBNAIL = "h-auto w-[190px] object-cover";
 const CAMERA_IMG_EXPANDED = "h-[70vh] w-auto max-w-full object-contain";
 const CAMERA_LOADING =
-  "absolute inset-0 flex items-center justify-center text-xs text-muted-foreground";
+  "absolute inset-0 flex items-center justify-center text-sm text-muted-foreground";
 const CAMERA_FIGCAPTION = "mt-1 text-xs text-muted-foreground text-center";
 
 interface CameraProjectionViewProps {
@@ -928,7 +928,7 @@ export function CameraProjectionView({
         />
       </div>
       <figcaption className={`${CAMERA_FIGCAPTION} ${fitToPanel ? "break-words" : ""}`}>
-        {name}
+        <span className="text-sm">{name}</span>
         {bestForSelected && " · 正对"}
         {calibration ? "" : " · 无标定"}
         {seedMode && calibration && (interactionDisabled ? " · 正在保存" : " · 拖框种 3D 框")}

@@ -247,7 +247,10 @@ describe("VideoPlaybackOverlay", () => {
     const zoomControls = within(bottomBar).getByTestId("video-timeline-zoom-controls");
     const toggle = within(bottomBar).getByTestId("video-timeline-toggle");
     expect(playbackControls).toBeInTheDocument();
-    expect(within(bottomBar).getByTitle("播放 / 暂停 (Space)")).toBeInTheDocument();
+    expect(within(bottomBar).getByRole("button", { name: "播放 / 暂停" })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Space",
+    );
     expect(within(bottomBar).getByTestId("video-timeline-navigator")).toBeInTheDocument();
     expect(within(playbackControls).queryByTestId("video-timeline-zoom-in")).toBeNull();
     expect(zoomControls.nextElementSibling).toBe(toggle);

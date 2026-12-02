@@ -20,7 +20,7 @@ const AXIS_X = "text-chart-rose";
 const AXIS_Y = "text-chart-emerald";
 const AXIS_Z = "text-canvas-selection";
 const TRI_EMPTY =
-  "absolute inset-0 z-local-3 flex items-center justify-center text-center p-3 bg-card text-xs text-muted-foreground leading-relaxed";
+  "absolute inset-0 z-local-3 flex items-center justify-center text-center p-3 bg-card text-sm text-muted-foreground";
 
 const VIEWS: TriView[] = ["top", "side", "front"];
 const TRI_LABEL: Record<TriView, string> = {
