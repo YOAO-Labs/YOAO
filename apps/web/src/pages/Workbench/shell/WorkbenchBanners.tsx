@@ -88,9 +88,7 @@ export function WorkbenchBanners({
           <Icon name="check" size={13} />
           <span className="flex-1">
             已提交质检 · 等待审核
-            {task.reviewer_claimed_at && (
-              <span className="ml-2 text-xs opacity-70">· 审核员已介入</span>
-            )}
+            {task.reviewer_claimed_at && <span className="ml-2 opacity-70">· 审核员已介入</span>}
           </span>
           <Button
             size="sm"

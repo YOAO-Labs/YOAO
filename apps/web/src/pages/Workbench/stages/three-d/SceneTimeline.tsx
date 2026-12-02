@@ -1170,7 +1170,7 @@ export function SceneTimeline({
                     <Icon name="target" />
                   </Button>
                 </Tooltip>
-                <span className="hidden tabular-nums text-muted-foreground @[480px]:inline">
+                <span className="hidden tabular-nums text-muted-foreground @[480px]:inline @[720px]:text-xs">
                   窗口最大 {maxDensity}
                 </span>
               </>

@@ -378,7 +378,7 @@ export default function OfflineQueueDrawerContent({
                             {rc > 0 && (
                               <span
                                 className={cn(
-                                  "rounded-[3px] px-1.5 py-px text-xs font-semibold",
+                                  "rounded-[3px] px-1.5 py-px text-sm font-semibold",
                                   retryBadgeClassName(rc),
                                 )}
                                 title={`累计同步失败 ${rc} 次`}
