@@ -96,7 +96,7 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
 
   return (
     <Card>
-      <div className="border-b border-border px-4 py-3.5">
+      <div className="px-4 py-3.5">
         <h3 className="text-sm font-semibold">视频帧采样（逻辑采样）</h3>
         <p className="m-0 mt-1 text-xs text-muted-foreground">
           采样只约束「逐帧导航 +
@@ -177,10 +177,7 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
           </div>
         )}
 
-        <div
-          className="mt-3 rounded-md border border-border bg-muted px-3 py-2.5 text-sm text-muted-foreground"
-          data-testid="video-sampling-preview"
-        >
+        <div className="mt-3 text-sm text-muted-foreground" data-testid="video-sampling-preview">
           {previewText(draft)}
         </div>
 
@@ -188,7 +185,7 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
           <p className="text-xs text-status-danger">请填写合法的采样参数，填好后自动保存。</p>
         )}
 
-        <div className="mt-4 border-t border-border pt-4">
+        <div className="mt-4">
           <h4 className="text-sm font-semibold text-foreground">长视频分段协同</h4>
           <p className="mt-1 text-xs text-muted-foreground">
             开启后，标注员按分段认领并在相邻重叠帧独立标注；已有标注后配置会冻结。

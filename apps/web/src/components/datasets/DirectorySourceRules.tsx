@@ -57,7 +57,7 @@ export function DirectorySourceRules({
     });
   if (source.unregistered_at) return null;
   return (
-    <section aria-label="扫描规则变更" className="mt-3 rounded-md border border-border p-3">
+    <section aria-label="扫描规则变更" className="mt-3">
       <h5 className="text-sm font-semibold">调整扫描规则</h5>
       <p className="mt-1 text-muted-foreground">
         只改变后续扫描范围。保存前核对已接纳路径影响；不会删除样本、任务或标注，已有任务仍严格读取原内容。扩大范围后新增文件数需要重新扫描确定。

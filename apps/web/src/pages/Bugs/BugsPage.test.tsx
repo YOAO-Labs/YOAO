@@ -334,8 +334,8 @@ describe("BugsPage", () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByText("Markdown detail"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "处理中" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "处理中" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "处理中" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("radio", { name: "处理中" }));
     await waitFor(() =>
       expect(mocks.update).toHaveBeenCalledWith("bug-1", { status: "in_progress" }),
     );

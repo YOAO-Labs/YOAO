@@ -81,10 +81,7 @@ export function ManagedOriginalReclamationPanel() {
 function ReclamationDisclosure() {
   const [open, setOpen] = useState(false);
   return (
-    <details
-      className="border-t border-border"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
         托管原件保留与回收预演
       </summary>
@@ -121,7 +118,7 @@ function ReclamationOwner() {
     if (page > last) setPage(last);
   }, [data, page, pageSize, query.isFetching]);
   return (
-    <div className="min-w-0 border-t border-border text-sm">
+    <div className="min-w-0 text-sm">
       <div className="space-y-3 px-4 py-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{scope}</p>
@@ -129,7 +126,7 @@ function ReclamationOwner() {
             刷新保留预演
           </Button>
         </div>
-        <p className="rounded-md border border-border bg-muted p-3 text-xs leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           此处只观测数据库中的保留关系，不提供物理删除许可。可在原件详情中展开“受控回收”，单独核对该记录绑定的准确版本是否满足执行条件。
         </p>
         {!denied && <ManagedOriginalReferenceAuditPanel onDenied={() => setActionDenied(true)} />}
@@ -187,7 +184,7 @@ function ReclamationOwner() {
         )}
       </div>
       {data && data.items.length > 0 && (
-        <ul className="divide-y divide-border border-t border-border">
+        <ul className="divide-y divide-border">
           {data.items.map((item) => (
             <li
               key={item.id}

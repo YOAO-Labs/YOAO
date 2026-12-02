@@ -159,8 +159,14 @@ describe("OffboardingDialog", () => {
   it("提交进行中锁定模式和接收人选择，避免改变已发送 payload", () => {
     offboardPending = true;
     renderDialog();
-    expect(screen.getByRole("button", { name: /正常离职交接/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /紧急停用/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /正常离职交接/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("radio", { name: /紧急停用/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getByLabelText("城市道路项目 项目负责人接收人")).toBeDisabled();
     expect(screen.getByRole("button", { name: /提交中/ })).toBeDisabled();
   });
@@ -200,7 +206,7 @@ describe("OffboardingDialog", () => {
     mockMutateAsync.mockResolvedValue(result);
     renderDialog(blockedPreview);
 
-    fireEvent.click(screen.getByRole("button", { name: /紧急停用/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /紧急停用/ }));
     const submit = screen.getByRole("button", { name: "确认紧急停用" });
     expect(submit).toBeEnabled();
     fireEvent.click(submit);

@@ -26,11 +26,6 @@
   white-space: nowrap;
 }
 
-.remainingBadge > :global(span) {
-  font-size: 10px;
-  padding: 0 6px;
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
@@ -85,16 +80,7 @@
 .cardId {
   font-size: 11px;
   font-weight: 600;
-  color: var(--sc-brand);
-}
-
-.cardStatus {
-  margin-left: auto;
-}
-
-.cardStatus > :global(span) {
-  font-size: 10px;
-  padding: 0 6px;
+  color: var(--sc-foreground);
 }
 
 .cardName {
@@ -117,7 +103,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--sc-muted-foreground);
 }
 

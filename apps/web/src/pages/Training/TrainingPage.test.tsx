@@ -190,7 +190,9 @@ describe("training entry", () => {
       "article",
     )!;
     expect(within(warehouse).getByText("30 个 · 6 组")).toBeVisible();
-    expect(within(warehouse).getAllByRole("list")).toHaveLength(1);
+    expect(within(warehouse).getAllByRole("list", { name: "Ultralytics 基础模型" })).toHaveLength(
+      1,
+    );
     expect(within(warehouse).queryByText("Ultralytics 技术信息")).not.toBeInTheDocument();
     const list = within(warehouse).getByRole("list", { name: "Ultralytics 基础模型" });
     expect(list).toBeVisible();
@@ -374,10 +376,7 @@ describe("training entry", () => {
     await user.click(await screen.findByRole("button", { name: "重置筛选" }));
     await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("all", 0, "", 20));
     expect(screen.getByRole("combobox", { name: "筛选训练器" })).toHaveValue("");
-    expect(screen.getByRole("button", { name: "全部实验" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByRole("radio", { name: "全部实验" })).toBeChecked();
     expect(screen.getByTestId("location")).toHaveTextContent("/training?tab=queue&state=all");
   });
   it("starts queue pagination over after changing the trainer", async () => {

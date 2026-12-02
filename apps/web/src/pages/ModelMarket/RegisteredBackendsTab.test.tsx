@@ -686,7 +686,7 @@ describe("RegisteredBackendsTab · 服务池和成员", () => {
       renderUI();
       await switchTab(/项目绑定/);
       expect(await screen.findByText("My AI Project")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "按服务池" }));
+      fireEvent.click(screen.getByRole("radio", { name: "按服务池" }));
       expect(await screen.findByText("grounded-sam2-pool")).toBeInTheDocument();
     });
 
@@ -734,7 +734,7 @@ describe("RegisteredBackendsTab · 服务池和成员", () => {
       await userEvent.click(screen.getByRole("button", { name: /同名项目 2\/2/ }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("project-b"));
 
-      await userEvent.click(screen.getByRole("button", { name: "按服务池" }));
+      await userEvent.click(screen.getByRole("radio", { name: "按服务池" }));
       expect(await screen.findAllByText("Shared Pool")).toHaveLength(2);
       expect(screen.getByText("同名服务池 1/2")).toBeInTheDocument();
       expect(screen.getByText("同名服务池 2/2")).toBeInTheDocument();

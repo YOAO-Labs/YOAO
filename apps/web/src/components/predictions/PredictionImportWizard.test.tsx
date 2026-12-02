@@ -50,7 +50,7 @@ describe("PredictionImportWizard", () => {
 
     render(<PredictionImportWizard open onClose={() => {}} projectId="p-1" />);
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, {
       target: { files: [makeFile("aap.json")] },
     });
@@ -84,7 +84,7 @@ describe("PredictionImportWizard", () => {
     const select = screen.getByLabelText(/格式/) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "coco" } });
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [makeFile("c.json")] } });
     fireEvent.click(screen.getByRole("button", { name: /预览/ }));
 
@@ -119,7 +119,7 @@ describe("PredictionImportWizard", () => {
       target: { value: "1080" },
     });
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [makeFile("coco.json")] } });
     fireEvent.click(screen.getByRole("button", { name: /预览/ }));
 
@@ -151,7 +151,7 @@ describe("PredictionImportWizard", () => {
       target: { value: "obb" },
     });
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, {
       target: { files: [makeFile("labels.zip", "zip", "application/zip")] },
     });
@@ -178,7 +178,7 @@ describe("PredictionImportWizard", () => {
 
     render(<PredictionImportWizard open onClose={() => {}} projectId="p-batch" />);
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, {
       target: { files: [makeFile("a.json"), makeFile("b.json")] },
     });
@@ -222,7 +222,7 @@ describe("PredictionImportWizard", () => {
       <PredictionImportWizard open onClose={() => {}} projectId="p-3" onComplete={onComplete} />,
     );
 
-    const fileInput = document.getElementById("pi-file") as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [makeFile("a.json")] } });
     fireEvent.click(screen.getByRole("button", { name: /预览/ }));
     await waitFor(() => expect(importMock).toHaveBeenCalledTimes(1));

@@ -401,6 +401,26 @@ describe("RasterMaskWorkerPool", () => {
     expect(pool.getSnapshot().compute.webGpuState).toBe("closed");
   });
 
+  it("keeps one active compute owner and releases it for the next pool", () => {
+    const options = {
+      size: 1,
+      resourceCoordinator: new RasterResourceCoordinator(),
+      createWorker: () => new FakeWorker() as unknown as Worker,
+    };
+    const first = new RasterMaskWorkerPool(options);
+    const next = new RasterMaskWorkerPool(options);
+    const rle = zeroRle(2, 2);
+
+    first.registerSession("a", "sha-a", rle);
+    expect(() => next.registerSession("b", "sha-b", rle)).toThrow(
+      "Raster resource owner already registered: worker-compute",
+    );
+    first.dispose();
+    next.registerSession("b", "sha-b", rle);
+    expect(next.getSnapshot().sessions).toBe(1);
+    next.dispose();
+  });
+
   it("aggregates packed cache hits, misses, capacities, and peak bytes", async () => {
     const worker = new FakeWorker();
     const coordinator = new RasterResourceCoordinator({

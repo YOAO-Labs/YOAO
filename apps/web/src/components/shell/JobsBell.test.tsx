@@ -362,7 +362,7 @@ describe("JobsBell", () => {
     first.unmount();
     renderBell();
     fireEvent.click(await screen.findByTestId("jobs-bell-trigger"));
-    expect(screen.getByTestId("jobs-bell-filter-active").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("jobs-bell-filter-active").getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByTestId("jobs-bell-filter-all"));
     expect(await screen.findByTestId("job-row-fail1")).toBeInTheDocument();
     expect(screen.queryByTestId("job-row-done1")).toBeNull();

@@ -1,11 +1,12 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
-
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { ListPagination } from "@/components/ui/ListPagination";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { NAV } from "@/components/shell/navigation";
+import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
@@ -15,8 +16,9 @@ import {
   useDuplicateProjectTemplate,
   useProjectTemplates,
 } from "@/hooks/useProjectTemplates";
-import type { ProjectTemplateOut, TemplateScope } from "@/api/projectTemplates";
+import type { ProjectTemplateOut } from "@/api/projectTemplates";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useListPagination } from "@/hooks/useListPagination";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 
 import { CreateFromProjectDialog } from "./CreateFromProjectDialog";
@@ -26,6 +28,8 @@ import styles from "./ProjectTemplatesPage.module.css";
 import {
   EMPTY_PROJECT_TEMPLATES_URL_STATE,
   PROJECT_TEMPLATE_FILTER_KEYS,
+  type ProjectTemplateScope,
+  TEMPLATE_SCOPE_VALUES,
   projectTemplatesUrlCodec,
   templateScopeForApi,
 } from "./projectTemplatesUrlState";
@@ -36,14 +40,11 @@ const CreateProjectWizard = lazy(() =>
   })),
 );
 
-const TABS = ["我的模板", "组织模板", "公共模板", "全部"] as const;
-type TabLabel = (typeof TABS)[number];
-
-const SCOPE_BY_TAB: Record<TabLabel, TemplateScope | undefined> = {
-  我的模板: "private",
-  组织模板: "organization",
-  公共模板: "public",
-  全部: undefined,
+const SCOPE_LABELS: Record<ProjectTemplateScope, string> = {
+  private: "我的模板",
+  organization: "组织模板",
+  public: "公共模板",
+  all: "全部",
 };
 
 export function ProjectTemplatesPage() {
@@ -75,15 +76,6 @@ export function ProjectTemplatesPage() {
     localSearchWriteRef.current === null && search.trim() !== currentUrl.query
       ? currentUrl.query
       : debouncedSearch;
-
-  const activeTab =
-    currentUrl.scope === "organization"
-      ? "组织模板"
-      : currentUrl.scope === "public"
-        ? "公共模板"
-        : currentUrl.scope === "all"
-          ? "全部"
-          : "我的模板";
 
   const scopeFilter = templateScopeForApi(currentUrl.scope);
   const list = useProjectTemplates(
@@ -149,99 +141,102 @@ export function ProjectTemplatesPage() {
     localSearchWriteRef.current = next.trim();
     urlState.patch({ query: next });
   };
-  const updateTab = (next: string) => {
-    const tab = next as TabLabel;
-    const scope = SCOPE_BY_TAB[tab];
-    urlState.patch({ scope: scope ?? "all" }, { replace: false });
-  };
 
   const isSuperAdmin = me?.role === "super_admin";
 
   return (
-    <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
-          <h2 className={styles.title}>项目模板库</h2>
-          <p className={styles.titleHint}>
-            模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。
-          </p>
-        </div>
-        <div className={styles.toolbar}>
-          <Button onClick={openNew} data-testid="template-new-btn">
-            <Icon name="plus" size={12} /> 新建模板
-          </Button>
-          <Button variant="ghost" onClick={() => setFromProjectOpen(true)}>
-            <Icon name="copy" size={12} /> 从已有项目导出
-          </Button>
-        </div>
-      </div>
-
-      <div className={styles.toolbar}>
-        <FilterGroup label="范围" hideLabel aria-label="模板范围">
-          {TABS.map((option) => (
-            <FilterToggle
-              key={option}
-              active={activeTab === option}
-              onClick={() => updateTab(option)}
-            >
-              {option}
-            </FilterToggle>
-          ))}
-        </FilterGroup>
-        <div className={styles.grow} />
-        <SearchInput
-          value={search}
-          onChange={updateSearch}
-          placeholder="搜索模板名称…"
-          width={220}
-        />
-      </div>
-
-      {list.isLoading ? (
-        <div className={styles.empty}>加载中…</div>
-      ) : templates.length === 0 ? (
-        <div className={styles.empty}>
-          暂无模板
-          {activeTab === "我的模板" ? "，点击「新建模板」开始" : ""}
-        </div>
-      ) : (
-        <div className={styles.grid}>
-          {pagination.items.map((t) => (
-            <TemplateCard
-              key={t.id}
-              template={t}
-              canEdit={isSuperAdmin || t.created_by === me?.id}
-              onApply={() => handleApply(t)}
-              onDuplicate={() => handleDuplicate(t)}
-              onEdit={() => handleEdit(t)}
-              onDelete={() => handleDelete(t)}
-            />
-          ))}
-        </div>
-      )}
-
-      <ListPagination
-        label="项目模板"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+    <Page layout="fill">
+      <PageHeader
+        title={NAV.projectTemplates.label}
+        description="模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。"
+        actions={
+          <>
+            <Button onClick={openNew} data-testid="template-new-btn">
+              <Icon name="plus" size={12} /> 新建模板
+            </Button>
+            <Button variant="ghost" onClick={() => setFromProjectOpen(true)}>
+              <Icon name="copy" size={12} /> 从已有项目导出
+            </Button>
+          </>
+        }
       />
-
-      <TemplateEditModal open={editOpen} onClose={() => setEditOpen(false)} initial={editTarget} />
-
-      <CreateFromProjectDialog open={fromProjectOpen} onClose={() => setFromProjectOpen(false)} />
-
-      <Suspense fallback={null}>
-        {applyTemplateId ? (
-          <CreateProjectWizard
-            open
-            onClose={() => setApplyTemplateId(null)}
-            templateId={applyTemplateId}
+      <div className={listStyles.pane}>
+        <div className={styles.toolbar}>
+          <SegmentedControl
+            aria-label="模板范围"
+            className="flex-wrap"
+            value={currentUrl.scope}
+            onValueChange={(scope) => {
+              if (scope !== null) urlState.patch({ scope }, { replace: false });
+            }}
+          >
+            {TEMPLATE_SCOPE_VALUES.map((scope) => (
+              <SegmentedControlItem key={scope} value={scope}>
+                {SCOPE_LABELS[scope]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <div className={styles.grow} />
+          <SearchInput
+            value={search}
+            onChange={updateSearch}
+            placeholder="搜索模板名称…"
+            width={220}
           />
-        ) : null}
-      </Suspense>
-    </div>
+        </div>
+
+        <div className={listStyles.viewport}>
+          {list.isLoading ? (
+            <div className={styles.empty}>加载中…</div>
+          ) : templates.length === 0 ? (
+            <div className={styles.empty}>
+              暂无模板
+              {currentUrl.scope === "private" ? "，点击「新建模板」开始" : ""}
+            </div>
+          ) : (
+            <div className={styles.grid}>
+              {pagination.items.map((t) => (
+                <TemplateCard
+                  key={t.id}
+                  template={t}
+                  canEdit={isSuperAdmin || t.created_by === me?.id}
+                  onApply={() => handleApply(t)}
+                  onDuplicate={() => handleDuplicate(t)}
+                  onEdit={() => handleEdit(t)}
+                  onDelete={() => handleDelete(t)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        <ListPagination
+          label="项目模板"
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={pagination.total}
+          onPageChange={pagination.setPage}
+          onPageSizeChange={pagination.setPageSize}
+        />
+
+        <TemplateEditModal
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          initial={editTarget}
+        />
+
+        <CreateFromProjectDialog open={fromProjectOpen} onClose={() => setFromProjectOpen(false)} />
+
+        <Suspense fallback={null}>
+          {applyTemplateId ? (
+            <CreateProjectWizard
+              open
+              onClose={() => setApplyTemplateId(null)}
+              templateId={applyTemplateId}
+            />
+          ) : null}
+        </Suspense>
+      </div>
+    </Page>
   );
 }

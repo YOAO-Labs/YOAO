@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -145,8 +146,10 @@ it("克隆可见的组织模板：只有自己拥有的卡片能编辑或删除"
       return HttpResponse.json(copy, { status: 201 });
     }),
   );
-  open("/project-templates?scope=all");
+  open("/project-templates");
   await screen.findByText(own.name);
+  await userEvent.click(screen.getByRole("radio", { name: "全部" }));
+  await screen.findByText(shared.name);
   expect(card(own.id).getByText("私有")).toBeVisible();
   expect(card(published.id).getByText("公共")).toBeVisible();
   expect(card(shared.id).getByText("组织")).toBeVisible();
@@ -156,6 +159,7 @@ it("克隆可见的组织模板：只有自己拥有的卡片能编辑或删除"
   for (const action of ["编辑", "删除"]) {
     expect(card(own.id).getByRole("button", { name: action })).toBeEnabled();
     expect(card(shared.id).queryByRole("button", { name: action })).not.toBeInTheDocument();
+    expect(card(published.id).queryByRole("button", { name: action })).not.toBeInTheDocument();
   }
   fireEvent.click(card(shared.id).getByRole("button", { name: "克隆" }));
   await screen.findByTestId("template-card-copy");
@@ -252,28 +256,70 @@ it("应用第二张模板从其详情预填，显式创建时携带模板身份�
 
 it("地址栏恢复与切换范围按实际查询取行，后退不混用新范围和旧搜索词", async () => {
   const queries = serveList([own, shared, published]);
-  open("/project-templates?q=港口", "/project-templates?scope=all&q=海域&keep=yes");
+  const user = userEvent.setup();
+  open("/project-templates?q=港口", "/project-templates?scope=all&keep=yes");
+  await screen.findByText(own.name);
+  const group = within(screen.getByRole("radiogroup", { name: "模板范围" }));
+  const all = group.getByRole("radio", { name: "全部", checked: true });
+  const radios = group.getAllByRole("radio");
+  expect(radios.map((item) => item.tabIndex)).toEqual([-1, -1, -1, 0]);
+  const search = screen.getByPlaceholderText("搜索模板名称…");
+  await user.type(search, "海域");
+  await waitFor(() => expect(screen.queryByText(own.name)).not.toBeInTheDocument());
   expect(await screen.findByText(shared.name)).toBeVisible();
-  expect(screen.getByPlaceholderText("搜索模板名称…")).toHaveValue("海域");
   expect(Object.fromEntries(queries[queries.length - 1])).toEqual({ search: "海域" });
-  fireEvent.click(screen.getByRole("button", { name: "组织模板" }));
-  await waitFor(() =>
-    expect(Object.fromEntries(queries[queries.length - 1])).toEqual({
-      scope: "organization",
-      search: "海域",
-    }),
-  );
-  expect(screen.getByTestId("location-search")).toHaveTextContent("keep=yes");
-  fireEvent.click(screen.getByRole("button", { name: "后退" }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true"),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "后退" }));
+  await user.tab({ shift: true });
+  expect(all).toHaveFocus();
+  await user.keyboard("{ArrowLeft}");
+  const publicScope = group.getByRole("radio", { name: "公共模板", checked: true });
+  expect(publicScope).toHaveFocus();
+  expect(radios.map((item) => item.tabIndex)).toEqual([-1, -1, 0, -1]);
+  expect(await screen.findByText("暂无模板")).toBeVisible();
+  expect(Object.fromEntries(queries[queries.length - 1])).toEqual({
+    scope: "public",
+    search: "海域",
+  });
+  const location = new URLSearchParams(screen.getByTestId("location-search").textContent ?? "");
+  expect(Object.fromEntries(location)).toEqual({ q: "海域", scope: "public", keep: "yes" });
+  await user.keyboard("{ArrowLeft}");
+  expect(group.getByRole("radio", { name: "组织模板", checked: true })).toHaveFocus();
+  expect(await screen.findByText(shared.name)).toBeVisible();
+  expect(Object.fromEntries(queries[queries.length - 1])).toEqual({
+    scope: "organization",
+    search: "海域",
+  });
+  await user.click(screen.getByRole("button", { name: "后退" }));
+  expect(publicScope).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "后退" }));
+  expect(all).toBeChecked();
+  expect(search).toHaveValue("海域");
+  expect(await screen.findByText(shared.name)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "后退" }));
   expect(await screen.findByText(own.name)).toBeVisible();
   expect(screen.getByPlaceholderText("搜索模板名称…")).toHaveValue("港口");
   expect(queries.filter((q) => q.get("scope") === "private").map((q) => q.get("search"))).toEqual([
     "港口",
   ]);
+});
+
+it("从第二页用方向键切换范围后显示新范围的第一页", async () => {
+  const rows = Array.from({ length: 21 }, (_, i) =>
+    makeTemplate({ id: `port-${i}`, name: `港口 ${i}` }),
+  );
+  serveList([...rows, published]);
+  const user = userEvent.setup();
+  open("/project-templates?scope=all");
+  await screen.findByText(rows[0].name);
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(screen.getByText(published.name)).toBeVisible();
+  const all = screen.getByRole("radio", { name: "全部" });
+  all.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(screen.getByRole("radio", { name: "我的模板", checked: true })).toHaveFocus();
+  expect(await screen.findByText(rows[0].name)).toBeVisible();
+  expect(screen.queryByText(published.name)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
 });
 
 it("输入即写入地址栏，但防抖到期前不按新名称发请求", async () => {

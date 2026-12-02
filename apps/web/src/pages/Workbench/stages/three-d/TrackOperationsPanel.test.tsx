@@ -157,7 +157,7 @@ describe("TrackOperationsPanel", () => {
 
   it("loads safe merge candidates", async () => {
     renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "合并" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "合并" }));
 
     const select = await screen.findByRole("combobox", { name: "合并候选轨迹" });
     await waitFor(() => expect(select).not.toBeDisabled());
@@ -173,7 +173,7 @@ describe("TrackOperationsPanel", () => {
   });
   it("preserves a removed merge candidate without previewing a different track", async () => {
     const { queryClient } = renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "合并" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "合并" }));
     const select = await screen.findByRole("combobox", { name: "合并候选轨迹" });
     await waitFor(() => expect(select).not.toBeDisabled());
     fireEvent.change(select, { target: { value: "trk-secondary" } });
@@ -202,7 +202,7 @@ describe("TrackOperationsPanel", () => {
 
   it("requires explicit confirmation before deactivating keyframes", async () => {
     renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "终止轨迹" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "终止轨迹" }));
     fireEvent.click(screen.getByRole("button", { name: "预览影响" }));
 
     const confirm = await screen.findByRole("button", { name: "确认终止轨迹" });
@@ -213,7 +213,7 @@ describe("TrackOperationsPanel", () => {
 
   it("previews a bounded absence with an explicit resume frame", async () => {
     renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "标记缺席" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "标记缺席" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "缺席后的恢复帧" }), {
       target: { value: "18" },
     });
@@ -268,7 +268,8 @@ describe("TrackOperationsPanel", () => {
     });
     renderPanel();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "拆分" })).toBeDisabled());
-    expect(screen.getByRole("button", { name: "恢复出现" })).not.toBeDisabled();
+    const split = await screen.findByRole("radio", { name: "拆分" });
+    await waitFor(() => expect(split).toBeDisabled());
+    expect(screen.getByRole("radio", { name: "恢复出现" })).not.toBeDisabled();
   });
 });

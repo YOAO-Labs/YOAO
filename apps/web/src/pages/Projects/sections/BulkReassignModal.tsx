@@ -118,16 +118,16 @@ function Column({
         onClick={() => onChange(value)}
         className={cn(
           "mb-0.5 flex w-full cursor-pointer appearance-none items-center gap-2 rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-foreground [font:inherit]",
-          checked && "border-brand bg-brand/10",
+          checked && "border-strong bg-selected",
         )}
       >
         <span
           className={cn(
             "relative size-3.5 flex-shrink-0 rounded-full border border-border bg-background",
-            checked && "bg-brand",
+            checked && "bg-primary",
           )}
         >
-          {checked && <span className="absolute inset-[3px] rounded-full bg-white" />}
+          {checked && <span className="absolute inset-[3px] rounded-full bg-primary-foreground" />}
         </span>
         {icon}
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">

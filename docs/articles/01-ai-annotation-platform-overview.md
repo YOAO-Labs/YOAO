@@ -185,7 +185,7 @@ AI 工作流在平台里分成六步：
 
 ## 技术架构
 
-前端使用 React 18、TypeScript、Vite、TanStack Query、Zustand、Konva 和 Three.js。后端使用 FastAPI、Pydantic、SQLAlchemy 2、Alembic 与 Celery。数据层由 PostgreSQL、Redis 和 MinIO / OSS 组成，模型服务则以独立 ML Backend 的形式接入。
+前端使用 React 19、TypeScript、Vite、TanStack Query、Zustand、Konva 和 Three.js。后端使用 FastAPI、Pydantic、SQLAlchemy 2、Alembic 与 Celery。数据层由 PostgreSQL、Redis 和 MinIO / OSS 组成，模型服务则以独立 ML Backend 的形式接入。
 
 浏览器通过 API 完成项目管理和标注读写，Celery Worker 处理预标注、导出、通知、视频帧等异步任务。GPU 模型服务可以按资源条件单独部署，不要求所有模型挤在同一个进程里。
 

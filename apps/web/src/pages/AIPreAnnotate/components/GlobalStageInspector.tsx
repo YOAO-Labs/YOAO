@@ -283,21 +283,17 @@ export function GlobalStageInspector({
 
       {kind === "source" ? (
         <div className={styles.field}>
-          <span className={styles.fieldLabel}>类别白名单（留空=全部；勾选模型原生类别）</span>
-          {selectedOption == null ? (
-            <span className={styles.fieldHint}>请先选择模型以加载类别表</span>
-          ) : sourceClassOptions.length === 0 ? (
-            <span className={styles.fieldHint}>
-              该模型未在 capability 中自报 classes（可能需在项目侧预热后拉到）
-            </span>
-          ) : (
-            <ChipMultiSelect
-              options={sourceClassOptions}
-              selected={sourceClassIdxSet}
-              onChange={setSourceClassIdxSet}
-              emptyHint="留空=全部类别"
-            />
-          )}
+          <ChipMultiSelect
+            label="类别白名单（留空=全部；选择模型原生类别）"
+            options={sourceClassOptions}
+            selected={sourceClassIdxSet}
+            onChange={setSourceClassIdxSet}
+            emptyHint={
+              selectedOption
+                ? "该模型未在 capability 中自报 classes（可能需在项目侧预热后拉到）"
+                : "请先选择模型以加载类别表"
+            }
+          />
         </div>
       ) : (
         <>
@@ -313,16 +309,12 @@ export function GlobalStageInspector({
           )}
 
           <div className={styles.field}>
-            <span className={styles.fieldLabel}>
-              父框类别（留空=对全部父框跑；按检测框类名匹配）
-            </span>
             <ChipMultiSelect
+              label="父框类别（留空=对全部父框跑；按检测框类名匹配）"
               options={parentClassChipOptions}
               selected={parentClassSet}
               onChange={setParentClassSet}
-              allowFreeText
-              freeTextPlaceholder="输入类名添加（匹配上游检测框类名）"
-              emptyHint="留空=对全部父框跑"
+              createPlaceholder="搜索或添加类名"
             />
           </div>
 
@@ -342,15 +334,13 @@ export function GlobalStageInspector({
           {shape?.isAttributes && (
             <>
               <div className={styles.field}>
-                <span className={styles.fieldLabel}>写回属性键（留空=接收下游返回的全部键）</span>
                 <ChipMultiSelect
+                  label="写回属性键（留空=接收下游返回的全部键）"
                   options={writeKeyOptions}
                   selected={writeKeysSet}
                   onChange={setWriteKeysSet}
-                  allowFreeText
-                  freeTextPlaceholder="输入属性键添加（如 color）"
+                  createPlaceholder="搜索或添加属性键"
                   conflictKeys={conflictKeys}
-                  emptyHint="留空=接收全部键"
                 />
               </div>
 

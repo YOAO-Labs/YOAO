@@ -59,14 +59,14 @@ describe("ProjectFilterControl", () => {
       "popover",
     );
     const loadedTrigger = screen.getByRole("button", { name: "筛选" });
-    await user.click(screen.getByRole("button", { name: "已完成" }));
+    await user.click(screen.getByRole("radio", { name: "已完成" }));
     await user.keyboard("{Escape}");
     expect(apply).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "筛选" })).toBe(loadedTrigger);
     expect(loadedTrigger).toHaveFocus();
     await user.click(loadedTrigger);
-    expect(screen.getByRole("button", { name: "已完成" })).toHaveAttribute("aria-pressed", "false");
-    await user.click(screen.getByRole("button", { name: "进行中" }));
+    expect(screen.getByRole("radio", { name: "已完成" })).toHaveAttribute("aria-checked", "false");
+    await user.click(screen.getByRole("radio", { name: "进行中" }));
     await user.click(screen.getByRole("button", { name: "应用" }));
     expect(apply).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ status: "in_progress" }));
@@ -84,6 +84,6 @@ describe("ProjectFilterControl", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     rerender(<ProjectFilterControl {...props} open />);
     expect(await screen.findByRole("dialog", { name: "高级筛选" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "已完成" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "已完成" })).toHaveAttribute("aria-checked", "true");
   });
 });

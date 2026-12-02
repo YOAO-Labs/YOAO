@@ -73,7 +73,7 @@ export function ProjectReadinessSection({ project }: { project: ProjectResponse 
           </Button>
         </div>
       )}
-      <div className="border-b border-border px-4 py-3.5">
+      <div className="px-4 py-3.5">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold">开工准备</h3>

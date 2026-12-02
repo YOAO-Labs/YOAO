@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter } from "react-router-dom";
 import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
@@ -209,7 +209,7 @@ describe("SettingsPage", () => {
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "打开个人资料" }));
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "标注偏好" }));
+    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "打开个人资料" }));
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
@@ -230,12 +230,12 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(registration).toBeChecked();
 
-    fireEvent.click(screen.getByRole("button", { name: "个人资料" }));
+    fireEvent.click(screen.getByRole("tab", { name: "个人资料" }));
     expect(await screen.findByRole("alertdialog")).toHaveTextContent("系统设置有未保存修改");
     fireEvent.click(screen.getByRole("button", { name: "离开" }));
     await waitFor(() => expect(screen.getByText("alice@example.com")).toBeInTheDocument());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "标注偏好" }));
+    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
@@ -320,7 +320,7 @@ describe("SettingsPage", () => {
 
   it("点击「系统设置」tab → 显示系统设置表单（super_admin 才可见）", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /系统设置/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
     expect(screen.getByText(/开放注册/)).toBeInTheDocument();
     expect(screen.getByText(/SMTP 邮件/)).toBeInTheDocument();
     expect(screen.getByText("连接器主机白名单")).toBeInTheDocument();
@@ -330,13 +330,13 @@ describe("SettingsPage", () => {
   it("系统设置 - 系统设置 tab 加载中状态", () => {
     mockUseSystemSettings.mockReturnValue({ data: undefined, isLoading: true, error: null });
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /系统设置/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
     expect(screen.getByText("加载中...")).toBeInTheDocument();
   });
 
   it("系统设置 - 修改 open registration 后保存触发 mutation", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /系统设置/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
     const checkbox = screen.getByLabelText(/已关闭.*仅邀请注册/);
     fireEvent.click(checkbox);
     fireEvent.submit(checkbox.closest("form")!);
@@ -347,7 +347,7 @@ describe("SettingsPage", () => {
 
   it("点击「标注偏好」tab → 显示图像平滑选项", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /标注偏好/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /标注偏好/ }));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     expect(screen.getAllByTestId(/^setting-field-/)).toHaveLength(45);
     for (const label of [
@@ -369,7 +369,7 @@ describe("SettingsPage", () => {
   it("标注偏好首次读取失败时不显示可写的默认值，并支持重试", () => {
     mockWorkbenchLoad.error = new Error("offline");
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: "标注偏好" }));
+    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
     expect(screen.getByText("无法加载标注偏好")).toBeInTheDocument();
     expect(screen.queryAllByTestId(/^setting-field-/)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -388,7 +388,7 @@ describe("SettingsPage", () => {
       ],
     };
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /通知偏好/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /通知偏好/ }));
     await waitFor(() =>
       expect(screen.getByTestId("notification-preferences-panel")).toBeInTheDocument(),
     );
@@ -404,7 +404,7 @@ describe("SettingsPage", () => {
 
   it("点击「我的反馈」tab → 显示空态提示", async () => {
     renderUI();
-    fireEvent.click(screen.getByRole("button", { name: /我的反馈/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /我的反馈/ }));
     await waitFor(() => expect(screen.getByText(/暂无反馈记录/)).toBeInTheDocument());
   });
 

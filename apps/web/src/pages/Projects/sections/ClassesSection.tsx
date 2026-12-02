@@ -1,7 +1,13 @@
 import { useMemo, useRef, useState } from "react";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuItemIcon,
+  MenuSeparator,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
-import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import { Icon } from "@/components/ui/Icon";
 import { Switch } from "@/components/ui/Switch";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -360,8 +366,8 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
   };
 
   return (
-    <Card>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+    <section>
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <h3 className="text-sm font-semibold">类别与属性</h3>
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <Button size="sm" variant="ghost" onClick={() => setPrefillOpen(true)}>
@@ -375,44 +381,48 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
             onChange={onImportJson}
             className="hidden"
           />
-          <DropdownMenu
-            panelAriaLabel="属性 JSON 导入导出"
-            minWidth={228}
-            items={
-              [
-                {
-                  id: "export-attributes",
-                  icon: "download",
-                  label: "导出属性配置 (JSON)",
-                  onSelect: onExportJson,
-                },
-                {
-                  id: "import-attributes",
-                  icon: "upload",
-                  label: "导入属性配置 (JSON)",
-                  onSelect: () => importInputRef.current?.click(),
-                },
-              ] satisfies DropdownItem[]
-            }
-            footer={
-              <div className="text-2xs leading-snug text-muted-foreground">
+          <Menu modal={false}>
+            <MenuTrigger
+              render={(props) => (
+                <Button {...props} size="sm" variant="ghost">
+                  属性 JSON
+                  <Icon name="chevDown" size={12} />
+                </Button>
+              )}
+            />
+            <MenuContent
+              aria-label="属性 JSON 导入导出"
+              align="end"
+              sideOffset={4}
+              collisionPadding={8}
+              className="z-popover max-h-[var(--available-height)] min-w-[228px] max-w-[260px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
+            >
+              <MenuItem
+                label="导出属性配置 (JSON)"
+                onSelect={onExportJson}
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+              >
+                <MenuItemIcon>
+                  <Icon name="download" size={13} />
+                </MenuItemIcon>
+                导出属性配置 (JSON)
+              </MenuItem>
+              <MenuItem
+                label="导入属性配置 (JSON)"
+                onSelect={() => importInputRef.current?.click()}
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+              >
+                <MenuItemIcon>
+                  <Icon name="upload" size={13} />
+                </MenuItemIcon>
+                导入属性配置 (JSON)
+              </MenuItem>
+              <MenuSeparator className="my-1 h-px bg-border" />
+              <div className="px-2.5 py-1.5 text-2xs leading-snug text-muted-foreground">
                 导出当前工具单位的属性编辑内容；导入会替换该单位的全部属性，保存后生效。类别不包含在内。
               </div>
-            }
-            trigger={({ open, toggle, ref }) => (
-              <Button
-                ref={ref}
-                size="sm"
-                variant="ghost"
-                onClick={toggle}
-                aria-haspopup="menu"
-                aria-expanded={open}
-              >
-                属性 JSON
-                <Icon name="chevDown" size={12} />
-              </Button>
-            )}
-          />
+            </MenuContent>
+          </Menu>
         </div>
       </div>
       <div className="flex flex-col gap-2.5 p-4">
@@ -553,7 +563,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
         existingClassNames={(activeBinding?.classRows ?? []).map((r) => r.name)}
         existingAttrKeys={(activeBinding?.attributeFields ?? []).map((f) => f.key).filter(Boolean)}
       />
-    </Card>
+    </section>
   );
 }
 

@@ -21,7 +21,7 @@ describe("ToolUnitTabs", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /矩形框 \/ 轨迹/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /矩形框 \/ 轨迹/ })).toBeInTheDocument();
     expect(screen.queryByText("矩形框 (bbox)")).toBeNull();
   });
 
@@ -35,6 +35,6 @@ describe("ToolUnitTabs", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /矩形框 \(bbox\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /矩形框 \(bbox\)/ })).toBeInTheDocument();
   });
 });

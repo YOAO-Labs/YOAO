@@ -1,6 +1,9 @@
+import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { cn } from "@/lib/utils";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -11,12 +14,10 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
-import { TabRow } from "@/components/ui/TabRow";
 import { useToastStore } from "@/components/ui/Toast";
 import { useUsers, useUserPage, useDeleteUser, useUsersStats } from "@/hooks/useUsers";
 import { useProjects } from "@/hooks/useProjects";
@@ -41,10 +42,12 @@ import { OffboardingDialog, ReactivateDialog } from "@/components/users/Offboard
 import { usersApi, type UserResponse } from "@/api/users";
 import { ApiError } from "@/api/client";
 import type { UserRole } from "@/types";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
+import { NAV } from "@/components/shell/navigation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
-import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec } from "./usersUrlState";
+import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec, type UsersTab } from "./usersUrlState";
 
 const EDITABLE_TARGET_ROLES_BY_ACTOR: Record<UserRole, UserRole[]> = {
   super_admin: ["super_admin", "project_admin", "employee", "viewer"],
@@ -261,6 +264,8 @@ function UsersPageContent() {
   );
   const selectedUsers = useMemo(() => Object.values(selectedUsersById), [selectedUsersById]);
   const pageUserIds = filtered.map((user) => user.id);
+  const somePageSelected =
+    pageUserIds.length > 0 && pageUserIds.some((id) => selectedUserIds.includes(id));
   const allPageSelected =
     pageUserIds.length > 0 && pageUserIds.every((id) => selectedUserIds.includes(id));
 
@@ -304,35 +309,41 @@ function UsersPageContent() {
 
   const roleKeys = Object.keys(ROLE_PERMISSIONS) as Array<keyof typeof ROLE_PERMISSIONS>;
 
-  const tabLabels: Array<["members" | "roles" | "groups" | "invitations", string]> = [
+  const tabs: [UsersTab, string][] = [
     ["members", `成员 (${usersStats?.total ?? pageMeta?.total ?? allUsers.length})`],
     ["roles", `角色 (${roleKeys.length})`],
     ["groups", `数据组 (${groupsData.length})`],
     ["invitations", "邀请记录"],
   ];
-  const activeLabel = tabLabels.find(([k]) => k === tab)?.[1] ?? tabLabels[0][1];
 
   return (
-    <PageContainer>
-      <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <h1 className="mb-1 text-xl font-semibold">用户与权限</h1>
-          <p className="text-sm text-muted-foreground">管理团队成员、角色权限与数据组分配</p>
-          {!!issues.length && (
+    <Tabs
+      render={<Page layout={tab === "roles" ? "flow" : "fill"} />}
+      value={tab}
+      activation="manual"
+      onValueChange={(next) => {
+        if (next !== null) patch({ tab: next }, { replace: false });
+      }}
+    >
+      <PageHeader
+        title={NAV.users.label}
+        description="管理团队成员、角色权限与数据组分配"
+        notice={
+          !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
               URL 用户筛选无法完整恢复，已使用安全默认值。
             </div>
-          )}
-        </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Can permission="user.export">
-            <Button onClick={handleExport} disabled={exporting}>
-              <Icon name="download" size={13} />
-              {exporting ? "导出中…" : "导出名单"}
-            </Button>
-          </Can>
-          <Can permission="user.invite">
-            <div className="flex flex-wrap gap-2">
+          )
+        }
+        actions={
+          <>
+            <Can permission="user.export">
+              <Button onClick={handleExport} disabled={exporting}>
+                <Icon name="download" size={13} />
+                {exporting ? "导出中…" : "导出名单"}
+              </Button>
+            </Can>
+            <Can permission="user.invite">
               <Button onClick={() => setBulkInviteOpen(true)}>
                 <Icon name="users" size={13} />
                 批量邀请
@@ -341,12 +352,19 @@ function UsersPageContent() {
                 <Icon name="plus" size={13} />
                 邀请成员
               </Button>
-            </div>
-          </Can>
-        </div>
-      </div>
+            </Can>
+          </>
+        }
+      />
+      <PageTabsList aria-label="用户管理页签">
+        {tabs.map(([value, label]) => (
+          <PageTab key={value} value={value}>
+            {label}
+          </PageTab>
+        ))}
+      </PageTabsList>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <StatStrip>
         <StatCard
           icon="users"
           label="团队成员"
@@ -361,159 +379,151 @@ function UsersPageContent() {
           value={usersStats?.weekly_active ?? "—"}
           hint={usersStats ? `在线 ${usersStats.online}` : "近 7 日"}
         />
-      </div>
+      </StatStrip>
 
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-          <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
-            <TabRow
-              tabs={tabLabels.map(([, l]) => l)}
-              active={activeLabel}
-              onChange={(t) => {
-                const found = tabLabels.find(([, l]) => l === t);
-                if (found) patch({ tab: found[0] }, { replace: false });
-              }}
-            />
-          </div>
-          {tab === "members" && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <FilterGroup label="账号" hideLabel compact>
-                <FilterSelect
-                  aria-label="账号状态"
-                  value={userStatus}
-                  onChange={(e) => {
-                    clearSelection();
-                    patch(
-                      { status: e.target.value as "active" | "inactive" | "all", page: 1 },
-                      { replace: false },
-                    );
+      <div className={tab === "roles" ? "min-w-0" : listStyles.pane}>
+        {(tab === "members" || tab === "groups") && (
+          <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2.5">
+            {tab === "members" && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <FilterGroup label="账号" hideLabel compact>
+                  <FilterSelect
+                    aria-label="账号状态"
+                    value={userStatus}
+                    onChange={(e) => {
+                      clearSelection();
+                      patch(
+                        { status: e.target.value as "active" | "inactive" | "all", page: 1 },
+                        { replace: false },
+                      );
+                    }}
+                  >
+                    {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </FilterSelect>
+                </FilterGroup>
+                <SearchInput
+                  placeholder="搜索姓名或邮箱..."
+                  value={queryDraft}
+                  onChange={(value) => {
+                    syncingQueryDraft.current = false;
+                    setQueryDraft(value);
                   }}
+                  width={240}
+                />
+                <FilterPanel
+                  open={filtersOpen}
+                  onOpenChange={setFiltersOpen}
+                  trigger={
+                    <FilterTrigger
+                      count={[projectFilter, filters.role, groupFilter].filter(Boolean).length}
+                      countLabel="附加筛选条件（不含账号状态）"
+                    />
+                  }
+                  title="成员筛选"
+                  description="即时生效 · 按项目、角色和数据组筛选成员。"
+                  footer={
+                    <div className="flex items-center justify-between gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          clearSelection();
+                          patch(
+                            { projectId: "", role: "", groupId: "", page: 1 },
+                            { replace: false },
+                          );
+                        }}
+                      >
+                        清除附加条件
+                      </Button>
+                      <Button size="sm" onClick={() => setFiltersOpen(false)}>
+                        完成
+                      </Button>
+                    </div>
+                  }
                 >
-                  {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </FilterSelect>
-              </FilterGroup>
-              <SearchInput
-                placeholder="搜索姓名或邮箱..."
-                value={queryDraft}
-                onChange={(value) => {
-                  syncingQueryDraft.current = false;
-                  setQueryDraft(value);
-                }}
-                width={240}
-              />
-              <FilterPanel
-                open={filtersOpen}
-                onOpenChange={setFiltersOpen}
-                trigger={
-                  <FilterTrigger
-                    count={[projectFilter, filters.role, groupFilter].filter(Boolean).length}
-                    countLabel="附加筛选条件（不含账号状态）"
-                  />
-                }
-                title="成员筛选"
-                description="即时生效 · 按项目、角色和数据组筛选成员。"
-                footer={
-                  <div className="flex items-center justify-between gap-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        clearSelection();
-                        patch(
-                          { projectId: "", role: "", groupId: "", page: 1 },
-                          { replace: false },
-                        );
-                      }}
-                    >
-                      清除附加条件
-                    </Button>
-                    <Button size="sm" onClick={() => setFiltersOpen(false)}>
-                      完成
-                    </Button>
+                  <div className="grid gap-3">
+                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                      项目
+                      <FilterSelect
+                        aria-label="项目筛选"
+                        value={projectFilter}
+                        onChange={(event) => {
+                          clearSelection();
+                          patch({ projectId: event.target.value, page: 1 }, { replace: false });
+                        }}
+                        className="w-full"
+                      >
+                        <option value="">全部项目</option>
+                        {projects.map((project) => (
+                          <option key={project.id} value={project.id}>
+                            {project.name}
+                          </option>
+                        ))}
+                      </FilterSelect>
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                      角色
+                      <FilterSelect
+                        aria-label="角色筛选"
+                        value={selectedRole}
+                        onChange={(e) => {
+                          clearSelection();
+                          patch(
+                            { role: e.target.value === "全部" ? "" : e.target.value, page: 1 },
+                            { replace: false },
+                          );
+                        }}
+                        className="w-full"
+                      >
+                        <option>全部</option>
+                        {roleKeys.map((r) => (
+                          <option key={r} value={r}>
+                            {ROLE_LABELS[r] ?? r}
+                          </option>
+                        ))}
+                      </FilterSelect>
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                      数据组
+                      <FilterSelect
+                        aria-label="数据组筛选"
+                        value={groupFilter}
+                        onChange={(event) => {
+                          clearSelection();
+                          patch({ groupId: event.target.value, page: 1 }, { replace: false });
+                        }}
+                        className="w-full"
+                      >
+                        <option value="">全部数据组</option>
+                        {groupsData.map((group) => (
+                          <option key={group.id} value={group.id}>
+                            {group.name}
+                          </option>
+                        ))}
+                      </FilterSelect>
+                    </label>
                   </div>
-                }
-              >
-                <div className="grid gap-3">
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    项目
-                    <FilterSelect
-                      aria-label="项目筛选"
-                      value={projectFilter}
-                      onChange={(event) => {
-                        clearSelection();
-                        patch({ projectId: event.target.value, page: 1 }, { replace: false });
-                      }}
-                      className="w-full"
-                    >
-                      <option value="">全部项目</option>
-                      {projects.map((project) => (
-                        <option key={project.id} value={project.id}>
-                          {project.name}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    角色
-                    <FilterSelect
-                      aria-label="角色筛选"
-                      value={selectedRole}
-                      onChange={(e) => {
-                        clearSelection();
-                        patch(
-                          { role: e.target.value === "全部" ? "" : e.target.value, page: 1 },
-                          { replace: false },
-                        );
-                      }}
-                      className="w-full"
-                    >
-                      <option>全部</option>
-                      {roleKeys.map((r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABELS[r] ?? r}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    数据组
-                    <FilterSelect
-                      aria-label="数据组筛选"
-                      value={groupFilter}
-                      onChange={(event) => {
-                        clearSelection();
-                        patch({ groupId: event.target.value, page: 1 }, { replace: false });
-                      }}
-                      className="w-full"
-                    >
-                      <option value="">全部数据组</option>
-                      {groupsData.map((group) => (
-                        <option key={group.id} value={group.id}>
-                          {group.name}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
-                </div>
-              </FilterPanel>
-            </div>
-          )}
-          {tab === "groups" && (
-            <Can permission="group.manage">
-              <Button onClick={() => setManageGroupsOpen(true)}>
-                <Icon name="settings" size={12} /> 管理数据组
-              </Button>
-            </Can>
-          )}
-        </div>
+                </FilterPanel>
+              </div>
+            )}
+            {tab === "groups" && (
+              <Can permission="group.manage">
+                <Button onClick={() => setManageGroupsOpen(true)}>
+                  <Icon name="settings" size={12} /> 管理数据组
+                </Button>
+              </Can>
+            )}
+          </div>
+        )}
 
         {tab === "members" && (projectFilter || filters.role || groupFilter) && (
           <div
-            className="flex flex-wrap gap-1.5 border-b border-border px-4 py-2"
+            className="flex flex-wrap gap-1.5 px-4 py-2"
             role="group"
             aria-label="已应用的成员筛选"
           >
@@ -554,33 +564,23 @@ function UsersPageContent() {
         )}
 
         {tab === "members" && (
-          <div>
-            {selectedUserIds.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
-                <span>已选择 {selectedUserIds.length} 名成员（可跨页累计）</span>
-                <div className="flex gap-2">
-                  {canManageGroups && (
-                    <Button size="sm" onClick={() => setBulkGroupOpen(true)}>
-                      批量分配数据组
-                    </Button>
-                  )}
-                  <Button size="sm" onClick={clearSelection}>
-                    清除选择
-                  </Button>
-                </div>
-              </div>
-            )}
-            <div className="overflow-x-auto">
-              <table className={`${listStyles.table} min-w-[1040px]`}>
-                <thead>
-                  <tr>
-                    <th className={TH_CLASS}>
-                      <input
-                        type="checkbox"
-                        aria-label="选择本页成员"
-                        checked={allPageSelected}
-                        onChange={(event) =>
-                          (() => {
+          <TabsPanel value="members" className={listStyles.pane}>
+            <div className={listStyles.selectionHost}>
+              <div
+                className={cn(
+                  listStyles.viewport,
+                  selectedUserIds.length > 0 && listStyles.selectionViewportPadding,
+                )}
+              >
+                <table className={`${listStyles.table} min-w-[1040px]`}>
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>
+                        <SelectionCheckbox
+                          aria-label="选择本页成员"
+                          checked={allPageSelected}
+                          indeterminate={somePageSelected && !allPageSelected}
+                          onChange={(event) => {
                             setSelectedUserIds((current) =>
                               event.target.checked
                                 ? Array.from(new Set([...current, ...pageUserIds]))
@@ -595,271 +595,299 @@ function UsersPageContent() {
                               }
                               return next;
                             });
-                          })()
-                        }
-                      />
-                    </th>
-                    {["成员", "角色", "数据组", "状态", "近期标注量", "准确率", "加入时间", ""].map(
-                      (h, i) => (
+                          }}
+                        />
+                      </th>
+                      {[
+                        "成员",
+                        "角色",
+                        "数据组",
+                        "状态",
+                        "近期标注量",
+                        "准确率",
+                        "加入时间",
+                        "",
+                      ].map((h, i) => (
                         <th key={i} className={`${TH_CLASS} ${i === 0 ? "pl-4" : ""}`}>
                           {h}
                         </th>
-                      ),
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersPaused && filtered.length > 0 && (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="px-3 py-2.5 text-center text-xs text-status-caution"
+                        >
+                          当前离线，正在等待网络恢复；以下为上次加载的数据。
+                        </td>
+                      </tr>
                     )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersPaused && filtered.length > 0 && (
-                    <tr>
-                      <td
-                        colSpan={9}
-                        className="px-3 py-2.5 text-center text-xs text-status-caution"
-                      >
-                        当前离线，正在等待网络恢复；以下为上次加载的数据。
-                      </td>
-                    </tr>
-                  )}
-                  {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center">
-                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                          <Icon name="monitor" size={22} className="text-status-caution" />
-                          <span className="font-medium">暂时离线，等待网络恢复</span>
-                          <span className="text-xs text-muted-foreground">
-                            网络恢复后会自动继续加载用户列表。
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {isLoading && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center text-muted-foreground">
-                        加载中...
-                      </td>
-                    </tr>
-                  )}
-                  {usersError && !isLoading && !usersPaused && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center">
-                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                          <Icon
-                            name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
-                            size={22}
-                            className={
-                              userQueryStatus === 403 ? "text-status-caution" : "text-status-danger"
-                            }
-                          />
-                          <span className="font-medium">{userQueryTitle}</span>
-                          <span className="text-xs text-muted-foreground">
-                            <CopyableError message={userQueryErrorCopy} />
-                          </span>
-                          <Button
-                            size="sm"
-                            onClick={() => void refetchUsers()}
-                            disabled={usersFetching}
-                          >
-                            <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
-                    <tr>
-                      <td colSpan={9} className="p-10 text-center text-sm text-muted-foreground">
-                        {queryDraft || selectedRole !== "全部" || groupFilter
-                          ? "没有匹配的账号。"
-                          : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
-                      </td>
-                    </tr>
-                  )}
-                  {filtered.map((u: UserResponse) => {
-                    const isActive = u.is_active !== false;
-                    const statusLabel = isActive ? (STATUS_LABEL[u.status] ?? u.status) : "已停用";
-                    const disabledKindLabel = u.disabled_kind
-                      ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
-                      : null;
-                    return (
-                      <tr key={u.id}>
-                        <td className={TD_CLASS}>
-                          <input
-                            type="checkbox"
-                            aria-label={`选择 ${u.name}`}
-                            checked={selectedUserIds.includes(u.id)}
-                            onChange={(event) => {
-                              setSelectedUserIds((current) =>
-                                event.target.checked
-                                  ? [...current, u.id]
-                                  : current.filter((id) => id !== u.id),
-                              );
-                              setSelectedUsersById((current) => {
-                                const next = { ...current };
-                                if (event.target.checked) next[u.id] = u;
-                                else delete next[u.id];
-                                return next;
-                              });
-                            }}
-                          />
-                        </td>
-                        <td className={`${TD_CLASS} pl-4`}>
-                          <div className="flex items-center gap-2.5">
-                            <UserAvatar user={u} size="md" />
-                            <div className="min-w-0">
-                              <div className="max-w-[240px] truncate text-sm font-medium">
-                                {u.name}
-                              </div>
-                              <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
-                                {u.email}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className={TD_CLASS}>
-                          <Badge variant={ROLE_COLORS[u.role] || "outline"}>
-                            {ROLE_LABELS[u.role as UserRole] ?? u.role}
-                          </Badge>
-                        </td>
-                        <td className={`${TD_CLASS} max-w-[160px] truncate`}>
-                          {u.group_name ?? "—"}
-                        </td>
-                        <td className={TD_CLASS}>
-                          <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
-                            {statusLabel}
-                          </Badge>
-                          {!isActive && disabledKindLabel && (
-                            <div className="mt-1 max-w-[180px] text-2xs text-muted-foreground">
-                              <div className="truncate">{disabledKindLabel}</div>
-                              <div className="truncate">时间：{formatDateTime(u.disabled_at)}</div>
-                              <div className="truncate" title={u.disabled_reason ?? undefined}>
-                                原因：{u.disabled_reason || "未填写"}
-                              </div>
-                            </div>
-                          )}
-                        </td>
-                        <td className={TD_CLASS}>
-                          <span className="text-xs text-muted-foreground">—</span>
-                        </td>
-                        <td className={TD_CLASS}>
-                          <span className="text-xs text-muted-foreground">—</span>
-                        </td>
-                        <td className={`${TD_CLASS} text-xs text-muted-foreground`}>
-                          {formatDate(u.created_at)}
-                        </td>
-                        <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
-                          <div className="inline-flex gap-0.5 whitespace-nowrap">
-                            {canViewAudit && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => navigate(`/audit?actor_id=${u.id}`)}
-                                title={`查看 ${u.name} 的审计追溯`}
-                              >
-                                <Icon name="activity" size={11} />
-                              </Button>
-                            )}
-                            {me?.id !== u.id &&
-                            editableTargets.includes(u.role as UserRole) &&
-                            u.is_managed !== false ? (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => setEditing(u)}
-                                  title="编辑成员"
-                                >
-                                  <Icon name="edit" size={11} />
-                                </Button>
-                                {isActive && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setResettingPwd(u)}
-                                    title="重置密码"
-                                  >
-                                    <Icon name="key" size={11} />
-                                  </Button>
-                                )}
-                                {isActive && u.is_lifecycle_managed !== false && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setOffboardingUser(u)}
-                                    title="离职处理"
-                                  >
-                                    <Icon
-                                      name="shieldAlert"
-                                      size={11}
-                                      className="text-status-caution"
-                                    />
-                                  </Button>
-                                )}
-                                {isActive && u.is_lifecycle_managed !== false && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setDeleting(u)}
-                                    title="删除账号"
-                                  >
-                                    <Icon name="trash" size={11} className="text-status-danger" />
-                                  </Button>
-                                )}
-                                {!isActive &&
-                                  u.is_lifecycle_managed !== false &&
-                                  REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
-                                    <>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setOffboardingUser(u)}
-                                        title="继续交接"
-                                      >
-                                        <Icon
-                                          name="arrowRight"
-                                          size={11}
-                                          className="text-status-caution"
-                                        />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setReactivatingUser(u)}
-                                        title="恢复账号"
-                                      >
-                                        <Icon
-                                          name="rotate-ccw"
-                                          size={11}
-                                          className="text-status-positive"
-                                        />
-                                      </Button>
-                                    </>
-                                  )}
-                              </>
-                            ) : (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled
-                                title={
-                                  me?.id === u.id
-                                    ? "不能修改自己"
-                                    : u.is_managed === false
-                                      ? u.role === "super_admin"
-                                        ? "仅可查看：超级管理员账号"
-                                        : "该用户不在你管理的项目内，仅可查看"
-                                      : "无权修改该用户"
-                                }
-                              >
-                                <Icon name="edit" size={11} className="opacity-40" />
-                              </Button>
-                            )}
+                    {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center">
+                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                            <Icon name="monitor" size={22} className="text-status-caution" />
+                            <span className="font-medium">暂时离线，等待网络恢复</span>
+                            <span className="text-xs text-muted-foreground">
+                              网络恢复后会自动继续加载用户列表。
+                            </span>
                           </div>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    )}
+                    {isLoading && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center text-muted-foreground">
+                          加载中...
+                        </td>
+                      </tr>
+                    )}
+                    {usersError && !isLoading && !usersPaused && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center">
+                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                            <Icon
+                              name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
+                              size={22}
+                              className={
+                                userQueryStatus === 403
+                                  ? "text-status-caution"
+                                  : "text-status-danger"
+                              }
+                            />
+                            <span className="font-medium">{userQueryTitle}</span>
+                            <span className="text-xs text-muted-foreground">
+                              <CopyableError message={userQueryErrorCopy} />
+                            </span>
+                            <Button
+                              size="sm"
+                              onClick={() => void refetchUsers()}
+                              disabled={usersFetching}
+                            >
+                              <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="p-10 text-center text-sm text-muted-foreground">
+                          {queryDraft || selectedRole !== "全部" || groupFilter
+                            ? "没有匹配的账号。"
+                            : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
+                        </td>
+                      </tr>
+                    )}
+                    {filtered.map((u: UserResponse) => {
+                      const isActive = u.is_active !== false;
+                      const statusLabel = isActive
+                        ? (STATUS_LABEL[u.status] ?? u.status)
+                        : "已停用";
+                      const disabledKindLabel = u.disabled_kind
+                        ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
+                        : null;
+                      const isSelected = selectedUserIds.includes(u.id);
+                      return (
+                        <tr key={u.id} data-selected={isSelected || undefined}>
+                          <td className={TD_CLASS}>
+                            <SelectionCheckbox
+                              aria-label={`选择 ${u.name}`}
+                              checked={isSelected}
+                              onChange={(event) => {
+                                setSelectedUserIds((current) =>
+                                  event.target.checked
+                                    ? Array.from(new Set([...current, u.id]))
+                                    : current.filter((id) => id !== u.id),
+                                );
+                                setSelectedUsersById((current) => {
+                                  const next = { ...current };
+                                  if (event.target.checked) next[u.id] = u;
+                                  else delete next[u.id];
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                          <td className={`${TD_CLASS} pl-4`}>
+                            <div className="flex items-center gap-2.5">
+                              <UserAvatar user={u} size="md" />
+                              <div className="min-w-0">
+                                <div className="max-w-[240px] truncate text-sm font-medium">
+                                  {u.name}
+                                </div>
+                                <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
+                                  {u.email}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className={TD_CLASS}>
+                            <Badge variant={ROLE_COLORS[u.role] || "outline"}>
+                              {ROLE_LABELS[u.role as UserRole] ?? u.role}
+                            </Badge>
+                          </td>
+                          <td className={`${TD_CLASS} max-w-[160px] truncate`}>
+                            {u.group_name ?? "—"}
+                          </td>
+                          <td className={TD_CLASS}>
+                            <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
+                              {statusLabel}
+                            </Badge>
+                            {!isActive && disabledKindLabel && (
+                              <div className="mt-1 max-w-[180px] text-2xs text-muted-foreground">
+                                <div className="truncate">{disabledKindLabel}</div>
+                                <div className="truncate">
+                                  时间：{formatDateTime(u.disabled_at)}
+                                </div>
+                                <div className="truncate" title={u.disabled_reason ?? undefined}>
+                                  原因：{u.disabled_reason || "未填写"}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td className={TD_CLASS}>
+                            <span className="text-xs text-muted-foreground">—</span>
+                          </td>
+                          <td className={TD_CLASS}>
+                            <span className="text-xs text-muted-foreground">—</span>
+                          </td>
+                          <td className={`${TD_CLASS} text-xs text-muted-foreground`}>
+                            {formatDate(u.created_at)}
+                          </td>
+                          <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
+                            <div className="inline-flex gap-0.5 whitespace-nowrap">
+                              {canViewAudit && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => navigate(`/audit?actor_id=${u.id}`)}
+                                  title={`查看 ${u.name} 的审计追溯`}
+                                >
+                                  <Icon name="activity" size={11} />
+                                </Button>
+                              )}
+                              {me?.id !== u.id &&
+                              editableTargets.includes(u.role as UserRole) &&
+                              u.is_managed !== false ? (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setEditing(u)}
+                                    title="编辑成员"
+                                  >
+                                    <Icon name="edit" size={11} />
+                                  </Button>
+                                  {isActive && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setResettingPwd(u)}
+                                      title="重置密码"
+                                    >
+                                      <Icon name="key" size={11} />
+                                    </Button>
+                                  )}
+                                  {isActive && u.is_lifecycle_managed !== false && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setOffboardingUser(u)}
+                                      title="离职处理"
+                                    >
+                                      <Icon
+                                        name="shieldAlert"
+                                        size={11}
+                                        className="text-status-caution"
+                                      />
+                                    </Button>
+                                  )}
+                                  {isActive && u.is_lifecycle_managed !== false && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setDeleting(u)}
+                                      title="删除账号"
+                                    >
+                                      <Icon name="trash" size={11} className="text-status-danger" />
+                                    </Button>
+                                  )}
+                                  {!isActive &&
+                                    u.is_lifecycle_managed !== false &&
+                                    REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
+                                      <>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setOffboardingUser(u)}
+                                          title="继续交接"
+                                        >
+                                          <Icon
+                                            name="arrowRight"
+                                            size={11}
+                                            className="text-status-caution"
+                                          />
+                                        </Button>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setReactivatingUser(u)}
+                                          title="恢复账号"
+                                        >
+                                          <Icon
+                                            name="rotate-ccw"
+                                            size={11}
+                                            className="text-status-positive"
+                                          />
+                                        </Button>
+                                      </>
+                                    )}
+                                </>
+                              ) : (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled
+                                  title={
+                                    me?.id === u.id
+                                      ? "不能修改自己"
+                                      : u.is_managed === false
+                                        ? u.role === "super_admin"
+                                          ? "仅可查看：超级管理员账号"
+                                          : "该用户不在你管理的项目内，仅可查看"
+                                        : "无权修改该用户"
+                                  }
+                                >
+                                  <Icon name="edit" size={11} className="opacity-40" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <SelectionBar
+                placement="dock"
+                count={selectedUserIds.length}
+                label={`已选择 ${selectedUserIds.length} 名成员`}
+                hint="可跨页累计"
+                ariaLabel="成员批量操作"
+                onClear={clearSelection}
+                clearLabel="清除选择"
+              >
+                {canManageGroups && (
+                  <Button size="sm" variant="primary" onClick={() => setBulkGroupOpen(true)}>
+                    批量分配数据组
+                  </Button>
+                )}
+              </SelectionBar>
             </div>
             <ListPagination
               label="成员"
@@ -873,11 +901,11 @@ function UsersPageContent() {
                 patch({ page: 1 }, { replace: false });
               }}
             />
-          </div>
+          </TabsPanel>
         )}
 
         {tab === "roles" && (
-          <div className="grid grid-cols-2 gap-3 p-4">
+          <TabsPanel value="roles" className="grid gap-3 py-4 md:grid-cols-2">
             {roleKeys.map((rk) => {
               const perms = ROLE_PERMISSIONS[rk];
               const permsSet = new Set<Permission>(perms);
@@ -917,53 +945,53 @@ function UsersPageContent() {
                 </div>
               );
             })}
-          </div>
+          </TabsPanel>
         )}
 
         {tab === "groups" && (
-          <div className="p-4">
-            {groupsData.length === 0 && (
-              <div className="p-7.5 text-center text-sm text-muted-foreground">
-                暂无数据组。
-                <Can permission="group.manage">
-                  <a
-                    onClick={() => setManageGroupsOpen(true)}
-                    className="cursor-pointer text-brand"
-                  >
-                    新建一个
-                  </a>
-                </Can>
-              </div>
-            )}
-            {groupPagination.items.map((g) => {
-              return (
-                <div
-                  key={g.id}
-                  className="mb-2 flex items-center justify-between rounded-md border border-border bg-card px-3.5 py-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon name="folder" size={18} className="text-muted-foreground" />
-                    <div>
-                      <div className="text-sm font-medium">{g.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {g.member_count ?? "—"} 名成员
-                        {g.description ? ` · ${g.description}` : ""}
+          <TabsPanel value="groups" className={listStyles.pane}>
+            <div className={`${listStyles.viewport} px-4`}>
+              {groupsData.length === 0 && (
+                <div className="p-7.5 text-center text-sm text-muted-foreground">
+                  暂无数据组。
+                  <Can permission="group.manage">
+                    <button
+                      type="button"
+                      onClick={() => setManageGroupsOpen(true)}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                    >
+                      新建一个
+                    </button>
+                  </Can>
+                </div>
+              )}
+              {groupPagination.items.map((g) => {
+                return (
+                  <div key={g.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="flex items-center gap-3">
+                      <Icon name="folder" size={18} className="text-muted-foreground" />
+                      <div>
+                        <div className="text-sm font-medium">{g.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {g.member_count ?? "—"} 名成员
+                          {g.description ? ` · ${g.description}` : ""}
+                        </div>
                       </div>
                     </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        clearSelection();
+                        patch({ groupId: g.id, page: 1, tab: "members" }, { replace: false });
+                      }}
+                    >
+                      查看成员
+                    </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      clearSelection();
-                      patch({ groupId: g.id, page: 1, tab: "members" }, { replace: false });
-                    }}
-                  >
-                    查看成员
-                  </Button>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
             <ListPagination
               label="数据组"
               page={groupPagination.page}
@@ -972,11 +1000,15 @@ function UsersPageContent() {
               onPageChange={groupPagination.setPage}
               onPageSizeChange={groupPagination.setPageSize}
             />
-          </div>
+          </TabsPanel>
         )}
 
-        {tab === "invitations" && <InvitationListPanel />}
-      </Card>
+        {tab === "invitations" && (
+          <TabsPanel value="invitations" className={listStyles.pane}>
+            <InvitationListPanel />
+          </TabsPanel>
+        )}
+      </div>
 
       <InviteUserModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
       <BulkInviteModal open={bulkInviteOpen} onClose={() => setBulkInviteOpen(false)} />
@@ -1252,6 +1284,6 @@ function UsersPageContent() {
           </div>
         )}
       </Modal>
-    </PageContainer>
+    </Tabs>
   );
 }

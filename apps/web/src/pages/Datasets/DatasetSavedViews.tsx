@@ -69,7 +69,7 @@ export function DatasetSavedViews({
   };
   const apply = (view: DatasetSavedView) => onApply(view.query as DatasetItemFilters, view.id);
   return (
-    <div className="space-y-2 border-b border-border p-3">
+    <div className="space-y-2 p-3">
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 basis-full space-y-1 sm:max-w-xs sm:flex-1 sm:basis-auto">
           <label className="text-xs text-muted-foreground" htmlFor="dataset-saved-view">

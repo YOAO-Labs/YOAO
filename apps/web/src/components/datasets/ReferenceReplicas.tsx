@@ -12,7 +12,7 @@ import { useDatasetOwner } from "@/hooks/useDatasets";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
 
 const field =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 const agentStates: Record<string, string> = {
   online: "在线",
   offline: "离线",
@@ -239,11 +239,11 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
   const validPriority = Number.isInteger(priority) && priority >= 0 && priority <= 1000;
   return (
     <details
-      className="mt-4 border-t border-border pt-3 text-sm"
+      className="mt-4 text-sm"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="cursor-pointer text-sm font-semibold">
         备用来源{replicas.data ? `（${replicas.data.total}）` : ""}
       </summary>
       <div className="mt-3 space-y-3">
@@ -353,7 +353,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
           )}
         </div>
         {!readOnly && adding && (
-          <section aria-label="候选备用来源" className="space-y-3 border-t border-border pt-3">
+          <section aria-label="候选备用来源" className="space-y-3 pt-3">
             <p className="text-xs leading-relaxed text-muted-foreground">
               候选图片与当前样本的内容记录一致，读取时仍会核对完整图片。
             </p>

@@ -56,7 +56,23 @@
 - 完成后端边界状态机收敛、Python SDK TUI 刷新状态机统一与数据库状态形状契约 CI 架构守卫（`ISM-19`、`ISM-20` 后端、`ISM-23` TUI，迁移 `bo0534`）：消除 `SampleEvaluationRun` 在 `lost` 叠加删除请求时的围栏／清理死锁并避免 `retry_run` 重复将同一 `async_job` 标失败；为 `ActiveLearningCandidate`、`TrainingDatasetVersion`、`BugReport` 与 `AnnotationComment` 补齐跨列及状态值域 PostgreSQL `CHECK` 约束；为 `TrainingDatasetService.dispatch_dataset()` 写入 `dispatch_state` 与启动恢复 Beat 任务（`recover-pending-training-datasets`）闭合崩溃滞留 `pending` 窗口；`BugReport` 终态重开统一清空 `fixed_at`／`fixed_in_version`／`resolution`／`duplicate_of_id` 并将每日重开 Redis 配额扣减移至数据库提交成功后执行；对齐 `BugReport` 与 `AnnotationComment` 的 `annotation_feedbacks` 镜像状态更新与软删；Python SDK `TuiApp` 将任务与训练轮询状态统一收敛至 `RefreshSlot` 显式状态机；新增后端数据库状态形状契约 CI 测试（`test_db_state_shape_contracts.py`），以只减不增基线白名单锁定全部生命周期表的状态值域与跨列形状约束。
 - 完成后端与跨进程异步协议状态机收敛及 PostgreSQL 跨列 `CHECK` 契约治理（`ISM-09`~`ISM-13`，迁移 `bo0529`–`bo0533`）：数据集源扫描补齐 30 秒过期租约回收 Beat 任务与手动重试回退 `preflight` 时同步计划即时收敛，并为扫描／注册／同步 4 张表补齐跨列约束；Site Agent 将 `acked_unsettled` 隔离至独立指数退避对账通道（解除崩溃循环与 `pair()` 死锁），服务端分片接收改为 SQL `RETURNING received_bytes` 并在 Redis 分片丢失且未过期时递增 `relay_epoch` 回退重传；`ModelDeployment` 引入 `check_expires_at` 租约互斥／超时接管与历史 `last_ready_receipt` 隔离，`TrainingPreview` 在读路径持久化 `lost`/`expired` 并禁止 `lost -> cancelling` 覆写；`VideoTrackerJob` 正交拆分 `execution_state`／`review_state`（向后兼容既有 API 字段，支持对 `partially_reviewed` 批量接受或放弃剩余候选）并在同事务原子同步 `async_jobs`；视频派生输出拆分 `pending` 与 `building`，补齐 60 秒媒体与 `media_backfill` 租约回收 Beat 任务，`OriginalCacheEntry` 新增 `quarantined` 终态释放配额并在 `purge()` 先过期读租约再统计活跃读者。
 - 完成后端核心生命周期状态机显式化与 PostgreSQL 跨列 `CHECK` 契约治理（`ISM-01`~`ISM-08`，迁移 `bo0523`–`bo0528`）：`AsyncJob` 引入显式 `cancel_requested_at` 与 SQL 条件 CAS／原子 `payload` 增量合并；存储迁移拷贝与盘点改用可续期数据库租约并新增 60s 过期回收 Beat 任务；训练执行以 `TrainingAttempt` 为唯一事实源并统一 `Lease -> Run -> Attempt` 锁序、`lost` 出口清理与 `training-executor` 判别联合 `assignment.json`；任务／批次／视频分段引入显式提交与审核结果字段、`admin_locked` 守卫、父 `Task` 串行化锁与统一分段锁过期判定；外部推理插件激活收敛为可恢复阶段 Saga、双端拒绝 `/health` `ready=false`、SDK 收据升级为 v2 判别联合并修复 `launch_attempted` 卸载死锁；用户账号状态同步至显式 `account_status` 列并补齐邀请、训练研究与学习策略跨列约束。
-
+- 统一管理列表、数据管理、AI 预标注、数据集质量复核与标注工作台侧栏的多选交互：新增脱离文档流停靠的 `SelectionBar` 批量操作条与支持半选态的 `SelectionCheckbox`，统一 `data-selected` 选中行高亮，消除勾选多选时在列表或按钮上方突然插入操作行导致的界面偏移。
+- 将「存储管理」（`/storage`）的「平台对象占用」（超管）与「视频资产失败」迁入各自独立页签，避免在「存储位置」「用途映射」「迁移准备」「站点与 Agent」页签下重复展示；同步移除「平台概览」（`/overview`）页头重复的「导入数据集」与「新建项目」按钮。
+- 重构超级管理员「平台概览」（`/overview`）页面结构：移除 5 处布局包装卡片并统一采用 `PageSection` 与 `StatStrip` 四层布局（核心规模与按需显示的异常待办条、全宽项目进展进度表与状态比例条、含按服务拆分的模型服务与预测成本指标条、底部等宽双栏的团队构成与默认过滤登录刷屏的近期业务活动），同时将 `/overview` 与 `/dashboard` 项目行的「项目设置」「打开工作台」按钮收敛为带提示的纯图标操作。
+- 管理页面、弹窗和标注工作台的选项卡统一用线条标记当前视图：横排显示下划线，竖排显示左侧竖线，不再使用填充按钮。
+- 项目筛选、邀请记录、通知和工作台等处的分段单选用四周描边和浅底色标记选中项，不再沿用标签或选项卡的样式。分段文字跟随正文密度（管理页 14px、工作台 13px），状态标签和筛选条件标签统一为 12px。
+- 标注员绩效页重新排列筛选栏。角色和统计时间可直接切换，项目和排序使用下拉框，窄屏自动换行。
+- 统一管理端 18 个侧栏一级页面的外壳、页头、页级页签、区块标题与统计指标条结构：`Page` 与 `PageHeader` 固定最大 1480px 居中宽度、标题字号 `24px / 600`、说明文字和页头下边距，并使页面 `h1` 与侧栏名称读取同一导航表 `navigation.ts`（接入 `check-page-shell` 静态门禁）；`PageTabsList` / `PageTab` / `PageNavTabs` 统一各视图切换页签的线形外观与位置；标注工作与质检审核改为置顶页头加下方双栏，员工项目总览取消按钮式吸顶页签；`StatStrip` 与 `StatCard` 将统计指标改为扁平分隔条。
+- Web 端亮暗主题与文档站对齐：主操作使用黑白反转，正文链接常驻下划线，导航、筛选和工作台工具以中性选中态和独立焦点环区分；成功与在线保留信号绿，标注类别、问题标记及图表保留独立数据色。
+- 统一 Web 端字体、字号、字重与行高体系：内置自托管 Geist / Geist Mono 可变字体并接入 `@theme inline`（`--font-sans` 组合 `Geist + Noto Sans SC`，`--font-mono` 组合 `Geist Mono + Noto Sans SC`）；建立管理后台 `14px / 20px` 与标注工作台 `13px / 18px` 双密度基准，统一页面标题 `24px / 600 / 32px`、区域标题 `16px / 600 / 24px`、辅助信息 `12px / 400 / 16px`、侧边栏 `500` 字重；收敛全站字重至 `400 / 500 / 600`（并加入 `check-tw-tokens` 门禁），普通统计 KPI 改用无衬线 `tabular-nums` 对齐，保留等宽字体用于坐标、代码与参数日志。
+- 扩展管理端与工作台按需交互控件的无障碍与键盘导航支持：分页栏在已知总页数的列表视图中新增可跳转页码与省略号（保留游标翻页与每页条数选择）；场景筛选、审计操作人、站点代理、训练方案与训练数据洞察的异步分页下拉支持输入检索与加载更多且翻页不再丢失已选项；人员绩效、个人设置、存储位置、标注/审核项目树、批次看板、导入上传区、筛选器与服务菜单补全方向键、Home/End 与 Escape 交互；渲染参数与模型并发滑块改为松手提交以减少拖动期间重复请求；登录页与标注/审核工作台冷启动继续保持零新增 UI 依赖体积。
+- 项目模板库可用左右方向键切换可见范围；项目和全局预标编排可按关键词查找父框类别、写回属性，并逐项选择或移除。
+- 项目列表的操作菜单支持按名称开头定位，关闭导出对话框后回到原项目。管理页全局搜索按需打开，支持用方向键选择结果，标注与审核工作台的快捷键保持不变。
+- 超级管理员的项目列表保留「打开」按钮，将「项目设置」和「数据管理」收进每行的「更多操作」菜单。
+- 项目设置可用键盘切换分区：宽屏用上下方向键，窄屏用左右方向键。方向键只移动焦点，不会切换正在编辑的表单；按 Enter 或空格才打开所选分区。
+- 「用户与权限」的四个页签支持键盘操作。左右方向键只移动焦点，按 Enter 或空格才切换；成员数更新不会移走焦点，从邀请记录后退可回到原来的成员筛选和页码。
+- 数据集详情的五个页签支持键盘操作。左右方向键只移动焦点，按 Enter 或空格才切换内容；浏览器后退可恢复切换前的筛选、视图和页码。
+- 在「AI 任务历史」中，可用左右方向键在「图像」「视频」标签间移动焦点；按 Enter 或空格才切换列表。仅移动焦点不会加载另一份任务，切换后按浏览器后退可回到原来的筛选结果。
 - 完成官方训练器插件化拆仓与单卡 GPU 端到端资格验收（T3–T4）：将原内建 `ultralytics`（8.4.183）与 `libreyolo`（1.6.0）官方参考训练器提取至独立插件仓库 `YOAO-Plugins`（`plugins/trainer/ultralytics/` 与 `plugins/trainer/libreyolo/`，统一以非 root `USER 10001:10001` 运行并输出完整 `yoao-trainer/v1` 能力与推理回流兼容矩阵）；平台 API、训练监督器、`yoao-sdk`、遗留在线学习测试套件与 Compose 配置全面切到 `yoao_learning_v1.trainer_plugins` 数据驱动校验与 `yoao-trainer/v1` 协议，并在真实单卡 GPU 隔离环境中通过检测、RLE 实例分割、CPU-only 增强预览、运行中取消、预算超时、崩溃孤儿回收、LibreYOLO 断点续训以及向真实 `yolo-backend` / `libreyolo-plugin` 的模型回流、CAS 发布与两阶段退役全链路验收（ADR-0189 转正归档）。
 - 将平台主仓库根目录遗留的 6 个官方推理插件 Compose 叠加文件（`docker-compose.ml*.yml`）迁移收口至独立插件仓库 `YOAO-Plugins`（`plugins/inference/<plugin>/docker-compose.yml`，并将 `yolo_checkpoints` 命名卷合并进 `yolo/docker-compose.yml`）；同步从内建模块装配清单与 `scripts/development-restart.py` 中移除这些文件（叠加插件 Compose 启动时仅指定目标插件服务，避免重建平台 Celery worker），宿主机维护脚本 `scripts/ml-backend-runner.py` 改为通过显式 `--plugins-root` 绑定官方插件仓库。
 - 清除推理插件安装观察器与部署器中的全部 LibreYOLO 特例硬编码，改为框架无关的受控模型兼容回退与资格版本校验，将容器档资产准备收口至通用 OCI 标签 `io.yoao.plugin.prepare-assets-command`，并在 `yoao-sdk` 中抽离后端无关的 `ContainerRuntimePort` 窄接口（默认本地 Docker CLI 实现，为训练器插件化 T2 复用铺路）。
@@ -106,6 +122,11 @@
 
 ### Fixed
 
+- 修复停靠分页栏因 `@ui-sdk/react/pagination` 覆写 `data-slot` 导致右侧未避开右下角反馈按钮的问题。
+- 修复平台概览滚动到底部时顶栏和侧栏移出视口、页尾出现空白的问题；模型服务区紧跟最近项目，空态图标与说明居中对齐。
+- 修复工作台冲突提示、标记问题、视频关键帧传播、轨迹合并与离线队列抽屉缺少对话框焦点锁定或 Escape 关闭导致画布快捷键穿透的问题，以及窄屏导航抽屉收起时仍可被 Tab 聚焦、预标进度浮层无法按 Escape 关闭的问题；相关工作台弹窗、色板与说明浮层均按需懒加载。
+- 修复打开图像标注任务或待审任务时，工作台画布可能一直无法就绪的问题。
+- 项目、样本和批次保留可打开的卡片。筛选、表单和明细用标题与留白分组，减少重复的框线。主列表翻页、筛选或切换视图时，分页按钮保持在列表底部。
 - 标注保存后立即送审时，若任务列表正在读取该图片的缩略图，提交会短暂等待读取结束，避免偶发的 `409 task_busy`。
 - 修复受管 GPU 模型服务空闲驱逐在驱逐窗口内后端认证凭据轮换（ABA）后仍提交驱逐的问题：前向 SQL 迁移 `bo0521` 在 `yoao_inference_gpu_v1._registry_doc` 与 `gpu_authority_step` 中恢复 `auth_revision` 围栏比对（同步在推理侧驱逐收据解析中携带 `auth_revision`），使认证变更后排空与终态判定均按 `registry_claim_changed` 失败关闭，不再误驱逐已切换凭据的实例。
 - 修复图片任务只读接口（`GET /api/v1/tasks/{task_id}`、任务列表及金字塔切片授权读取）在后台缩略图／金字塔处理或并发 Mask 保存窗口内偶发返回 `409 source_busy`／`content_busy` 的问题：前向 SQL 迁移 `bo0520` 将 `yoao_assets_v1.claim_image_media` 与 `_image_owner_source_share`／`_image_labeling_task_share` 的来源读锁收口为共享锁（`FOR SHARE`），并为 `begin_image_original_actor`、`observe_image_source` 及 `image_pyramid_originals` 的任务／数据项共享锁增加有界 1 秒 `lock_timeout` 等待与等待后来源快照复核，同时完整保留写路径冲突、来源漂移（`source_changed`／`content_binding_changed`）、长期持锁（`source_busy`／`content_busy`）及权限可见性校验。

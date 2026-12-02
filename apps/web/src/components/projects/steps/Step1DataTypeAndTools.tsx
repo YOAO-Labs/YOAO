@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
 import { TOOL_UNIT_GROUPS, PROJECT_DATA_TYPES, type ToolUnitId } from "@/constants/toolUnits";
@@ -15,18 +16,32 @@ export function Step1DataTypeAndTools({
   nameValid: boolean;
   dueValid: boolean;
 }) {
+  const nameId = useId();
+  const dueId = useId();
+  const nameErrorId = `${nameId}-error`;
+  const dueErrorId = `${dueId}-error`;
+
   return (
     <div className={styles.formStackLarge}>
       <div>
-        <label className={styles.label}>项目名称</label>
+        <label className={styles.label} htmlFor={nameId}>
+          项目名称
+        </label>
         <input
+          id={nameId}
+          aria-invalid={!nameValid || undefined}
+          aria-describedby={!nameValid ? nameErrorId : undefined}
           value={form.name}
           onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
           placeholder="如:智能门店货架商品检测"
           maxLength={60}
-          className={clsx(styles.input, !nameValid && styles.inputInvalid)}
+          className={styles.input}
         />
-        {!nameValid && <div className={styles.fieldError}>名称需 2-60 字符</div>}
+        {!nameValid && (
+          <div id={nameErrorId} className={styles.fieldError}>
+            名称需 2-60 字符
+          </div>
+        )}
       </div>
 
       <div>
@@ -154,14 +169,23 @@ export function Step1DataTypeAndTools({
       </div>
 
       <div>
-        <label className={styles.label}>截止日期（可空）</label>
+        <label className={styles.label} htmlFor={dueId}>
+          截止日期（可空）
+        </label>
         <input
+          id={dueId}
+          aria-invalid={!dueValid || undefined}
+          aria-describedby={!dueValid ? dueErrorId : undefined}
           type="date"
           value={form.dueDate}
           onChange={(e) => setForm((s) => ({ ...s, dueDate: e.target.value }))}
-          className={clsx(styles.input, !dueValid && styles.inputInvalid)}
+          className={styles.input}
         />
-        {!dueValid && <div className={styles.fieldError}>截止日期不能早于今天</div>}
+        {!dueValid && (
+          <div id={dueErrorId} className={styles.fieldError}>
+            截止日期不能早于今天
+          </div>
+        )}
       </div>
     </div>
   );

@@ -6,6 +6,13 @@
       "sourceType": "github",
       "skillPath": "skills/agent-browser/SKILL.md",
       "computedHash": "80161e6836b3b40f4e83730a290deb40ac14d877d38c97ad5f6d71be37ce74c3"
+    },
+    "ui-sdk": {
+      "source": "vercel-labs/ui",
+      "commit": "6c7715a5ac10f3da28b7168826fb0a180369775c",
+      "sourceType": "github",
+      "skillPath": "packages/core/skills/ui-sdk/SKILL.md",
+      "computedHash": "61f4f1e71e94a803af95c8116793de98004c9633c00dcaac9893e63fb5b642d0"
     }
   }
 }

@@ -1,7 +1,9 @@
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -67,7 +69,12 @@ import {
   DataManagerSummaryStrip,
 } from "./data-manager/DataManagerOverview";
 import { DataManagerFrame } from "./data-manager/DataManagerFrame";
-import { DataManagerTaskActions } from "./data-manager/DataManagerTaskActions";
+import {
+  DataManagerTaskActionButtons,
+  DataManagerTaskActionModals,
+  DataManagerTaskActionStatus,
+  useDataManagerTaskActions,
+} from "./data-manager/DataManagerTaskActions";
 import {
   ProjectMembersPerformance,
   ProjectPerformanceSummary,
@@ -243,7 +250,6 @@ export function ProjectDataManagerPage() {
   const { id = "" } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { data: project, isLoading, error } = useProject(id);
-  const dataScrollRef = useRef<HTMLDivElement>(null);
   const schemaQ = useDataManagerSchema(id, "tasks");
   const projectAccess = useProjectAccess(id);
   const user = useAuthStore((state) => state.user);
@@ -379,7 +385,6 @@ export function ProjectDataManagerPage() {
         availableScopes={availableScopes}
         onScopeChange={changeScope}
         onDirtyChange={setDataDirty}
-        scrollContainerRef={dataScrollRef}
       />
     ) : (
       <TaskDataManagerPage
@@ -387,7 +392,6 @@ export function ProjectDataManagerPage() {
         availableScopes={availableScopes}
         onScopeChange={changeScope}
         onDirtyChange={setDataDirty}
-        scrollContainerRef={dataScrollRef}
       />
     );
 
@@ -399,7 +403,6 @@ export function ProjectDataManagerPage() {
       section={section}
       onSectionChange={changeSection}
       canViewMembers={canViewMembers}
-      dataScrollRef={dataScrollRef}
     >
       {content}
       <AlertDialog
@@ -443,14 +446,13 @@ function TaskDataManagerPage({
   availableScopes,
   onScopeChange,
   onDirtyChange,
-  scrollContainerRef,
 }: {
   project: ProjectResponse;
   availableScopes: DataManagerEntityScope[];
   onScopeChange: (scope: DataManagerEntityScope) => void;
   onDirtyChange?: (dirty: boolean) => void;
-  scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const { id = "" } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlState = useUrlFilterState({
@@ -854,6 +856,20 @@ function TaskDataManagerPage({
     () => (taskSelectionSignatureRef.current === taskSelectionSignature ? selectedTaskIds : []),
     [selectedTaskIds, taskSelectionSignature],
   );
+  const taskActions = useDataManagerTaskActions({
+    projectId: id,
+    ownerKey: `${id}:${user?.id ?? "anonymous"}`,
+    enabled: showProjectTaskActions,
+    taskIds: filterReady ? effectiveSelectedTaskIds : [],
+    canManage: canManageProjectTasks,
+    canExport: canExportProjectTasks,
+    onCompleted: () => {
+      setSelectedTaskIds([]);
+      void tasksQ.refetch();
+      void summaryQ.refetch();
+      void viewsQ.refetch();
+    },
+  });
 
   useEffect(() => {
     if (!urlHydrated || skipUrlSyncRef.current || !filterReady) {
@@ -1147,6 +1163,7 @@ function TaskDataManagerPage({
 
   const tasks = tasksQ.data?.items ?? [];
   const pageTaskIds = tasks.map((task) => task.id);
+  const somePageSelected = pageTaskIds.some((taskId) => effectiveSelectedTaskIds.includes(taskId));
   const pageSelectionComplete = Boolean(
     pageTaskIds.length && pageTaskIds.every((taskId) => effectiveSelectedTaskIds.includes(taskId)),
   );
@@ -1192,7 +1209,7 @@ function TaskDataManagerPage({
   const hasActiveFilters = !isEmptyFilter(filterExpression) || Boolean(debouncedKeyword || keyword);
 
   return (
-    <div className="text-foreground">
+    <div className={listStyles.pane}>
       <DataManagerLensTabs
         scope="tasks"
         availableScopes={availableScopes}
@@ -1202,552 +1219,405 @@ function TaskDataManagerPage({
           else onScopeChange(nextScope);
         }}
       >
-        <div className="flex flex-col gap-2">
-          <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
-            <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap">
-              {!!urlState.issues.length && (
-                <div role="alert" className="mt-1 text-xs text-status-caution">
-                  URL 状态无法完整恢复，已使用安全默认值。
-                </div>
-              )}
-              <span>{visibleTotal.toLocaleString()} 可见任务</span>
-              <span aria-hidden="true">·</span>
-              <span>{total.toLocaleString()} 当前匹配</span>
-              <span aria-hidden="true">·</span>
-              <span>{views.length.toLocaleString()} 个视图</span>
-            </div>
-            <DataManagerViewActions
-              analyticsOpen={analyticsOpen}
-              onToggleAnalytics={toggleAnalytics}
-              onRefresh={() => {
-                if (!queryReady || !filterReady) return;
-                tasksQ.refetch();
-                summaryQ.refetch();
-                viewsQ.refetch();
-              }}
-              refreshDisabled={
-                !queryReady || !filterReady || tasksQ.isFetching || summaryQ.isFetching
-              }
-              onSave={saveCurrent}
-              saveDisabled={!filterReady || createView.isPending || updateView.isPending}
-            />
-          </header>
+        <div className={listStyles.selectionHost}>
+          <div
+            ref={scrollContainerRef}
+            data-dm-scroll-owner="data"
+            className={cn(
+              listStyles.viewport,
+              "space-y-2",
+              effectiveSelectedTaskIds.length > 0 && listStyles.selectionViewportPadding,
+            )}
+          >
+            <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
+              <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap">
+                {!!urlState.issues.length && (
+                  <div role="alert" className="mt-1 text-xs text-status-caution">
+                    URL 状态无法完整恢复，已使用安全默认值。
+                  </div>
+                )}
+                <span>{visibleTotal.toLocaleString()} 可见任务</span>
+                <span aria-hidden="true">·</span>
+                <span>{total.toLocaleString()} 当前匹配</span>
+                <span aria-hidden="true">·</span>
+                <span>{views.length.toLocaleString()} 个视图</span>
+              </div>
+              <DataManagerViewActions
+                analyticsOpen={analyticsOpen}
+                onToggleAnalytics={toggleAnalytics}
+                onRefresh={() => {
+                  if (!queryReady || !filterReady) return;
+                  tasksQ.refetch();
+                  summaryQ.refetch();
+                  viewsQ.refetch();
+                }}
+                refreshDisabled={
+                  !queryReady || !filterReady || tasksQ.isFetching || summaryQ.isFetching
+                }
+                onSave={saveCurrent}
+                saveDisabled={!filterReady || createView.isPending || updateView.isPending}
+              />
+            </header>
 
-          <DataManagerSummaryStrip
-            summary={summaryQ.data}
-            isLoading={summaryQ.isLoading}
-            onDrill={(rule) => {
-              if (!filterFields.some((item) => item.key === rule.field)) return;
-              toggleQuickRule({
-                field: rule.field,
-                op: rule.op as TaskFilterOp,
-                value: rule.value,
-              });
-            }}
-          />
-
-          {analyticsOpen && (
-            <DataManagerAnalyticsPanel
-              scope="tasks"
+            <DataManagerSummaryStrip
               summary={summaryQ.data}
               isLoading={summaryQ.isLoading}
-              fields={filterFields}
-              onSelect={(field, value) => {
-                if (!filterFields.some((item) => item.key === field)) return;
-                toggleQuickRule({ field, op: "eq" as const, value });
+              onDrill={(rule) => {
+                if (!filterFields.some((item) => item.key === rule.field)) return;
+                toggleQuickRule({
+                  field: rule.field,
+                  op: rule.op as TaskFilterOp,
+                  value: rule.value,
+                });
               }}
             />
-          )}
 
-          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-            <aside
-              className={cn(
-                "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
-                !viewsRailOpen && "w-12",
-              )}
-              aria-label="已保存的数据视图"
-            >
-              <div
-                className={cn(
-                  "flex items-center gap-1 px-1 pb-2",
-                  !viewsRailOpen && "justify-center",
-                )}
-              >
-                <button
-                  type="button"
-                  aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
-                  aria-expanded={viewsRailOpen}
-                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => setViewsRailOpen((open) => !open)}
-                >
-                  <Icon name="panelLeft" size={14} />
-                </button>
-                {viewsRailOpen && (
-                  <span className="text-xs font-semibold text-muted-foreground">视图</span>
-                )}
-              </div>
-              {viewsRailOpen && (
-                <div className="mb-2 flex flex-col gap-2">
-                  {viewGroups.map((group) => (
-                    <details key={group.key} open className="group">
-                      <summary className="cursor-pointer px-1 py-1 text-2xs font-semibold text-muted-foreground marker:text-muted-foreground">
-                        {group.label}
-                      </summary>
-                      <div className="mt-0.5 flex flex-col gap-0.5">
-                        {group.items.map((view) => {
-                          const key = dataManagerViewKey(view);
-                          const active = key === selectedKey;
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              className={cn(
-                                "flex min-h-[34px] w-full cursor-pointer appearance-none items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:overflow-hidden [&>span:first-child]:text-ellipsis [&>span:first-child]:whitespace-nowrap",
-                                active && "border-border bg-muted text-foreground",
-                              )}
-                              onClick={() => {
-                                if (key === selectedKey) return;
-                                if (isDirty) setPendingViewKey(key);
-                                else switchView(key);
-                              }}
-                            >
-                              <span>{view.name}</span>
-                              <Badge
-                                variant={
-                                  view.builtin
-                                    ? "outline"
-                                    : view.visibility === "project"
-                                      ? "accent"
-                                      : "default"
-                                }
-                              >
-                                {view.invalid_fields.length ? "失效" : (view.task_count ?? "—")}
-                              </Badge>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setDeleteConfirmOpen(true)}
-                disabled={!canEditSelected || deleteView.isPending}
-                className={cn(
-                  "w-full justify-start text-muted-foreground",
-                  !viewsRailOpen && "px-0",
-                )}
-                aria-label="删除当前视图"
-              >
-                <Icon name="trash" size={12} />
-                {viewsRailOpen && "删除"}
-              </Button>
-            </aside>
+            {analyticsOpen && (
+              <DataManagerAnalyticsPanel
+                scope="tasks"
+                summary={summaryQ.data}
+                isLoading={summaryQ.isLoading}
+                fields={filterFields}
+                onSelect={(field, value) => {
+                  if (!filterFields.some((item) => item.key === field)) return;
+                  toggleQuickRule({ field, op: "eq" as const, value });
+                }}
+              />
+            )}
 
-            <div className="flex min-w-0 flex-col gap-2">
-              <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border bg-card p-2.5">
-                <div className="flex items-center justify-between gap-3 px-0.5 pb-0.5">
-                  <div>
-                    <div className="text-sm font-semibold">{selectedView?.name ?? "任务视图"}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      {selectedView?.builtin
-                        ? "内置视图"
-                        : selectedView?.visibility === "project"
-                          ? "项目共享"
-                          : "私有视图"}
-                      <span>·</span>
-                      {total.toLocaleString()} 条匹配
-                    </div>
-                  </div>
-                  <Badge variant={isDirty ? "warning" : canEditSelected ? "accent" : "outline"}>
-                    {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
-                  </Badge>
-                </div>
-                <div className="flex gap-2 max-sm:flex-col">
-                  <Select
-                    value={selectedKey}
-                    onValueChange={(key) => {
-                      if (key === selectedKey) return;
-                      if (isDirty) setPendingViewKey(key);
-                      else switchView(key);
-                    }}
-                  >
-                    <SelectTrigger aria-label="选择任务视图" className="hidden w-44 max-lg:flex">
-                      <SelectValue placeholder="选择视图" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {views.map((view) => {
-                          const key = dataManagerViewKey(view);
-                          return (
-                            <SelectItem key={key} value={key}>
-                              {view.name}
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <div className="relative min-w-0 flex-1">
-                    <Icon
-                      name="search"
-                      size={14}
-                      className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      value={keyword}
-                      onChange={(event) => setKeyword(event.target.value)}
-                      placeholder="搜索任务编号或文件名"
-                      aria-label="搜索任务编号或文件名"
-                      className="h-9 pl-8"
-                    />
-                  </div>
-                  <Select
-                    value={sort[0]?.field ?? "task.created_at"}
-                    onValueChange={(field) => {
-                      setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
-                      setPage(0);
-                    }}
-                  >
-                    <SelectTrigger aria-label="任务排序字段" className="w-40">
-                      <SelectValue placeholder="排序字段" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {(schemaQ.data?.sort_fields ?? []).map((field) => (
-                          <SelectItem key={field.value} value={field.value}>
-                            {field.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    onClick={() => {
-                      const current = sort[0] ?? {
-                        field: "task.created_at",
-                        direction: "asc" as const,
-                      };
-                      setSort([
-                        { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
-                      ]);
-                      setPage(0);
-                    }}
-                  >
-                    {sort[0]?.direction === "desc" ? "降序" : "升序"}
-                  </Button>
-                  <div
-                    role="group"
-                    aria-label="结果布局"
-                    className="flex shrink-0 rounded-sm border border-border"
-                  >
-                    <button
-                      type="button"
-                      aria-label="列表视图"
-                      aria-pressed={layout === "list"}
-                      className={cn(
-                        "inline-flex size-9 items-center justify-center rounded-l-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        layout === "list" && "bg-muted text-foreground",
-                      )}
-                      onClick={() => setLayout("list")}
-                    >
-                      <Icon name="list" size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="画廊视图"
-                      aria-pressed={layout === "gallery"}
-                      className={cn(
-                        "inline-flex size-9 items-center justify-center rounded-r-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:z-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        layout === "gallery" && "bg-muted text-foreground",
-                      )}
-                      onClick={() => setLayout("gallery")}
-                    >
-                      <Icon name="grid" size={14} />
-                    </button>
-                  </div>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button>列设置</Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" className="w-72">
-                      <div className="mb-2 text-sm font-medium">显示列</div>
-                      <div className="max-h-80 overflow-y-auto">
-                        {columnOptions.map((column) => (
-                          <label
-                            key={column.key}
-                            className="flex min-h-8 items-center gap-2 text-xs"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={visibleColumnSet.has(column.key)}
-                              disabled={column.key === "display_id"}
-                              onChange={(event) =>
-                                setColumns(
-                                  event.target.checked
-                                    ? [...columns, column.key]
-                                    : columns.filter((item) => item !== column.key),
-                                )
-                              }
-                            />
-                            <span>{column.label}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-                <DataManagerFilterBar
-                  fields={filterFields}
-                  chips={filterChips}
-                  quickFilters={quickFilters}
-                  hasConditions={!isEmptyFilter(filterExpression)}
-                  onAdd={(field) => setFilterExpression((previous) => appendRule(previous, field))}
-                  onClear={() => setFilterExpression({})}
-                />
-                {isFilterGroup(filterExpression) &&
-                  (!expressionValid ||
-                    filterExpression.op === "or" ||
-                    hasNestedGroups(filterExpression)) && (
-                    <DataManagerExpressionEditor
-                      expression={filterExpression}
-                      fields={filterFields}
-                      onChange={setFilterExpression}
-                      editorId={`${draftOwner}:group`}
-                      onValidityChange={onDraftValidityChange}
-                    />
-                  )}
-                {!filterReady && (
-                  <div role="alert" className="text-xs text-destructive">
-                    筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
-                  </div>
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
+              <aside
+                className={cn(
+                  "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
+                  !viewsRailOpen && "w-12",
                 )}
+                aria-label="已保存的数据视图"
+              >
                 <div
-                  data-dm-task-actions
-                  data-dm-task-actions-disabled={!filterReady ? "true" : "false"}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 p-2.5 text-xs shadow-xs backdrop-blur-md transition-colors"
-                >
-                  <span className="text-muted-foreground">
-                    {effectiveSelectedTaskIds.length
-                      ? `已选择 ${effectiveSelectedTaskIds.length} / ${MAX_SELECTED_TASKS} 个任务`
-                      : "可勾选任务进行批量操作"}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={effectiveSelectedTaskIds.length === 0}
-                    onClick={() => setSelectedTaskIds([])}
-                    aria-label="清除任务选择"
-                    className={cn(
-                      effectiveSelectedTaskIds.length === 0 && "invisible pointer-events-none",
-                    )}
-                  >
-                    清除选择
-                  </Button>
-                  {!filterReady && (
-                    <span className="text-status-danger">完成筛选条件后才能执行批量操作</span>
+                  className={cn(
+                    "flex items-center gap-1 px-1 pb-2",
+                    !viewsRailOpen && "justify-center",
                   )}
-                  {showProjectTaskActions && (
-                    <div className="basis-full">
-                      <DataManagerTaskActions
-                        key={`${id}:${user?.id ?? "anonymous"}`}
-                        projectId={id}
-                        taskIds={filterReady ? effectiveSelectedTaskIds : []}
-                        canManage={canManageProjectTasks}
-                        canExport={canExportProjectTasks}
-                        onCompleted={() => {
-                          setSelectedTaskIds([]);
-                          void tasksQ.refetch();
-                          void summaryQ.refetch();
-                          void viewsQ.refetch();
-                        }}
+                >
+                  <button
+                    type="button"
+                    aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
+                    aria-expanded={viewsRailOpen}
+                    className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                    onClick={() => setViewsRailOpen((open) => !open)}
+                  >
+                    <Icon name="panelLeft" size={14} />
+                  </button>
+                  {viewsRailOpen && (
+                    <span className="text-xs font-semibold text-muted-foreground">视图</span>
+                  )}
+                </div>
+                {viewsRailOpen && (
+                  <div className="mb-2 flex flex-col gap-2">
+                    {viewGroups.map((group) => (
+                      <details key={group.key} open className="group">
+                        <summary className="cursor-pointer px-1 py-1 text-2xs font-semibold text-muted-foreground marker:text-muted-foreground">
+                          {group.label}
+                        </summary>
+                        <div className="mt-0.5 flex flex-col gap-0.5">
+                          {group.items.map((view) => {
+                            const key = dataManagerViewKey(view);
+                            const active = key === selectedKey;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                className={cn(
+                                  "flex min-h-[34px] w-full cursor-pointer appearance-none items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:overflow-hidden [&>span:first-child]:text-ellipsis [&>span:first-child]:whitespace-nowrap",
+                                  active && "border-border bg-muted text-foreground",
+                                )}
+                                onClick={() => {
+                                  if (key === selectedKey) return;
+                                  if (isDirty) setPendingViewKey(key);
+                                  else switchView(key);
+                                }}
+                              >
+                                <span>{view.name}</span>
+                                <Badge
+                                  variant={
+                                    view.builtin
+                                      ? "outline"
+                                      : view.visibility === "project"
+                                        ? "accent"
+                                        : "default"
+                                  }
+                                >
+                                  {view.invalid_fields.length ? "失效" : (view.task_count ?? "—")}
+                                </Badge>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDeleteConfirmOpen(true)}
+                  disabled={!canEditSelected || deleteView.isPending}
+                  className={cn(
+                    "w-full justify-start text-muted-foreground",
+                    !viewsRailOpen && "px-0",
+                  )}
+                  aria-label="删除当前视图"
+                >
+                  <Icon name="trash" size={12} />
+                  {viewsRailOpen && "删除"}
+                </Button>
+              </aside>
+
+              <div className="flex min-w-0 flex-col gap-2">
+                <section className="flex shrink-0 flex-col gap-2 p-2.5">
+                  <div className="flex items-center justify-between gap-3 px-0.5 pb-0.5">
+                    <div>
+                      <div className="text-sm font-semibold">
+                        {selectedView?.name ?? "任务视图"}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        {selectedView?.builtin
+                          ? "内置视图"
+                          : selectedView?.visibility === "project"
+                            ? "项目共享"
+                            : "私有视图"}
+                        <span>·</span>
+                        {total.toLocaleString()} 条匹配
+                      </div>
+                    </div>
+                    <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
+                      {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
+                    </Badge>
+                  </div>
+                  <div className="flex gap-2 max-sm:flex-col">
+                    <Select
+                      value={selectedKey}
+                      onValueChange={(key) => {
+                        if (key === selectedKey) return;
+                        if (isDirty) setPendingViewKey(key);
+                        else switchView(key);
+                      }}
+                    >
+                      <SelectTrigger aria-label="选择任务视图" className="hidden w-44 max-lg:flex">
+                        <SelectValue placeholder="选择视图" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {views.map((view) => {
+                            const key = dataManagerViewKey(view);
+                            return (
+                              <SelectItem key={key} value={key}>
+                                {view.name}
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <div className="relative min-w-0 flex-1">
+                      <Icon
+                        name="search"
+                        size={14}
+                        className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+                      />
+                      <Input
+                        value={keyword}
+                        onChange={(event) => setKeyword(event.target.value)}
+                        placeholder="搜索任务编号或文件名"
+                        aria-label="搜索任务编号或文件名"
+                        className="h-9 pl-8"
                       />
                     </div>
-                  )}
-                </div>
-              </section>
-
-              <div
-                ref={resultsStartRef}
-                className="w-full min-w-0 max-w-full min-h-[280px] overflow-x-auto rounded-md border border-border bg-card shadow-sm"
-              >
-                {layout === "gallery" ? (
-                  <div
-                    role="region"
-                    aria-label="任务画廊"
-                    className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-                  >
-                    {tasksQ.isLoading &&
-                      Array.from({ length: 8 }, (_, index) => (
-                        <Skeleton key={index} className="h-48 rounded-md" />
-                      ))}
-                    {tasksQ.isError && (
-                      <div
-                        role="alert"
-                        className="col-span-full p-8 text-center text-sm text-destructive"
+                    <Select
+                      value={sort[0]?.field ?? "task.created_at"}
+                      onValueChange={(field) => {
+                        setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
+                        setPage(0);
+                      }}
+                    >
+                      <SelectTrigger aria-label="任务排序字段" className="w-40">
+                        <SelectValue placeholder="排序字段" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {(schemaQ.data?.sort_fields ?? []).map((field) => (
+                            <SelectItem key={field.value} value={field.value}>
+                              {field.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      onClick={() => {
+                        const current = sort[0] ?? {
+                          field: "task.created_at",
+                          direction: "asc" as const,
+                        };
+                        setSort([
+                          { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
+                        ]);
+                        setPage(0);
+                      }}
+                    >
+                      {sort[0]?.direction === "desc" ? "降序" : "升序"}
+                    </Button>
+                    <SegmentedControl
+                      aria-label="结果布局"
+                      value={layout}
+                      onValueChange={(next) => setLayout(next as "list" | "gallery")}
+                      className="shrink-0"
+                    >
+                      <SegmentedControlItem
+                        value="list"
+                        aria-label="列表视图"
+                        className="size-9 p-0"
                       >
-                        无法加载任务，请刷新重试
-                      </div>
-                    )}
-                    {!tasksQ.isLoading && !tasksQ.isError && !tasks.length && (
-                      <div className="col-span-full p-8 text-center text-sm text-muted-foreground">
-                        {hasActiveFilters ? (
-                          <div
-                            data-testid="data-manager-filter-empty"
-                            className="flex flex-col items-center justify-center p-6 text-center"
-                          >
-                            <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                              <Icon name="filter" size={18} />
-                            </div>
-                            <div className="font-semibold text-foreground">未找到匹配任务</div>
-                            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                              当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
-                            </p>
-                            <Button
-                              variant="default"
-                              size="sm"
-                              className="mt-3 inline-flex items-center gap-1.5"
-                              onClick={() => {
-                                setFilterExpression({});
-                                setKeyword("");
-                                setPage(0);
-                              }}
-                            >
-                              <Icon name="rotate-ccw" size={12} />
-                              重置所有筛选
-                            </Button>
-                          </div>
-                        ) : (
-                          "无匹配任务"
-                        )}
-                      </div>
-                    )}
-                    {tasks.map((task) => {
-                      const taskSelected = effectiveSelectedTaskIds.includes(task.id);
-                      return (
-                        <article
-                          key={task.id}
-                          tabIndex={0}
-                          className={cn(
-                            "group cursor-pointer overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            taskSelected && "border-primary",
-                          )}
-                          onClick={() => setSelectedTask(task)}
-                          onKeyDown={(event) => {
-                            if (event.target !== event.currentTarget) return;
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              setSelectedTask(task);
-                            }
-                          }}
-                        >
-                          <div className="relative flex h-32 items-center justify-center overflow-hidden bg-muted">
-                            <TaskPreview task={task} width={160} height={128} />
+                        <Icon name="list" size={14} />
+                      </SegmentedControlItem>
+                      <SegmentedControlItem
+                        value="gallery"
+                        aria-label="画廊视图"
+                        className="size-9 p-0"
+                      >
+                        <Icon name="grid" size={14} />
+                      </SegmentedControlItem>
+                    </SegmentedControl>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button>列设置</Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" className="w-72">
+                        <div className="mb-2 text-sm font-medium">显示列</div>
+                        <div className="max-h-80 overflow-y-auto">
+                          {columnOptions.map((column) => (
                             <label
-                              className="absolute top-2 left-2 rounded-sm bg-background/85 p-1.5 shadow-sm"
-                              onClick={(event) => event.stopPropagation()}
+                              key={column.key}
+                              className="flex min-h-8 items-center gap-2 text-xs"
                             >
                               <input
                                 type="checkbox"
-                                checked={taskSelected}
-                                disabled={!filterReady}
-                                aria-label={`选择任务 ${task.display_id}`}
-                                onClick={(event) => event.stopPropagation()}
+                                checked={visibleColumnSet.has(column.key)}
+                                disabled={column.key === "display_id"}
                                 onChange={(event) =>
-                                  toggleTaskSelection(task.id, event.target.checked)
+                                  setColumns(
+                                    event.target.checked
+                                      ? [...columns, column.key]
+                                      : columns.filter((item) => item !== column.key),
+                                  )
                                 }
                               />
+                              <span>{column.label}</span>
                             </label>
-                          </div>
-                          <div className="flex items-start justify-between gap-2 p-3">
-                            <div className="min-w-0">
-                              <div
-                                className="truncate font-mono text-sm font-medium"
-                                title={task.display_id}
-                              >
-                                {task.display_id}
-                              </div>
-                              <div
-                                className="mt-1 truncate text-xs text-muted-foreground"
-                                title={task.file_name}
-                              >
-                                {task.file_name || "未命名文件"}
-                              </div>
-                            </div>
-                            <Badge
-                              variant={
-                                task.status === "completed"
-                                  ? "success"
-                                  : task.status === "review"
-                                    ? "warning"
-                                    : "outline"
-                              }
-                            >
-                              {statusLabel(task.status)}
-                            </Badge>
-                          </div>
-                          <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-2xs text-muted-foreground">
-                            <span>{task.annotation_count.toLocaleString()} 标注</span>
-                            <span>{task.unresolved_issue_count.toLocaleString()} 未解决问题</span>
-                            <span>{task.comment_count.toLocaleString()} 评论</span>
-                            {(task.effective_assignee ?? task.assignee)?.name && (
-                              <span className="truncate">
-                                {(task.effective_assignee ?? task.assignee)?.name}
-                              </span>
-                            )}
-                          </div>
-                        </article>
-                      );
-                    })}
+                          ))}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
                   </div>
-                ) : (
-                  <table
-                    className={cn(
-                      listStyles.table,
-                      "min-w-[1040px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:overflow-hidden [&_th]:text-ellipsis [&_th:first-child]:w-[58px] [&_td:first-child]:w-[58px]",
+                  <DataManagerFilterBar
+                    fields={filterFields}
+                    chips={filterChips}
+                    quickFilters={quickFilters}
+                    hasConditions={!isEmptyFilter(filterExpression)}
+                    onAdd={(field) =>
+                      setFilterExpression((previous) => appendRule(previous, field))
+                    }
+                    onClear={() => setFilterExpression({})}
+                  />
+                  {isFilterGroup(filterExpression) &&
+                    (!expressionValid ||
+                      filterExpression.op === "or" ||
+                      hasNestedGroups(filterExpression)) && (
+                      <DataManagerExpressionEditor
+                        expression={filterExpression}
+                        fields={filterFields}
+                        onChange={setFilterExpression}
+                        editorId={`${draftOwner}:group`}
+                        onValidityChange={onDraftValidityChange}
+                      />
                     )}
-                  >
-                    <thead ref={stickyHeaderRef} className="relative z-base">
-                      <tr>
-                        <th>
-                          <input
-                            type="checkbox"
-                            checked={pageSelectionComplete}
-                            disabled={!pageTaskIds.length || !filterReady}
-                            aria-label="选择当前页任务"
-                            onChange={(event) => toggleCurrentPageSelection(event.target.checked)}
-                          />
-                        </th>
-                        <th aria-label="任务预览" className="w-[68px]">
-                          预览
-                        </th>
-                        {columns.map((column) => (
-                          <th
-                            key={column}
-                            className={cn(
-                              column === "display_id" && "w-[130px]",
-                              column === "file_name" && "min-w-[240px]",
-                            )}
-                          >
-                            {columnOptions.find((item) => item.key === column)?.label ?? column}
-                          </th>
+                  {!filterReady && (
+                    <div role="alert" className="text-xs text-destructive">
+                      筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
+                    </div>
+                  )}
+                  {showProjectTaskActions && (
+                    <DataManagerTaskActionStatus controller={taskActions} />
+                  )}
+                </section>
+
+                <div
+                  ref={resultsStartRef}
+                  className={cn(
+                    "min-h-[280px] w-full min-w-0 max-w-full overflow-x-auto",
+                    layout !== "gallery" && "rounded-md border border-border bg-card shadow-sm",
+                  )}
+                >
+                  {layout === "gallery" ? (
+                    <div
+                      role="region"
+                      aria-label="任务画廊"
+                      className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                    >
+                      {tasksQ.isLoading &&
+                        Array.from({ length: 8 }, (_, index) => (
+                          <Skeleton key={index} className="h-48 rounded-md" />
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody>
+                      {tasksQ.isError && (
+                        <div
+                          role="alert"
+                          className="col-span-full p-8 text-center text-sm text-destructive"
+                        >
+                          无法加载任务，请刷新重试
+                        </div>
+                      )}
+                      {!tasksQ.isLoading && !tasksQ.isError && !tasks.length && (
+                        <div className="col-span-full p-8 text-center text-sm text-muted-foreground">
+                          {hasActiveFilters ? (
+                            <div
+                              data-testid="data-manager-filter-empty"
+                              className="flex flex-col items-center justify-center p-6 text-center"
+                            >
+                              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                                <Icon name="filter" size={18} />
+                              </div>
+                              <div className="font-semibold text-foreground">未找到匹配任务</div>
+                              <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
+                              </p>
+                              <Button
+                                variant="default"
+                                size="sm"
+                                className="mt-3 inline-flex items-center gap-1.5"
+                                onClick={() => {
+                                  setFilterExpression({});
+                                  setKeyword("");
+                                  setPage(0);
+                                }}
+                              >
+                                <Icon name="rotate-ccw" size={12} />
+                                重置所有筛选
+                              </Button>
+                            </div>
+                          ) : (
+                            "无匹配任务"
+                          )}
+                        </div>
+                      )}
                       {tasks.map((task) => {
                         const taskSelected = effectiveSelectedTaskIds.includes(task.id);
                         return (
-                          <tr
+                          <article
                             key={task.id}
                             tabIndex={0}
-                            aria-selected={taskSelected}
                             className={cn(
-                              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                              taskSelected && "bg-muted",
+                              "group cursor-pointer overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring",
+                              taskSelected && "border-strong bg-selected",
                             )}
                             onClick={() => setSelectedTask(task)}
                             onKeyDown={(event) => {
@@ -1758,131 +1628,259 @@ function TaskDataManagerPage({
                               }
                             }}
                           >
-                            <td className="w-[68px]">
-                              <input
-                                type="checkbox"
-                                checked={taskSelected}
-                                disabled={!filterReady}
-                                aria-label={`选择任务 ${task.display_id}`}
+                            <div className="relative flex h-32 items-center justify-center overflow-hidden bg-muted">
+                              <TaskPreview task={task} width={160} height={128} />
+                              <label
+                                className="absolute top-2 left-2 rounded-sm bg-background/85 p-1.5 shadow-sm"
                                 onClick={(event) => event.stopPropagation()}
-                                onChange={(event) =>
-                                  toggleTaskSelection(task.id, event.target.checked)
-                                }
-                              />
-                            </td>
-                            <td>
-                              <TaskPreview task={task} width={44} height={36} />
-                            </td>
-                            {columns.map((column) => (
-                              <td
-                                key={`${task.id}-${column}`}
-                                title={column === "file_name" ? task.file_name : undefined}
                               >
-                                {renderCell(task, column)}
-                              </td>
-                            ))}
-                          </tr>
+                                <SelectionCheckbox
+                                  checked={taskSelected}
+                                  disabled={!filterReady}
+                                  aria-label={`选择任务 ${task.display_id}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onChange={(event) =>
+                                    toggleTaskSelection(task.id, event.target.checked)
+                                  }
+                                />
+                              </label>
+                            </div>
+                            <div className="flex items-start justify-between gap-2 p-3">
+                              <div className="min-w-0">
+                                <div
+                                  className="truncate font-mono text-sm font-medium"
+                                  title={task.display_id}
+                                >
+                                  {task.display_id}
+                                </div>
+                                <div
+                                  className="mt-1 truncate text-xs text-muted-foreground"
+                                  title={task.file_name}
+                                >
+                                  {task.file_name || "未命名文件"}
+                                </div>
+                              </div>
+                              <Badge
+                                variant={
+                                  task.status === "completed"
+                                    ? "success"
+                                    : task.status === "review"
+                                      ? "warning"
+                                      : "outline"
+                                }
+                              >
+                                {statusLabel(task.status)}
+                              </Badge>
+                            </div>
+                            <div className="flex items-center gap-3 px-3 pb-2 text-2xs text-muted-foreground">
+                              <span>{task.annotation_count.toLocaleString()} 标注</span>
+                              <span>{task.unresolved_issue_count.toLocaleString()} 未解决问题</span>
+                              <span>{task.comment_count.toLocaleString()} 评论</span>
+                              {(task.effective_assignee ?? task.assignee)?.name && (
+                                <span className="truncate">
+                                  {(task.effective_assignee ?? task.assignee)?.name}
+                                </span>
+                              )}
+                            </div>
+                          </article>
                         );
                       })}
-                      {tasksQ.isLoading &&
-                        Array.from({ length: 6 }, (_, rowIndex) => (
-                          <tr key={`loading-${rowIndex}`}>
-                            <td />
-                            <td>
-                              <Skeleton className="h-9 w-11" />
-                            </td>
-                            {columns.map((column) => (
-                              <td key={`loading-${rowIndex}-${column}`}>
-                                <Skeleton className="h-4 w-full" />
+                    </div>
+                  ) : (
+                    <table
+                      className={cn(
+                        listStyles.table,
+                        "min-w-[1040px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:overflow-hidden [&_th]:text-ellipsis [&_th:first-child]:w-[58px] [&_td:first-child]:w-[58px]",
+                      )}
+                    >
+                      <thead ref={stickyHeaderRef} className="relative z-base">
+                        <tr>
+                          <th>
+                            <SelectionCheckbox
+                              checked={pageSelectionComplete}
+                              indeterminate={somePageSelected && !pageSelectionComplete}
+                              disabled={!pageTaskIds.length || !filterReady}
+                              aria-label="选择当前页任务"
+                              onChange={(event) => toggleCurrentPageSelection(event.target.checked)}
+                            />
+                          </th>
+                          <th aria-label="任务预览" className="w-[68px]">
+                            预览
+                          </th>
+                          {columns.map((column) => (
+                            <th
+                              key={column}
+                              className={cn(
+                                column === "display_id" && "w-[130px]",
+                                column === "file_name" && "min-w-[240px]",
+                              )}
+                            >
+                              {columnOptions.find((item) => item.key === column)?.label ?? column}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tasks.map((task) => {
+                          const taskSelected = effectiveSelectedTaskIds.includes(task.id);
+                          return (
+                            <tr
+                              key={task.id}
+                              tabIndex={0}
+                              aria-selected={taskSelected}
+                              data-selected={taskSelected || undefined}
+                              className="cursor-pointer"
+                              onClick={() => setSelectedTask(task)}
+                              onKeyDown={(event) => {
+                                if (event.target !== event.currentTarget) return;
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedTask(task);
+                                }
+                              }}
+                            >
+                              <td className="w-[68px]">
+                                <SelectionCheckbox
+                                  checked={taskSelected}
+                                  disabled={!filterReady}
+                                  aria-label={`选择任务 ${task.display_id}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onChange={(event) =>
+                                    toggleTaskSelection(task.id, event.target.checked)
+                                  }
+                                />
                               </td>
-                            ))}
-                          </tr>
-                        ))}
-                      {tasksQ.isError && (
-                        <tr>
-                          <td
-                            colSpan={Math.max(2, columns.length + 2)}
-                            className="py-16 text-center text-destructive"
-                          >
-                            无法加载任务，请刷新重试
-                          </td>
-                        </tr>
-                      )}
-                      {!tasksQ.isLoading && !tasksQ.isError && !tasks.length && (
-                        <tr>
-                          <td
-                            colSpan={Math.max(2, columns.length + 2)}
-                            className="py-12 text-center text-muted-foreground"
-                          >
-                            {hasActiveFilters ? (
-                              <div
-                                data-testid="data-manager-filter-empty"
-                                className="flex flex-col items-center justify-center py-4 text-center"
-                              >
-                                <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                  <Icon name="filter" size={18} />
-                                </div>
-                                <div className="font-semibold text-foreground">未找到匹配任务</div>
-                                <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                                  当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
-                                </p>
-                                <Button
-                                  variant="default"
-                                  size="sm"
-                                  className="mt-3 inline-flex items-center gap-1.5"
-                                  onClick={() => {
-                                    setFilterExpression({});
-                                    setKeyword("");
-                                    setPage(0);
-                                  }}
+                              <td>
+                                <TaskPreview task={task} width={44} height={36} />
+                              </td>
+                              {columns.map((column) => (
+                                <td
+                                  key={`${task.id}-${column}`}
+                                  title={column === "file_name" ? task.file_name : undefined}
                                 >
-                                  <Icon name="rotate-ccw" size={12} />
-                                  重置所有筛选
-                                </Button>
-                              </div>
-                            ) : (
-                              "无匹配任务"
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-
-              <footer className="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground">
-                <div>
-                  {[
-                    ...(debouncedKeyword ? [`关键词 “${debouncedKeyword}”`] : []),
-                    ...expressionRuleEntries
-                      .filter(
-                        ({ rule }) =>
-                          rule.value !== undefined || ["exists", "missing"].includes(rule.op),
-                      )
-                      .map(
-                        ({ rule }) =>
-                          `${fieldLabel.get(rule.field) ?? rule.field} ${filterOperatorLabel(rule.op)}`,
-                      ),
-                  ].join(" / ") || "全部任务"}
+                                  {renderCell(task, column)}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                        {tasksQ.isLoading &&
+                          Array.from({ length: 6 }, (_, rowIndex) => (
+                            <tr key={`loading-${rowIndex}`}>
+                              <td />
+                              <td>
+                                <Skeleton className="h-9 w-11" />
+                              </td>
+                              {columns.map((column) => (
+                                <td key={`loading-${rowIndex}-${column}`}>
+                                  <Skeleton className="h-4 w-full" />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        {tasksQ.isError && (
+                          <tr>
+                            <td
+                              colSpan={Math.max(2, columns.length + 2)}
+                              className="py-16 text-center text-destructive"
+                            >
+                              无法加载任务，请刷新重试
+                            </td>
+                          </tr>
+                        )}
+                        {!tasksQ.isLoading && !tasksQ.isError && !tasks.length && (
+                          <tr>
+                            <td
+                              colSpan={Math.max(2, columns.length + 2)}
+                              className="py-12 text-center text-muted-foreground"
+                            >
+                              {hasActiveFilters ? (
+                                <div
+                                  data-testid="data-manager-filter-empty"
+                                  className="flex flex-col items-center justify-center py-4 text-center"
+                                >
+                                  <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                                    <Icon name="filter" size={18} />
+                                  </div>
+                                  <div className="font-semibold text-foreground">
+                                    未找到匹配任务
+                                  </div>
+                                  <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                    当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
+                                  </p>
+                                  <Button
+                                    variant="default"
+                                    size="sm"
+                                    className="mt-3 inline-flex items-center gap-1.5"
+                                    onClick={() => {
+                                      setFilterExpression({});
+                                      setKeyword("");
+                                      setPage(0);
+                                    }}
+                                  >
+                                    <Icon name="rotate-ccw" size={12} />
+                                    重置所有筛选
+                                  </Button>
+                                </div>
+                              ) : (
+                                "无匹配任务"
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
-                <ListPagination
-                  label="任务"
-                  page={pageForQuery}
-                  pageSize={pageSize}
-                  total={total}
-                  loading={tasksQ.isFetching}
-                  onPageChange={setPage}
-                  onPageSizeChange={(size) => {
-                    setPageSize(size);
-                    setPage(0);
-                  }}
-                  className="w-full"
-                />
-              </footer>
+              </div>
             </div>
           </div>
+          <SelectionBar
+            placement="dock"
+            role="group"
+            ariaLabel="任务批量操作"
+            count={effectiveSelectedTaskIds.length}
+            label={`已选择 ${effectiveSelectedTaskIds.length} / ${MAX_SELECTED_TASKS} 个任务`}
+            hint={
+              !filterReady ? (
+                <span className="text-status-danger">完成筛选条件后才能执行批量操作</span>
+              ) : undefined
+            }
+            onClear={() => setSelectedTaskIds([])}
+            clearLabel="清除选择"
+            clearAriaLabel="清除任务选择"
+          >
+            {showProjectTaskActions && <DataManagerTaskActionButtons controller={taskActions} />}
+          </SelectionBar>
         </div>
+        <footer className="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground">
+          <div>
+            {[
+              ...(debouncedKeyword ? [`关键词 “${debouncedKeyword}”`] : []),
+              ...expressionRuleEntries
+                .filter(
+                  ({ rule }) => rule.value !== undefined || ["exists", "missing"].includes(rule.op),
+                )
+                .map(
+                  ({ rule }) =>
+                    `${fieldLabel.get(rule.field) ?? rule.field} ${filterOperatorLabel(rule.op)}`,
+                ),
+            ].join(" / ") || "全部任务"}
+          </div>
+          <ListPagination
+            label="任务"
+            page={pageForQuery}
+            pageSize={pageSize}
+            total={total}
+            loading={tasksQ.isFetching}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(0);
+            }}
+            className="w-full"
+          />
+        </footer>
         <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
           <DialogContent>
             <DialogHeader>
@@ -1989,6 +1987,7 @@ function TaskDataManagerPage({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        {showProjectTaskActions && <DataManagerTaskActionModals controller={taskActions} />}
       </DataManagerLensTabs>
     </div>
   );

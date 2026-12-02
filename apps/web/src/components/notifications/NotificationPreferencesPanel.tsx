@@ -228,7 +228,7 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
         <button
           type="button"
           onClick={() => void prefsQ.refetch()}
-          className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-brand"
+          className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent"
         >
           重试
         </button>

@@ -83,7 +83,7 @@ export function Modal({
               event.preventDefault();
             }
           }}
-          className="fixed left-1/2 top-1/2 z-modal flex max-h-[calc(100vh-48px)] w-full max-w-[calc(100%-48px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+          className="fixed left-1/2 top-1/2 z-modal flex max-h-[calc(100vh-48px)] w-full max-w-[calc(100%-48px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         >
           {title !== undefined ? (
             <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3.5">
@@ -92,7 +92,7 @@ export function Modal({
               </DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="关闭"
-                className="inline-flex appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
               >
                 <Icon name="x" size={16} />
               </DialogPrimitive.Close>
@@ -102,7 +102,7 @@ export function Modal({
           )}
           <div className="min-h-0 overflow-y-auto px-4 py-4">{children}</div>
           {footer != null && (
-            <div className="shrink-0 border-t border-border bg-card px-4 py-3">{footer}</div>
+            <div className="shrink-0 border-t border-border px-4 py-3">{footer}</div>
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

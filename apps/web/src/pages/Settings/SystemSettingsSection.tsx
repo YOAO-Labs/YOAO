@@ -2,6 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { clsx } from "clsx";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import {
   type SystemSettingKey,
@@ -17,7 +18,6 @@ import {
   useUpdateSystemSettings,
 } from "@/hooks/useSystemSettings";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 
@@ -53,13 +53,12 @@ interface SystemSettingsSectionProps {
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none";
 const BUTTON_CLASS =
   "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60";
 const PRIMARY_BUTTON_CLASS =
   "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60";
-const GROUP_HEADER_CLASS =
-  "flex items-start justify-between gap-3 border-b border-border px-4 py-3";
+const GROUP_HEADER_CLASS = "flex items-start justify-between gap-3 px-4 pt-3";
 const FIELD_LABEL_CLASS = "mb-1 text-xs font-medium text-muted-foreground";
 const BYTES_PER_GIB = 1_073_741_824n;
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -898,13 +897,13 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
   if (isLoading || !data) {
     return (
-      <Card>
-        <div className="border-b border-border px-4 py-3 text-sm font-semibold">系统设置</div>
+      <section>
+        <div className="px-4 py-3 text-sm font-semibold">系统设置</div>
         <div className="p-4 text-sm text-muted-foreground">
           {isLoading ? "加载中..." : null}
           {error && <ErrorBanner>{errorMessage(error)}</ErrorBanner>}
         </div>
-      </Card>
+      </section>
     );
   }
 
@@ -921,10 +920,15 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
     }
 
     return (
-      <Card key={group.key}>
+      <section key={group.key} aria-labelledby={`system-group-${group.key}`}>
         <div className={GROUP_HEADER_CLASS}>
           <div>
-            <h3 className="m-0 text-sm font-semibold text-foreground">{group.label}</h3>
+            <h3
+              id={`system-group-${group.key}`}
+              className="m-0 text-sm font-semibold text-foreground"
+            >
+              {group.label}
+            </h3>
             <p className="m-0 mt-1 text-xs text-muted-foreground">{group.description}</p>
           </div>
           <Badge variant={groupDirty ? "warning" : "outline"}>
@@ -989,13 +993,13 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
             </div>
           </fieldset>
         </form>
-      </Card>
+      </section>
     );
   };
 
   return (
     <div className="flex flex-col gap-4">
-      <Card>
+      <header>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div>
             <h2 className="m-0 text-base font-semibold">系统设置</h2>
@@ -1006,7 +1010,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
           </div>
           <Badge variant="outline">环境：{data.environment}</Badge>
         </div>
-        <div className="border-t border-border px-4 py-3">
+        <div className="px-4 pb-3">
           <label className="relative block" htmlFor="system-settings-search">
             <Icon
               name="search"
@@ -1027,7 +1031,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
               : "旧版本 API 未提供配置版本，保存时不启用并发校验"}
           </div>
         </div>
-      </Card>
+      </header>
 
       {(saveError || conflict) && (
         <div className="flex flex-col gap-2">
@@ -1049,9 +1053,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
       {GROUPS.map(renderGroup)}
       {search.trim() && visibleDefinitions.length === 0 && !matchesSmtpSearch(search) && (
-        <Card>
-          <div className="p-6 text-center text-sm text-muted-foreground">没有匹配的系统设置</div>
-        </Card>
+        <p className="p-6 text-center text-sm text-muted-foreground">没有匹配的系统设置</p>
       )}
     </div>
   );
@@ -1082,9 +1084,7 @@ function SettingRow({
   const sourceLabel = metadata.source === "override" ? "后台覆盖" : "部署默认";
   const range = rangeLabel(metadata);
   return (
-    <div
-      className={clsx("rounded-md border border-border p-3", changed && "border-status-warning/60")}
-    >
+    <div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1094,6 +1094,7 @@ function SettingRow({
             <Badge variant={metadata.source === "override" ? "accent" : "outline"}>
               {sourceLabel}
             </Badge>
+            {changed && <Badge variant="warning">未保存</Badge>}
             {!metadata.in_range && <Badge variant="warning">当前值超出编辑范围</Badge>}
           </div>
           <p className="m-0 mt-1 text-xs leading-5 text-muted-foreground">
@@ -1151,7 +1152,7 @@ function SettingRow({
             {definition.input === "bytes" && " bytes（编辑时使用 GiB，保存精确换算）"}
           </div>
         </div>
-        <div className="rounded-md bg-muted/50 px-3 py-2 text-xs leading-5 text-muted-foreground">
+        <div className="text-xs leading-5 text-muted-foreground">
           <div>
             <span className="font-medium text-foreground">当前有效值：</span>
             {effective}
@@ -1190,7 +1191,7 @@ function SmtpFields({
   const update = <K extends keyof SmtpDraft>(key: K, value: SmtpDraft[K]) =>
     onChange({ ...draft, [key]: value });
   return (
-    <div className="rounded-md border border-border p-3">
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-sm font-medium">SMTP 邮件</h3>
         <Badge variant={data.smtp.configured ? "success" : "outline"} dot>
@@ -1274,38 +1275,21 @@ function SmtpFields({
       </div>
       <div className="mt-3">
         <div className={FIELD_LABEL_CLASS}>SMTP 密码</div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={clsx(
-              BUTTON_CLASS,
-              draft.passwordMode === "preserve" && "border-primary text-primary",
-            )}
-            onClick={() => update("passwordMode", "preserve")}
-          >
-            保留已保存密码
-          </button>
-          <button
-            type="button"
-            className={clsx(
-              BUTTON_CLASS,
-              draft.passwordMode === "change" && "border-primary text-primary",
-            )}
-            onClick={() => update("passwordMode", "change")}
-          >
-            更换密码
-          </button>
-          <button
-            type="button"
-            className={clsx(
-              BUTTON_CLASS,
-              draft.passwordMode === "clear" && "border-status-danger text-status-danger",
-            )}
-            onClick={() => update("passwordMode", "clear")}
+        <SegmentedControl
+          aria-label="SMTP 密码操作"
+          value={draft.passwordMode}
+          onValueChange={(next) => update("passwordMode", next as SmtpDraft["passwordMode"])}
+          className="flex-wrap"
+        >
+          <SegmentedControlItem value="preserve">保留已保存密码</SegmentedControlItem>
+          <SegmentedControlItem value="change">更换密码</SegmentedControlItem>
+          <SegmentedControlItem
+            value="clear"
+            className="toggle-on:text-status-danger toggle-on:inset-ring-status-danger"
           >
             清除密码
-          </button>
-        </div>
+          </SegmentedControlItem>
+        </SegmentedControl>
         {draft.passwordMode === "change" && (
           <input
             type="password"
@@ -1386,7 +1370,7 @@ function SmtpMeta({
       <span>作用：{metadata.effect}</span>
       <button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[0.7rem] text-primary underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+        className="cursor-pointer border-0 bg-transparent p-0 text-[0.7rem] text-foreground underline-offset-2 underline decoration-border-strong hover:decoration-foreground disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => onReset(settingKey)}
         disabled={resetting}
       >

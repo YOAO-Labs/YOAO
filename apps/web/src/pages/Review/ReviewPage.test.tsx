@@ -823,4 +823,71 @@ describe("ReviewPage", () => {
     });
     expect(screen.getByRole("heading", { name: "批次B" })).toBeInTheDocument();
   });
+
+  it("keeps the header bar constant and docks bulk task actions on partial selection", () => {
+    mockUseReviewerStats.mockReturnValue({
+      data: {
+        reviewing_batches: [
+          {
+            batch_id: "b1",
+            batch_name: "批次A",
+            batch_display_id: "B-1",
+            project_id: "p1",
+            project_name: "项目X",
+            total_tasks: 2,
+            review_tasks: 2,
+            completed_tasks: 0,
+          },
+        ],
+      },
+    });
+    mockUseTaskList.mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [
+              sampleTask,
+              { ...sampleTask, id: "t2", display_id: "T-2", file_name: "dog.jpg" },
+            ],
+            total: 2,
+          },
+        ],
+      },
+      isLoading: false,
+    });
+    renderUI("/review?project=p1&batch=b1");
+
+    const checkboxes = screen.getAllByRole("checkbox");
+    const selectAll = checkboxes[0];
+    expect(selectAll).toBeInstanceOf(HTMLInputElement);
+    if (!(selectAll instanceof HTMLInputElement)) {
+      throw new Error("expected select-all checkbox input");
+    }
+    const headerBar = screen.getByText("共 2 个待审核任务").closest("div");
+    expect(headerBar).not.toBeNull();
+    if (!headerBar) {
+      throw new Error("expected header bar container");
+    }
+
+    fireEvent.click(checkboxes[1]);
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(true);
+    expect(within(headerBar).getByText("共 2 个待审核任务")).toBeInTheDocument();
+    expect(within(headerBar).queryAllByRole("button")).toHaveLength(0);
+
+    const firstRow = checkboxes[1].closest("[data-selected]");
+    expect(firstRow).toHaveAttribute("data-selected", "true");
+    expect(checkboxes[2].closest("[data-selected]")).toBeNull();
+
+    const bar = screen.getByRole("region", { name: "审核任务批量操作" });
+    expect(bar).toHaveAttribute("data-placement", "dock");
+    expect(within(bar).getByText("已选 1 个任务")).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "批量通过 (1)" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "批量退回 (1)" })).toBeInTheDocument();
+
+    fireEvent.click(within(bar).getByRole("button", { name: "清除选择" }));
+    expect(screen.queryByRole("region", { name: "审核任务批量操作" })).not.toBeInTheDocument();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(checkboxes[1].closest("[data-selected]")).toBeNull();
+  });
 });

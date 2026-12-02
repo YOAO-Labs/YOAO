@@ -73,7 +73,7 @@ function RunEvidence({
           <div className="flex flex-wrap items-center gap-2">
             {datasetId && (
               <Link
-                className="text-xs text-brand underline"
+                className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                 to={sourceHref(datasetId, sourceId, returnTo, run.scan_run_id)}
               >
                 查看轮次
@@ -104,7 +104,7 @@ function RunEvidence({
               {" "}
               ·{" "}
               <Link
-                className="text-brand underline"
+                className="text-foreground underline decoration-border-strong underline-offset-2"
                 to={sourceHref(datasetId, sourceId, returnTo, history.last_complete.scan_run_id)}
               >
                 查看成功轮次
@@ -185,7 +185,7 @@ export function SourceDiagnostics({
       {showFaults && (
         <p className="mt-3 text-xs">
           <Link
-            className="text-brand underline"
+            className="text-foreground underline decoration-border-strong underline-offset-2"
             to={`/audit?${new URLSearchParams({
               action: "storage.fault",
               target_type: "storage_location",

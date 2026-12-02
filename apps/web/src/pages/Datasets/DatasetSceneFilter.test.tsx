@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test/queryClient";
 import { DatasetSceneFilter } from "./DatasetSceneFilter";
@@ -16,6 +17,7 @@ vi.mock("@/stores/authStore", () => ({
 const clients: ReturnType<typeof createTestQueryClient>[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.clear()));
 const selected = { id: "outside", display_id: "S-99", name: "已选街道" };
+
 function mount(sceneId?: string) {
   const change = vi.fn();
   const client = createTestQueryClient();
@@ -28,6 +30,7 @@ function mount(sceneId?: string) {
   const view = render(tree());
   return { change, client, refresh: () => view.rerender(tree()) };
 }
+
 beforeEach(() => {
   vi.clearAllMocks();
   auth.revision = 1;
@@ -42,60 +45,75 @@ beforeEach(() => {
     }),
   );
 });
+
 it("keeps off-page Scene selection while browsing bounded option pages", async () => {
+  const user = userEvent.setup();
   const view = mount("outside");
-  await screen.findByRole("option", { name: "已选街道" });
-  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("outside");
-  fireEvent.click(screen.getByRole("button", { name: "下一页 Scene" }));
-  await screen.findByRole("option", { name: "最后街道" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("已选街道"),
+  );
+  await user.click(screen.getByRole("button", { name: "展开Scene 筛选" }));
+  expect(await screen.findByRole("option", { name: "已选街道" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "下一页 Scene" }));
+  expect(await screen.findByRole("option", { name: "最后街道" })).toBeInTheDocument();
   expect(api.sceneOptions).toHaveBeenLastCalledWith(
     "dataset",
     { limit: 20, offset: 20, search: undefined, selected_id: "outside" },
     { signal: expect.any(AbortSignal) },
   );
-  expect(screen.getByRole("combobox")).toHaveValue("outside");
   expect(view.change).not.toHaveBeenCalled();
 });
+
 it("searches choices without changing the sample scope and applies only explicit selection", async () => {
+  const user = userEvent.setup();
   const view = mount("outside");
-  await screen.findByRole("option", { name: "已选街道" });
-  fireEvent.change(screen.getByRole("textbox", { name: "查找 Scene" }), {
-    target: { value: "首条" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "查找" }));
-  await waitFor(() =>
-    expect(api.sceneOptions).toHaveBeenLastCalledWith(
-      "dataset",
-      expect.objectContaining({ search: "首条", offset: 0, selected_id: "outside" }),
-      { signal: expect.any(AbortSignal) },
-    ),
+  const input = screen.getByRole("combobox", { name: "Scene 筛选" });
+  await waitFor(() => expect(input).toHaveValue("已选街道"));
+  await user.clear(input);
+  await user.type(input, "首条");
+  await waitFor(
+    () =>
+      expect(api.sceneOptions).toHaveBeenLastCalledWith(
+        "dataset",
+        expect.objectContaining({ search: "首条", offset: 0, selected_id: "outside" }),
+        { signal: expect.any(AbortSignal) },
+      ),
+    { timeout: 1000 },
   );
   expect(view.change).not.toHaveBeenCalled();
-  await screen.findByRole("option", { name: "首条街道" });
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "first" } });
+  await user.click(await screen.findByRole("option", { name: "首条街道" }));
   expect(view.change).toHaveBeenCalledWith("first");
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
+  await user.click(screen.getByRole("button", { name: "清除 Scene 筛选" }));
   expect(view.change).toHaveBeenLastCalledWith(undefined);
 });
+
 it("retains an invalid or deleted Scene ID on failure until the user clears it", async () => {
+  const user = userEvent.setup();
   api.sceneOptions.mockRejectedValue(new ApiError(404, "Scene missing"));
   const view = mount("dead");
   await screen.findByRole("alert");
-  expect(screen.getByRole("combobox")).toHaveValue("dead");
-  expect(screen.getByRole("option", { name: "指定 Scene" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("指定 Scene");
+  await user.click(screen.getByRole("button", { name: "展开Scene 筛选" }));
+  expect(await screen.findByRole("option", { name: "指定 Scene" })).toBeInTheDocument();
   expect(view.change).not.toHaveBeenCalled();
 });
+
 it("hides retained names after read access is revoked", async () => {
+  const user = userEvent.setup();
   const view = mount("outside");
-  await screen.findByRole("option", { name: "已选街道" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("已选街道"),
+  );
   api.sceneOptions.mockRejectedValue(new ApiError(403, "Access revoked"));
   await act(async () => {
     await view.client.invalidateQueries({ queryKey: ["dataset-scene-options"] });
   });
   await screen.findByRole("alert");
+  await user.click(screen.getByRole("button", { name: "展开Scene 筛选" }));
   expect(screen.queryByRole("option", { name: "已选街道" })).not.toBeInTheDocument();
-  expect(screen.getByRole("combobox")).toHaveValue("outside");
+  expect(screen.getByRole("option", { name: "指定 Scene" })).toBeInTheDocument();
 });
+
 it("retires late option responses when the authenticated session changes", async () => {
   let resolve!: (value: unknown) => void;
   api.sceneOptions.mockImplementationOnce(

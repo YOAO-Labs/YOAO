@@ -40,19 +40,22 @@ export function ResetPasswordPage() {
     <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
       <div className="w-[min(380px,100%)]">
         <div className="mb-8 flex items-center justify-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-brand text-white">
+          <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
             <Icon name="lock" size={16} />
           </div>
-          <span className="text-lg font-bold">重置密码</span>
+          <span className="text-lg font-semibold">重置密码</span>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card px-8 py-7 shadow-xl">
+        <div className="px-8 py-7">
           {done ? (
             <div className="text-center">
               <div className="mb-4 text-sm text-muted-foreground">
                 密码已重置，请使用新密码登录。
               </div>
-              <Link to="/login" className="text-sm text-brand hover:underline">
+              <Link
+                to="/login"
+                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              >
                 前往登录
               </Link>
             </div>

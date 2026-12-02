@@ -391,7 +391,7 @@ export function useVideoPlaybackController({
   const lastTrackPrefetchRef = useRef<{
     prefetch: typeof prefetchFrames;
     frames: Set<number>;
-  }>();
+  }>(undefined);
 
   const {
     activeBitmap,

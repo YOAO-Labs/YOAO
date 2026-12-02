@@ -33,11 +33,8 @@ export function StorageLocationAccessFields({
       ),
   });
   return (
-    <fieldset
-      disabled={disabled}
-      className="mt-3 min-w-0 rounded-md border border-border p-3 text-sm"
-    >
-      <legend className="px-1 font-medium">位置使用范围</legend>
+    <fieldset disabled={disabled} className="mt-3 min-w-0 text-sm">
+      <legend className="mb-2 font-medium">位置使用范围</legend>
       <label className="grid gap-1">
         使用范围
         <select

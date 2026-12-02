@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
+import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ApiError } from "@/api/client";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { Modal } from "@/components/ui/Modal";
@@ -123,32 +125,26 @@ export function ProjectDistributeBatchesModal({ projectId, batchIds, onClose }: 
         依次分配给所选标注员或审核员。每个批次的每项职责最多分配一人；未选择人员的职责不变。
       </div>
 
-      <div className={styles.scopeTabs}>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setScope("unassigned");
-            setPreview(null);
-          }}
-          className={clsx(styles.scopeChip, scope === "unassigned" && styles.scopeChipActive)}
-          title="只填补未分派的职责，不覆盖已有负责人"
-        >
+      <SegmentedControl
+        aria-label="分派覆盖范围"
+        value={scope}
+        disabled={busy}
+        onValueChange={(next) => {
+          setScope(next as "unassigned" | "all");
+          setPreview(null);
+        }}
+        className="mb-3 flex-wrap"
+      >
+        <SegmentedControlItem value="unassigned" title="只填补未分派的职责，不覆盖已有负责人">
           仅未分派的职责
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setScope("all");
-            setPreview(null);
-          }}
-          className={clsx(styles.scopeChip, scope === "all" && styles.scopeChipActive)}
+        </SegmentedControlItem>
+        <SegmentedControlItem
+          value="all"
           title={batchIds ? "覆盖所选批次中的已有分派" : "覆盖所有非归档批次（含已分派）"}
         >
           {batchIds ? "覆盖选中批次的分派" : "覆盖全部批次"}
-        </button>
-      </div>
+        </SegmentedControlItem>
+      </SegmentedControl>
 
       {preview && (
         <DistributionPreview
@@ -235,7 +231,7 @@ export function DistributionPreview({
         {preview.only_unassigned && <span>只处理未分派</span>}
       </div>
       {preview.recipient_summary && preview.recipient_summary.length > 0 && (
-        <div className="rounded border border-border bg-card px-2 py-1.5">
+        <div className="pt-1.5">
           {preview.recipient_summary.map((item) => (
             <div key={item.user_id} className="flex justify-between gap-2 py-0.5">
               <span>
@@ -250,10 +246,7 @@ export function DistributionPreview({
         </div>
       )}
       {visibleItems.map((item) => (
-        <div
-          key={item.batch_id}
-          className="flex items-center justify-between gap-2 border-t border-border pt-1.5"
-        >
+        <div key={item.batch_id} className="flex items-center justify-between gap-2 pt-1.5">
           <span className="min-w-0 truncate">
             {item.display_id} · {item.name} · 任务 {item.task_count}
           </span>
@@ -267,7 +260,7 @@ export function DistributionPreview({
       {preview.items.length > 80 && (
         <button
           type="button"
-          className="self-start text-xs text-brand underline-offset-2 hover:underline"
+          className="self-start text-xs text-foreground underline decoration-border-strong underline-offset-2"
           onClick={() => setShowAll((value) => !value)}
         >
           {showAll ? "收起批次明细" : `查看全部 ${preview.items.length} 个批次`}
@@ -304,30 +297,48 @@ function Column({
           {title}
         </Badge>
       </div>
-      {members.length === 0 && <div className={styles.emptyMembers}>暂无成员</div>}
-      {members.map((m) => {
-        const checked = selected.has(m.user_id);
-        return (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onToggle(m.user_id)}
-            className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
-          >
-            <span className={clsx(styles.checkMark, checked && styles.checkMarkChecked)}>
-              {checked && <Icon name="check" size={10} />}
-            </span>
-            <UserAvatar
-              size="sm"
-              user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
-            />
-            <span className={styles.memberText}>
-              <span className={styles.memberName}>{m.user_name}</span>
-              <span className={styles.memberEmail}>{m.user_email}</span>
-            </span>
-          </button>
-        );
-      })}
+      {members.length === 0 ? (
+        <div className={styles.emptyMembers}>暂无成员</div>
+      ) : (
+        <Listbox
+          multiple
+          aria-label={title}
+          value={Array.from(selected)}
+          onValueChange={(next) => {
+            const nextSet = new Set(next);
+            for (const id of selected) {
+              if (!nextSet.has(id)) onToggle(id);
+            }
+            for (const id of nextSet) {
+              if (!selected.has(id)) onToggle(id);
+            }
+          }}
+        >
+          {members.map((m) => {
+            const checked = selected.has(m.user_id);
+            return (
+              <ListboxItem
+                key={m.id}
+                value={m.user_id}
+                label={`${m.user_name} ${m.user_email}`}
+                className={clsx(styles.memberButton, checked && styles.memberButtonChecked)}
+              >
+                <span className={clsx(styles.checkMark, checked && styles.checkMarkChecked)}>
+                  {checked && <Icon name="check" size={10} />}
+                </span>
+                <UserAvatar
+                  size="sm"
+                  user={{ name: m.user_name, email: m.user_email, avatar_ref: m.avatar_ref }}
+                />
+                <span className={styles.memberText}>
+                  <span className={styles.memberName}>{m.user_name}</span>
+                  <span className={styles.memberEmail}>{m.user_email}</span>
+                </span>
+              </ListboxItem>
+            );
+          })}
+        </Listbox>
+      )}
     </div>
   );
 }

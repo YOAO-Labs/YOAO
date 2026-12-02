@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from "@/components/shadcn/ui/toggle-group";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -23,17 +24,17 @@ const TOOL_BTN_CLASS =
   "relative flex size-[38px] shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border transition-colors";
 const TOOL_BTN_IDLE = "border-transparent bg-transparent text-muted-foreground";
 const TOOL_BTN_HOVER = "hover:bg-muted hover:text-foreground";
-const TOOL_BTN_ACTIVE = "border-brand bg-brand text-brand-foreground shadow-sm";
+const TOOL_BTN_ACTIVE = "border-primary bg-primary text-primary-foreground shadow-sm";
 const TOOL_BTN_DISABLED = "cursor-not-allowed opacity-40";
 const HOTKEY_BADGE_CLASS =
-  "pointer-events-none absolute bottom-px right-[3px] text-3xs font-bold leading-none text-muted-foreground/60";
-const HOTKEY_BADGE_ACTIVE = "text-brand-foreground/80";
+  "pointer-events-none absolute bottom-px right-[3px] text-3xs font-semibold leading-none text-muted-foreground";
+const HOTKEY_BADGE_ACTIVE = "text-primary-foreground/80";
 const DIVIDER_CLASS = "my-1.5 h-px w-[26px] shrink-0 bg-border";
 const VIDEO_SECTION_CLASS = "flex shrink-0 flex-col items-center gap-1.5";
 const VIDEO_SECTION_LABEL_CLASS =
   "mb-0.5 text-2xs font-semibold leading-none text-muted-foreground";
 const VIDEO_SUBSECTION_LABEL_CLASS =
-  "mt-1 text-3xs font-medium leading-none tracking-wide text-muted-foreground/70";
+  "mt-1 text-3xs font-medium leading-none tracking-wide text-muted-foreground";
 
 interface ToolDockProps {
   tool: ToolId;
@@ -516,7 +517,7 @@ function AdaptiveToolDock({
                 TOOL_BTN_CLASS,
                 TOOL_BTN_IDLE,
                 TOOL_BTN_HOVER,
-                "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               )}
             >
               <Icon name="more" size={17} />
@@ -694,33 +695,29 @@ export function ToolDock({
     );
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
-        <div
-          role="group"
+        <ToggleGroup
+          type="single"
+          orientation="vertical"
+          value={scope}
+          disabled={!onSetVideoToolScope}
           aria-label="视频作用范围"
           data-testid="video-tool-scope"
           data-scope={scope}
-          className="flex shrink-0 flex-col items-center gap-1 border-b border-r border-border bg-card px-1 py-1.5"
+          className="mx-auto shrink-0"
         >
           {(["frame", "track"] as const).map((targetScope) => (
-            <button
+            <ToggleGroupItem
               key={targetScope}
-              type="button"
+              value={targetScope}
               aria-label={targetScope === "frame" ? "单帧范围" : "轨迹范围"}
-              aria-pressed={scope === targetScope}
               data-workbench-video-tool-command
-              disabled={!onSetVideoToolScope}
               onClick={() => onSetVideoToolScope?.(targetScope)}
-              className={cn(
-                "h-7 w-[38px] shrink-0 cursor-pointer appearance-none rounded-md border text-2xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default",
-                scope === targetScope
-                  ? "border-brand bg-brand/10 text-brand"
-                  : "border-transparent bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
+              className="h-7 w-9 px-1"
             >
               {targetScope === "frame" ? "单帧" : "轨迹"}
-            </button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
         <div className="min-h-0 flex-1">
           <AdaptiveToolDock tools={scopedTools} activeId={videoTool} video />
         </div>

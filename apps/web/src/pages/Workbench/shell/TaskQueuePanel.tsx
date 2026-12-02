@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
   useCallback,
@@ -86,7 +87,7 @@ function statusClassName(task: TaskResponse): string {
   if (task.status === "completed") return "text-status-positive";
   if (task.status === "review") return "text-status-caution";
   if (task.status === "rejected") return "text-status-danger";
-  if (task.total_annotations > 0) return "text-brand";
+  if (task.total_annotations > 0) return "text-secondary-foreground";
   if (task.total_predictions > 0) return "text-status-info";
   return "text-muted-foreground";
 }
@@ -116,18 +117,19 @@ function TaskItem({
               : "未开始";
   const markerClassName = cn(
     "absolute left-0.5 top-2 bottom-2 w-[3px] rounded-[2px]",
-    isActive ? "bg-brand" : isRejected && "bg-rose-600 dark:bg-rose-400",
+    isActive ? "bg-foreground" : isRejected && "bg-status-danger",
   );
 
   return (
     <div
+      aria-current={isActive || undefined}
       onClick={onSelect}
       className={cn(
-        "relative flex items-center gap-2.5 my-[3px] px-3 py-2.5 rounded-[var(--radius-md)] cursor-pointer transition-[background,border-color] duration-[0.12s]",
+        "relative flex items-center gap-2.5 my-[3px] px-3 py-2.5 rounded-[var(--radius-md)] cursor-pointer transition-[background,border-color] duration-[0.12s] aria-[current=true]:bg-selected",
         isActive
-          ? "border border-brand/30 bg-brand/10"
+          ? "border border-strong"
           : isRejected
-            ? "border border-rose-500/25 bg-rose-500/6"
+            ? "border border-status-danger/25 bg-status-danger-soft"
             : "border border-transparent bg-transparent",
         !isActive && "hover:bg-muted",
       )}
@@ -136,14 +138,7 @@ function TaskItem({
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-1">
-          <span
-            className={cn(
-              "mono text-xs font-semibold",
-              isActive ? "text-brand" : "text-foreground",
-            )}
-          >
-            {task.display_id}
-          </span>
+          <span className="mono text-xs font-semibold text-foreground">{task.display_id}</span>
           <div className="flex items-center gap-1">
             {isLocked && (
               <span
@@ -154,7 +149,7 @@ function TaskItem({
               </span>
             )}
             {task.total_annotations > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-brand/10 text-brand text-2xs font-medium whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-xs font-medium whitespace-nowrap">
                 {task.total_annotations}
               </span>
             )}
@@ -396,7 +391,7 @@ export function TaskQueuePanel({
               {rejectedCount > 0 && (
                 <span
                   title={`${rejectedCount} 个任务被退回，需重做`}
-                  className="inline-flex items-center gap-1 px-1.5 py-px border border-rose-500/30 rounded-full bg-status-danger-soft text-status-danger text-2xs font-semibold"
+                  className="inline-flex items-center gap-1 px-1.5 py-px border border-rose-500/30 rounded-full bg-status-danger-soft text-status-danger text-xs font-semibold"
                 >
                   <Icon name="warning" size={10} />
                   {rejectedCount} 待重做
@@ -420,7 +415,7 @@ export function TaskQueuePanel({
               {onDetachQueue && !floating && (
                 <button
                   type="button"
-                  className="inline-flex items-center justify-center w-6 h-6 p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-brand hover:text-brand"
+                  className="inline-flex items-center justify-center w-6 h-6 p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground"
                   onClick={onDetachQueue}
                   title="分离任务队列"
                   aria-label="分离任务队列"
@@ -493,7 +488,7 @@ export function TaskQueuePanel({
             {onDetachPalette && !floating && (
               <button
                 type="button"
-                className="inline-flex items-center justify-center w-6 h-6 p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-brand hover:text-brand"
+                className="inline-flex items-center justify-center w-6 h-6 p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground"
                 onClick={onDetachPalette}
                 title="分离类别面板"
                 aria-label="分离类别面板"
@@ -505,30 +500,30 @@ export function TaskQueuePanel({
           {bboxCreation && (
             <div className="mb-2 flex items-center gap-2 text-xs" data-testid="bbox-creation-mode">
               <span className="shrink-0 text-muted-foreground">画框起点</span>
-              <div className="flex min-w-0 flex-1 gap-1" role="group" aria-label="画框起点">
+              <SegmentedControl
+                aria-label="画框起点"
+                value={bboxCreation.mode}
+                onValueChange={(next) => {
+                  if (next !== null) bboxCreation.onChange(next);
+                }}
+                disabled={bboxCreation.disabled}
+                className="flex-1"
+              >
                 {(["corner", "center"] as const).map((mode) => (
-                  <button
+                  <SegmentedControlItem
                     key={mode}
-                    type="button"
-                    aria-pressed={bboxCreation.mode === mode}
-                    disabled={bboxCreation.disabled}
-                    onClick={() => bboxCreation.onChange(mode)}
+                    value={mode}
                     title={
                       mode === "corner"
                         ? "从角点拖动；按住 Alt 可临时从中心开始"
                         : "以落点为中心对称展开"
                     }
-                    className={cn(
-                      "min-w-0 flex-1 rounded-sm border px-2 py-1 text-xs disabled:opacity-50",
-                      bboxCreation.mode === mode
-                        ? "border-brand bg-brand/10 text-brand"
-                        : "border-border bg-background text-muted-foreground hover:bg-muted",
-                    )}
+                    className="h-7 flex-1 px-2"
                   >
                     {mode === "corner" ? "角点" : "中心"}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             </div>
           )}
           {continuousCreation ? (

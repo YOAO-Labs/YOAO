@@ -86,7 +86,7 @@ export function ProjectModelList({
         {taskFilter}
         <select
           aria-label="模型显示范围"
-          className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-xs text-foreground"
           value={archive}
           onChange={(event) => onArchive(event.target.value)}
         >
@@ -143,7 +143,7 @@ export function ProjectModelList({
                   <tr key={model.id} className="hover:bg-muted/20">
                     <td className="px-4 py-3">
                       <Link
-                        className="block max-w-64 truncate font-medium text-primary hover:underline"
+                        className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                         title={model.name}
                         to={trainingRecordPath(projectId, "models", model.id, modelParams)}
                       >

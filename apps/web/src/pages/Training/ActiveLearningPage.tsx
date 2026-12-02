@@ -4,9 +4,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Plus } from "lucide-react";
 import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { listStyles } from "@/components/ui/listStyles";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 import { PickerPage } from "./SampleEvaluationCreate";
 import {
@@ -85,9 +86,9 @@ function RoundList({
       query.state.data?.items.some((item) => runningStates.has(item.status)) ? 5000 : false,
   });
   return (
-    <PageContainer>
+    <Page layout="fill">
       <Link
-        className="inline-flex items-center gap-2 text-xs text-muted-foreground"
+        className="inline-flex items-center gap-2 self-start text-xs text-muted-foreground"
         to={`/projects/${projectId}/learning?tab=models`}
       >
         <ArrowLeft size={14} />
@@ -121,24 +122,24 @@ function RoundList({
           <option value="segment">图片实例分割</option>
         </select>
       </label>
-      {list.isPending && <p role="status">加载选样轮次…</p>}
-      {list.error && (
-        <div role="alert" className="text-sm text-status-danger">
-          <CopyableError message={list.error.message} />
-          <Button className="ml-3" size="sm" onClick={() => void list.refetch()}>
-            重试
-          </Button>
-        </div>
-      )}
-      {!list.error && list.data?.items.length === 0 && (
-        <p
-          role="status"
-          className="rounded-lg border border-border p-5 text-sm text-muted-foreground"
-        >
-          还没有选样轮次。准备未分派的图片和就绪模型后，可显式创建首轮。
-        </p>
-      )}
-      <div className="divide-y divide-border">
+      <div className={`${listStyles.viewport} divide-y divide-border`}>
+        {list.isPending && <p role="status">加载选样轮次…</p>}
+        {list.error && (
+          <div role="alert" className="text-sm text-status-danger">
+            <CopyableError message={list.error.message} />
+            <Button className="ml-3" size="sm" onClick={() => void list.refetch()}>
+              重试
+            </Button>
+          </div>
+        )}
+        {!list.error && list.data?.items.length === 0 && (
+          <p
+            role="status"
+            className="rounded-lg border border-border p-5 text-sm text-muted-foreground"
+          >
+            还没有选样轮次。准备未分派的图片和就绪模型后，可显式创建首轮。
+          </p>
+        )}
         {!list.error &&
           list.data?.items.map((round) => (
             <Link
@@ -180,6 +181,6 @@ function RoundList({
           setPage(0);
         }}
       />
-    </PageContainer>
+    </Page>
   );
 }

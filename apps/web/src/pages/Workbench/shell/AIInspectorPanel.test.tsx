@@ -9,15 +9,26 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+const virtualItemsByCount = new Map<
+  number,
+  Array<{ index: number; start: number; size: number; key: number }>
+>();
+
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, i) => ({
-        index: i,
-        start: i * 68,
-        size: 68,
-        key: i,
-      })),
+    getVirtualItems: () => {
+      let cached = virtualItemsByCount.get(count);
+      if (!cached) {
+        cached = Array.from({ length: count }, (_, i) => ({
+          index: i,
+          start: i * 68,
+          size: 68,
+          key: i,
+        }));
+        virtualItemsByCount.set(count, cached);
+      }
+      return cached;
+    },
     getTotalSize: () => count * 68,
     measureElement: () => {},
   }),
@@ -370,5 +381,75 @@ describe("AIInspectorPanel", () => {
     expect(screen.getByText("待审候选")).toBeInTheDocument();
     expect(screen.getByText("人工标注")).toBeInTheDocument();
     expect(screen.getByText("共 2 个对象")).toBeInTheDocument();
+  });
+
+  it("自动分页加载不因内联回调引用变化重复触发，且回调就绪或恢复后调用最新回调", () => {
+    const aiBoxes = [makeAiBox("ai-p1"), makeAiBox("ai-p2")];
+    const firstFetch = vi.fn();
+    const secondFetch = vi.fn();
+    const thirdFetch = vi.fn();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <AIInspectorPanel
+          {...baseProps}
+          aiBoxes={aiBoxes}
+          hasMorePredictions
+          isFetchingMorePredictions={false}
+        />
+      </MemoryRouter>,
+    );
+
+    rerender(
+      <MemoryRouter>
+        <AIInspectorPanel
+          {...baseProps}
+          aiBoxes={aiBoxes}
+          hasMorePredictions
+          isFetchingMorePredictions={false}
+          onFetchMorePredictions={firstFetch}
+        />
+      </MemoryRouter>,
+    );
+    expect(firstFetch).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <AIInspectorPanel
+          {...baseProps}
+          aiBoxes={aiBoxes}
+          hasMorePredictions
+          isFetchingMorePredictions={false}
+          onFetchMorePredictions={secondFetch}
+        />
+      </MemoryRouter>,
+    );
+    expect(firstFetch).toHaveBeenCalledTimes(1);
+    expect(secondFetch).not.toHaveBeenCalled();
+
+    rerender(
+      <MemoryRouter>
+        <AIInspectorPanel
+          {...baseProps}
+          aiBoxes={aiBoxes}
+          hasMorePredictions
+          isFetchingMorePredictions
+          onFetchMorePredictions={secondFetch}
+        />
+      </MemoryRouter>,
+    );
+    rerender(
+      <MemoryRouter>
+        <AIInspectorPanel
+          {...baseProps}
+          aiBoxes={aiBoxes}
+          hasMorePredictions
+          isFetchingMorePredictions={false}
+          onFetchMorePredictions={thirdFetch}
+        />
+      </MemoryRouter>,
+    );
+    expect(secondFetch).not.toHaveBeenCalled();
+    expect(thirdFetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -64,7 +64,7 @@ export function DatasetProjectStatistics({
           <select
             id={selectId}
             aria-describedby={hintId}
-            className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground"
             value={project?.id ?? selectedProjectId ?? ""}
             onChange={(event) => onProjectChange(event.target.value)}
           >
@@ -149,11 +149,9 @@ function StatisticsResult({
         标签数量按已保存、活跃且未取消的标注对象计数，包含相机标注；不代表样本数、视频帧数或预测数量。
       </p>
       {labels.length === 0 ? (
-        <p className="rounded-md bg-muted p-4 text-sm text-muted-foreground">
-          当前范围暂无已保存的标签标注。
-        </p>
+        <p className="py-4 text-sm text-muted-foreground">当前范围暂无已保存的标签标注。</p>
       ) : (
-        <div className={listStyles.surface}>
+        <>
           <div className={listStyles.scroll}>
             <table className={listStyles.table} aria-label="项目标签数量">
               <thead>
@@ -172,7 +170,7 @@ function StatisticsResult({
                       <td className="tabular-nums">{count}</td>
                       <td>
                         <Link
-                          className="text-xs text-primary hover:underline"
+                          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                           to={datasetDataManagerPath(projectId, datasetId, {
                             field: "annotation.class_name",
                             op: "eq",
@@ -200,7 +198,7 @@ function StatisticsResult({
               }}
             />
           )}
-        </div>
+        </>
       )}
     </div>
   );

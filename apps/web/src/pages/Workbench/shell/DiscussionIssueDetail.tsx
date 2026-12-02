@@ -1,9 +1,9 @@
+import { DiscussionIssueBadges } from "./DiscussionIssueBadges";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   hasPixelAnchor,
   type AnnotationFeedback,
-  type FeedbackSeverity,
   type FeedbackStatus,
   type ListFeedbacksParams,
 } from "@/api/feedbacks";
@@ -33,24 +33,6 @@ export interface DiscussionIssueDetailProps {
   onLocate?: (issue: AnnotationFeedback) => void;
   onRequestProjectScope?: () => void;
 }
-
-const STATUS_TEXT: Record<FeedbackStatus, string> = {
-  open: "未解决",
-  resolved: "已解决",
-  wont_fix: "搁置",
-};
-
-const SEVERITY_TEXT: Record<FeedbackSeverity, string> = {
-  info: "提示",
-  warn: "警告",
-  blocker: "阻断",
-};
-
-const STATUS_CHIP: Record<FeedbackStatus, string> = {
-  open: "border-status-caution/60 bg-status-caution-soft text-status-caution",
-  resolved: "border-status-positive/60 bg-status-positive-soft text-status-positive",
-  wont_fix: "border-border bg-muted text-muted-foreground",
-};
 
 function cn(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(" ");
@@ -427,28 +409,7 @@ export function DiscussionIssueDetail({
               data-testid={`discussion-issue-root-${root.id}`}
             >
               <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={cn(
-                    "rounded-[10px] border px-2 py-px text-2xs",
-                    STATUS_CHIP[root.status],
-                  )}
-                  aria-label={`问题状态：${STATUS_TEXT[root.status]}`}
-                >
-                  {STATUS_TEXT[root.status]}
-                </span>
-                <span
-                  className={cn(
-                    "rounded-[10px] border border-border px-2 py-px text-2xs",
-                    root.severity === "blocker"
-                      ? "text-status-danger"
-                      : root.severity === "info"
-                        ? "text-status-info-alt"
-                        : "text-status-caution",
-                  )}
-                  aria-label={`问题严重度：${root.severity ? SEVERITY_TEXT[root.severity] : "警告"}`}
-                >
-                  {root.severity ? SEVERITY_TEXT[root.severity] : "警告"}
-                </span>
+                <DiscussionIssueBadges issue={root} />
                 <span className="ml-auto text-2xs text-muted-foreground">
                   {root.author_name ?? "—"} · {new Date(root.created_at).toLocaleString()}
                 </span>
@@ -582,8 +543,9 @@ export function DiscussionIssueDetail({
                 <article
                   key={reply.id}
                   className={cn(
-                    "rounded border border-border bg-muted px-2.5 py-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    highlightedReply === reply.id && "border-brand ring-1 ring-brand",
+                    "rounded border border-border bg-muted px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    highlightedReply === reply.id &&
+                      "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
                   )}
                   data-testid={`discussion-issue-reply-${reply.id}`}
                   data-reply-id={reply.id}

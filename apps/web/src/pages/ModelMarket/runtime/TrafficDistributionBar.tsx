@@ -16,7 +16,7 @@ export interface TrafficDistributionBarProps {
 const SEGMENT_COLORS = [
   "bg-status-info-alt-soft",
   "bg-status-info-soft",
-  "bg-status-positive-soft",
+  "bg-emerald-500/10",
   "bg-status-caution-soft",
   "bg-status-danger-soft",
 ] as const;

@@ -20,9 +20,9 @@ const CAM_PANEL_FLOATING =
 const CAM_PANEL_DRAGGING = "select-none";
 const CAM_PANEL_BAR = "flex justify-end gap-1 px-1 py-0.5 border-b border-border cursor-grab";
 const FLOAT_TOGGLE_BTN =
-  "appearance-none px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-brand hover:text-brand";
+  "appearance-none px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-xs hover:border-strong hover:text-foreground";
 const CAM_PANEL_TAB =
-  "appearance-none px-2.5 py-1.5 border-0 bg-transparent text-foreground cursor-pointer text-xs whitespace-nowrap hover:text-brand";
+  "appearance-none px-2.5 py-1.5 border-0 bg-transparent text-secondary-foreground cursor-pointer text-xs whitespace-nowrap hover:bg-accent hover:text-foreground";
 
 interface FloatingCameraPanelProps {
   role: string;

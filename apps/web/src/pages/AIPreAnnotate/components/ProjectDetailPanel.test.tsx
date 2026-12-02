@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
@@ -397,8 +398,11 @@ describe("ProjectDetailPanel", () => {
     }
     const param = within(form.getByTestId(`schema-field-${cropCase.params_key}`));
     fireEvent.change(param.getByRole("spinbutton"), { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "plate" }));
-    fireEvent.click(screen.getByRole("button", { name: "识别文本" }));
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: /^父框类别/ }), "plate");
+    await user.click(await screen.findByRole("option", { name: "plate" }));
+    await user.type(screen.getByRole("combobox", { name: /^写回属性键/ }), "识别");
+    await user.click(await screen.findByRole("option", { name: "识别文本" }));
 
     fireEvent.click(screen.getByRole("button", { name: "查看源模型" }));
     expect(screen.getByRole("button", { name: /✓.*plate.*\[4\]/ })).toBeInTheDocument();
@@ -426,6 +430,26 @@ describe("ProjectDetailPanel", () => {
     });
     expect(mockUpdateProjectMutate).not.toHaveBeenCalled();
     expect(mockUpdatePreferences).not.toHaveBeenCalled();
+  });
+
+  it("命名项目编排保存自定义父框类别，清空写回属性键表示接收全部", async () => {
+    const user = userEvent.setup();
+    setupCropPipeline(cropCases.cases[0]);
+    await screen.findByRole("button", { name: /plate.*\[4\]/ });
+    await user.click(screen.getByRole("button", { name: "添加源模型下游" }));
+    await screen.findByText("识别");
+    await user.type(await screen.findByRole("combobox", { name: /^写回属性键/ }), "识别");
+    await user.click(await screen.findByRole("option", { name: "识别文本" }));
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    await user.type(screen.getByRole("combobox", { name: /^父框类别/ }), "临时类别");
+    await user.click(await screen.findByRole("option", { name: "添加“临时类别”" }));
+    fireEvent.change(screen.getByPlaceholderText(/例如 detect/), { target: { value: "自定义" } });
+    await user.click(screen.getByRole("button", { name: /保存为命名编排/ }));
+    await waitFor(() => expect(mockCreateProjectPipelineMutateAsync).toHaveBeenCalledOnce());
+    const stage = mockCreateProjectPipelineMutateAsync.mock.lastCall?.[0].stages[1];
+    expect(stage.parent_class_filter).toEqual(["临时类别"]);
+    expect(stage.write).toEqual({ target: "attributes" });
+    expect(mockTriggerMutate).not.toHaveBeenCalled();
   });
 
   it("切换源模型变体清除旧类别索引，切回时不复用", async () => {
@@ -530,15 +554,26 @@ describe("ProjectDetailPanel", () => {
 
   it("选中 1 个 batch 后显示 prompt 表单 (无并发模式)", () => {
     renderUI();
+    const headerCheck = screen.getByRole("checkbox", { name: /全选可预标批次/ });
+    if (!(headerCheck instanceof HTMLInputElement)) {
+      throw new Error("expected header checkbox input");
+    }
     const batchChecks = screen.getAllByRole("checkbox", { name: /选择/ });
     fireEvent.click(batchChecks[0]);
+    expect(headerCheck.indeterminate).toBe(true);
     expect(screen.getByPlaceholderText(/car, person/)).toBeInTheDocument();
     expect(screen.queryByRole("radiogroup", { name: /并发模式/ })).toBeNull();
   });
 
   it("选中 ≥2 个 batch 时出现串/并行单选", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("checkbox", { name: /全选可预标批次/ }));
+    const headerCheck = screen.getByRole("checkbox", { name: /全选可预标批次/ });
+    if (!(headerCheck instanceof HTMLInputElement)) {
+      throw new Error("expected header checkbox input");
+    }
+    fireEvent.click(headerCheck);
+    expect(headerCheck.indeterminate).toBe(false);
+    expect(headerCheck).toBeChecked();
     expect(screen.getByRole("radiogroup", { name: /并发模式/ })).toBeInTheDocument();
   });
 
@@ -626,7 +661,7 @@ describe("ProjectDetailPanel", () => {
     fireEvent.change(screen.getByPlaceholderText(/car, person/), {
       target: { value: "car, person" },
     });
-    fireEvent.click(screen.getByLabelText(/并行/));
+    fireEvent.click(screen.getByRole("radio", { name: /并行/ }));
     fireEvent.click(screen.getByRole("button", { name: /跑预标.*2 批/ }));
 
     await waitFor(() => {

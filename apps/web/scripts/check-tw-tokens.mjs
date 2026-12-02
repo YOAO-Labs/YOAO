@@ -107,6 +107,8 @@ const STATUS_SOFT_BG_RE = new RegExp(
   "g",
 );
 const ARBITRARY_TEXT_SIZE_RE = /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?text-\[[0-9.]+px\]!?)(?=$|[\s"'`])/g;
+const DISALLOWED_FONT_WEIGHT_RE =
+  /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?font-(?:thin|extralight|light|bold|extrabold|black)!?)(?=$|[\s"'`])/g;
 const RAW_Z_INDEX_RE =
   /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?z-(?:\[[0-9]+\]|[1-9][0-9]*)!?)(?=$|[\s"'`])/g;
 const SHADCN_CSS = "src/styles/shadcn.css";
@@ -136,6 +138,13 @@ function checkChunk(value) {
         detail: `${prefix}-${hue}-600 缺 dark:${prefix}-${hue}-400`,
       });
     }
+  }
+
+  for (const match of value.matchAll(DISALLOWED_FONT_WEIGHT_RE)) {
+    issues.push({
+      kind: "font-weight",
+      detail: `${match[1]} 超出字重规范，请使用 font-normal / font-medium / font-semibold (400/500/600)`,
+    });
   }
 
   return issues;
@@ -259,12 +268,19 @@ function main() {
     "bare-color": "裸色字面 (#hex / rgb / oklch) 写进 className",
     "arbitrary-color": "Tailwind 任意色值 util-[...] (绕过 token / 调色板)",
     "dark-pair": "语义色缺暗色配对 (设计规范 §2.2)",
+    "font-weight": "字重超出 400 / 500 / 600 规范",
     "legacy-css-token": "CSS 引用了旧 --color-* token",
   };
 
   printWarnings(warnings);
-  console.warn(`✗ check-tw-tokens (blocking): ${findings.length} 处违反颜色规范\n`);
-  for (const kind of ["bare-color", "arbitrary-color", "dark-pair", "legacy-css-token"]) {
+  console.warn(`✗ check-tw-tokens (blocking): ${findings.length} 处违反样式规范\n`);
+  for (const kind of [
+    "bare-color",
+    "arbitrary-color",
+    "dark-pair",
+    "font-weight",
+    "legacy-css-token",
+  ]) {
     const list = byKind[kind];
     if (!list?.length) continue;
     console.warn(`▶ ${kind} (${list.length}): ${KIND_LABEL[kind]}`);

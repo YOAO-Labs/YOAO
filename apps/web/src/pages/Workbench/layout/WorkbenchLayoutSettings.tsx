@@ -44,11 +44,11 @@ interface WorkbenchLayoutQuickMenuProps {
 }
 
 const SMALL_ACTION_CLASS =
-  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 const TEXT_FIELD_CLASS =
-  "min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground [font:inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  "min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground [font:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
 const QUICK_MENU_ACTION_CLASS =
-  "flex w-full min-w-0 items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+  "flex w-full min-w-0 items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 export function WorkbenchLayoutQuickMenu({
   items,
@@ -96,7 +96,7 @@ export function WorkbenchLayoutQuickMenu({
               }}
             >
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
-              {selected && <Icon name="check" size={12} className="shrink-0 text-brand" />}
+              {selected && <Icon name="check" size={12} className="shrink-0 text-foreground" />}
             </button>
           );
         })}
@@ -155,7 +155,7 @@ export function WorkbenchLayoutQuickMenu({
             aria-label="保存当前布局为预设"
             title={overwrites ? "覆盖同名预设" : "保存当前布局为预设"}
             disabled={saveBlocked}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-md bg-brand px-2 text-xs text-primary-foreground hover:bg-brand/90 active:bg-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-md bg-primary px-2 text-xs text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon name="save" size={13} />
             {overwrites ? "覆盖" : "保存"}
@@ -334,7 +334,7 @@ function SavedPresets({ controls }: { controls: NamedPresetControls }) {
           type="button"
           disabled={blocked || !name.trim()}
           onClick={submit}
-          className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs text-primary-foreground hover:bg-brand/90 active:bg-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icon name="save" size={13} />
           {overwrites ? "覆盖同名预设" : "保存当前布局"}
@@ -368,7 +368,7 @@ function PreviewNode({ node, horizontal }: { node: WorkspaceNode; horizontal: bo
         className="relative min-h-0 min-w-0 flex-[var(--preview-flex)]"
       >
         <span
-          className={`absolute inset-px flex items-center justify-center overflow-hidden rounded-sm border py-0.5 text-center text-2xs leading-tight ${panel === "canvas" ? "border-brand/30 bg-brand/10 text-brand" : "border-border bg-muted text-muted-foreground"}`}
+          className={`absolute inset-px flex items-center justify-center overflow-hidden rounded-sm border py-0.5 text-center text-2xs leading-tight ${panel === "canvas" ? "border-strong bg-secondary text-foreground" : "border-border bg-muted text-muted-foreground"}`}
         >
           {PANEL_TITLES[panel]}
         </span>
@@ -407,14 +407,14 @@ export function WorkbenchLayoutSettings({
   const card = (selected: boolean) =>
     cn(
       "relative flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-left",
-      selected ? "border-brand bg-brand/5 ring-1 ring-brand" : "border-border bg-card",
+      selected ? "border-strong bg-selected" : "border-border bg-card",
     );
   const selection = (selected: boolean) => (
     <span
       aria-hidden="true"
       className={cn(
         "flex size-4 shrink-0 items-center justify-center rounded-full border",
-        selected ? "border-brand bg-brand text-primary-foreground" : "border-border",
+        selected ? "border-primary bg-primary text-primary-foreground" : "border-border",
       )}
     >
       {selected && <Icon name="check" size={11} />}
@@ -442,12 +442,12 @@ export function WorkbenchLayoutSettings({
               onClick={item.onSelect}
               className={cn(
                 card(selected),
-                "hover:border-brand active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                "hover:border-strong active:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
               )}
             >
               <span aria-hidden="true" className="relative flex aspect-video w-full shrink-0">
                 {preset.id === "focus" ? (
-                  <span className="absolute inset-px flex items-center justify-center rounded-sm border border-brand/30 bg-brand/10 text-2xs text-brand">
+                  <span className="absolute inset-px flex items-center justify-center rounded-sm border border-strong bg-secondary text-2xs text-foreground">
                     画布
                   </span>
                 ) : (
@@ -483,7 +483,7 @@ export function WorkbenchLayoutSettings({
       </div>
       {namedPresets && <SavedPresets controls={namedPresets} />}
       <details className="group border-t border-border pt-3">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <span>面板与高级布局</span>
           <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
             {panels.filter((item) => item.active).length} / {panels.length} 已显示
@@ -500,12 +500,12 @@ export function WorkbenchLayoutSettings({
                 aria-pressed={!!item.active}
                 disabled={item.disabled}
                 onClick={item.onSelect}
-                className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-2.5 text-left text-sm hover:bg-accent active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-2.5 text-left text-sm hover:bg-accent active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 <Icon
                   name={item.active ? "eye" : "eyeOff"}
                   size={15}
-                  className={item.active ? "text-brand" : "text-muted-foreground"}
+                  className={item.active ? "text-foreground" : "text-muted-foreground"}
                 />
                 <span className="flex-1">{item.label}</span>
                 <span className="text-xs text-muted-foreground">
@@ -524,7 +524,7 @@ export function WorkbenchLayoutSettings({
                     type="button"
                     disabled={item.disabled}
                     onClick={item.onSelect}
-                    className="rounded-md bg-muted px-3 py-2 text-xs hover:bg-accent active:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    className="rounded-md bg-muted px-3 py-2 text-xs hover:bg-accent active:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                   >
                     {item.label}
                   </button>
@@ -539,7 +539,7 @@ export function WorkbenchLayoutSettings({
                 type="button"
                 disabled={reset.disabled}
                 onClick={reset.onSelect}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 <Icon name="rotate-ccw" size={13} />
                 {reset.label}

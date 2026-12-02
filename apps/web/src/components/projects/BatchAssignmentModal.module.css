@@ -84,8 +84,8 @@
 }
 
 .memberButtonChecked {
-  border-color: var(--sc-brand);
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  border-color: var(--sc-border-strong);
+  background: var(--sc-selected);
 }
 
 .radioMark {
@@ -99,14 +99,14 @@
 }
 
 .radioMarkChecked {
-  background: var(--sc-brand);
+  background: var(--sc-primary);
 }
 
 .radioMarkInner {
   position: absolute;
   inset: 3px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--sc-primary-foreground);
 }
 
 .memberText {
@@ -118,7 +118,7 @@
 }
 
 .memberName {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 

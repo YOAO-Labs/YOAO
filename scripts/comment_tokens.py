@@ -59,8 +59,6 @@ _NAMES = {
 }
 _COPIED_SKILLS = {
     "agent-browser",
-    "design-taste-frontend",
-    "redesign-existing-projects",
     "shadcn",
 }
 _EXTERNAL_DIRS = {"vendor", "third_party", "third-party", "generated", "node_modules"}

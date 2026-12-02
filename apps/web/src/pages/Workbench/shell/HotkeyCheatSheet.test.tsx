@@ -40,7 +40,7 @@ describe("HotkeyCheatSheet", () => {
     localStorage.clear();
   });
 
-  it("renders the eight purpose categories and the type filter", () => {
+  it("renders the eight purpose categories and the type filter", async () => {
     mount();
     const tabs = screen.getByRole("tablist", { name: "快捷键分类" });
     for (const label of [
@@ -55,7 +55,7 @@ describe("HotkeyCheatSheet", () => {
     ]) {
       expect(within(tabs).getByRole("tab", { name: label })).toBeVisible();
     }
-    expect(screen.getByRole("radio", { name: "当前工作台（图片）" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: "当前工作台（图片）" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "全部类型" })).not.toBeChecked();
   });
 

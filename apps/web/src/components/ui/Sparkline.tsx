@@ -7,7 +7,7 @@ interface SparklineProps {
 
 export function Sparkline({
   values,
-  color = "var(--sc-brand)",
+  color = "var(--sc-chart-1)",
   width = 120,
   height = 28,
 }: SparklineProps) {

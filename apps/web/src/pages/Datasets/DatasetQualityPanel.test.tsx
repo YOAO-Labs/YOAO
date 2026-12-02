@@ -200,3 +200,25 @@ it("opens a paged exact duplicate group while keeping the selected run", () => {
   fireEvent.click(screen.getByRole("button", { name: "退出重复组" }));
   expect(screen.getByTestId("url").textContent).not.toContain("quality_sha");
 });
+it("tracks partial page selection with indeterminate header checkbox and data-selected rows", () => {
+  mocks.rows = [row, { ...row, id: "result-b", item_id: "item-b", file_name: "small.png" }];
+  mount();
+  const headerCheck = screen.getByRole("checkbox", { name: "勾选本页可复核结果" });
+  if (!(headerCheck instanceof HTMLInputElement)) {
+    throw new Error("expected header checkbox input");
+  }
+  const firstCheck = screen.getByRole("checkbox", { name: "勾选 damaged.png" });
+  const secondCheck = screen.getByRole("checkbox", { name: "勾选 small.png" });
+  expect(headerCheck.indeterminate).toBe(false);
+  expect(firstCheck.closest("tr")).not.toHaveAttribute("data-selected");
+
+  fireEvent.click(firstCheck);
+  expect(headerCheck.indeterminate).toBe(true);
+  expect(firstCheck.closest("tr")).toHaveAttribute("data-selected", "true");
+  expect(secondCheck.closest("tr")).not.toHaveAttribute("data-selected");
+
+  fireEvent.click(secondCheck);
+  expect(headerCheck.indeterminate).toBe(false);
+  expect(headerCheck).toBeChecked();
+  expect(secondCheck.closest("tr")).toHaveAttribute("data-selected", "true");
+});

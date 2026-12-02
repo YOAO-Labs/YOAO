@@ -339,12 +339,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
   await expect(page).toHaveURL(new RegExp(`task=${data.task_ids[1]}`));
   const selected = page.getByTestId(`box-list-item-${existing.id}`);
   await selected.click();
-  const selectionCard = page.locator("[data-floating-panel]").filter({
-    has: page.getByText("选中对象", { exact: true }),
-  });
-  await selectionCard.getByText("更多信息", { exact: true }).click();
-  const selectedId = selectionCard.getByTitle(existing.id, { exact: true });
-  await expect(selectedId).toBeVisible();
+  await expect(selected).toHaveAttribute("data-selected", "true");
   const response = page.waitForResponse(
     (item) =>
       item.request().method() === "POST" &&
@@ -358,7 +353,7 @@ test("业务失败可重试，保存中切题保持意图且迟到结果只归�
     { id: existing.id, class_name: "person" },
   ]);
   expect(await saved(request, data)).toHaveLength(2);
-  await expect(selectedId).toBeVisible();
+  await expect(selected).toHaveAttribute("data-selected", "true");
   await page.unroute(path);
   await page.reload();
   await expect(selected).toBeVisible();

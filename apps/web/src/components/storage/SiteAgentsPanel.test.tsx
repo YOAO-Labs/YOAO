@@ -347,16 +347,15 @@ it("loads remaining sites outside the select and keeps select hints muted and se
       : { items: [{ ...site, id: LOCATION, name: "成都站点" }], total: 2 },
   );
   mount();
-  const select = await screen.findByLabelText("站点筛选");
+  const combobox = await screen.findByRole("combobox", { name: "站点筛选" });
+  fireEvent.click(combobox);
   fireEvent.click(await screen.findByRole("button", { name: "加载更多站点" }));
-  await waitFor(() =>
-    expect(within(select).getByRole("option", { name: "成都站点" })).toBeInTheDocument(),
-  );
+  const chengdu = await screen.findByRole("option", { name: "成都站点" });
   expect(api.sites).toHaveBeenCalledWith(1, expect.any(AbortSignal));
-  const description = document.getElementById(select.getAttribute("aria-describedby")!);
+  const description = document.getElementById(combobox.getAttribute("aria-describedby")!);
   expect(description).toHaveClass("text-xs", "text-muted-foreground");
-  expect(select).not.toContainElement(description);
-  fireEvent.change(select, { target: { value: LOCATION } });
+  expect(combobox).not.toContainElement(description);
+  fireEvent.click(chengdu);
   await waitFor(() =>
     expect(api.agents).toHaveBeenLastCalledWith(0, 20, LOCATION, expect.any(AbortSignal)),
   );

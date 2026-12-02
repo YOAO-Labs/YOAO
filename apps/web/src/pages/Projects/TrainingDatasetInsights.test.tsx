@@ -166,7 +166,7 @@ describe("frozen training data insights", () => {
     mount("&data_view=samples&data_baseline=dataset-old&data_change=labels_changed");
     await user.click(await screen.findByRole("button", { name: "前后对照" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(insightSample.sha256!);
-    await user.click(screen.getByRole("button", { name: "版本比较" }));
+    await user.click(screen.getByRole("tab", { name: "版本比较" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "测试返回" }));
     await screen.findByRole("button", { name: "前后对照" });

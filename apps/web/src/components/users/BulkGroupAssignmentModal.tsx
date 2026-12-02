@@ -21,7 +21,7 @@ interface Props {
 }
 
 const INPUT_CLASS =
-  "box-border w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "box-border w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground";
 
 export function BulkGroupAssignmentModal({ open, users, groups, onClose }: Props) {
   const [groupId, setGroupId] = useState<string>("");

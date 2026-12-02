@@ -89,11 +89,11 @@ function StorageUsageOwner() {
     }
   };
   return (
-    <section className="mt-4" aria-label="平台对象占用">
+    <section aria-label="平台对象占用">
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold">平台对象占用</h2>
+            <h2 className="text-md font-semibold">平台对象占用</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               按部署配置的九种用途桶去重，桶标签不代表当前写入绑定。未列入范围的位置与桶、历史版本和磁盘开销不在此统计范围。
             </p>
@@ -127,7 +127,7 @@ function StorageUsageOwner() {
         )}
         {data && (
           <>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm">
               <span>
                 已统计{" "}
                 <span className="tabular-nums font-medium">
@@ -192,7 +192,7 @@ function StorageUsageOwner() {
                 setError("当前账号无权管理周期盘点，请重新确认权限。");
               }}
             />
-            <details className="border-t border-border">
+            <details>
               <summary ref={summaryRef} className="cursor-pointer px-4 py-3 text-sm font-medium">
                 查看各桶统计与时间
               </summary>
@@ -218,7 +218,7 @@ function StorageUsageOwner() {
                   </div>
                 )}
               <div
-                className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="overflow-x-auto"
                 role="region"
                 aria-label="各桶占用明细，可横向滚动"
                 tabIndex={0}

@@ -297,7 +297,7 @@ describe("DashboardPage", () => {
       );
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "进行中" }));
+    fireEvent.click(screen.getByRole("radio", { name: "进行中" }));
     expect(screen.getByTestId("location-search").textContent).toContain("status=in_progress");
     expect(screen.getByTestId("location-search").textContent).toContain("new=1");
     expect(screen.getByTestId("location-search").textContent).toContain("layout=grid");

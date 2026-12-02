@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { StatCard } from "@/components/ui/StatCard";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SectionDivider } from "@/components/ui/SectionDivider";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -18,7 +18,6 @@ import { ApiError } from "@/api/client";
 import type { ReviewTaskItem, RecentReviewItem } from "@/api/dashboard";
 import { buildReviewWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { promptRejectReason } from "@/pages/Review/rejectReasonDialog";
-import { PageContainer } from "@/components/layout/PageContainer";
 import {
   isInitialQueryPaused,
   isRefreshQueryPaused,
@@ -31,7 +30,7 @@ const CARD_HEADER_PLAIN = "border-b border-border px-4 py-3.5";
 const TITLE_BADGE = "ml-2 [&_span]:text-xs";
 const ROW_META = "mt-0.5 text-xs text-muted-foreground";
 const ROW_TITLE_LINE = "flex items-center gap-2";
-const TASK_ID = "text-xs font-semibold text-brand";
+const TASK_ID = "text-xs font-semibold text-foreground";
 const FILE_NAME = "text-sm";
 const ROW_DATE = "text-xs text-muted-foreground max-md:hidden";
 
@@ -58,8 +57,8 @@ function QueryErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" className="rounded-lg border border-border bg-card p-6">
-      <h1 className="text-lg font-semibold">无法加载{resource}</h1>
+    <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
+      <h2 className="text-lg font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
       </p>
@@ -80,7 +79,7 @@ function RefreshNotice({
   return (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-status-caution-soft p-3"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-l-2 border-status-caution px-3 py-2"
     >
       <p className="m-0 text-sm">
         <strong className="mr-2 text-status-caution">{resource}更新失败</strong>
@@ -142,22 +141,16 @@ export function ReviewerDashboard() {
   };
 
   if (statsInitialPaused) {
-    return (
-      <PageContainer>
-        <QueryPausedState resource="审核统计" />
-      </PageContainer>
-    );
+    return <QueryPausedState resource="审核统计" />;
   }
 
   if (statsInitialError) {
     return (
-      <PageContainer>
-        <QueryErrorState
-          resource="审核统计"
-          error={statsQuery.error}
-          onRetry={() => void statsQuery.refetch()}
-        />
-      </PageContainer>
+      <QueryErrorState
+        resource="审核统计"
+        error={statsQuery.error}
+        onRetry={() => void statsQuery.refetch()}
+      />
     );
   }
 
@@ -166,7 +159,7 @@ export function ReviewerDashboard() {
   }
 
   return (
-    <PageContainer>
+    <>
       {statsRefreshPaused && <QueryPausedNotice resource="审核统计" />}
       {statsQuery.isError && hasStatsData && (
         <RefreshNotice
@@ -175,21 +168,20 @@ export function ReviewerDashboard() {
           onRetry={() => void statsQuery.refetch()}
         />
       )}
-      <div className="mb-5 flex items-end justify-between max-md:flex-col max-md:items-start max-md:gap-2.5">
-        <div>
-          <h1 className="mb-1 text-xl font-semibold">质检工作台</h1>
-          <p className="m-0 text-sm text-muted-foreground">审核标注质量，确保数据准确性</p>
-        </div>
-        <Button variant="primary" onClick={() => navigate("/review")}>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <p className="m-0 text-sm text-muted-foreground">审核标注质量，确保数据准确性</p>
+        <Button variant="primary" size="sm" onClick={() => navigate("/review")}>
           <Icon name="check" size={13} />
           进入审核页面
         </Button>
       </div>
 
       {(stats.pending_tasks.length > 0 || (stats.reviewing_batches?.length ?? 0) > 0) && (
-        <Card className="mb-4">
+        <section className="mb-4" aria-labelledby="review-priorities-title">
           <div className={CARD_HEADER_PLAIN}>
-            <h2 className={CARD_TITLE}>优先处理</h2>
+            <h2 id="review-priorities-title" className={CARD_TITLE}>
+              优先处理
+            </h2>
             <p className="m-0 mt-1 text-xs text-muted-foreground">
               入口直接定位到当前待复核或返修重提任务
             </p>
@@ -209,7 +201,11 @@ export function ReviewerDashboard() {
                   )
                 }
               >
-                <Icon name={task.is_rework ? "refresh" : "flag"} size={15} className="text-brand" />
+                <Icon
+                  name={task.is_rework ? "refresh" : "flag"}
+                  size={15}
+                  className="text-foreground"
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{task.file_name}</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">
@@ -232,11 +228,11 @@ export function ReviewerDashboard() {
               </Button>
             )}
           </div>
-        </Card>
+        </section>
       )}
 
       <SectionDivider label="产能" hint="待审 / 今日 / 单题耗时" />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
+      <StatStrip>
         <StatCard icon="flag" label="待审队列" value={stats.pending_review_count} />
         <StatCard
           icon="check"
@@ -258,10 +254,10 @@ export function ReviewerDashboard() {
           hint="中位"
         />
         <StatCard icon="layers" label="累计审核" value={stats.total_reviewed} />
-      </div>
+      </StatStrip>
 
       <SectionDivider label="质量" hint="通过率 / 二次返修率" />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+      <StatStrip className="lg:grid-cols-3">
         <StatCard icon="activity" label="24h 通过率" value={`${stats.approval_rate_24h}%`} />
         <StatCard icon="activity" label="历史通过率" value={`${stats.approval_rate}%`} />
         <StatCard
@@ -272,7 +268,7 @@ export function ReviewerDashboard() {
           }
           hint="approve 后被 reopen"
         />
-      </div>
+      </StatStrip>
 
       <div className="h-4" />
 
@@ -436,7 +432,7 @@ export function ReviewerDashboard() {
           )}
         </Card>
       </div>
-    </PageContainer>
+    </>
   );
 }
 
@@ -469,9 +465,7 @@ function RecentReviewRow({ item, onClick }: { item: RecentReviewItem; onClick: (
           <span className={FILE_NAME}>{item.file_name}</span>
         </div>
         <div className={ROW_META}>
-          <span className="[&_span]:px-1.5 [&_span]:text-2xs">
-            <Badge variant="outline">{item.project_name}</Badge>
-          </span>
+          <Badge variant="outline">{item.project_name}</Badge>
         </div>
       </div>
       <div className={ROW_DATE}>审于 {reviewedAt}</div>
@@ -504,9 +498,9 @@ function ReviewTaskRow({
           <span className={FILE_NAME}>{task.file_name}</span>
         </div>
         <div className={ROW_META}>
-          <span className="mr-1.5 [&_span]:px-1.5 [&_span]:text-2xs">
-            <Badge variant="outline">{task.project_name}</Badge>
-          </span>
+          <Badge variant="outline" className="mr-1.5">
+            {task.project_name}
+          </Badge>
           {task.total_annotations} 个标注 · {task.total_predictions} 个预测
           {task.is_rework && <span className="ml-2 text-status-danger">返修重提</span>}
         </div>

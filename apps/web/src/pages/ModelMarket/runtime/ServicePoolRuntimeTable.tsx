@@ -235,7 +235,7 @@ function PoolRuntimeCard({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/35 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-xs">
           <PoolField label="可路由">
             <span className="text-status-positive">{pool.availability.routable}</span>
             <span className="text-muted-foreground"> / {pool.availability.total}</span>
@@ -309,7 +309,7 @@ function PoolRuntimeCard({
             </div>
           </div>
           {pool.members.length > 0 ? (
-            <div className="flex flex-col gap-2">
+            <div className="divide-y divide-border">
               {pool.members.map((member) => {
                 const { backend, observe, projectId } = lookup(member.registry_id);
                 return (
@@ -328,7 +328,7 @@ function PoolRuntimeCard({
               })}
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-border bg-background/70 px-4 py-6 text-center text-xs text-muted-foreground">
+            <div className="py-6 text-center text-xs text-muted-foreground">
               该服务池暂无成员实例
             </div>
           )}

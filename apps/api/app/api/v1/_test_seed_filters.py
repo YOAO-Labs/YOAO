@@ -243,18 +243,23 @@ def _video_binding() -> dict[str, Any]:
     }
 
 
-async def _get_users(db: AsyncSession, ids: _FilterIds) -> dict[str, Any]:
+async def _get_users(
+    db: AsyncSession, ids: _FilterIds, *, simple_accounts: bool = False
+) -> dict[str, Any]:
     """Resolve or create the namespace's admin/annotator/reviewer accounts."""
     from app.services.identity_e2e_fixtures import IdentityE2EFixtures
     from app.db.models.fixture_run import FixtureRunResource
     from app.services import fixture_run_ownership as ownership
 
-    emails = [ids.user_email("admin"), ids.user_email("anno"), ids.user_email("rev")]
-    rows = await IdentityE2EFixtures(db).find_many(emails)
-    users = {
-        row.email.split("@", 1)[0].removesuffix(f"-{ids.namespace}"): row
-        for row in rows
-    }
+    account_emails = (
+        {"admin": "admin", "anno": "anno", "rev": "rev"}
+        if simple_accounts
+        else {key: ids.user_email(key) for key in ("admin", "anno", "rev")}
+    )
+    password = "123456" if simple_accounts else None
+    email_to_key = {email: key for key, email in account_emails.items()}
+    rows = await IdentityE2EFixtures(db).find_many(list(account_emails.values()))
+    users = {email_to_key[row.email]: row for row in rows}
     for key, user in users.items():
         if await db.get(FixtureRunResource, (ids.run_id, "user", user.id)) is None:
             raise ValueError(f"filter fixture user {key} is not owned by this run")
@@ -263,7 +268,7 @@ async def _get_users(db: AsyncSession, ids: _FilterIds) -> dict[str, Any]:
         identity = IdentityE2EFixtures(db)
         for key in {"admin", "anno", "rev"} - set(users):
             users[key] = await identity.create_user(
-                roles[key], ids.user_email(key), f"E2E {key}"
+                roles[key], account_emails[key], f"E2E {key}", password=password
             )
             await ownership.reserve(
                 db,
@@ -1791,10 +1796,11 @@ async def build_filtering_seed(
     run_id: UUID,
     admission_id: UUID,
     stage_video_outputs: _StageVideoOutputs | None = None,
+    simple_accounts: bool = False,
 ) -> FilteringSeedManifest:
     """Build all filtering scenarios for one owned namespace."""
     ids = _FilterIds(namespace, run_id, admission_id)
-    users = await _get_users(db, ids)
+    users = await _get_users(db, ids, simple_accounts=simple_accounts)
     image_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="#f1f5f9"/></svg>'
     api_root = Path(__file__).resolve().parents[3]
     video_source = api_root / "fixture-media/smart-point.webm"

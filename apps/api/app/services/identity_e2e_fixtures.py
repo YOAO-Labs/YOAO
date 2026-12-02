@@ -75,10 +75,16 @@ class IdentityE2EFixtures:
         )
         return result.scalar_one()
 
-    async def create_user(self, role: str, email: str, name: str):
+    async def create_user(
+        self, role: str, email: str, name: str, password: str | None = None
+    ):
         from tests.factory import make_user_dict
 
-        values = make_user_dict(role, email, name)
+        values = (
+            make_user_dict(role, email, name)
+            if password is None
+            else make_user_dict(role, email, name, password=password)
+        )
         await self.db.flush()
         created_id = await self.db.scalar(
             text(

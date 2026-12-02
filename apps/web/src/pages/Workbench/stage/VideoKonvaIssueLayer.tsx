@@ -38,16 +38,16 @@ export function VideoKonvaIssueLayer({
   onDrop,
 }: VideoKonvaIssueLayerProps) {
   const { resolved: theme } = useTheme();
-  const ringColor = useMemo(() => cssVarToHex("--sc-card", theme), [theme]);
+  const ringColor = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
   const pinColors = useMemo(() => {
     const fills: Record<string, string> = {};
     for (const varName of [
-      "--sc-brand",
-      "--sc-status-info-alt",
-      "--sc-status-caution",
-      "--sc-status-danger",
-      "--sc-status-positive",
-      "--sc-muted-foreground",
+      "--sc-canvas-selection",
+      "--sc-chart-sky",
+      "--sc-chart-amber",
+      "--sc-chart-rose",
+      "--sc-chart-emerald",
+      "--sc-canvas-muted-foreground",
     ]) {
       fills[varName] = cssVarToHex(varName, theme);
     }
@@ -63,7 +63,7 @@ export function VideoKonvaIssueLayer({
   const selectedStroke = ISSUE_PIN_SELECTED_STROKE_PX / safeScale;
   const highlightRing = ISSUE_PIN_HIGHLIGHT_RING_PX / safeScale;
   const symbolSize = ISSUE_PIN_SYMBOL_PX / safeScale;
-  const highlightColor = pinColors["--sc-brand"];
+  const highlightColor = pinColors["--sc-canvas-selection"];
   const clickable = !!onPinClick;
   const setCursor = (e: Konva.KonvaEventObject<MouseEvent>, cursor: string) => {
     const stage = e.target.getStage();

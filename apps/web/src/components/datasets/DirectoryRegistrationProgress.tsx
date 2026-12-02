@@ -224,8 +224,8 @@ export function DirectoryRegistrationProgress({
       </p>
       {run && (
         <>
-          <details className="my-4 rounded-md bg-muted/50 p-3">
-            <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <details className="my-4">
+            <summary className="cursor-pointer text-sm font-medium">
               预检统计与体量{" "}
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 已索引 {run.counts.indexed_count ?? 0} · 已核验 {run.counts.ready_count ?? 0} · 异常{" "}
@@ -249,7 +249,7 @@ export function DirectoryRegistrationProgress({
                 </div>
               ))}
             </dl>
-            <dl className="grid gap-3 border-t border-border pt-3 sm:grid-cols-2 xl:grid-cols-4">
+            <dl className="grid gap-3 pt-3 sm:grid-cols-2 xl:grid-cols-4">
               {[
                 ["扫描观测体量", bytes(run.counts.indexed_bytes ?? 0)],
                 [
@@ -379,8 +379,8 @@ export function DirectoryRegistrationProgress({
               。已登记样本可关联项目并开始标注。
             </p>
           )}
-          <details className="mt-4 border-t border-border pt-4">
-            <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <details className="mt-4">
+            <summary className="cursor-pointer text-sm font-medium">
               预检与登记明细{" "}
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 逐项结果与异常重试

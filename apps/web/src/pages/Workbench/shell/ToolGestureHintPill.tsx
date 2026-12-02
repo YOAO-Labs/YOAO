@@ -254,12 +254,12 @@ export function ToolGestureHintPill({
       aria-label="当前工具操作提示"
       data-testid="tool-gesture-hint-pill"
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 py-0 pl-2 pr-2 text-2xs select-none transition-all duration-150",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 py-0 pl-2 pr-2 text-xs select-none transition-all duration-150",
         className,
       )}
     >
       <span className="flex items-center gap-1 font-semibold text-foreground">
-        <Icon name={meta.icon} size={11} className="text-brand shrink-0" />
+        <Icon name={meta.icon} size={11} className="text-foreground shrink-0" />
         <span>{meta.label}</span>
         {meta.hotkey && (
           <kbd className="rounded bg-background px-1 py-px font-mono text-3xs text-muted-foreground shadow-2xs">

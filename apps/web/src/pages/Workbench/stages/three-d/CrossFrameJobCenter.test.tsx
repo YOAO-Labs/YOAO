@@ -131,10 +131,10 @@ describe("CrossFrameJobCenter", () => {
     expect(screen.getByRole("button", { name: "启动任务" })).toBeDisabled();
   });
 
-  it("keeps track identity correction in the same cross-frame center", () => {
+  it("keeps track identity correction in the same cross-frame center", async () => {
     renderCenter();
 
-    fireEvent.click(screen.getByRole("tab", { name: "轨迹生命周期" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "轨迹生命周期" }));
 
     expect(screen.getByRole("region", { name: "3D 轨迹生命周期" })).toBeTruthy();
     expect(screen.getByText(/统一管理身份、存在区间和帧成员/)).toBeTruthy();

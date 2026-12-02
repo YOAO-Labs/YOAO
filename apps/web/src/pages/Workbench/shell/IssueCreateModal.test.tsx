@@ -23,7 +23,7 @@ vi.mock("@/hooks/useFeedbacks", () => ({
 
 type Props = ComponentProps<typeof IssueCreateModal>;
 
-function setup(over: Partial<Props> = {}) {
+async function setup(over: Partial<Props> = {}) {
   const onClose = vi.fn();
   const props: Props = {
     open: true,
@@ -34,7 +34,11 @@ function setup(over: Partial<Props> = {}) {
     onClose,
     ...over,
   };
-  return { ...render(<IssueCreateModal {...props} />), props, onClose };
+  const view = render(<IssueCreateModal {...props} />);
+  if (props.open) {
+    await screen.findByRole("dialog");
+  }
+  return { ...view, props, onClose };
 }
 
 function fillBody(body = "此处边界需要复核") {
@@ -55,14 +59,14 @@ describe("IssueCreateModal", () => {
   });
   afterEach(cleanup);
 
-  it("does not mount a form or mutation observer while closed", () => {
-    setup({ open: false });
+  it("does not mount a form or mutation observer while closed", async () => {
+    await setup({ open: false });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(listSubscriptions).toHaveLength(0);
   });
 
-  it("shows and submits the confirmed source frame F0", () => {
-    setup({ prefilledAnchor: { x: 0.25, y: 0.75, frame: 0 } });
+  it("shows and submits the confirmed source frame F0", async () => {
+    await setup({ prefilledAnchor: { x: 0.25, y: 0.75, frame: 0 } });
     const dialog = screen.getByRole("dialog");
     expect(dialog.hasAttribute("data-workbench-issue-create")).toBe(true);
     expect(dialog.getAttribute("data-state")).toBe("open");
@@ -77,8 +81,8 @@ describe("IssueCreateModal", () => {
     });
   });
 
-  it("freezes the opening anchor and does not expose editable coordinates", () => {
-    const view = setup();
+  it("freezes the opening anchor and does not expose editable coordinates", async () => {
+    const view = await setup();
     view.rerender(
       <IssueCreateModal {...view.props} prefilledAnchor={{ x: 0.8, y: 0.9, frame: 17 }} />,
     );
@@ -90,9 +94,9 @@ describe("IssueCreateModal", () => {
     expect(requests[0].payload.anchor_position).toEqual({ x: 0.2, y: 0.4, frame: 3 });
   });
 
-  it("copies the input anchor instead of retaining a mutable parent object", () => {
+  it("copies the input anchor instead of retaining a mutable parent object", async () => {
     const anchor = { x: 0.2, y: 0.4, frame: 3 };
-    const view = setup({ prefilledAnchor: anchor });
+    const view = await setup({ prefilledAnchor: anchor });
     anchor.frame = 17;
     anchor.x = 0.8;
     view.rerender(<IssueCreateModal {...view.props} />);
@@ -101,16 +105,16 @@ describe("IssueCreateModal", () => {
     expect(requests[0].payload.anchor_position).toEqual({ x: 0.2, y: 0.4, frame: 3 });
   });
 
-  it("keeps image pixel payloads free of video frame fields", () => {
-    setup({ prefilledAnchor: { x: 0.2, y: 0.4 } });
+  it("keeps image pixel payloads free of video frame fields", async () => {
+    await setup({ prefilledAnchor: { x: 0.2, y: 0.4 } });
     fillBody();
     submit();
     expect(screen.queryByTestId("issue-create-frame")).toBeNull();
     expect(requests[0].payload.anchor_position).toEqual({ x: 0.2, y: 0.4 });
   });
 
-  it("uses an explicit task intent with a null anchor", () => {
-    setup({ anchorMode: "task", prefilledAnchor: null });
+  it("uses an explicit task intent with a null anchor", async () => {
+    await setup({ anchorMode: "task", prefilledAnchor: null });
     expect(screen.queryByPlaceholderText("x (0-1)")).toBeNull();
     expect(screen.queryByPlaceholderText("y (0-1)")).toBeNull();
     expect(screen.queryByTestId("issue-create-frame")).toBeNull();
@@ -119,8 +123,8 @@ describe("IssueCreateModal", () => {
     expect(requests[0].payload).toMatchObject({ anchor_type: "task", anchor_position: null });
   });
 
-  it("keeps a task-only opening frameless even if later props offer pixel coordinates", () => {
-    const view = setup({ anchorMode: "task", prefilledAnchor: null });
+  it("keeps a task-only opening frameless even if later props offer pixel coordinates", async () => {
+    const view = await setup({ anchorMode: "task", prefilledAnchor: null });
     expect(screen.queryByPlaceholderText("x (0-1)")).toBeNull();
     expect(screen.queryByPlaceholderText("y (0-1)")).toBeNull();
     view.rerender(
@@ -133,8 +137,8 @@ describe("IssueCreateModal", () => {
     expect(requests[0].payload).toMatchObject({ anchor_type: "task", anchor_position: null });
   });
 
-  it("requires a confirmed point for pixel intent", () => {
-    setup({ anchorMode: "pixel", prefilledAnchor: null });
+  it("requires a confirmed point for pixel intent", async () => {
+    await setup({ anchorMode: "pixel", prefilledAnchor: null });
     expect(screen.queryByPlaceholderText("x (0-1)")).toBeNull();
     expect(screen.queryByPlaceholderText("y (0-1)")).toBeNull();
     expect(screen.getByText("尚未确认画布点，请关闭后使用「在画布选点」。")).toBeTruthy();
@@ -143,10 +147,10 @@ describe("IssueCreateModal", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("preserves form input and the same source frame after a failed mutation", () => {
-    const view = setup();
+  it("preserves form input and the same source frame after a failed mutation", async () => {
+    const view = await setup();
     fireEvent.change(screen.getByPlaceholderText("一句话概括"), { target: { value: "检查边界" } });
-    fireEvent.click(screen.getByRole("button", { name: "阻断" }));
+    fireEvent.click(screen.getByRole("radio", { name: "阻断" }));
     fillBody("保留这段详情");
     submit();
     view.rerender(
@@ -165,8 +169,8 @@ describe("IssueCreateModal", () => {
     expect(view.onClose).not.toHaveBeenCalled();
   });
 
-  it("does not duplicate a submission while its result is pending", () => {
-    setup();
+  it("does not duplicate a submission while its result is pending", async () => {
+    await setup();
     fillBody();
     const button = screen.getByRole("button", { name: "提交" });
     act(() => {
@@ -177,22 +181,23 @@ describe("IssueCreateModal", () => {
     expect(screen.getByRole("button", { name: "提交中…" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("closes only its current session on successful submission", () => {
-    const view = setup();
+  it("closes only its current session on successful submission", async () => {
+    const view = await setup();
     fillBody();
     submit();
     act(() => requests[0].callbacks.onSuccess());
     expect(view.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("cannot clear or close a reopened form when an older mutation succeeds", () => {
-    const view = setup();
+  it("cannot clear or close a reopened form when an older mutation succeeds", async () => {
+    const view = await setup();
     fillBody("旧会话");
     submit();
     view.rerender(<IssueCreateModal {...view.props} open={false} />);
     view.rerender(
       <IssueCreateModal {...view.props} prefilledAnchor={{ x: 0.7, y: 0.8, frame: 17 }} />,
     );
+    await screen.findByRole("dialog");
     fillBody("新会话");
     act(() => requests[0].callbacks.onSuccess());
     expect(view.onClose).not.toHaveBeenCalled();
@@ -204,8 +209,8 @@ describe("IssueCreateModal", () => {
     expect(requests[1].payload.anchor_position).toEqual({ x: 0.7, y: 0.8, frame: 17 });
   });
 
-  it("starts a clean task session without inheriting an older failure or pending state", () => {
-    const view = setup();
+  it("starts a clean task session without inheriting an older failure or pending state", async () => {
+    const view = await setup();
     fillBody("T1 详情");
     submit();
     view.rerender(
@@ -217,6 +222,7 @@ describe("IssueCreateModal", () => {
         prefilledAnchor={{ x: 0.7, y: 0.8, frame: 17 }}
       />,
     );
+    await screen.findByRole("dialog");
     act(() => requests[0].callbacks.onError(new Error("T1 的旧错误")));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(
@@ -232,14 +238,15 @@ describe("IssueCreateModal", () => {
     });
   });
 
-  it("does not revive a mutation when task identity cycles A → B → A", () => {
-    const view = setup();
+  it("does not revive a mutation when task identity cycles A → B → A", async () => {
+    const view = await setup();
     fillBody("第一次 A");
     submit();
     view.rerender(<IssueCreateModal {...view.props} taskId="T2" />);
     view.rerender(
       <IssueCreateModal {...view.props} prefilledAnchor={{ x: 0.7, y: 0.8, frame: 17 }} />,
     );
+    await screen.findByRole("dialog");
     fillBody("第二次 A");
     act(() => requests[0].callbacks.onSuccess());
     expect(view.onClose).not.toHaveBeenCalled();
@@ -248,8 +255,8 @@ describe("IssueCreateModal", () => {
     ).toBe("第二次 A");
   });
 
-  it("invalidates a submission as soon as cancel is clicked before parent rerender", () => {
-    const view = setup();
+  it("invalidates a submission as soon as cancel is clicked before parent rerender", async () => {
+    const view = await setup();
     fillBody();
     submit();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
@@ -257,8 +264,8 @@ describe("IssueCreateModal", () => {
     expect(view.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("closes on Escape and ignores old callbacks after unmount", () => {
-    const view = setup();
+  it("closes on Escape and ignores old callbacks after unmount", async () => {
+    const view = await setup();
     fillBody();
     submit();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
@@ -268,7 +275,7 @@ describe("IssueCreateModal", () => {
     expect(view.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("freezes the object version, viewport and time window while submitting one source-frame range", () => {
+  it("freezes the object version, viewport and time window while submitting one source-frame range", async () => {
     const anchor = {
       x: 0.3,
       y: 0.4,
@@ -283,7 +290,7 @@ describe("IssueCreateModal", () => {
         timeline_window: { from: 100.5, to: 160.5 },
       },
     };
-    const view = setup({ prefilledAnchor: anchor });
+    const view = await setup({ prefilledAnchor: anchor });
     anchor.videoContext.annotation_version = 4;
     anchor.videoContext.viewport.zoom = 5;
     view.rerender(<IssueCreateModal {...view.props} />);
@@ -308,8 +315,8 @@ describe("IssueCreateModal", () => {
     });
   });
 
-  it("shows a short object identity and clears only the association", () => {
-    setup({
+  it("shows a short object identity and clears only the association", async () => {
+    await setup({
       prefilledAnchor: {
         x: 0.2,
         y: 0.4,
@@ -331,8 +338,8 @@ describe("IssueCreateModal", () => {
     expect(requests[0].payload.anchor_position).toEqual({ x: 0.2, y: 0.4 });
   });
 
-  it("clears video object metadata while preserving the source frame and view", () => {
-    setup({
+  it("clears video object metadata while preserving the source frame and view", async () => {
+    await setup({
       prefilledAnchor: {
         x: 0.3,
         y: 0.4,
@@ -369,27 +376,30 @@ describe("IssueCreateModal", () => {
     ["120.5", "160"],
     ["120", "180"],
     ["", "160"],
-  ])("rejects a range %s–%s outside source boundaries or excluding the anchor", (from, to) => {
-    setup({
-      prefilledAnchor: {
-        x: 0.3,
-        y: 0.4,
-        frame: 130,
-        maxFrame: 179,
-        videoContext: { schema_version: 1 },
-      },
-    });
-    fireEvent.click(screen.getByTestId("issue-frame-range-enabled"));
-    fireEvent.change(screen.getByTestId("issue-frame-range-from"), { target: { value: from } });
-    fireEvent.change(screen.getByTestId("issue-frame-range-to"), { target: { value: to } });
-    fillBody();
-    submit();
-    expect(requests).toHaveLength(0);
-    expect(screen.getByRole("alert").textContent).toContain("包含 F 130");
-  });
+  ])(
+    "rejects a range %s–%s outside source boundaries or excluding the anchor",
+    async (from, to) => {
+      await setup({
+        prefilledAnchor: {
+          x: 0.3,
+          y: 0.4,
+          frame: 130,
+          maxFrame: 179,
+          videoContext: { schema_version: 1 },
+        },
+      });
+      fireEvent.click(screen.getByTestId("issue-frame-range-enabled"));
+      fireEvent.change(screen.getByTestId("issue-frame-range-from"), { target: { value: from } });
+      fireEvent.change(screen.getByTestId("issue-frame-range-to"), { target: { value: to } });
+      fillBody();
+      submit();
+      expect(requests).toHaveLength(0);
+      expect(screen.getByRole("alert").textContent).toContain("包含 F 130");
+    },
+  );
 
-  it("omits object and context for an explicit task-only issue", () => {
-    setup({
+  it("omits object and context for an explicit task-only issue", async () => {
+    await setup({
       anchorMode: "task",
       prefilledAnchor: {
         x: 0.3,

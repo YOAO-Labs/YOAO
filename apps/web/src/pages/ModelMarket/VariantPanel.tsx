@@ -356,7 +356,7 @@ export function VariantPanel({
             <div className="flex flex-col gap-1.5">
               <div className="text-2xs font-semibold text-muted-foreground">视频权重</div>
               <div className="flex flex-wrap gap-1.5">
-                <span className="inline-flex items-center rounded-full border border-brand bg-brand/10 px-2 py-px text-2xs leading-relaxed text-brand">
+                <span className="inline-flex items-center rounded-full border border-strong bg-selected px-2 py-px text-xs leading-relaxed text-foreground">
                   <span className="mono">{videoWeightLabel}</span>
                 </span>
               </div>
@@ -638,9 +638,9 @@ function GenericVariantDirectory({ groups }: { groups: MLBackendSupportedVariant
             {group.variants!.map((option) => (
               <span
                 key={option.value}
-                className={`inline-flex items-center rounded-full border px-2 py-px text-2xs leading-relaxed ${
+                className={`inline-flex items-center rounded-full border px-2 py-px text-xs leading-relaxed ${
                   option.recommended
-                    ? "border-brand bg-brand/10 text-brand"
+                    ? "border-strong bg-secondary text-secondary-foreground"
                     : "border-border bg-card text-muted-foreground"
                 }`}
               >

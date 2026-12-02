@@ -21,7 +21,6 @@ export interface EnvOnlyContainerCardProps {
   onRegister?: (url: string) => void;
 }
 
-const CARD_CLASS = "flex flex-col gap-2.5 rounded-md border border-border bg-card p-3";
 const URL_CLASS = "mono max-w-[420px] truncate text-xs text-muted-foreground";
 
 export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCardProps): ReactNode {
@@ -61,7 +60,7 @@ export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCar
     0;
 
   return (
-    <div className={CARD_CLASS}>
+    <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={target.ok ? "success" : "danger"} dot>
           {target.ok ? "在线" : "离线"}

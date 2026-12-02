@@ -6,9 +6,16 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { Icon, type IconName } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuItemIcon,
+  MenuSeparator,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
 import {
   Table,
   TableBody,
@@ -282,7 +289,7 @@ function InstanceToolbar({
           <button
             type="button"
             onClick={() => patchUrl({ instanceHealth: "all", instancePool: "" })}
-            className="text-2xs text-brand no-underline hover:underline"
+            className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           >
             清除条件
           </button>
@@ -341,7 +348,7 @@ function InstanceRow({
               {backend.name}
             </span>
             <CopyValueButton value={backend.id} kind="id" label="复制实例 ID" />
-            <Badge variant="outline" className="shrink-0 text-2xs text-muted-foreground">
+            <Badge variant="outline" className="shrink-0 text-muted-foreground">
               {backend.source_project_name || "env"}
             </Badge>
           </div>
@@ -434,7 +441,7 @@ function TrafficStateCell({
     <div className="flex flex-col gap-1">
       <RuntimeStatusBadge axis="health" value={axis} />
       {trafficState && (
-        <Badge variant="outline" className="w-fit text-2xs">
+        <Badge variant="outline" className="w-fit">
           接流 · {trafficStateLabel(trafficState)}
         </Badge>
       )}
@@ -530,7 +537,10 @@ function InstanceActionsMenu({
   };
 
   const memberTraffic = member?.traffic_state ?? null;
-  const items: DropdownItem[] = [
+  type ActionEntry =
+    | { id: string; divider: true }
+    | { id: string; label: string; icon: IconName; disabled?: boolean; onSelect: () => void };
+  const items: ActionEntry[] = [
     {
       id: "health",
       label: "健康检查",
@@ -544,7 +554,7 @@ function InstanceActionsMenu({
       icon: "edit",
       onSelect: onEditClick,
     },
-    { id: "div-1", divider: true, label: "" },
+    { id: "div-1", divider: true },
     {
       id: "drain",
       label: "暂停接流",
@@ -564,12 +574,12 @@ function InstanceActionsMenu({
           {
             id: "review-capability-drift",
             label: "审核能力变更",
-            icon: "shield",
+            icon: "shield" as IconName,
             onSelect: () => setReviewOpen(true),
-          } as DropdownItem,
+          },
         ]
       : []),
-    { id: "div-2", divider: true, label: "" },
+    { id: "div-2", divider: true },
     {
       id: "unload",
       label: "卸载",
@@ -587,26 +597,50 @@ function InstanceActionsMenu({
 
   return (
     <>
-      <DropdownMenu
-        minWidth={180}
-        items={items}
-        trigger={({ open, toggle, ref }) => (
-          <Button
-            ref={ref as never}
-            size="sm"
-            variant="ghost"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle();
-            }}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            title="实例操作"
-          >
-            <Icon name="more" size={11} />
-          </Button>
-        )}
-      />
+      <Menu modal={false}>
+        <MenuTrigger
+          render={(props) => (
+            <Button
+              {...props}
+              size="sm"
+              variant="ghost"
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onClick?.(e);
+              }}
+              aria-label="实例操作"
+              title="实例操作"
+            >
+              <Icon name="more" size={11} />
+            </Button>
+          )}
+        />
+        <MenuContent
+          align="end"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-popover max-h-[var(--available-height)] min-w-[180px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
+        >
+          {items.map((item) =>
+            "divider" in item ? (
+              <MenuSeparator key={item.id} className="my-1 h-px bg-border" />
+            ) : (
+              <MenuItem
+                key={item.id}
+                label={item.label}
+                disabled={item.disabled}
+                onSelect={item.onSelect}
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+              >
+                <MenuItemIcon>
+                  <Icon name={item.icon} size={13} />
+                </MenuItemIcon>
+                {item.label}
+              </MenuItem>
+            ),
+          )}
+        </MenuContent>
+      </Menu>
       {poolInfo && memberTraffic === "disabled" && (
         <CapabilityDriftReviewDialog
           open={reviewOpen}
@@ -846,9 +880,7 @@ function DetailBody({
             </DetailRow>
             {gpuConfig.rollout_state && (
               <DetailRow label="rollout">
-                <Badge variant="outline" className="text-2xs">
-                  {gpuConfig.rollout_state}
-                </Badge>
+                <Badge variant="outline">{gpuConfig.rollout_state}</Badge>
               </DetailRow>
             )}
           </DetailSection>
@@ -867,7 +899,6 @@ function DetailBody({
                           ? "warning"
                           : "outline"
                     }
-                    className="text-2xs"
                   >
                     {d.level}
                   </Badge>
@@ -891,7 +922,7 @@ function DetailBody({
               <DetailRow label="能力">
                 <div className="flex flex-wrap gap-1">
                   {backend.health_meta.capabilities.modalities.map((m) => (
-                    <Badge key={m} variant="ai" className="text-2xs">
+                    <Badge key={m} variant="ai">
                       {m}
                     </Badge>
                   ))}

@@ -43,7 +43,7 @@ function serializeStyleValue(
 
 export function ProgressBar({
   value,
-  color = "var(--sc-brand)",
+  color = "var(--sc-chart-1)",
   aiValue,
   inProgressValue,
   style,

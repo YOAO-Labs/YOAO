@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -39,7 +40,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
   return (
     <>
       <Card>
-        <div className="border-b border-border px-4 py-3.5">
+        <div className="px-4 py-3.5">
           <h3 className="text-sm font-semibold">项目负责人</h3>
         </div>
         <div className="flex flex-col gap-3.5 p-4">
@@ -55,7 +56,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
               </div>
             </div>
           </div>
-          <div className="rounded-md border border-border bg-muted px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          <div className="pt-2.5 text-xs leading-relaxed text-muted-foreground">
             <strong className="text-foreground">转移规则：</strong>{" "}
             负责人转移操作仅由超级管理员执行。新负责人必须是项目管理员（project_admin）角色。转移后原负责人将失去对此项目的可见性，除非被指派为成员。
           </div>
@@ -78,33 +79,39 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
             选择新的项目负责人（仅 project_admin 可作为目标）
           </div>
           <div className="max-h-80 overflow-y-auto rounded-md border border-border">
-            {candidates.length === 0 && (
+            {candidates.length === 0 ? (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 暂无可选 project_admin
               </div>
+            ) : (
+              <RadioGroup
+                aria-label="选择新的项目负责人"
+                value={selected ?? ""}
+                onValueChange={(next) => setSelected(next || null)}
+              >
+                {candidates.map((u) => {
+                  const active = selected === u.id;
+                  const isCurrent = u.id === project.owner_id;
+                  return (
+                    <Radio
+                      key={u.id}
+                      value={u.id}
+                      disabled={isCurrent}
+                      className={`${CANDIDATE_ITEM_BASE} data-disabled:cursor-not-allowed data-disabled:opacity-50 ${active ? "bg-selected" : "bg-transparent"}`}
+                    >
+                      <UserAvatar user={u} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium">{u.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {u.email}
+                          {isCurrent ? " · 当前负责人" : ""}
+                        </div>
+                      </div>
+                    </Radio>
+                  );
+                })}
+              </RadioGroup>
             )}
-            {candidates.map((u) => {
-              const active = selected === u.id;
-              const isCurrent = u.id === project.owner_id;
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  disabled={isCurrent}
-                  onClick={() => setSelected(u.id)}
-                  className={`${CANDIDATE_ITEM_BASE} ${active ? "bg-brand/10" : "bg-transparent"}`}
-                >
-                  <UserAvatar user={u} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{u.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {u.email}
-                      {isCurrent ? " · 当前负责人" : ""}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setModalOpen(false)}>

@@ -8,7 +8,7 @@ import { ArrowLeft, Check, Plus } from "lucide-react";
 import { sampleEvaluationsApi, type SampleEvaluationCreate } from "@/api/sampleEvaluations";
 import { trainedModelsApi } from "@/api/trainedModels";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { useMLBackends } from "@/hooks/useMLBackends";
@@ -209,7 +209,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
   }, [backends.data, model.data?.deployments]);
   const selectedDeployment = model.data?.deployments.find((item) => item.id === deploymentId);
   return (
-    <PageContainer>
+    <Page>
       <Link
         to={`/projects/${projectId}/learning/evaluations`}
         className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -343,7 +343,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                 </p>
               )}
               {qualification.data && !qualification.error && (
-                <div className="mt-3 rounded-md bg-status-success-soft p-3 text-xs text-status-success">
+                <div className="mt-3 border-s-2 border-status-success py-2 ps-3 text-xs text-status-success">
                   <p className="flex items-center gap-1.5">
                     <Check className="size-3.5" />
                     部署已通过资格核对
@@ -589,7 +589,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
           </div>
         </fieldset>
       </form>
-    </PageContainer>
+    </Page>
   );
 }
 

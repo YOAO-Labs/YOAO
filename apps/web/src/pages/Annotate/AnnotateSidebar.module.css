@@ -37,7 +37,8 @@
 }
 
 .allButtonActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .projectGroup {
@@ -67,11 +68,6 @@
   white-space: nowrap;
 }
 
-.countBadge > :global(span) {
-  font-size: 10px;
-  padding: 0 6px;
-}
-
 .batchList {
   margin-left: 12px;
   border-left: 1px solid var(--sc-border);
@@ -86,13 +82,14 @@
   background: transparent;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
 .batchButtonActive {
-  background: color-mix(in srgb, var(--sc-brand) 12%, transparent);
+  background: var(--sc-selected);
+  box-shadow: inset 2px 0 var(--sc-foreground);
 }
 
 .batchTitleRow {
@@ -103,7 +100,7 @@
 
 .batchId {
   font-size: 11px;
-  color: var(--sc-brand);
+  color: var(--sc-foreground);
   font-weight: 600;
 }
 
@@ -115,13 +112,8 @@
   white-space: nowrap;
 }
 
-.statusBadge > :global(span) {
-  font-size: 10px;
-  padding: 0 5px;
-}
-
 .batchMeta {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--sc-muted-foreground);
   margin-top: 2px;
 }
