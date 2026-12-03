@@ -189,7 +189,8 @@ test("容器缩放与展开时间轴不重建点云画布", async ({ page, seed,
     expect(await canvas.evaluate((node, old) => node === old, original)).toBe(true);
   }
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByRole("heading", { name: "请切换到桌面端" })).toBeVisible();
+  await expect(canvas).toBeVisible();
+  expect(await canvas.evaluate((node, old) => node === old, original)).toBe(true);
 });
 
 test("点云错误立即暂停，重试成功仍保持暂停", async ({ page, seed, owned }) => {

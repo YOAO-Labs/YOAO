@@ -50,11 +50,6 @@ vi.mock("@/components/Thumbnail", () => ({
   Thumbnail: () => <div data-testid="thumbnail" />,
 }));
 
-vi.mock("@/utils/workbenchNavigation", () => ({
-  buildReviewWorkbenchUrl: (_pid: string, opts: any) => `/workbench/review/${opts?.batchId ?? ""}`,
-  currentWorkbenchReturnTo: () => "/review",
-}));
-
 vi.mock("@/components/ui/Toast", async () => {
   const actual = await vi.importActual<any>("@/components/ui/Toast");
   return {
@@ -121,7 +116,6 @@ describe("ReviewPage", () => {
     renderUI();
     expect(screen.getByText("暂无待审核任务")).toBeVisible();
     expect(screen.getByText("质检审核")).toBeInTheDocument();
-    expect(screen.getByText(/选择批次，打开画布审核/)).toBeInTheDocument();
   });
 
   it("审核批次首屏离线暂停 → 显示等待网络连接而不是暂无任务", () => {

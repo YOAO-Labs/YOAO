@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import type { MyBatchItem } from "@/api/dashboard";
 import { Thumbnail } from "@/components/Thumbnail";
@@ -11,6 +11,9 @@ import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import type { TaskResponse } from "@/types";
+import { NARROW_WORKBENCH_QUERY } from "@/utils/workbenchNavigation";
+
+const NarrowQueueContext = createContext(false);
 
 export function BatchQueueLayout({
   sidebar,
@@ -19,9 +22,15 @@ export function BatchQueueLayout({
   sidebar: ReactNode;
   children: ReactNode;
 }) {
-  const compact = useMediaQuery("(max-width: 767px)");
+  const compact = useMediaQuery(NARROW_WORKBENCH_QUERY);
   return (
     <div className="@container/queue flex min-h-0 flex-1 flex-col">
+      {compact && (
+        <p className="mb-3 flex shrink-0 items-start gap-2 text-sm text-muted-foreground">
+          <Icon name="monitor" className="mt-0.5" />
+          打开标注或审核画布需要桌面端，窗口宽度至少为 768 像素。
+        </p>
+      )}
       <div
         className={cn(
           "grid min-h-min flex-1 grid-cols-1 gap-4 @min-[48rem]/queue:min-h-0 @min-[48rem]/queue:grid-rows-[minmax(0,1fr)]",
@@ -45,10 +54,27 @@ export function BatchQueueLayout({
         <section
           className={cn(listStyles.pane, "@container/tasks @min-[48rem]/queue:overflow-auto")}
         >
-          {children}
+          <NarrowQueueContext.Provider value={compact}>{children}</NarrowQueueContext.Provider>
         </section>
       </div>
     </div>
+  );
+}
+
+export function BatchQueueOpenCanvas({
+  onOpen,
+  disabled,
+}: {
+  onOpen: () => void;
+  disabled?: boolean;
+}) {
+  const narrow = useContext(NarrowQueueContext);
+  if (narrow) return null;
+  return (
+    <Button type="button" size="sm" variant="primary" onClick={onOpen} disabled={disabled}>
+      <Icon name="target" size={12} />
+      打开画布
+    </Button>
   );
 }
 
@@ -167,6 +193,7 @@ export function BatchQueueTaskRow({
   preview?: ReactNode;
   onOpen: () => void;
 }) {
+  const narrow = useContext(NarrowQueueContext);
   return (
     <div
       data-selected={selection?.checked || undefined}
@@ -188,7 +215,10 @@ export function BatchQueueTaskRow({
         <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
       </div>
       <div className="grid min-w-0 flex-1 gap-2 @min-[38rem]/tasks:grid-cols-[minmax(0,1fr)_minmax(7rem,auto)] @min-[38rem]/tasks:items-center">
-        <div className="min-w-0 cursor-pointer" onClick={onOpen}>
+        <div
+          className={cn("min-w-0", !narrow && "cursor-pointer")}
+          onClick={narrow ? undefined : onOpen}
+        >
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-mono text-xs font-semibold wrap-anywhere">{task.display_id}</span>
             <span className="text-sm wrap-anywhere">{task.file_name}</span>
@@ -200,15 +230,17 @@ export function BatchQueueTaskRow({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">{status}</div>
       </div>
-      <Button
-        type="button"
-        size="sm"
-        aria-label={`打开 ${task.display_id} ${task.file_name}`}
-        className="px-2 hover:translate-y-0 motion-reduce:transition-none"
-        onClick={onOpen}
-      >
-        打开
-      </Button>
+      {!narrow && (
+        <Button
+          type="button"
+          size="sm"
+          aria-label={`打开 ${task.display_id} ${task.file_name}`}
+          className="px-2 hover:translate-y-0 motion-reduce:transition-none"
+          onClick={onOpen}
+        >
+          打开
+        </Button>
+      )}
     </div>
   );
 }

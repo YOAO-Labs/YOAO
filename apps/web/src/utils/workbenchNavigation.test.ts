@@ -97,6 +97,15 @@ describe("workbenchNavigation", () => {
     expect(resolveWorkbenchReturnTo("//example.com/path", "/projects/p/annotate")).toBe(
       "/dashboard",
     );
+    expect(resolveWorkbenchReturnTo("/\\other.invalid/", "/projects/p/review", "/review")).toBe(
+      "/review",
+    );
+    expect(
+      resolveWorkbenchReturnTo("/queue/..//other.invalid", "/projects/p/review", "/review"),
+    ).toBe("/review");
+    expect(
+      resolveWorkbenchReturnTo("/review?project=p&batch=b&assignee=a#tasks", "/projects/p/review"),
+    ).toBe("/review?project=p&batch=b&assignee=a#tasks");
     expect(resolveWorkbenchReturnTo("/ai-pre", "/projects/p/annotate")).toBe("/ai-pre");
     expect(resolveWorkbenchReturnTo("/projects/p/annotate", "/projects/p/annotate")).toBe(
       "/dashboard",

@@ -1,7 +1,9 @@
 import { useEffect, lazy, useRef, useState, Suspense } from "react";
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { createWorkbenchImageRead, WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { WorkbenchOpening } from "@/components/routing/WorkbenchOpening";
+import { buttonVariants } from "@/components/shadcn/ui/button";
+import type { WorkbenchMode } from "@/pages/Workbench/modes/types";
 import { useUserPreferences } from "@/pages/Workbench/state/useUserPreferences";
 import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
@@ -171,6 +173,11 @@ import { initBugReportCapture, patchFetchForBugCapture } from "@/utils/bugReport
 import { PageLoader } from "@/components/PageLoader";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 import { defaultHomePath } from "@/utils/authRedirect";
+import {
+  currentWorkbenchReturnTo,
+  NARROW_WORKBENCH_QUERY,
+  resolveWorkbenchReturnTo,
+} from "@/utils/workbenchNavigation";
 import { DiscussionDraftProvider } from "@/pages/Workbench/state/DiscussionDraftProvider";
 import { useAuthenticatedDiscussionSession } from "@/pages/Workbench/state/useAuthenticatedDiscussionSession";
 import styles from "./App.module.css";
@@ -228,25 +235,31 @@ function DecisionQueueAuthBoundary() {
   return null;
 }
 
-function WorkbenchRoute({ mode = "annotate" }: { mode?: "annotate" | "review" }) {
-  useUserPreferences();
+function WorkbenchRoute({ mode = "annotate" }: { mode?: WorkbenchMode }) {
+  const { id } = useParams();
+  const sessionId = useAuthStore((s) => s.sessionId);
   return (
     <RequireProjectAccess capability={mode === "review" ? "review.write" : "annotation.write"}>
-      <FullScreenWorkbench mode={mode} />
+      <WorkbenchEntry key={JSON.stringify([id, sessionId, mode])} mode={mode} />
     </RequireProjectAccess>
   );
 }
 
-function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
+function WorkbenchEntry({ mode }: { mode: WorkbenchMode }) {
+  const narrow = useMediaQuery(NARROW_WORKBENCH_QUERY);
+  const [entered, setEntered] = useState(!narrow);
+  if (!entered && !narrow) setEntered(true);
+  return entered ? <FullScreenWorkbench mode={mode} /> : <NarrowWorkbenchEntry mode={mode} />;
+}
+
+function FullScreenWorkbench({ mode }: { mode: WorkbenchMode }) {
+  useUserPreferences();
   const [imageRead] = useState(createWorkbenchImageRead);
-  const { id: projectId } = useParams();
   const { search } = useLocation();
-  const sessionId = useAuthStore((state) => state.sessionId);
-  useEffect(() => imageRead.cancel, [imageRead, mode, projectId, sessionId]);
+  useEffect(() => imageRead.cancel, [imageRead]);
   useEffect(() => {
     imageRead.discardUnless(new URLSearchParams(search).get("task"));
   }, [imageRead, search]);
-  const tooNarrow = useMediaQuery("(max-width: 767px)");
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const bugDrawerFocusId = useBugDrawerStore((s) => s.focusBugId);
   const closeBugDrawer = useBugDrawerStore((s) => s.close);
@@ -267,7 +280,7 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
   return (
     <div className={styles.fullScreenWorkbench} data-density="workbench">
       <WorkbenchImageReadContext.Provider value={imageRead}>
-        <WorkbenchOpening key={JSON.stringify([projectId, sessionId, mode])} mode={mode} />
+        <WorkbenchOpening mode={mode} />
         <Suspense fallback={<PageLoader />}>
           <WorkbenchPage mode={mode} />
         </Suspense>
@@ -283,22 +296,45 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
           />
         </Suspense>
       )}
-      {tooNarrow && <MobileWorkbenchBlock />}
     </div>
   );
 }
 
-function MobileWorkbenchBlock() {
+function NarrowWorkbenchEntry({ mode }: { mode: WorkbenchMode }) {
+  const { id } = useParams();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const batch = params.get("batch");
+  const queue = new URLSearchParams();
+  if (batch) {
+    if (mode === "review" && id) queue.set("project", id);
+    queue.set("batch", batch);
+  }
+  const fallback = `/${mode}${batch ? `?${queue}` : ""}`;
+  const backTarget = resolveWorkbenchReturnTo(
+    params.get("returnTo"),
+    currentWorkbenchReturnTo(location),
+    fallback,
+  );
+  const queueLabel = mode === "review" ? "返回审核队列" : "返回标注队列";
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+
   return (
-    <div role="dialog" aria-modal="true" className={styles.mobileWorkbenchBlock}>
-      <div className={styles.mobileWorkbenchIcon}>🖥️</div>
-      <h2 className={styles.mobileWorkbenchTitle}>请切换到桌面端</h2>
-      <p className={styles.mobileWorkbenchText}>
-        标注工作台依赖快捷键、画布鼠标交互和大屏侧栏。当前屏幕小于
-        768px，仅以只读方式展示，避免误操作。
+    <main
+      aria-labelledby="workbench-entry-title"
+      className="mx-auto flex min-h-dvh max-w-md flex-col items-start justify-center gap-4 px-6 py-8 text-foreground"
+    >
+      <h1 id="workbench-entry-title" ref={heading} tabIndex={-1} className="text-xl font-semibold">
+        {mode === "review" ? "请在桌面端打开审核画布" : "请在桌面端打开标注画布"}
+      </h1>
+      <p className="text-sm text-muted-foreground">
+        当前窗口不足 768 像素宽，画布尚未打开。将窗口加宽至至少 768 像素，或在电脑上打开此链接。
       </p>
-      <div className={styles.mobileWorkbenchHint}>建议宽度 ≥ 1024px</div>
-    </div>
+      <Link to={backTarget} replace className={buttonVariants()}>
+        {backTarget === fallback ? queueLabel : "返回来源页面"}
+      </Link>
+    </main>
   );
 }
 

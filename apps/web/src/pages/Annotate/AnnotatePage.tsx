@@ -34,6 +34,7 @@ import {
   BatchQueueHeader,
   BatchQueueLayout,
   BatchQueueLoading,
+  BatchQueueOpenCanvas,
   BatchQueueProgress,
   BatchQueueTaskRow,
 } from "@/pages/shared/BatchQueue";
@@ -236,7 +237,7 @@ export function AnnotatePage() {
 
   return (
     <Page layout="fill">
-      <PageHeader title={NAV.annotate.label} description="选择批次，查看进度并打开画布标注。" />
+      <PageHeader title={NAV.annotate.label} description="选择批次，查看标注任务和进度。" />
       <BatchQueueLayout
         sidebar={
           visibleBatches.length > 0 && (
@@ -254,10 +255,7 @@ export function AnnotatePage() {
             onBack={() => handleSelectBatch(null)}
             actions={
               <>
-                <Button size="sm" variant="primary" onClick={() => openWorkbench()}>
-                  <Icon name="target" size={12} />
-                  打开画布
-                </Button>
+                <BatchQueueOpenCanvas onOpen={() => openWorkbench()} />
                 {canSubmitBatch && (
                   <Button
                     size="sm"

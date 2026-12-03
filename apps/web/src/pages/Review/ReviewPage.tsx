@@ -53,6 +53,7 @@ import {
   BatchQueueHeader,
   BatchQueueLayout,
   BatchQueueLoading,
+  BatchQueueOpenCanvas,
   BatchQueueProgress,
   BatchQueueTaskRow,
 } from "@/pages/shared/BatchQueue";
@@ -376,7 +377,7 @@ export function ReviewPage() {
     <Page layout="fill">
       <PageHeader
         title={NAV.review.label}
-        description="选择批次，打开画布审核或勾选任务批量处理。"
+        description="选择批次，查看待审核任务或勾选任务批量处理。"
       />
       <BatchQueueLayout
         sidebar={
@@ -396,15 +397,10 @@ export function ReviewPage() {
             actions={
               selectedBatchId && (
                 <>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => tasks[0] && openTask(tasks[0].id)}
+                  <BatchQueueOpenCanvas
+                    onOpen={() => tasks[0] && openTask(tasks[0].id)}
                     disabled={tasks.length === 0}
-                  >
-                    <Icon name="target" size={12} />
-                    打开画布
-                  </Button>
+                  />
                   <Button
                     size="sm"
                     variant="danger"

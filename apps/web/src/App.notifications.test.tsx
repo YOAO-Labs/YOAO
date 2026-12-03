@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -132,6 +132,36 @@ beforeEach(() => {
   socketLifecycle.mounts = 0;
   socketLifecycle.unmounts = 0;
   useAuthStore.getState().setAuth("fixture-token", user);
+});
+
+describe("workbench entry on narrow screens", () => {
+  it.each(["project", "session", "mode"] as const)(
+    "requires desktop again after a %s change even if the previous editor was open",
+    async (change) => {
+      const search = "?batch=b&returnTo=%2F%2Foutside.invalid";
+      const to = change === "project" ? "/projects/p2/annotate" : "/projects/p1/review";
+      mountApp(`/projects/p1/annotate${search}`, [{ label: "next", to: `${to}${search}` }]);
+      expect(await screen.findByTestId("workbench-page")).toBeInTheDocument();
+
+      const media = window.matchMedia("");
+      const viewport = vi.spyOn(window, "matchMedia").mockReturnValue({ ...media, matches: true });
+      try {
+        if (change === "session") {
+          act(() => useAuthStore.getState().setAuth("new-session-token", user));
+        } else {
+          fireEvent.click(screen.getByTestId("jump-next"));
+        }
+        expect(await screen.findByRole("heading", { level: 1 })).toHaveFocus();
+        expect(screen.queryByTestId("workbench-page")).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: /返回.*队列/ })).toHaveAttribute(
+          "href",
+          change === "mode" ? "/review?project=p1&batch=b" : "/annotate?batch=b",
+        );
+      } finally {
+        viewport.mockRestore();
+      }
+    },
+  );
 });
 
 describe("dashboard navigation preserves the notification session", () => {

@@ -53,12 +53,6 @@ vi.mock("@/components/ui/Toast", () => ({
     selector({ push: mockPushToast }),
 }));
 
-vi.mock("@/utils/workbenchNavigation", () => ({
-  buildWorkbenchUrl: (_projectId: string, options: { taskId?: string }) =>
-    `/workbench/${options.taskId ?? ""}`,
-  currentWorkbenchReturnTo: () => "/annotate",
-}));
-
 import { AnnotatePage } from "./AnnotatePage";
 
 const batch = {

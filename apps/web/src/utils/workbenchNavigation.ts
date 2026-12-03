@@ -1,4 +1,5 @@
 const LAST_TASK_BY_BATCH_KEY = "anno.workbench.lastTaskByBatch.v1";
+export const NARROW_WORKBENCH_QUERY = "(width < 768px)";
 
 export type GuardedNavigate = (to: string) => void | boolean | Promise<void | boolean>;
 
@@ -202,7 +203,9 @@ export function resolveWorkbenchReturnTo(
 ) {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return fallback;
   try {
-    const url = new URL(raw, "http://app.local");
+    const origin = "http://app.local";
+    const url = new URL(raw, origin);
+    if (url.origin !== origin || url.pathname.startsWith("//")) return fallback;
     const target = `${url.pathname}${url.search}${url.hash}`;
     return target !== currentPath ? target : fallback;
   } catch {

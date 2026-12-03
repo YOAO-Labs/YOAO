@@ -102,6 +102,78 @@ async function readOfflineQueue(
 }
 
 test.describe("project-scoped employee roles", () => {
+  test("窄屏保留队列筛选和选择，工作台从 768 像素起打开", async ({ page, request, seed }) => {
+    test.setTimeout(60_000);
+    const data = await seed.projectRoles();
+    await submitPeerAnnotation(request, seed, data);
+    await seed.injectToken(page, data.employee_email);
+    await page.setViewportSize({ width: 767, height: 900 });
+
+    const { a, b } = data.projects;
+    const editorRequests: string[] = [];
+    page.on("request", (req) => {
+      const path = new URL(req.url()).pathname;
+      if (
+        /^\/api\/v1\/tasks\/[^/]+(?:\/lock|\/review\/claim)?$/.test(path) ||
+        /^\/api\/v1\/files\/tasks\/[^/]+\/original/.test(path)
+      ) {
+        editorRequests.push(path);
+      }
+    });
+    for (const [mode, project, task, queue] of [
+      ["annotate", a, data.annotation_task_id, `/annotate?batch=${a.batch_id}&status=rejected`],
+      [
+        "review",
+        b,
+        data.review_task_id,
+        `/review?project=${b.project_id}&batch=${b.batch_id}&assignee=${data.users.peer.id}`,
+      ],
+    ] as const) {
+      const search = new URLSearchParams({ batch: project.batch_id, task, returnTo: queue });
+      await page.goto(`/projects/${project.project_id}/${mode}?${search}`);
+      const main = page.getByRole("main");
+      await expect(main.getByRole("heading", { level: 1, name: /桌面端/ })).toBeVisible();
+      await expect(page.getByTestId("workbench-stage")).toHaveCount(0);
+      const back = main.getByRole("link", { name: /返回/ });
+      await expect(back).toHaveAttribute("href", queue);
+      await back.click();
+      await expect(page).toHaveURL(new URL(queue, page.url()).href);
+      await expect(page.getByText(/画布需要桌面端/)).toBeVisible();
+      if (mode === "annotate") {
+        await expect(page.getByRole("radio", { name: "待重做" })).toBeChecked();
+        await page.getByRole("radio", { name: "全部任务" }).click();
+        await page
+          .getByText(/\d+ 个标注 · \d+ 个预测/)
+          .first()
+          .click();
+        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await page.getByRole("button", { name: "返回全部批次" }).click();
+        await expect(page.getByRole("heading", { name: "批次列表" })).toBeVisible();
+      } else {
+        const taskCheckbox = page.getByRole("checkbox", { name: /^选择任务 / }).first();
+        await taskCheckbox.check();
+        await expect(page.getByRole("button", { name: "批量通过 (1)" })).toBeEnabled();
+        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await page.setViewportSize({ width: 768, height: 900 });
+        await expect(page.getByRole("button", { name: "打开画布" })).toBeEnabled();
+        await expect(taskCheckbox).toBeChecked();
+      }
+    }
+    expect(editorRequests).toEqual([]);
+
+    await page.setViewportSize({ width: 767, height: 900 });
+    await page.goto(`/projects/${a.project_id}/annotate?task=${data.annotation_task_id}`);
+    await expect(page.getByRole("link", { name: "返回标注队列" })).toHaveAttribute(
+      "href",
+      "/annotate",
+    );
+    await page.setViewportSize({ width: 768, height: 900 });
+    await expect(page.getByTestId("workbench-stage")).toHaveAttribute("data-image-ready", "true", {
+      timeout: 20_000,
+    });
+    expect(editorRequests).toContain(`/api/v1/tasks/${data.annotation_task_id}`);
+  });
+
   test("same employee annotates A and reviews B in two tabs of one account", async ({
     page,
     context,

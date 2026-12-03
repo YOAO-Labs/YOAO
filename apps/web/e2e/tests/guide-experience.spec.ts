@@ -211,7 +211,7 @@ test("workbench guide opens from the topbar into a settings-sized reader and pre
   await dialog.getByRole("button", { name: "关闭指引", exact: true }).click();
   await expect(trigger).toBeFocused();
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByRole("heading", { name: "请切换到桌面端" })).toBeVisible();
+  await expect(page.getByTestId("workbench-stage")).toBeVisible();
   await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });

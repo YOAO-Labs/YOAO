@@ -1018,13 +1018,6 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const sheet = page.getByRole("dialog", { name: "相机标定" });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText("虚拟基线")).toBeVisible();
-    await page.setViewportSize({ width: 375, height: 812 });
-    await expect(page.getByText("请切换到桌面端")).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-      .toBe(true);
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await expect(sheet).toBeVisible();
     await sheet.getByRole("button", { name: "编辑当前标定" }).click();
     const editor = sheet.getByLabel("标定 JSON");
     const draft = JSON.parse(await editor.inputValue()) as {
@@ -1034,6 +1027,13 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     };
     draft.intrinsic[2] += 1;
     await editor.fill(JSON.stringify(draft, null, 2));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(editor).toHaveValue(JSON.stringify(draft, null, 2));
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      .toBe(true);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await expect(editor).toHaveValue(JSON.stringify(draft, null, 2));
 
     const updateResponsePromise = page.waitForResponse(
       (response) =>
