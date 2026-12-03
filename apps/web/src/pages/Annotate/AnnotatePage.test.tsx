@@ -310,6 +310,15 @@ describe("AnnotatePage", () => {
     expect(screen.getByRole("button", { name: "选择 b2" })).toBeInTheDocument();
   });
 
+  it("待重做筛选没有匹配批次时可以从空状态恢复全部批次", () => {
+    renderUI("/annotate?status=rejected");
+
+    expect(screen.getByText("没有待重做任务")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "查看全部批次" }));
+    expect(screen.getByRole("radio", { name: "全部任务" })).toBeChecked();
+    expect(screen.getByTestId("batch-card-grid")).toBeVisible();
+  });
+
   it("cursor 页独立显示，上一页复用历史，切批次与行数返回首页", async () => {
     const pages = [
       {

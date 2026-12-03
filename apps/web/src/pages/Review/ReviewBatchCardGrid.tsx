@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Thumbnail } from "@/components/Thumbnail";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import type { ReviewingBatchItem } from "@/api/dashboard";
-import styles from "./ReviewBatchCardGrid.module.css";
+import styles from "@/pages/shared/BatchCardGrid.module.css";
 
 interface Props {
   batches: ReviewingBatchItem[];
@@ -89,7 +89,7 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
           .map((g) => (
             <div key={g.project_id} className={styles.projectSection}>
               <div className={styles.projectHeader}>
-                <span className={styles.projectName}>{g.project_name}</span>
+                <h3 className={styles.projectName}>{g.project_name}</h3>
                 {g.pending > 0 && <Badge variant="warning">待审 {g.pending}</Badge>}
               </div>
               <div className={styles.grid}>
@@ -115,31 +115,30 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
                         <div className={styles.body}>
                           <div className={styles.cardTop}>
                             <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <Badge variant="warning" dot className="ml-auto">
+                            <Badge variant="warning" dot className="ms-auto">
                               审核中
                             </Badge>
                           </div>
                           <div className={styles.cardName}>{b.batch_name}</div>
                           {b.annotator && (
-                            <div className={styles.annotatorRow}>
-                              <span>标注员</span>
-                              <span className={styles.annotatorName}>{b.annotator.name}</span>
-                            </div>
+                            <p className="text-xs wrap-anywhere text-muted-foreground">
+                              标注员 {b.annotator.name}
+                            </p>
                           )}
                           <div className={styles.progress}>
                             <ProgressRow
-                              label="待审"
+                              label="待审核"
                               count={b.review_tasks}
                               total={total}
                               pct={pctOf(b.review_tasks)}
-                              color="var(--sc-caution)"
+                              color="var(--sc-status-caution)"
                             />
                             <ProgressRow
-                              label="通过"
+                              label="已通过"
                               count={b.completed_tasks}
                               total={total}
                               pct={pctOf(b.completed_tasks)}
-                              color="var(--sc-chart-2)"
+                              color="var(--sc-status-positive)"
                             />
                           </div>
                         </div>

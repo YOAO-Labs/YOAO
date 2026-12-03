@@ -3,6 +3,7 @@ import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from "@ui
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import type { ReviewingBatchItem } from "@/api/dashboard";
+import styles from "@/pages/shared/BatchQueueSidebar.module.css";
 
 interface Props {
   batches: ReviewingBatchItem[];
@@ -58,28 +59,16 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
     [groups, collapsed, selectedProjectId],
   );
 
-  if (batches.length === 0) {
-    return (
-      <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-        <div>暂无可审核批次</div>
-      </div>
-    );
-  }
-
   return (
-    <div className="px-1 py-2">
+    <div className={styles.root}>
       <button
         type="button"
         aria-pressed={selectedBatchId === ""}
         onClick={() => onSelect(null)}
-        className={`mb-1.5 flex w-full cursor-pointer appearance-none items-center gap-1.5 rounded-md border border-border px-3 py-2 text-left text-sm text-foreground [font:inherit] ${
-          selectedBatchId === ""
-            ? "bg-selected shadow-[inset_2px_0_var(--sc-foreground)]"
-            : "bg-transparent hover:bg-accent"
-        }`}
+        className={`${styles.allButton} ${selectedBatchId === "" ? styles.allButtonActive : ""}`}
       >
         <Icon name="layers" size={12} />
-        <span>全部待审任务</span>
+        <span>全部批次</span>
       </button>
 
       <Tree
@@ -114,19 +103,17 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
               key={g.project_id}
               value={branchValue}
               label={g.project_name}
-              className="mb-1"
+              className={styles.projectGroup}
             >
-              <TreeItemLabel className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 py-1.5 text-left text-xs font-semibold text-muted-foreground [font:inherit]">
+              <TreeItemLabel className={styles.projectButton}>
                 <TreeItemIndicator>
                   <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                 </TreeItemIndicator>
-                <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
-                  {g.project_name}
-                </span>
+                <span className={styles.projectName}>{g.project_name}</span>
                 {g.pending > 0 && <Badge variant="warning">{g.pending}</Badge>}
               </TreeItemLabel>
 
-              <TreeGroup className="ml-3 border-l border-border">
+              <TreeGroup className={styles.batchList}>
                 {g.items.map((b) => {
                   const active = b.batch_id === selectedBatchId;
                   const remaining = Math.max(0, b.total_tasks - b.completed_tasks - b.review_tasks);
@@ -137,23 +124,15 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
                       label={`${b.batch_display_id} ${b.batch_name}`}
                     >
                       <TreeItemLabel
-                        className={`my-0.5 block w-full cursor-pointer appearance-none rounded-sm border-0 px-2.5 py-2 text-left text-sm text-foreground [font:inherit] ${
-                          active
-                            ? "bg-selected shadow-[inset_2px_0_var(--sc-foreground)]"
-                            : "bg-transparent hover:bg-accent"
-                        }`}
+                        className={`${styles.batchButton} ${active ? styles.batchButtonActive : ""}`}
                       >
-                        <div className="flex items-center gap-1.5">
-                          <span className="mono text-xs font-semibold text-foreground">
-                            {b.batch_display_id}
-                          </span>
-                          <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
-                            {b.batch_name}
-                          </span>
+                        <div className={styles.batchTitleRow}>
+                          <span className={styles.batchName}>{b.batch_name}</span>
+                          <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
                           {b.review_tasks > 0 && <Badge variant="warning">{b.review_tasks}</Badge>}
                         </div>
-                        <div className="mt-0.5 text-2xs text-muted-foreground">
-                          共 {b.total_tasks} 任务 · 完成 {b.completed_tasks}
+                        <div className={styles.batchMeta}>
+                          共 {b.total_tasks} 个任务 · 完成 {b.completed_tasks}
                           {remaining > 0 && ` · 未交 ${remaining}`}
                         </div>
                       </TreeItemLabel>

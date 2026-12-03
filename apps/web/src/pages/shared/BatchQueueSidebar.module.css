@@ -1,22 +1,5 @@
-.emptyState {
-  padding: 32px 16px;
-  text-align: center;
-  color: var(--sc-muted-foreground);
-  font-size: 12px;
-}
-
-.emptyIcon {
-  opacity: 0.25;
-  margin-bottom: 8px;
-}
-
-.emptyHint {
-  font-size: 11px;
-  margin-top: 4px;
-}
-
 .root {
-  padding: 8px 4px;
+  padding: 4px;
 }
 
 .allButton {
@@ -26,19 +9,20 @@
   gap: 6px;
   margin-bottom: 6px;
   padding: 8px 12px;
-  border: 1px solid var(--sc-border);
+  border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 13px;
-  text-align: left;
+  font-size: var(--sc-text-sm);
+  text-align: start;
   cursor: pointer;
 }
 
 .allButtonActive {
   background: var(--sc-selected);
-  box-shadow: inset 2px 0 var(--sc-foreground);
+  border-inline-start: 2px solid var(--sc-foreground);
+  padding-inline-start: 10px;
 }
 
 .projectGroup {
@@ -46,34 +30,35 @@
 }
 
 .projectButton {
+  border-radius: var(--radius-sm);
   width: 100%;
   padding: 6px 10px;
   background: transparent;
   border: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 600;
   color: var(--sc-muted-foreground);
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
-  text-align: left;
+  text-align: start;
 }
 
-.ellipsis {
+.projectName {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .batchList {
-  margin-left: 12px;
-  border-left: 1px solid var(--sc-border);
+  margin-inline-start: 12px;
+  border-inline-start: 1px solid var(--sc-border);
 }
 
 .batchButton {
+  display: block;
   width: 100%;
   padding: 8px 10px;
   margin: 2px 0;
@@ -82,38 +67,48 @@
   background: transparent;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 13px;
-  text-align: left;
+  font-size: var(--sc-text-sm);
+  text-align: start;
   cursor: pointer;
 }
 
 .batchButtonActive {
   background: var(--sc-selected);
-  box-shadow: inset 2px 0 var(--sc-foreground);
+  border-inline-start: 2px solid var(--sc-foreground);
+  padding-inline-start: 8px;
 }
 
 .batchTitleRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
 }
 
 .batchId {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-foreground);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .batchName {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  grid-column: 1 / -1;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .batchMeta {
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--sc-muted-foreground);
   margin-top: 2px;
+}
+
+@media (hover: hover) {
+  .allButton:not(.allButtonActive):hover,
+  .projectButton:hover,
+  .batchButton:not(.batchButtonActive):hover {
+    background: var(--sc-accent);
+  }
 }

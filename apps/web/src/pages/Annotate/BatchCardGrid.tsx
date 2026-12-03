@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Thumbnail } from "@/components/Thumbnail";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import type { MyBatchItem } from "@/api/dashboard";
-import styles from "./BatchCardGrid.module.css";
+import styles from "@/pages/shared/BatchCardGrid.module.css";
 
 interface Props {
   batches: MyBatchItem[];
@@ -109,7 +109,7 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
           .map((g) => (
             <div key={g.project_id} className={styles.projectSection}>
               <div className={styles.projectHeader}>
-                <span className={styles.projectName}>{g.project_name}</span>
+                <h3 className={styles.projectName}>{g.project_name}</h3>
                 {g.remaining > 0 && <Badge>待标 {g.remaining}</Badge>}
               </div>
               <div className={styles.grid}>
@@ -140,32 +140,32 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
                         <div className={styles.body}>
                           <div className={styles.cardTop}>
                             <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <Badge variant={s.variant} dot className="ml-auto">
+                            <Badge variant={s.variant} dot className="ms-auto">
                               {s.label}
                             </Badge>
                           </div>
                           <div className={styles.cardName}>{b.batch_name}</div>
                           <div className={styles.progress}>
                             <ProgressRow
-                              label="标注中"
+                              label="已开始"
                               count={startedDone}
                               total={total}
                               pct={pctOf(startedDone)}
                               color="var(--sc-chart-1)"
                             />
                             <ProgressRow
-                              label="送审"
+                              label="已送审"
                               count={reviewDone}
                               total={total}
                               pct={pctOf(reviewDone)}
-                              color="var(--sc-caution)"
+                              color="var(--sc-status-caution)"
                             />
                             <ProgressRow
-                              label="通过"
+                              label="已通过"
                               count={approvedDone}
                               total={total}
                               pct={pctOf(approvedDone)}
-                              color="var(--sc-chart-2)"
+                              color="var(--sc-status-positive)"
                             />
                           </div>
                         </div>

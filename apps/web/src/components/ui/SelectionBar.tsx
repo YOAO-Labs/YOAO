@@ -54,7 +54,7 @@ export const SelectionCheckbox = forwardRef<HTMLInputElement, SelectionCheckboxP
   },
 );
 
-export type SelectionBarPlacement = "dock" | "floating";
+export type SelectionBarPlacement = "dock" | "floating" | "inline";
 
 export type SelectionBarClearButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -82,6 +82,8 @@ export interface SelectionBarProps {
 
 function getWrapperClassName(placement: SelectionBarPlacement, compact: boolean): string {
   switch (placement) {
+    case "inline":
+      return "shrink-0";
     case "dock":
       return compact
         ? "pointer-events-none absolute inset-x-2 bottom-2 z-local-overlay flex justify-center"
@@ -132,7 +134,10 @@ export function SelectionBar({
         data-placement={placement}
         onKeyDown={handleKeyDown}
         className={cn(
-          "pointer-events-auto flex max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-strong bg-popover/95 px-3 py-1.5 text-xs text-foreground shadow-lg backdrop-blur-overlay animate-in fade-in-0 slide-in-from-bottom-2 duration-150 motion-reduce:animate-none",
+          "flex max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 text-xs text-foreground",
+          placement === "inline"
+            ? "border-b border-border sm:px-4"
+            : "pointer-events-auto rounded-lg border border-strong bg-popover/95 shadow-lg backdrop-blur-overlay animate-in fade-in-0 slide-in-from-bottom-2 duration-150 motion-reduce:animate-none",
           compact && "gap-x-2 px-2.5 py-1",
           className,
         )}

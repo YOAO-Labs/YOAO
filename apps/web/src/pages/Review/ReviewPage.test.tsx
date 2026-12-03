@@ -117,11 +117,11 @@ describe("ReviewPage", () => {
     useDecisionDialogStore.setState({ queue: [] });
   });
 
-  it("初始态 → 显示侧边栏 + 「质检审核」标题 + 引导文案", () => {
+  it("空队列显示页面引导与空状态", () => {
     renderUI();
-    expect(screen.getByTestId("review-sidebar")).toBeInTheDocument();
+    expect(screen.getByText("暂无待审核任务")).toBeVisible();
     expect(screen.getByText("质检审核")).toBeInTheDocument();
-    expect(screen.getByText(/选择一个批次开始审核/)).toBeInTheDocument();
+    expect(screen.getByText(/选择批次，打开画布审核/)).toBeInTheDocument();
   });
 
   it("审核批次首屏离线暂停 → 显示等待网络连接而不是暂无任务", () => {
@@ -172,10 +172,10 @@ describe("ReviewPage", () => {
     expect(screen.queryByText("该批次暂无待审核任务")).not.toBeInTheDocument();
   });
 
-  it("isLoading=true → 显示「加载中...」", () => {
+  it("任务加载时显示加载状态", () => {
     mockUseTaskList.mockReturnValue({ data: undefined, isLoading: true });
     renderUI();
-    expect(screen.getByText("加载中...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("加载中…");
   });
 
   it.each(["project=p1", "batch=b1", "assignee=u1"])(
@@ -824,7 +824,7 @@ describe("ReviewPage", () => {
     expect(screen.getByRole("heading", { name: "批次B" })).toBeInTheDocument();
   });
 
-  it("keeps the header bar constant and docks bulk task actions on partial selection", () => {
+  it("保留本页全选入口，选中任务后提供批量操作", () => {
     mockUseReviewerStats.mockReturnValue({
       data: {
         reviewing_batches: [
@@ -880,7 +880,6 @@ describe("ReviewPage", () => {
     expect(checkboxes[2].closest("[data-selected]")).toBeNull();
 
     const bar = screen.getByRole("region", { name: "审核任务批量操作" });
-    expect(bar).toHaveAttribute("data-placement", "dock");
     expect(within(bar).getByText("已选 1 个任务")).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "批量通过 (1)" })).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "批量退回 (1)" })).toBeInTheDocument();
