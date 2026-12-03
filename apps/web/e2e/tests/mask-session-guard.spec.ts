@@ -60,8 +60,7 @@ test.describe("mask session guard", () => {
     expect(commitPostCount).toBe(1);
   });
 
-  test("涂抹后切工具离开 dirty session 弹未保存提示", async ({ page, seed }) => {
-    const data = await seed.owned();
+  test("涂抹后切工具离开 dirty session 弹未保存提示", async ({ page, seed, owned: data }) => {
     await seed.advanceTask({
       taskId: data.task_ids[0],
       toStatus: "pending",
