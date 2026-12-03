@@ -1,7 +1,7 @@
 import type { CommitPolygonSlice } from "../stage/usePolygonSlice";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import type { VideoTrackContextBarProps } from "../stage/VideoTrackContextBar";
-import { forwardRef, lazy, Suspense, type ReactNode } from "react";
+import { forwardRef, lazy, Suspense, useState, type ReactNode } from "react";
 import type {
   Annotation,
   AnnotationResponse,
@@ -67,9 +67,9 @@ import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
 
 import { VideoWorkbench } from "../stages/video/VideoWorkbench";
-import { stageModules } from "../stages/stageModules";
+import { getLoadedImageWorkbench, stageModules } from "../stages/stageModules";
 
-const ImageWorkbench = lazy(stageModules.image);
+const LazyImageWorkbench = lazy(stageModules.image);
 const ThreeDWorkbench = lazy(stageModules["3d"]);
 const stageLoadingText: Record<StageKind, string> = {
   image: "加载图片画布…",
@@ -405,6 +405,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onWorkbenchConfigUpdate,
       projectRenderingConfig: stageProjectRenderingConfig,
     } = common;
+    const [ImageWorkbench] = useState(() => getLoadedImageWorkbench() ?? LazyImageWorkbench);
     const videoProps =
       stageKind === "video" ? requireStageGroup(video, "video", stageKind) : undefined;
     const imageProps =

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { createWorkbenchImageRead } from "./workbenchImageRead";
 import { ApiError } from "@/api/client";
 import {
   captureOriginalOwner,
@@ -6,8 +7,7 @@ import {
   type OriginalResource,
 } from "@/api/originals";
 import { useAuthStore } from "@/stores/authStore";
-import { createOriginalImageAddress } from "@/utils/originalImageDisplay";
-import { readOriginalImage } from "@/utils/originalImageCache";
+import { loadOriginalImage } from "@/utils/originalImageLoad";
 import {
   recordOriginalManualRetrySuccess,
   recordOriginalReadError,
@@ -31,7 +31,11 @@ function resourceIdentityTemplate(resource: OriginalResource): string {
   }
 }
 
-export function useOriginalImage(resource: OriginalResource | null, sourceKey?: string | null) {
+export function useOriginalImage(
+  resource: OriginalResource | null,
+  sourceKey?: string | null,
+  opening?: ReturnType<typeof createWorkbenchImageRead> | null,
+) {
   const userId = useAuthStore((state) => state.user?.id);
   const sessionId = useAuthStore((state) => state.sessionId);
   const token = useAuthStore((state) => state.token);
@@ -58,52 +62,36 @@ export function useOriginalImage(resource: OriginalResource | null, sourceKey?: 
     const owner = captureOriginalOwner();
     if (!resourceKey || !usable || !owner) return;
     const target = JSON.parse(resourceKey) as OriginalResource;
-    const controller = new AbortController();
+    const load = opening?.take(target, sourceKey, owner) ?? loadOriginalImage(target, owner);
     scope.active = true;
     const epoch = ++scope.epoch;
-    let address: Awaited<ReturnType<typeof createOriginalImageAddress>> | undefined;
-    let image: HTMLImageElement | undefined;
-    let published = false;
     const current = () =>
       scope.active &&
       epoch === scope.epoch &&
       fence.current === scope &&
-      !controller.signal.aborted &&
       isOriginalOwnerCurrent(owner);
     void (async () => {
       try {
-        const download = await readOriginalImage(target, { owner, signal: controller.signal });
-        if (!download) return;
-        if (!current()) return;
-        address = await createOriginalImageAddress(download.blob, controller.signal);
-        if (!current()) return;
-        image = new Image();
-        image.src = address.url;
-        try {
-          await image.decode();
-        } catch {
-          throw new Error("浏览器无法解码此图片格式；可以下载已核验原件");
-        }
-        if (current()) {
-          published = true;
+        const prepared = await load.ready;
+        if (prepared && current()) {
           if (attempt > 0) {
             recordOriginalManualRetrySuccess({
               attempt,
               resourceKind: target.kind,
               requestPath: resourceIdentityTemplate(target),
               contentId:
-                typeof download.identity?.content_id === "string"
-                  ? download.identity.content_id
+                typeof prepared.identity?.content_id === "string"
+                  ? prepared.identity.content_id
                   : null,
               sha256:
-                typeof download.identity?.sha256 === "string" ? download.identity.sha256 : null,
+                typeof prepared.identity?.sha256 === "string" ? prepared.identity.sha256 : null,
             });
           }
           setResult({
             identity,
             epoch,
-            url: address.url,
-            image,
+            url: prepared.url,
+            image: prepared.image,
             version: ++addressVersion,
             error: null,
             errorReceipt: null,
@@ -138,20 +126,15 @@ export function useOriginalImage(resource: OriginalResource | null, sourceKey?: 
             errorReceipt,
           });
         }
-      } finally {
-        if (!published) address?.release();
       }
     })();
     return () => {
       scope.active = false;
       scope.epoch += 1;
-      controller.abort();
-      if (image) image.src = "";
-      address?.release();
-      address = undefined;
+      load.dispose();
       setResult((value) => (value?.identity === identity && value.epoch === epoch ? null : value));
     };
-  }, [attempt, identity, resourceKey, scope, usable]);
+  }, [attempt, identity, resourceKey, scope, usable, opening, sourceKey]);
   const owned =
     usable &&
     resource &&

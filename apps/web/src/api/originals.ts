@@ -1,3 +1,4 @@
+import { readOriginalImageBody } from "@/utils/originalImageDisplay";
 import { apiClient, ApiError } from "./client";
 import type { OriginalIdentity } from "./generated";
 import { useAuthStore } from "@/stores/authStore";
@@ -377,7 +378,7 @@ export async function readTaskOriginalImage(
         download_path: `/api/v1${path}?content_id=${contentId}&sha256=${sha256}`,
       });
       requireDownloadSize(identity.size_bytes);
-      const blob = await response.blob();
+      const blob = await readOriginalImageBody(response, identity.size_bytes);
       checkLength(blob, identity);
       return { identity, blob };
     } catch (error) {

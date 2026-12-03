@@ -21,6 +21,7 @@ export function CanvasDrawingLayer({
   scale,
   editable = false,
 }: Props) {
+  if (!shapes.length && (!draftStroke || draftStroke.length < 4)) return null;
   return (
     <Layer name="canvas-drawing" listening={editable}>
       {shapes.map((s, i) => (

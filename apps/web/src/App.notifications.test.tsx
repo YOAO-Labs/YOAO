@@ -48,8 +48,9 @@ vi.mock("@/components/PerfHud", () => ({
   ),
 }));
 vi.mock("@/hooks/useHeartbeat", () => ({ useHeartbeat: () => {} }));
+vi.mock("@/pages/Workbench/state/useUserPreferences", () => ({ useUserPreferences: () => ({}) }));
 vi.mock("@/components/bugreport/BugReportFAB", () => ({ BugReportFAB: () => null }));
-vi.mock("@/components/routing/WorkbenchLoader", () => ({ WorkbenchLoader: () => null }));
+vi.mock("@/components/routing/WorkbenchOpening", () => ({ WorkbenchOpening: () => null }));
 vi.mock("@/pages/Workbench/WorkbenchPage", () => ({
   WorkbenchPage: () => <div data-testid="workbench-page" />,
 }));

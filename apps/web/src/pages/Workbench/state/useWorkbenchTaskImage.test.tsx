@@ -11,7 +11,10 @@ import type { ReviewClaimResponse, TaskResponse } from "@/types";
 import { createOriginalImageAddress } from "@/utils/originalImageDisplay";
 import { useWorkbenchTaskImage } from "./useWorkbenchTaskImage";
 
-vi.mock("@/utils/originalImageDisplay", () => ({ createOriginalImageAddress: vi.fn() }));
+vi.mock(import("@/utils/originalImageDisplay"), async (original) => ({
+  ...(await original()),
+  createOriginalImageAddress: vi.fn(),
+}));
 
 const firstTaskId = "11111111-1111-1111-1111-111111111111";
 const nextTaskId = "22222222-2222-2222-2222-222222222222";

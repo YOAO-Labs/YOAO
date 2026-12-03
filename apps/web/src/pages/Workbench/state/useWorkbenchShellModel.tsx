@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useEffect,
   useMemo,
@@ -19,6 +20,7 @@ import { randomId } from "@/utils/id";
 import { captureOriginalOwner, isOriginalOwnerCurrent, originalOwnerKey } from "@/api/originals";
 import { readOriginalImage } from "@/utils/originalImageCache";
 import { useProject, useUpdateProject } from "@/hooks/useProjects";
+import { WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { workbenchQueueParams } from "@/hooks/workbenchOpeningQueries";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useProjectPipelines } from "@/hooks/useProjectPipelines";
@@ -612,6 +614,7 @@ export function useWorkbenchShellModel({
       setActiveClass(classes[0] ?? "");
     }
   }, [activeClass, classes, setActiveClass]);
+  const openingImageRead = useContext(WorkbenchImageReadContext);
   const currentTaskId = s.currentTaskId;
   const setCurrentTaskId = s.setCurrentTaskId;
   const setSelectedId = s.setSelectedId;
@@ -698,6 +701,7 @@ export function useWorkbenchShellModel({
       } = {},
     ): Promise<boolean> => {
       const owner = useAuthStore.getState().user?.id;
+      const imageOwner = captureOriginalOwner();
       const targetBatchId = opts.batchId === undefined ? selectedBatchId : opts.batchId;
       if (!opts.issueRestore) cancelVideoIssueNavigationRef.current();
       if (!opts.scenePreview) setScenePlayback(false);
@@ -742,6 +746,22 @@ export function useWorkbenchShellModel({
             });
             pendingLocalTaskIdRef.current = current.requestedTaskId === id ? null : id;
             if (opts.batchId !== undefined) setSelectedBatchId(targetBatchId);
+            if (
+              openingImageRead &&
+              imageOwner &&
+              projectId &&
+              !is3DProject &&
+              mode === "annotate" &&
+              current.resolvedTaskId !== id &&
+              !opts.scenePreview &&
+              !opts.issueRestore
+            ) {
+              openingImageRead.start(
+                tasks.find((item) => item.id === id),
+                projectId,
+                imageOwner,
+              );
+            }
             setCurrentTaskId(id);
             setSelectedId(null);
             if (!opts.fromUrl)
@@ -767,6 +787,11 @@ export function useWorkbenchShellModel({
     },
     [
       selectedBatchId,
+      openingImageRead,
+      projectId,
+      is3DProject,
+      mode,
+      tasks,
       setCurrentTaskId,
       setSelectedId,
       taskNavigationScheduler,

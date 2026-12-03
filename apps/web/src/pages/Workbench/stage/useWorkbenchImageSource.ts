@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { tasksApi } from "@/api/tasks";
 import { ApiError } from "@/api/client";
 import { formatVerifiedContentErrorReceipt, useVerifiedImage } from "@/hooks/useVerifiedImage";
+import { WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { useOriginalImage } from "@/hooks/useOriginalImage";
 import { originalOwnerKey } from "@/api/originals";
 import type { TaskResponse } from "@/types";
@@ -337,9 +338,11 @@ export function useWorkbenchImageSource(
     ],
   );
   const needsOriginal = !reference && selection?.kind === "single";
+  const opening = useContext(WorkbenchImageReadContext);
   const original = useOriginalImage(
     needsOriginal && task ? { kind: "task", taskId: task.id } : null,
     mediaIdentity ?? task?.dataset_item_id ?? task?.id ?? null,
+    opening,
   );
   const source = needsOriginal
     ? original.url && selection?.kind === "single"

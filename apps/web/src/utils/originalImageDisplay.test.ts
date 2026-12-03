@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createOriginalImageAddress, typedOriginalImageBlob } from "./originalImageDisplay";
+import {
+  createOriginalImageAddress,
+  readOriginalImageBody,
+  typedOriginalImageBlob,
+} from "./originalImageDisplay";
 
 function bytes(blob: Blob): Promise<ArrayBuffer> {
   return new Promise((resolve) => {
@@ -42,6 +46,14 @@ describe("original image display bytes", () => {
     const typed = await typedOriginalImageBlob(blob);
     expect(typed.type).toBe(type);
     expect(await bytes(typed)).toEqual(await bytes(blob));
+  });
+  it("classifies small verified responses once from their bytes before the canvas mounts", async () => {
+    const jpeg = new Uint8Array([255, 216, 255, 224]);
+    const response = new Response(jpeg, { headers: { "Content-Type": "text/html" } });
+    const blob = await readOriginalImageBody(response, jpeg.length);
+    const read = vi.spyOn(FileReader.prototype, "readAsArrayBuffer");
+    expect((await typedOriginalImageBlob(blob)).type).toBe("image/jpeg");
+    expect(read).not.toHaveBeenCalled();
   });
   it("does not trust a claimed MIME for HTML or empty bytes", async () => {
     for (const raw of ["", "<html><svg/></html>"])

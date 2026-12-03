@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
 } from "react";
@@ -458,6 +459,22 @@ function SamCandidateOverlay({
       })}
     </>
   );
+}
+
+function ImageCanvasStage({
+  hasSource,
+  ...props
+}: ComponentProps<typeof Stage> & { hasSource: boolean }) {
+  const [started, setStarted] = useState(false);
+  const ready = hasSource && !!props.width && !!props.height;
+  useEffect(() => {
+    if (ready) setStarted(true);
+  }, [ready]);
+  return started || ready ? <Stage {...props} /> : null;
+}
+
+function ContentLayer({ empty, ...props }: ComponentProps<typeof Layer> & { empty: boolean }) {
+  return empty ? null : <Layer {...props} />;
 }
 
 export function ImageStage({
@@ -1957,10 +1974,11 @@ export function ImageStage({
         )}
 
       <div className={fitted ? styles.konvaHost : `${styles.konvaHost} ${styles.konvaHostHidden}`}>
-        <Stage
+        <ImageCanvasStage
+          hasSource={!!resolvedImageSource}
           ref={stageRef}
-          width={vpSize.w || 1}
-          height={vpSize.h || 1}
+          width={vpSize.w}
+          height={vpSize.h}
           x={vp.tx}
           y={vp.ty}
           scaleX={vp.scale}
@@ -1995,7 +2013,12 @@ export function ImageStage({
             </Layer>
           )}
 
-          <Layer name="image-mask" listening={false} imageSmoothingEnabled={false}>
+          <ContentLayer
+            empty={!displayedPredictionMaskRecords.length && !displayedRasterMaskRecords.length}
+            name="image-mask"
+            listening={false}
+            imageSmoothingEnabled={false}
+          >
             {displayedPredictionMaskRecords.map((record) => {
               const candidate = aiBoxes.find((box) => box.id === record.id);
               if (!candidate) return null;
@@ -2057,7 +2080,7 @@ export function ImageStage({
                 />
               );
             })}
-          </Layer>
+          </ContentLayer>
 
           <MaskCompareTileLayer
             store={maskCompareStore}
@@ -2073,7 +2096,11 @@ export function ImageStage({
             }
           />
 
-          <Layer name="ai" listening={selectActive && !polygonSlice.session}>
+          <ContentLayer
+            empty={!aiBoxes.length}
+            name="ai"
+            listening={selectActive && !polygonSlice.session}
+          >
             {aiBoxes
               .filter((box) => box.geometry?.type !== "raster_mask")
               .map((b) =>
@@ -2125,9 +2152,10 @@ export function ImageStage({
                   />
                 ),
               )}
-          </Layer>
+          </ContentLayer>
 
-          <Layer
+          <ContentLayer
+            empty={!visibleSortedUserBoxes.length && !siblingHighlightChildBoxes.length}
             name="user"
             listening={userLayerListening && !boundaryTrace.trace && !polygonSlice.session}
           >
@@ -2464,7 +2492,7 @@ export function ImageStage({
                 listening={false}
               />
             ))}
-          </Layer>
+          </ContentLayer>
 
           {!maskCompareActive &&
             tool === "mask" &&
@@ -3055,7 +3083,7 @@ export function ImageStage({
               onDrop={onIssuePinDrop}
             />
           ) : null}
-        </Stage>
+        </ImageCanvasStage>
         {rasterMaskIssues.length > 0 && (
           <div
             className="pointer-events-auto absolute right-3 top-3 z-popover max-w-80 rounded-md border border-border bg-card p-2 text-sm text-foreground shadow-md"

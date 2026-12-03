@@ -22,9 +22,10 @@ async function readBlob(blob: Blob, signal?: AbortSignal): Promise<ArrayBuffer> 
   });
 }
 
-export async function typedOriginalImageBlob(blob: Blob, signal?: AbortSignal): Promise<Blob> {
-  const bytes = new Uint8Array(await readBlob(blob.slice(0, 128 * 1024), signal));
-  signal?.throwIfAborted();
+const HEADER_BYTES = 128 * 1024;
+const imageTypes = new WeakMap<Blob, string | null>();
+
+function sniffImageType(bytes: Uint8Array): string | null {
   const starts = (...prefix: number[]) => prefix.every((value, index) => bytes[index] === value);
   const ascii = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
   let type: string | undefined;
@@ -48,6 +49,29 @@ export async function typedOriginalImageBlob(blob: Blob, signal?: AbortSignal): 
       .replace(/^(?:<!--[\s\S]*?-->\s*)*/, "")
       .replace(/^<!DOCTYPE\s+svg\b(?:[^>[]|\[[\s\S]*?\])*>\s*/i, "");
     if (/^<svg(?:\s|>)/i.test(root)) type = "image/svg+xml";
+  }
+  return type ?? null;
+}
+
+export async function readOriginalImageBody(response: Response, size: number): Promise<Blob> {
+  if (size > HEADER_BYTES) return response.blob();
+  const buffer = await response.arrayBuffer();
+  const blob = new Blob([buffer], { type: "application/octet-stream" });
+  imageTypes.set(
+    blob,
+    sniffImageType(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, HEADER_BYTES))),
+  );
+  return blob;
+}
+
+export async function typedOriginalImageBlob(blob: Blob, signal?: AbortSignal): Promise<Blob> {
+  signal?.throwIfAborted();
+  let type = imageTypes.get(blob);
+  if (type === undefined) {
+    const bytes = await readBlob(blob.slice(0, HEADER_BYTES), signal);
+    signal?.throwIfAborted();
+    type = sniffImageType(new Uint8Array(bytes));
+    imageTypes.set(blob, type);
   }
   if (!type) throw new Error("无法识别原件图片格式；可以下载已核验原件");
   return blob.slice(0, blob.size, type);

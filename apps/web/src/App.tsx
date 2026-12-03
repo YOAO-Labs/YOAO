@@ -1,6 +1,8 @@
-import { useEffect, lazy, useRef, Suspense } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { WorkbenchLoader } from "@/components/routing/WorkbenchLoader";
+import { useEffect, lazy, useRef, useState, Suspense } from "react";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { createWorkbenchImageRead, WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
+import { WorkbenchOpening } from "@/components/routing/WorkbenchOpening";
+import { useUserPreferences } from "@/pages/Workbench/state/useUserPreferences";
 import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
@@ -226,7 +228,24 @@ function DecisionQueueAuthBoundary() {
   return null;
 }
 
+function WorkbenchRoute({ mode = "annotate" }: { mode?: "annotate" | "review" }) {
+  useUserPreferences();
+  return (
+    <RequireProjectAccess capability={mode === "review" ? "review.write" : "annotation.write"}>
+      <FullScreenWorkbench mode={mode} />
+    </RequireProjectAccess>
+  );
+}
+
 function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
+  const [imageRead] = useState(createWorkbenchImageRead);
+  const { id: projectId } = useParams();
+  const { search } = useLocation();
+  const sessionId = useAuthStore((state) => state.sessionId);
+  useEffect(() => imageRead.cancel, [imageRead, mode, projectId, sessionId]);
+  useEffect(() => {
+    imageRead.discardUnless(new URLSearchParams(search).get("task"));
+  }, [imageRead, search]);
   const tooNarrow = useMediaQuery("(max-width: 767px)");
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const bugDrawerFocusId = useBugDrawerStore((s) => s.focusBugId);
@@ -247,9 +266,12 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
 
   return (
     <div className={styles.fullScreenWorkbench} data-density="workbench">
-      <Suspense fallback={<WorkbenchLoader mode={mode} />}>
-        <WorkbenchPage mode={mode} />
-      </Suspense>
+      <WorkbenchImageReadContext.Provider value={imageRead}>
+        <WorkbenchOpening key={JSON.stringify([projectId, sessionId, mode])} mode={mode} />
+        <Suspense fallback={<PageLoader />}>
+          <WorkbenchPage mode={mode} />
+        </Suspense>
+      </WorkbenchImageReadContext.Provider>
       <ToastRack />
       <DecisionDialogHost />
       {bugDrawerOpen && (
@@ -298,9 +320,7 @@ export function App() {
           path="/projects/:id/annotate"
           element={
             <RequireAuth>
-              <RequireProjectAccess capability="annotation.write">
-                <FullScreenWorkbench />
-              </RequireProjectAccess>
+              <WorkbenchRoute />
             </RequireAuth>
           }
         />
@@ -308,9 +328,7 @@ export function App() {
           path="/projects/:id/review"
           element={
             <RequireAuth>
-              <RequireProjectAccess capability="review.write">
-                <FullScreenWorkbench mode="review" />
-              </RequireProjectAccess>
+              <WorkbenchRoute mode="review" />
             </RequireAuth>
           }
         />

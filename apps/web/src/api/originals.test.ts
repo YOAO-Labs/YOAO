@@ -140,9 +140,11 @@ it.each([
   async (header, value, status) => {
     const response = taskImageResponse({ [header]: value });
     const read = vi.spyOn(response, "blob");
+    const readSmall = vi.spyOn(response, "arrayBuffer");
     fetchMock.mockResolvedValueOnce(response);
     await expect(readTaskOriginalImage(resource)).rejects.toMatchObject({ status });
     expect(read).not.toHaveBeenCalled();
+    expect(readSmall).not.toHaveBeenCalled();
     expect(response.bodyUsed).toBe(true);
   },
 );
