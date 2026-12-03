@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { bumpWsReconnectCount } from "./_wsMetrics";
+import { getTabMetrics } from "@/stores/tabMetrics";
 
 export type ReconnectState = "connecting" | "open" | "reconnecting" | "closed" | "failed";
 
@@ -38,6 +38,7 @@ export function useReconnectingWebSocket(
       return;
     }
 
+    const metrics = getTabMetrics();
     let attempt = 0;
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -46,6 +47,7 @@ export function useReconnectingWebSocket(
     const connect = () => {
       if (cancelled) return;
       setState(attempt === 0 ? "connecting" : "reconnecting");
+      if (attempt > 0 && metrics && metrics === getTabMetrics()) metrics.reconnects++;
       try {
         ws = new WebSocket(url);
       } catch {
@@ -78,7 +80,6 @@ export function useReconnectingWebSocket(
       attempt += 1;
       setRetries(attempt);
       setState("reconnecting");
-      bumpWsReconnectCount();
       reconnectTimer = setTimeout(connect, delay);
     };
 

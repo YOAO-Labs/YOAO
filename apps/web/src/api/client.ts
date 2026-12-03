@@ -1,4 +1,4 @@
-import { recordApiDuration } from "./_metrics";
+import { getTabMetrics } from "../stores/tabMetrics";
 import { authSessionToken, type AuthSessionOwner, useAuthStore } from "../stores/authStore";
 
 const BASE = "/api/v1";
@@ -93,7 +93,8 @@ async function request<T>(
   ) {
     throw new ApiError(401, "登录账号已在其他页面变更，请等待同步或刷新页面");
   }
-  const t0 = performance.now();
+  const metrics = token && token === owner.token ? getTabMetrics() : null;
+  const startedAt = metrics ? performance.now() : 0;
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
@@ -102,11 +103,7 @@ async function request<T>(
       ...init?.headers,
     },
   });
-  try {
-    recordApiDuration(performance.now() - t0);
-  } catch {
-    // 监控不影响业务
-  }
+  if (metrics && metrics === getTabMetrics()) metrics.recordApiRequest(startedAt);
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

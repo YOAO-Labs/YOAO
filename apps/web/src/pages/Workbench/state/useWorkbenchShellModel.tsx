@@ -69,7 +69,7 @@ import type {
 } from "@/types";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { annotationGuideVersion } from "@/utils/annotationGuide";
-import { publishTaskBoxCount } from "@/components/PerfHud/useTaskBoxCount";
+import { useWorkbenchTaskSample } from "./useWorkbenchTaskSample";
 import { useWorkbenchState, type VideoTool } from "./useWorkbenchState";
 import { usePendingGeom } from "./usePendingGeom";
 import { useToolBindings, classesForUnit, attributeSchemaForUnit } from "./useToolBindings";
@@ -1395,9 +1395,7 @@ export function useWorkbenchShellModel({
     selectedIdsForOrphanFilter,
   ]);
 
-  useEffect(() => {
-    publishTaskBoxCount(annotationsRef.current.length);
-  }, [annotationsData]);
+  useWorkbenchTaskSample(taskId, annotationsReady ? annotationsData : undefined);
 
   useEffect(() => {
     const pend = pendingCrossFrameSelectRef.current;
