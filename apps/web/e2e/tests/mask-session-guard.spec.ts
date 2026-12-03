@@ -98,9 +98,9 @@ test.describe("mask session guard", () => {
     const bboxBtn = page.getByTestId("tool-btn-box");
     await expect(bboxBtn).toBeVisible();
     await bboxBtn.click();
-    await expect(leaveDialog).toBeVisible({ timeout: 5_000 });
+    await expect(leaveDialog).toHaveAccessibleName("Mask 尚未保存");
     await leaveDialog.getByRole("button", { name: "继续编辑", exact: true }).click();
-    await expect(page.getByText("有未保存的 Mask 稿件").first()).toBeVisible({ timeout: 5_000 });
+    await expect(leaveDialog).toBeHidden();
     await expect(page.getByTestId("mask-tool-capsule")).toBeVisible();
     await expect(page.getByTestId("mask-tool-capsule").getByRole("status")).toHaveAttribute(
       "aria-label",
