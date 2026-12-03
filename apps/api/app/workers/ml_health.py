@@ -23,23 +23,11 @@ from app.services.ml_stats_presence import (
     ML_STATS_CHANNEL,
     count_live_stats_subscribers,
 )
+from app.services.ml_stats_snapshot import stats_node_index, stats_payload
 from app.workers._db import task_session, task_session_factory
 from app.workers.celery_app import celery_app
 
 log = logging.getLogger(__name__)
-_PERFHUD_META_KEYS = (
-    "gpu_info",
-    "host",
-    "cache",
-    "model_version",
-    "loaded",
-    "idle_unload_seconds",
-    "last_request_age_seconds",
-    "pool",
-    "video_pool",
-    "compute",
-    "residency",
-)
 
 _HEALTH_TASK_LOCK_KEY = "celery-lock:check-ml-backends-health"
 _GPU_REPAIR_TASK_LOCK_KEY = "celery-lock:repair-gpu-arbiter-resources"
@@ -818,7 +806,7 @@ async def _repair_gpu_arbiter_resources() -> dict:
 
 @celery_app.task(name="app.workers.ml_health.publish_ml_backend_stats")
 def publish_ml_backend_stats() -> dict:
-    """Push an owner-produced PerfHUD snapshot only while a client is subscribed."""
+    """Publish one stats frame only while a client is subscribed."""
 
     return asyncio.run(_publish_stats_async())
 
@@ -839,15 +827,10 @@ async def _publish_stats_async() -> dict:
             snapshots = await backend_control_service(db).stats_snapshots()
 
         now = datetime.now(timezone.utc).isoformat()
-        payload_snapshots = []
-        for snapshot in snapshots:
-            payload = snapshot.model_dump(mode="json")
-            meta = payload.pop("meta", None)
-            if isinstance(meta, dict):
-                for key in _PERFHUD_META_KEYS:
-                    if key in meta:
-                        payload[key] = meta[key]
-            payload_snapshots.append(payload)
+        nodes = stats_node_index(
+            settings.gpu_arbiter_resources_json, settings.ml_stats_backend_nodes_json
+        )
+        payload_snapshots = [stats_payload(snapshot, nodes) for snapshot in snapshots]
         r.publish(
             ML_STATS_CHANNEL,
             json.dumps({"backends": payload_snapshots, "timestamp": now}),

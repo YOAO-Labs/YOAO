@@ -136,6 +136,7 @@ class GpuInfo(BaseModel):
     device_uuid: str | None = None
     mig_uuid: str | None = None
     physical_device_token: str | None = None
+    uuid_source: str | None = None
     memory_used_mb: int | None = None
     memory_total_mb: int | None = None
     memory_free_mb: int | None = None
@@ -399,6 +400,8 @@ class MLBackendStatsBinding(BaseModel):
 class MLBackendStatsSnapshot(BaseModel):
     physical_key: str | None = None
     url_host: str | None = None
+    node_id: str | None = None
+    node_identity_conflict: bool = False
     backend_id: UUID
     backend_name: str | None = None
     bindings: list[MLBackendStatsBinding] = Field(default_factory=list)

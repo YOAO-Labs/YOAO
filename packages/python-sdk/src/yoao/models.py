@@ -521,9 +521,15 @@ class GpuInfo(_SDKModel):
     """ML Backend `/health` 缓存的 GPU 指标 (字段缺失 = backend 未上报)。"""
 
     device_name: str | None = None
+    device_index: int | None = None
+    device_uuid: str | None = None
+    mig_uuid: str | None = None
+    physical_device_token: str | None = None
+    uuid_source: str | None = None
     memory_used_mb: int | None = None
     memory_total_mb: int | None = None
     memory_free_mb: int | None = None
+    process_memory_mb: int | None = None
     gpu_utilization_percent: int | None = None
     gpu_temperature_celsius: int | None = None
     gpu_power_watts: float | None = None
@@ -666,6 +672,8 @@ class MLBackendStatsSnapshot(_SDKModel):
     backend_name: str | None = None
     physical_key: str | None = None
     url_host: str | None = None
+    node_id: str | None = None
+    node_identity_conflict: bool = False
     state: str
     gpu_info: GpuInfo | None = None
     host: HostInfo | None = None

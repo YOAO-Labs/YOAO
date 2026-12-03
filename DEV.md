@@ -11,6 +11,8 @@
 
 改动挂载的 Celery 源码后，重启受影响的消费者；依赖或镜像构建输入改变时需要重建。修改运行配置、应用迁移或使用定时器时，按[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)选择对应步骤。
 
+**性能监控的宿主机归属**：已上报的 GPU 或 MIG UUID 唯一匹配 `GPU_ARBITER_RESOURCES_JSON` 时，性能页使用该资源的 `node_id`。对 CPU 服务或未登记的 GPU，在 `ML_STATS_BACKEND_NODES_JSON` 填写“后端注册 UUID → 节点 ID”的 JSON 对象，格式见 [`.env.example`](.env.example)。同一端点的任一绑定都可用于声明。绑定之间或声明与观测不一致时，端点保留读数，但不归入机器。修改映射后重新创建消费 `default` 队列的 `celery-worker`。
+
 ## 提交前检查
 
 按改动范围选择命令，不用在日常开发库运行会迁移或写数据的测试。

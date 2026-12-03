@@ -498,6 +498,7 @@ def isolated_environment(
         "GPU_ARBITER_MODE": "off",
         "GPU_ARBITER_ROLLOUT_ENABLED": "false",
         "GPU_ARBITER_RESOURCES_JSON": "{}",
+        "ML_STATS_BACKEND_NODES_JSON": "{}",
         "GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE": "",
         **isolated_module_environment(),
         "SMTP_HOST": "",

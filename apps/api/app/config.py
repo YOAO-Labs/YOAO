@@ -572,6 +572,8 @@ class Settings(BaseSettings):
             return [u.strip() for u in v.split(",") if u.strip()]
         return v
 
+    ml_stats_backend_nodes_json: Annotated[str, NoDecode] = "{}"
+
     gpu_arbiter_mode: GPUArbiterMode = GPUArbiterMode.OFF
     gpu_arbiter_rollout_enabled: bool = False
     gpu_arbiter_resources_json: Annotated[str, NoDecode] = "{}"

@@ -29,8 +29,11 @@ def test_parse_frame_stats():
                 {
                     "backend_id": "11111111-1111-1111-1111-111111111111",
                     "backend_name": "sam",
+                    "node_id": "node-a",
                     "state": "connected",
                     "gpu_info": {
+                        "mig_uuid": "MIG-slice",
+                        "process_memory_mb": 0,
                         "gpu_utilization_percent": 73,
                         "memory_used_mb": 100,
                         "memory_total_mb": 200,
@@ -50,6 +53,10 @@ def test_parse_frame_stats():
     s = snaps[0]
     assert isinstance(s, MLBackendStatsSnapshot)
     assert s.backend_name == "sam"
+    assert s.node_id == "node-a"
+    assert s.gpu_info.mig_uuid == "MIG-slice"
+    assert s.gpu_info.device_uuid is None
+    assert s.gpu_info.process_memory_mb == 0
     assert s.gpu_info.gpu_utilization_percent == 73
     assert s.loaded is True
     assert s.pool == {"size": 1, "capacity": 4}

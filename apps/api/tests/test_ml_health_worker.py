@@ -13,6 +13,10 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+from yoao_inference_contract.backend_control import (
+    BackendStatsSnapshot,
+    BackendStatsSnapshotBinding,
+)
 from yoao_protocol_v2.lifecycle import (
     ManagedLifecycleCapabilities,
     managed_lifecycle_capability_sha256,
@@ -1745,13 +1749,58 @@ async def test_stats_publisher_skips_owner_when_no_subscribers(monkeypatch) -> N
     assert calls == {"owner": 0, "closed": 1}
 
 
-async def test_stats_publisher_flattens_owner_metadata_to_legacy_payload(
-    monkeypatch,
-) -> None:
+@pytest.fixture
+def publish_stats_frame(monkeypatch):
     from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
 
     from app.workers import ml_health
 
+    @asynccontextmanager
+    async def session():
+        yield None
+
+    monkeypatch.setattr(ml_health, "task_session", session)
+    monkeypatch.setattr(ml_health.settings, "gpu_arbiter_resources_json", "{}")
+    monkeypatch.setattr(ml_health.settings, "ml_stats_backend_nodes_json", "{}")
+
+    async def publish(*snapshots):
+        redis = MagicMock()
+        redis.__enter__.return_value = redis
+        redis.eval.return_value = 3
+        owner = SimpleNamespace(stats_snapshots=AsyncMock(return_value=snapshots))
+        monkeypatch.setattr(ml_health.redis_sync, "from_url", lambda *a, **kw: redis)
+        monkeypatch.setattr(ml_health, "backend_control_service", lambda _db: owner)
+        result = await ml_health._publish_stats_async()
+        assert result == {"published": len(snapshots), "subscribers": 3}
+        redis.publish.assert_called_once()
+        channel, raw = redis.publish.call_args.args
+        assert channel == "ml-backend-stats:global"
+        return json.loads(raw)
+
+    return publish
+
+
+def _stats_endpoint(backend_id, *, meta=None, aliases=(), state="ok"):
+    return BackendStatsSnapshot(
+        backend_id=backend_id,
+        backend_name="model",
+        physical_key=f"http://ml.local:9000|auth:{backend_id.hex[-8:]}",
+        url_host="ml.local:9000",
+        bindings=tuple(
+            BackendStatsSnapshotBinding(backend_id=alias, backend_name="alias")
+            for alias in aliases
+        ),
+        state=state,
+        meta=meta,
+        timestamp="2026-10-26T00:00:00+00:00",
+    )
+
+
+async def test_stats_publisher_flattens_owner_metadata_to_legacy_payload(
+    publish_stats_frame,
+) -> None:
     backend_id = str(uuid.uuid4())
     bindings = [{"backend_id": str(uuid.uuid4()), "backend_name": "sam2"}]
     timestamp = "2026-10-26T00:00:00+00:00"
@@ -1767,6 +1816,8 @@ async def test_stats_publisher_flattens_owner_metadata_to_legacy_payload(
         "video_pool": {"active_sessions": 0},
         "compute": {"effective_device": "cpu"},
         "residency": {"gpu_loaded": True, "builders": 1},
+        "node_id": "untrusted",
+        "node_identity_conflict": True,
         "unapproved_owner_field": "must not be published",
     }
     snapshot = _WorkerReply(
@@ -1786,59 +1837,217 @@ async def test_stats_publisher_flattens_owner_metadata_to_legacy_payload(
         "backend_name": "sam2",
         "bindings": bindings,
         "state": "ok",
+        "node_id": None,
         "timestamp": timestamp,
         **{
-            key: value for key, value in meta.items() if key != "unapproved_owner_field"
+            key: value
+            for key, value in meta.items()
+            if key
+            not in {"unapproved_owner_field", "node_id", "node_identity_conflict"}
         },
     }
-    redis_calls = []
-    owner_calls = []
+    frame = await publish_stats_frame(snapshot)
+    assert frame["backends"] == [expected_snapshot]
+    assert frame["timestamp"]
 
-    class FakeRedis:
-        def eval(self, _script, count, key):
-            assert count == 1
-            assert key == "ml-backend-stats:leases"
-            return 3
 
-        def __enter__(self):
-            return self
+async def test_stats_publisher_uses_registry_and_binding_ids_not_endpoint_addresses(
+    publish_stats_frame, monkeypatch
+) -> None:
+    from app.config import settings
 
-        def __exit__(self, *_args):
-            self.close()
-
-        def publish(self, channel, payload):
-            redis_calls.append((channel, json.loads(payload)))
-
-        def close(self):
-            pass
-
-    @asynccontextmanager
-    async def fake_session():
-        yield object()
-
-    class FakeControl:
-        async def stats_snapshots(self):
-            owner_calls.append("stats")
-            return (snapshot,)
-
+    cpu, gpu, missing, conflicted, alias = (uuid.uuid4() for _ in range(5))
     monkeypatch.setattr(
-        ml_health.redis_sync, "from_url", lambda *_args, **_kwargs: FakeRedis()
+        settings,
+        "ml_stats_backend_nodes_json",
+        json.dumps(
+            {str(alias): "rack-a", str(gpu): "rack-a", str(conflicted): "rack-b"}
+        ),
     )
-    monkeypatch.setattr(ml_health, "task_session", fake_session)
-    monkeypatch.setattr(ml_health, "backend_control_service", lambda _db: FakeControl())
+    host = {"container_cpu_percent": 0, "container_memory_percent": 20}
+    frame = await publish_stats_frame(
+        _stats_endpoint(cpu, aliases=(alias,), meta={"host": host}),
+        _stats_endpoint(gpu, meta={"gpu_info": {"device_uuid": "GPU-unregistered"}}),
+        _stats_endpoint(
+            missing,
+            meta={"residency": {"identity": {"gpu_resource_id": "rack-a/GPU-a"}}},
+        ),
+        _stats_endpoint(conflicted, aliases=(alias,), state="error"),
+    )
+    rows = frame["backends"]
+    assert [row["node_id"] for row in rows] == ["rack-a", "rack-a", None, None]
+    assert rows[0]["host"] == host
+    assert rows[0]["bindings"][0]["backend_id"] == str(alias)
+    assert rows[1]["gpu_info"]["device_uuid"] == "GPU-unregistered"
+    assert "node_identity_conflict" not in rows[2]
+    assert rows[3]["node_identity_conflict"] is True
+    assert rows[3]["state"] == "error"
 
-    result = await ml_health._publish_stats_async()
 
-    assert result == {"published": 1, "subscribers": 3}
-    assert owner_calls == ["stats"]
-    assert redis_calls[0][0] == "ml-backend-stats:global"
-    published = redis_calls[0][1]["backends"][0]
-    assert redis_calls[0][1]["backends"] == [expected_snapshot]
-    assert "meta" not in published
-    assert "unapproved_owner_field" not in published
-    assert published["loaded"] is False
-    assert published["residency"]["gpu_loaded"] is True
-    assert redis_calls[0][1]["timestamp"]
+async def test_stats_publisher_rejects_conflicting_hardware_without_losing_peer(
+    publish_stats_frame, monkeypatch
+) -> None:
+    from app.config import settings
+
+    _install_gpu_resources(
+        monkeypatch,
+        "rack-a/GPU-shared",
+        "rack-b/MIG-slice",
+        "rack-a/GPU-duplicate",
+        "rack-b/GPU-DUPLICATE",
+        "rack-b/index:0",
+    )
+    peer, mismatch, mixed, duplicate, index = (uuid.uuid4() for _ in range(5))
+    monkeypatch.setattr(
+        settings, "ml_stats_backend_nodes_json", json.dumps({str(mismatch): "rack-b"})
+    )
+    metrics = {
+        "device_uuid": "GPU-SHARED",
+        "memory_used_mb": 400,
+        "process_memory_mb": 0,
+    }
+    frame = await publish_stats_frame(
+        _stats_endpoint(peer, meta={"gpu_info": metrics}),
+        _stats_endpoint(mismatch, meta={"gpu_info": metrics}),
+        _stats_endpoint(mixed, meta={"gpu_info": {**metrics, "mig_uuid": "MIG-slice"}}),
+        _stats_endpoint(duplicate, meta={"gpu_info": {"device_uuid": "GPU-duplicate"}}),
+        _stats_endpoint(
+            index,
+            meta={"gpu_info": {"device_index": 0, "physical_device_token": "index:0"}},
+        ),
+    )
+    rows = frame["backends"]
+    assert [row["node_id"] for row in rows] == ["rack-a", None, None, None, None]
+    assert [row.get("node_identity_conflict") for row in rows] == [
+        None,
+        True,
+        True,
+        True,
+        None,
+    ]
+    assert rows[0]["gpu_info"] == rows[1]["gpu_info"] == metrics
+    assert rows[1]["backend_id"] == str(mismatch)
+
+
+@pytest.mark.parametrize(
+    ("identity", "expected"),
+    [
+        ({"device_uuid": "GPU-card", "physical_device_token": "GPU-card"}, {}),
+        ({"mig_uuid": "MIG-slice", "physical_device_token": "MIG-slice"}, {}),
+        ({"device_uuid": "GPU-card", "uuid_source": "configured"}, {}),
+        ({"device_uuid": "MIG-slice"}, {"mig_uuid": "MIG-slice"}),
+        ({"mig_uuid": "MIG-slice"}, {"mig_uuid": "MIG-slice"}),
+        (
+            {"device_uuid": "GPU-card", "mig_uuid": "MIG-slice"},
+            {"device_uuid": "GPU-card", "mig_uuid": "MIG-slice"},
+        ),
+        (
+            {
+                "mig_uuid": "MIG-slice",
+                "physical_device_token": "MIG-slice",
+                "uuid_source": "observed",
+            },
+            {"mig_uuid": "MIG-slice"},
+        ),
+        (
+            {
+                "device_uuid": "GPU-card",
+                "physical_device_token": "GPU-card",
+                "uuid_source": "observed",
+            },
+            {"device_uuid": "GPU-card"},
+        ),
+        (
+            {
+                "device_uuid": "GPU-card",
+                "driver_version": "535",
+                "total_memory_mb": 24000,
+            },
+            {"device_uuid": "GPU-card"},
+        ),
+    ],
+)
+async def test_stats_publisher_keeps_observations_not_selector_echoes(
+    publish_stats_frame, monkeypatch, identity, expected
+) -> None:
+    _install_gpu_resources(monkeypatch, "rack-a/GPU-card", "rack-a/MIG-slice")
+    metrics = {
+        "memory_used_mb": 200,
+        "process_memory_mb": 0,
+        "gpu_temperature_celsius": 40,
+        "gpu_power_watts": 30,
+    }
+    frame = await publish_stats_frame(
+        _stats_endpoint(uuid.uuid4(), meta={"gpu_info": {**identity, **metrics}})
+    )
+    row = frame["backends"][0]
+    gpu = row["gpu_info"]
+    assert {k: gpu[k] for k in ("device_uuid", "mig_uuid") if k in gpu} == expected
+    assert row["node_id"] == ("rack-a" if expected else None)
+    assert "node_identity_conflict" not in row
+    assert gpu["memory_used_mb"] == 200 and gpu["process_memory_mb"] == 0
+    if "physical_device_token" in identity:
+        assert gpu["physical_device_token"] == identity["physical_device_token"]
+    if "MIG-slice" in identity.values():
+        assert "gpu_temperature_celsius" not in gpu and "gpu_power_watts" not in gpu
+    else:
+        assert gpu["gpu_temperature_celsius"] == 40 and gpu["gpu_power_watts"] == 30
+
+
+async def test_stats_publisher_rejects_a_slice_reporting_another_parent(
+    publish_stats_frame, monkeypatch
+) -> None:
+    _install_gpu_resources(monkeypatch, "rack-a/GPU-card")
+    gpu = {
+        "device_uuid": "GPU-card",
+        "mig_uuid": "MIG-GPU-other/1/2",
+        "process_memory_mb": 0,
+    }
+    frame = await publish_stats_frame(
+        _stats_endpoint(uuid.uuid4(), meta={"gpu_info": gpu})
+    )
+    (row,) = frame["backends"]
+    assert row["node_id"] is None
+    assert row["node_identity_conflict"] is True
+    assert row["gpu_info"] == {"process_memory_mb": 0}
+
+
+async def test_stats_publisher_rejects_ambiguous_json_binding(
+    publish_stats_frame, monkeypatch
+) -> None:
+    from app.config import settings
+
+    backend = uuid.uuid4()
+    monkeypatch.setattr(
+        settings,
+        "ml_stats_backend_nodes_json",
+        f'{{"{backend}":"rack-a","{str(backend).upper()}":"rack-b"}}',
+    )
+    frame = await publish_stats_frame(_stats_endpoint(backend, meta={"loaded": False}))
+    (row,) = frame["backends"]
+    assert row["node_id"] is None and row["node_identity_conflict"] is True
+    assert row["loaded"] is False
+
+
+async def test_stats_publisher_keeps_metrics_if_operator_mapping_is_invalid(
+    publish_stats_frame, monkeypatch
+) -> None:
+    from app.config import Settings, settings
+
+    _install_gpu_resources(monkeypatch, "rack-a/GPU-card")
+    monkeypatch.setenv(
+        "ML_STATS_BACKEND_NODES_JSON", '{"not-a-registry-uuid":"rack-b"}'
+    )
+    override = Settings(_env_file=None).ml_stats_backend_nodes_json
+    monkeypatch.setattr(settings, "ml_stats_backend_nodes_json", override)
+    gpu = {"device_uuid": "GPU-card", "memory_free_mb": 0}
+    frame = await publish_stats_frame(
+        _stats_endpoint(uuid.uuid4(), meta={"gpu_info": gpu})
+    )
+    (row,) = frame["backends"]
+    assert row["gpu_info"] == gpu
+    assert row["node_id"] is None
+    assert "node_identity_conflict" not in row
 
 
 async def test_health_sweep_uses_public_topology_ids_and_isolates_failures(
