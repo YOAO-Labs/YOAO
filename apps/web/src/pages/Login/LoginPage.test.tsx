@@ -86,8 +86,8 @@ describe("LoginPage", () => {
 
   it("未登录 → 渲染登录表单", () => {
     renderUI();
-    expect(screen.getByPlaceholderText("输入账号或邮箱")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("••••••••")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "账号" })).toBeInTheDocument();
+    expect(screen.getByLabelText("密码")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "登录" })).toBeInTheDocument();
   });
 
@@ -223,16 +223,21 @@ describe("LoginPage", () => {
     const btn = screen.getByText("重新发送验证邮件");
     fireEvent.click(btn);
     expect(mockResend.mutate).toHaveBeenCalledWith("unverified@test.com", expect.any(Object));
+    act(() => mockResend.mutate.mock.lastCall[1].onSuccess());
+    expect(screen.getByRole("status")).toHaveTextContent("验证邮件已重新发送");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("eye toggle 切换密码可见性", () => {
+  it("用命名按钮显示或隐藏密码，不改变已输入的值", () => {
     renderUI();
-    const pwd = screen.getByPlaceholderText("••••••••") as HTMLInputElement;
+    const pwd = screen.getByLabelText<HTMLInputElement>("密码");
+    fireEvent.change(pwd, { target: { value: "example" } });
     expect(pwd.type).toBe("password");
-    const buttons = document.querySelectorAll("button");
-    const eyeBtn = Array.from(buttons).find((b) => b.getAttribute("type") === "button")!;
-    fireEvent.click(eyeBtn);
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
     expect(pwd.type).toBe("text");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    expect(pwd.type).toBe("password");
+    expect(pwd).toHaveValue("example");
   });
 
   it("open_registration_enabled=true → 显示「立即注册」链接", () => {

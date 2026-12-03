@@ -61,7 +61,7 @@ export function EmployeeDashboard() {
               查看标注批次
             </Link>
             <Link to="/review" className={buttonVariants({ variant: "outline" })}>
-              审核列表
+              查看审核批次
             </Link>
           </>
         }

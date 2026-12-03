@@ -62,10 +62,14 @@ export function ForgotPasswordPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit}>
-              <label className="mb-1.5 block text-sm font-medium text-muted-foreground">
+              <label
+                htmlFor="recovery-email"
+                className="mb-1.5 block text-sm font-medium text-muted-foreground"
+              >
                 邮箱地址
               </label>
               <Input
+                id="recovery-email"
                 type="email"
                 autoComplete="email"
                 placeholder="your@company.com"

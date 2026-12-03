@@ -108,7 +108,7 @@ export function LoginPage() {
           <h1 className="mb-1 text-center text-lg font-semibold">登录</h1>
           <p className="mb-6 text-center text-sm text-body">使用工作账号登录标注平台</p>
 
-          {login.isError && (
+          {login.isError && !(unverified && resendDone) && (
             <div
               role="alert"
               className="mb-4 flex items-center gap-2 border-l-2 border-status-danger pl-3 text-sm text-status-danger"
@@ -120,27 +120,32 @@ export function LoginPage() {
             </div>
           )}
 
-          {unverified && (
-            <div className="mb-4 flex items-center gap-2 border-l-2 border-status-danger pl-3 text-sm text-status-danger">
-              {resendDone ? (
-                "验证邮件已重新发送，请查收邮箱"
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleResend}
-                  disabled={resend.isPending}
-                  className="appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
-                >
-                  {resend.isPending ? "发送中…" : "重新发送验证邮件"}
-                </button>
-              )}
-            </div>
-          )}
+          {unverified &&
+            (resendDone ? (
+              <p role="status" className="mb-4 text-sm text-status-success">
+                验证邮件已重新发送，请查收邮箱
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resend.isPending}
+                className="mb-4 text-sm text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
+              >
+                {resend.isPending ? "发送中…" : "重新发送验证邮件"}
+              </button>
+            ))}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-muted-foreground">账号</label>
+              <label
+                htmlFor="login-account"
+                className="mb-1.5 block text-sm font-medium text-muted-foreground"
+              >
+                账号
+              </label>
               <Input
+                id="login-account"
                 type="text"
                 autoComplete="username"
                 placeholder="输入账号或邮箱"
@@ -151,9 +156,15 @@ export function LoginPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-muted-foreground">密码</label>
+              <label
+                htmlFor="login-password"
+                className="mb-1.5 block text-sm font-medium text-muted-foreground"
+              >
+                密码
+              </label>
               <div className="relative">
                 <Input
+                  id="login-password"
                   type={showPwd ? "text" : "password"}
                   autoComplete="current-password"
                   placeholder="••••••••"
@@ -164,8 +175,9 @@ export function LoginPage() {
                 />
                 <button
                   type="button"
+                  aria-label={showPwd ? "隐藏密码" : "显示密码"}
                   onClick={() => setShowPwd((v) => !v)}
-                  className="absolute right-2.5 top-1/2 flex -translate-y-1/2 appearance-none items-center border-0 bg-transparent p-0.5 text-muted-foreground hover:text-foreground"
+                  className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <Icon name={showPwd ? "eyeOff" : "eye"} size={14} />
                 </button>

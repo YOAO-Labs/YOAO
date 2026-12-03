@@ -38,18 +38,11 @@ const ICON_BTN_CLASS =
   "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96]";
 
 interface TopBarProps {
-  workspace: string;
-  onWorkspaceChange?: () => void;
   showHamburger?: boolean;
   onOpenDrawer?: () => void;
 }
 
-export function TopBar({
-  workspace,
-  onWorkspaceChange,
-  showHamburger = false,
-  onOpenDrawer,
-}: TopBarProps) {
+export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
   const user = useAuthStore((s) => s.user);
   const perfHudVisible = usePerfHudStore((s) => s.visible);
   const logout = useLogout();
@@ -131,17 +124,9 @@ export function TopBar({
               v{appVersion}
             </button>
           </div>
-          <div
-            onClick={onWorkspaceChange}
-            className={clsx(
-              "flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-muted py-1 pl-2 pr-2.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.98]",
-              showHamburger && "hidden",
-            )}
-          >
-            <span className="size-1.5 rounded-full bg-positive" />
-            <span>{workspace}</span>
-            <Icon name="chevDown" size={12} />
-          </div>
+          {!showHamburger && (
+            <span className="whitespace-nowrap text-xs text-muted-foreground">默认工作区</span>
+          )}
         </div>
 
         <div className={showHamburger ? "shrink-0" : "flex min-w-0 flex-1 justify-center px-3"}>

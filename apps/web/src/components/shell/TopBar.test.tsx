@@ -62,10 +62,9 @@ function renderTopBar(compact = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const router = createMemoryRouter(
-    [{ path: "*", element: <TopBar workspace="测试工作区" showHamburger={compact} /> }],
-    { initialEntries: [start] },
-  );
+  const router = createMemoryRouter([{ path: "*", element: <TopBar showHamburger={compact} /> }], {
+    initialEntries: [start],
+  });
   const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

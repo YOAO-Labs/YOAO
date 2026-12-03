@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useAuthStore } from "../authStore";
-import { useAppStore } from "../appStore";
 import { useBugDrawerStore } from "../bugDrawerStore";
 import type { MeResponse } from "@/api/auth";
 
@@ -43,12 +42,6 @@ describe("authStore", () => {
     expect(useAuthStore.getState().token).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
     expect(localStorage.getItem("token")).toBeNull();
-  });
-});
-
-describe("appStore", () => {
-  it("默认 workspace 已设", () => {
-    expect(useAppStore.getState().workspace).toBe("默认工作区");
   });
 });
 

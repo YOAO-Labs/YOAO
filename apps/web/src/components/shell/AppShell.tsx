@@ -5,13 +5,11 @@ import { Sidebar } from "@/components/shell/Sidebar";
 import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
 import { PerfHud, usePerfHudStore } from "@/components/PerfHud";
 import { Toaster } from "@/components/shadcn/ui/sonner";
-import { useToastStore } from "@/components/ui/Toast";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { BugReportFAB } from "@/components/bugreport/BugReportFAB";
 import { PageLoader } from "@/components/PageLoader";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useAppStore } from "@/stores/appStore";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 import { initBugReportCapture, patchFetchForBugCapture } from "@/utils/bugReportCapture";
 import styles from "@/App.module.css";
@@ -21,8 +19,6 @@ const BugReportDrawer = lazy(() =>
 );
 
 export function AppShell() {
-  const workspace = useAppStore((s) => s.workspace);
-  const pushToast = useToastStore((s) => s.push);
   const compact = useMediaQuery("(max-width: 1023px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
@@ -52,12 +48,7 @@ export function AppShell() {
 
   return (
     <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
-      <TopBar
-        workspace={workspace}
-        onWorkspaceChange={() => pushToast({ msg: "切换工作区面板已展开" })}
-        showHamburger={compact}
-        onOpenDrawer={() => setDrawerOpen(true)}
-      />
+      <TopBar showHamburger={compact} onOpenDrawer={() => setDrawerOpen(true)} />
       {compact ? (
         <>
           <aside className={styles.hiddenSidebarSlot} aria-hidden="true" />

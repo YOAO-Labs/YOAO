@@ -168,14 +168,6 @@ export function ReviewerDashboard() {
           onRetry={() => void statsQuery.refetch()}
         />
       )}
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <p className="m-0 text-sm text-muted-foreground">审核标注质量，确保数据准确性</p>
-        <Button variant="primary" size="sm" onClick={() => navigate("/review")}>
-          <Icon name="check" size={13} />
-          进入审核页面
-        </Button>
-      </div>
-
       {(stats.pending_tasks.length > 0 || (stats.reviewing_batches?.length ?? 0) > 0) && (
         <section className="mb-4" aria-labelledby="review-priorities-title">
           <div className={CARD_HEADER_PLAIN}>

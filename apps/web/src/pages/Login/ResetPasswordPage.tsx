@@ -61,10 +61,15 @@ export function ResetPasswordPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit}>
-              <label className="mb-1.5 block text-sm font-medium text-muted-foreground">
-                新密码（至少 8 位，需含大小写字母和数字）
+              <label
+                htmlFor="reset-password"
+                className="mb-1.5 block text-sm font-medium text-muted-foreground"
+              >
+                新密码
               </label>
               <Input
+                id="reset-password"
+                aria-describedby="reset-password-requirements"
                 type="password"
                 autoComplete="new-password"
                 placeholder="••••••••"
@@ -74,6 +79,9 @@ export function ResetPasswordPage() {
                 minLength={8}
                 maxLength={128}
               />
+              <p id="reset-password-requirements" className="mt-1.5 text-xs text-muted-foreground">
+                至少 8 位，需含大小写字母和数字
+              </p>
               {password && (
                 <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
                   {getPasswordRequirements(password).map((rule) => (
@@ -87,10 +95,16 @@ export function ResetPasswordPage() {
                 </div>
               )}
 
-              <label className="mb-1.5 mt-3.5 block text-sm font-medium text-muted-foreground">
+              <label
+                htmlFor="reset-confirm"
+                className="mb-1.5 mt-3.5 block text-sm font-medium text-muted-foreground"
+              >
                 确认密码
               </label>
               <Input
+                id="reset-confirm"
+                aria-invalid={!!mismatch}
+                aria-describedby={mismatch ? "reset-mismatch" : undefined}
                 type="password"
                 autoComplete="new-password"
                 placeholder="••••••••"
@@ -99,7 +113,11 @@ export function ResetPasswordPage() {
                 required
                 maxLength={128}
               />
-              {mismatch && <div className="mt-2 text-sm text-status-danger">两次密码不一致</div>}
+              {mismatch && (
+                <p id="reset-mismatch" className="mt-2 text-sm text-status-danger">
+                  两次密码不一致
+                </p>
+              )}
               {error && <div className="mt-2 text-sm text-status-danger">{error}</div>}
               <Button
                 type="submit"

@@ -28,7 +28,7 @@ describe("ForgotPasswordPage", () => {
 
   it("初始 → 渲染表单", () => {
     renderUI();
-    expect(screen.getByPlaceholderText("your@company.com")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "邮箱地址" })).toBeInTheDocument();
     expect(screen.getByText("发送重置链接")).toBeInTheDocument();
   });
 
@@ -86,19 +86,18 @@ describe("ResetPasswordPage", () => {
 
   it("有 token → 渲染表单", () => {
     renderUI();
-    const pwdInputs = document.querySelectorAll('input[type="password"]');
-    expect(pwdInputs.length).toBe(2);
+    expect(screen.getByLabelText("新密码")).toHaveAccessibleDescription(/至少 8 位/);
+    expect(screen.getByLabelText("确认密码")).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: "重置密码" })).toBeInTheDocument();
   });
 
   it("两次密码不一致 → 显示提示 + 按钮 disabled", () => {
     renderUI();
-    const pwds = document.querySelectorAll(
-      'input[type="password"]',
-    ) as NodeListOf<HTMLInputElement>;
-    fireEvent.change(pwds[0], { target: { value: "Abcdef12" } });
-    fireEvent.change(pwds[1], { target: { value: "Different1" } });
-    expect(screen.getByText("两次密码不一致")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "Abcdef12" } });
+    const confirm = screen.getByLabelText("确认密码");
+    fireEvent.change(confirm, { target: { value: "Different1" } });
+    expect(confirm).toBeInvalid();
+    expect(confirm).toHaveAccessibleDescription("两次密码不一致");
     const btn = screen
       .getByRole("button", { name: "重置密码" })
       .closest("button") as HTMLButtonElement;
