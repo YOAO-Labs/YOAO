@@ -3,9 +3,12 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, type MouseEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { AnnotatorDashboardStats } from "@/api/dashboard";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
@@ -108,12 +111,6 @@ function RefreshNotice({
 export function AnnotatorDashboard() {
   const statsQuery = useAnnotatorStats();
   const batchesQuery = useMyBatches();
-  const stats = statsQuery.data;
-  const hasStatsData = statsQuery.data !== undefined;
-  const statsLoading = statsQuery.isLoading && !hasStatsData;
-  const statsInitialPaused = isInitialQueryPaused(statsQuery, hasStatsData);
-  const statsRefreshPaused = isRefreshQueryPaused(statsQuery, hasStatsData);
-  const statsInitialError = statsQuery.isError && !hasStatsData;
   const projectsQuery = useProjects();
   const myProjects = useMemo(
     () => (projectsQuery.data ?? []).filter((project) => project.my_project_role === "annotator"),
@@ -148,201 +145,40 @@ export function AnnotatorDashboard() {
     [myBatches, sortedProjects],
   );
 
-  if (statsInitialPaused) {
-    return <QueryPausedState resource="标注统计" />;
-  }
-
-  if (statsInitialError) {
-    return (
-      <QueryErrorState
-        resource="标注统计"
-        error={statsQuery.error}
-        onRetry={() => void statsQuery.refetch()}
-      />
-    );
-  }
-
-  if (statsLoading || !stats) {
-    return <div className="px-7 py-15 text-center text-muted-foreground">加载中...</div>;
-  }
-
-  const weeklyTarget = stats.weekly_target ?? 200;
-  const weeklyPct = Math.min(Math.round((stats.weekly_completed / weeklyTarget) * 100), 100);
+  const rejectedCount = statsQuery.data?.rejected_tasks_count ?? 0;
   const noProjects = myProjects.length === 0;
-  const trendPct = stats.weekly_compare_pct ?? undefined;
 
   return (
     <>
-      {statsRefreshPaused && <QueryPausedNotice resource="标注统计" />}
-      {statsQuery.isError && hasStatsData && (
-        <RefreshNotice
-          resource="标注统计"
-          error={statsQuery.error}
-          onRetry={() => void statsQuery.refetch()}
-        />
-      )}
-      <div className="mb-3 flex items-center justify-between">
-        <p className="m-0 text-sm text-muted-foreground">查看任务进度，高效完成标注工作</p>
-        <Button variant="primary" size="sm" onClick={() => navigate("/annotate")}>
-          <Icon name="target" size={13} />
-          进入标注页面
-        </Button>
-      </div>
-
-      {(stats.rejected_tasks_count ?? 0) > 0 && (
-        <div className="mb-4 flex items-center gap-3 rounded-md border border-rose-500/30 bg-status-danger-soft px-4 py-3">
+      {rejectedCount > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 border-l-2 border-status-danger px-4 py-3">
           <Icon name="warning" size={16} className="shrink-0 text-status-danger" />
-          <div className="flex-1">
+          <div className="min-w-0 flex-[1_1_14rem]">
             <span className="text-sm font-semibold text-status-danger">
-              {stats.rejected_tasks_count} 个任务被退回，需重做
+              {rejectedCount} 个任务被退回，需重做
             </span>
-            <span className="ml-2 text-xs text-muted-foreground">
-              请进入工作台查看退回原因并重新提交
+            <span className="mt-1 block text-xs text-muted-foreground">
+              打开退回批次，查看原因后修改并重新提交。
             </span>
           </div>
-          <Button size="sm" variant="danger" onClick={() => navigate("/annotate?status=rejected")}>
-            进入工作台
-          </Button>
+          <Link
+            to="/annotate?status=rejected"
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            查看退回批次
+          </Link>
         </div>
       )}
 
-      {checklistProject && batchesQuery.data !== undefined && (
-        <div className="mb-4 grid gap-3">
-          <StartChecklistCard project={checklistProject} batches={myBatches} />
-          <WorkPriorityCard projects={sortedProjects} batches={myBatches} />
-        </div>
+      {batchesQuery.data !== undefined && (
+        <WorkPriorityCard projects={sortedProjects} batches={myBatches} />
       )}
-
-      <SectionDivider label="产能" hint="完成数 / 单题耗时" />
-      <StatStrip>
-        <StatCard icon="flag" label="待标任务" value={stats.assigned_tasks} />
-        <StatCard icon="check" label="今日完成" value={stats.today_completed} />
-        <StatCard
-          icon="activity"
-          label="本周完成"
-          value={stats.weekly_completed}
-          trend={trendPct}
-          hint={`目标 ${weeklyTarget}`}
-          sparkValues={stats.daily_counts}
-        />
-        <StatCard
-          icon="clock"
-          label="平均单题耗时"
-          value={formatMs(stats.median_duration_ms)}
-          hint="中位 / 30 天"
-        />
-      </StatStrip>
-
-      <SectionDivider label="质量" hint="原创比例 / 退回率 / 重审次数" />
-      <StatStrip className="lg:grid-cols-3">
-        <StatCard icon="sparkles" label="原创比例" value={`${stats.personal_accuracy}%`} />
-        <StatCard
-          icon="alert-triangle"
-          label="被退回率"
-          value={stats.rejected_rate == null ? "—" : `${stats.rejected_rate}%`}
-          hint="所有提交"
-        />
-        <StatCard
-          icon="rotate-ccw"
-          label="重审次数 avg"
-          value={stats.reopened_avg == null ? "—" : stats.reopened_avg.toFixed(2)}
-          hint="人均"
-        />
-      </StatStrip>
-
-      <SectionDivider label="投入" hint="活跃时长 / 连续天数" />
-      <StatStrip className="lg:grid-cols-3">
-        <StatCard
-          icon="clock"
-          label="今日活跃时长"
-          value={stats.active_minutes_today == null ? "—" : `${stats.active_minutes_today}m`}
-          hint="任务事件"
-        />
-        <StatCard
-          icon="flame"
-          label="连续标注天数"
-          value={stats.streak_days == null ? "—" : `${stats.streak_days}天`}
-          hint="任务事件"
-        />
-        <StatCard icon="layers" label="累计标注" value={stats.total_completed} />
-      </StatStrip>
-
-      <div className="mt-4">
-        <Card>
-          <div className={CARD_HEADER_PLAIN}>
-            <h3 className={CARD_TITLE}>今日专注时段分布</h3>
-            <p className="mt-1 text-xs text-muted-foreground">按小时聚合的标注分钟数（0-23 时）</p>
-          </div>
-          <div className="px-4 py-5">
-            <Histogram
-              values={stats.hour_buckets ?? Array(24).fill(0)}
-              height={80}
-              xLabels={["00:00", ...Array(22).fill(""), "23:00"]}
-            />
-          </div>
-        </Card>
-      </div>
-
-      <div className="h-4" />
       <MyBatchesCard />
-
-      <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3">
-        <Card>
-          <div className={CARD_HEADER_PLAIN}>
-            <h3 className={CARD_TITLE}>近 7 天标注趋势</h3>
-          </div>
-          <div className="px-4 py-5">
-            <Sparkline
-              values={stats.daily_counts}
-              color="var(--sc-chart-1)"
-              width={480}
-              height={80}
-            />
-            <div className="mt-2 flex justify-between text-xs text-muted-foreground">
-              <span>7 天前</span>
-              <span>今天</span>
-            </div>
-          </div>
-        </Card>
-
-        <Card>
-          <div className={CARD_HEADER_PLAIN}>
-            <h3 className={CARD_TITLE}>本周目标进度</h3>
-          </div>
-          <div className="p-5 text-center">
-            <div className="relative mx-auto mb-4 size-[120px]">
-              <svg viewBox="0 0 120 120" width={120} height={120}>
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="52"
-                  fill="none"
-                  stroke="var(--sc-border)"
-                  strokeWidth="8"
-                />
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="52"
-                  fill="none"
-                  stroke="var(--sc-chart-1)"
-                  strokeWidth="8"
-                  strokeLinecap="round"
-                  strokeDasharray={`${weeklyPct * 3.27} ${327 - weeklyPct * 3.27}`}
-                  transform="rotate(-90 60 60)"
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-stat font-semibold">{weeklyPct}%</span>
-                <span className="text-xs text-muted-foreground">完成率</span>
-              </div>
-            </div>
-            <div className="text-sm text-muted-foreground">
-              {stats.weekly_completed} / {weeklyTarget} 个标注
-            </div>
-          </div>
-        </Card>
-      </div>
+      {checklistProject && batchesQuery.data !== undefined && (
+        <div className="mt-4">
+          <StartChecklistCard project={checklistProject} batches={myBatches} />
+        </div>
+      )}
 
       <div className="mt-4">
         <Card>
@@ -454,6 +290,181 @@ export function AnnotatorDashboard() {
             onPageChange={projectPagination.setPage}
             onPageSizeChange={projectPagination.setPageSize}
           />
+        </Card>
+      </div>
+      <details className="mt-4">
+        <summary className="cursor-pointer py-3 text-sm font-semibold">工作统计</summary>
+        <WorkStats statsQuery={statsQuery} />
+      </details>
+    </>
+  );
+}
+
+function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboardStats> }) {
+  const stats = statsQuery.data;
+  const hasStatsData = statsQuery.data !== undefined;
+  const statsLoading = statsQuery.isLoading && !hasStatsData;
+  const statsInitialPaused = isInitialQueryPaused(statsQuery, hasStatsData);
+  const statsRefreshPaused = isRefreshQueryPaused(statsQuery, hasStatsData);
+  const statsInitialError = statsQuery.isError && !hasStatsData;
+
+  if (statsInitialPaused) {
+    return <QueryPausedState resource="标注统计" />;
+  }
+
+  if (statsInitialError) {
+    return (
+      <QueryErrorState
+        resource="标注统计"
+        error={statsQuery.error}
+        onRetry={() => void statsQuery.refetch()}
+      />
+    );
+  }
+
+  if (statsLoading || !stats) {
+    return <div className="px-7 py-15 text-center text-muted-foreground">加载中...</div>;
+  }
+
+  const weeklyTarget = stats.weekly_target ?? 200;
+  const weeklyPct = Math.min(Math.round((stats.weekly_completed / weeklyTarget) * 100), 100);
+  const trendPct = stats.weekly_compare_pct ?? undefined;
+
+  return (
+    <>
+      {statsRefreshPaused && <QueryPausedNotice resource="标注统计" />}
+      {statsQuery.isError && hasStatsData && (
+        <RefreshNotice
+          resource="标注统计"
+          error={statsQuery.error}
+          onRetry={() => void statsQuery.refetch()}
+        />
+      )}
+      <SectionDivider label="产能" hint="完成数 / 单题耗时" />
+      <StatStrip>
+        <StatCard icon="flag" label="待标任务" value={stats.assigned_tasks} />
+        <StatCard icon="check" label="今日完成" value={stats.today_completed} />
+        <StatCard
+          icon="activity"
+          label="本周完成"
+          value={stats.weekly_completed}
+          trend={trendPct}
+          hint={`目标 ${weeklyTarget}`}
+          sparkValues={stats.daily_counts}
+        />
+        <StatCard
+          icon="clock"
+          label="平均单题耗时"
+          value={formatMs(stats.median_duration_ms)}
+          hint="中位 / 30 天"
+        />
+      </StatStrip>
+
+      <SectionDivider label="质量" hint="原创比例 / 退回率 / 重审次数" />
+      <StatStrip className="lg:grid-cols-3">
+        <StatCard icon="sparkles" label="原创比例" value={`${stats.personal_accuracy}%`} />
+        <StatCard
+          icon="alert-triangle"
+          label="被退回率"
+          value={stats.rejected_rate == null ? "—" : `${stats.rejected_rate}%`}
+          hint="所有提交"
+        />
+        <StatCard
+          icon="rotate-ccw"
+          label="重审次数 avg"
+          value={stats.reopened_avg == null ? "—" : stats.reopened_avg.toFixed(2)}
+          hint="人均"
+        />
+      </StatStrip>
+
+      <SectionDivider label="投入" hint="活跃时长 / 连续天数" />
+      <StatStrip className="lg:grid-cols-3">
+        <StatCard
+          icon="clock"
+          label="今日活跃时长"
+          value={stats.active_minutes_today == null ? "—" : `${stats.active_minutes_today}m`}
+          hint="任务事件"
+        />
+        <StatCard
+          icon="flame"
+          label="连续标注天数"
+          value={stats.streak_days == null ? "—" : `${stats.streak_days}天`}
+          hint="任务事件"
+        />
+        <StatCard icon="layers" label="累计标注" value={stats.total_completed} />
+      </StatStrip>
+
+      <div className="mt-4">
+        <Card>
+          <div className={CARD_HEADER_PLAIN}>
+            <h3 className={CARD_TITLE}>今日专注时段分布</h3>
+            <p className="mt-1 text-xs text-muted-foreground">按小时聚合的标注分钟数（0-23 时）</p>
+          </div>
+          <div className="px-4 py-5">
+            <Histogram
+              values={stats.hour_buckets ?? Array(24).fill(0)}
+              height={80}
+              xLabels={["00:00", ...Array(22).fill(""), "23:00"]}
+            />
+          </div>
+        </Card>
+      </div>
+
+      <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-3">
+        <Card>
+          <div className={CARD_HEADER_PLAIN}>
+            <h3 className={CARD_TITLE}>近 7 天标注趋势</h3>
+          </div>
+          <div className="px-4 py-5">
+            <Sparkline
+              values={stats.daily_counts}
+              color="var(--sc-chart-1)"
+              width={480}
+              height={80}
+            />
+            <div className="mt-2 flex justify-between text-xs text-muted-foreground">
+              <span>7 天前</span>
+              <span>今天</span>
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <div className={CARD_HEADER_PLAIN}>
+            <h3 className={CARD_TITLE}>本周目标进度</h3>
+          </div>
+          <div className="p-5 text-center">
+            <div className="relative mx-auto mb-4 size-[120px]">
+              <svg viewBox="0 0 120 120" width={120} height={120}>
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="52"
+                  fill="none"
+                  stroke="var(--sc-border)"
+                  strokeWidth="8"
+                />
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="52"
+                  fill="none"
+                  stroke="var(--sc-chart-1)"
+                  strokeWidth="8"
+                  strokeLinecap="round"
+                  strokeDasharray={`${weeklyPct * 3.27} ${327 - weeklyPct * 3.27}`}
+                  transform="rotate(-90 60 60)"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-stat font-semibold">{weeklyPct}%</span>
+                <span className="text-xs text-muted-foreground">完成率</span>
+              </div>
+            </div>
+            <div className="text-sm text-muted-foreground">
+              {stats.weekly_completed} / {weeklyTarget} 个标注
+            </div>
+          </div>
         </Card>
       </div>
     </>

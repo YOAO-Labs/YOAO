@@ -27,7 +27,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
   }
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3 p-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3 p-4">
       {projects.map((p) => {
         const total = p.total_tasks || 1;
         const pct = Math.round((p.completed_tasks / total) * 100);
@@ -48,8 +48,8 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
                   <div className="overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold">
                     {p.name}
                   </div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5">
-                    <span className="mono text-xs leading-[15px] text-muted-foreground">
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="mono break-all text-xs leading-[15px] text-muted-foreground">
                       {p.display_id}
                     </span>
                     <span className="text-xs leading-[15px] text-muted-foreground">
@@ -84,7 +84,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <UserAvatar
                     size="sm"
@@ -101,7 +101,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
               </div>
 
               <div
-                className="mt-auto flex justify-end gap-1.5"
+                className="mt-auto flex flex-wrap justify-end gap-1.5"
                 onClick={(e) => e.stopPropagation()}
               >
                 {canManage(p) && (

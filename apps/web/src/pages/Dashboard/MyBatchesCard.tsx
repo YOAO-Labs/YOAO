@@ -3,7 +3,7 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useState, type CSSProperties } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -110,7 +110,6 @@ export function MyBatchesCard() {
   const isLoading = batchesQuery.isLoading && !hasBatchData;
   const initialPaused = isInitialQueryPaused(batchesQuery, hasBatchData);
   const refreshPaused = isRefreshQueryPaused(batchesQuery, hasBatchData);
-  const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
   const qc = useQueryClient();
   const [submittingId, setSubmittingId] = useState<string | null>(null);
@@ -278,7 +277,7 @@ export function MyBatchesCard() {
   return (
     <div className="mt-4">
       <Card>
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
           <h3 className="m-0 text-sm font-semibold">
             我的批次
             <span className="ml-2 text-xs">
@@ -286,7 +285,7 @@ export function MyBatchesCard() {
             </span>
           </h3>
           {submittable.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs tabular-nums text-muted-foreground">
                 已选 {selectedSubmittable.length} / {submittable.length} 可提交
               </span>
@@ -318,7 +317,7 @@ export function MyBatchesCard() {
             </Button>
           </div>
         )}
-        <div className="py-2">
+        <ul className="m-0 list-none px-0 py-2">
           {pagination.items.map((b) => {
             const meta = STATUS_LABEL[b.status] ?? { label: b.status, variant: "outline" as const };
             const inProgress = b.in_progress_tasks ?? 0;
@@ -330,31 +329,34 @@ export function MyBatchesCard() {
             const startedPct = Math.round((startedDone / total) * 1000) / 10;
             const reviewPct = Math.round((reviewDone / total) * 1000) / 10;
             const approvedPct = Math.round((approvedDone / total) * 1000) / 10;
-            const annotateUrl = `/annotate?batch=${b.batch_id}`;
+            const annotateUrl = `/annotate?batch=${encodeURIComponent(b.batch_id)}`;
 
             const canSelect = canBatchSubmit(b);
             const submittableCount = unsubmittedTasks(b);
             const isSelected = selectedIds.has(b.batch_id);
             return (
-              <button
+              <li
                 key={b.batch_id}
-                type="button"
                 data-selected={isSelected || undefined}
-                onClick={() => navigate(annotateUrl)}
-                className={`flex w-full cursor-pointer appearance-none items-center justify-between gap-3 border-0 bg-transparent text-left text-inherit [font-family:inherit] ${listStyles.row}`}
+                className={`flex flex-wrap items-center gap-3 ${listStyles.row}`}
               >
                 {canSelect && (
                   <SelectionCheckbox
                     checked={isSelected}
                     aria-label={`选择 ${b.batch_name}`}
-                    onClick={(e) => e.stopPropagation()}
                     onChange={() => toggleSelected(b.batch_id)}
                     title="选中以批量提交质检"
                   />
                 )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">{b.batch_name}</span>
+                <Link
+                  to={annotateUrl}
+                  aria-label={`查看${b.batch_name}的任务`}
+                  className="min-w-0 flex-[1_1_12rem] rounded-sm text-inherit no-underline [overflow-wrap:anywhere]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium underline underline-offset-2">
+                      {b.batch_name}
+                    </span>
                     <Badge variant={meta.variant} dot>
                       {meta.label}
                     </Badge>
@@ -393,43 +395,23 @@ export function MyBatchesCard() {
                         : b.review_feedback}
                     </div>
                   )}
-                </div>
-
-                <div className="flex flex-[0_0_auto] items-center gap-2">
-                  {canSelect && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={submittingId === b.batch_id || bulkSubmitting}
-                      title={`仍有 ${submittableCount} 个任务未送审；确认后整批提交`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void confirmBatchSubmit(b, submittableCount);
-                      }}
-                    >
-                      <Icon name="check" size={11} />
-                      提交质检
-                    </Button>
-                  )}
-                  {b.status === "rejected" && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigate(annotateUrl);
-                      }}
-                    >
-                      <Icon name="refresh" size={11} />
-                      继续修改
-                    </Button>
-                  )}
-                  <Icon name="chevRight" size={14} />
-                </div>
-              </button>
+                </Link>
+                {canSelect && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={submittingId === b.batch_id || bulkSubmitting}
+                    title={`仍有 ${submittableCount} 个任务未送审；确认后整批提交`}
+                    onClick={() => void confirmBatchSubmit(b, submittableCount)}
+                  >
+                    <Icon name="check" size={11} />
+                    提交质检
+                  </Button>
+                )}
+              </li>
             );
           })}
-        </div>
+        </ul>
         <ListPagination
           label="我的批次"
           page={pagination.page}

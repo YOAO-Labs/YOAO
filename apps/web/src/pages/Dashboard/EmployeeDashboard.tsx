@@ -2,10 +2,11 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Tabs } from "@ui-sdk/react/tabs";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { NAV } from "@/components/shell/navigation";
@@ -19,7 +20,6 @@ type WorkTab = "annotate" | "review" | "browse";
 
 export function EmployeeDashboard() {
   const [chosenTab, setTab] = useState<WorkTab | null>(null);
-  const navigate = useNavigate();
   const location = useLocation();
   const projectsQuery = useProjects();
 
@@ -53,10 +53,16 @@ export function EmployeeDashboard() {
         description="查看分配的标注与质检任务"
         actions={
           <>
-            <Button onClick={() => navigate("/annotate", { state: location.state })}>
-              标注列表
-            </Button>
-            <Button onClick={() => navigate("/review")}>审核列表</Button>
+            <Link
+              to="/annotate"
+              state={location.state}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              查看标注批次
+            </Link>
+            <Link to="/review" className={buttonVariants({ variant: "outline" })}>
+              审核列表
+            </Link>
           </>
         }
       />

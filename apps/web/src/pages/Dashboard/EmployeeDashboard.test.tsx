@@ -34,6 +34,8 @@ describe("EmployeeDashboard", () => {
   it("默认展示标注工作，可切换到质检工作", () => {
     useProjects.mockReturnValue({ isSuccess: true, data: [{ id: "p1" }] });
     renderDashboard();
+    expect(screen.getByRole("link", { name: "查看标注批次" })).toHaveAttribute("href", "/annotate");
+    expect(screen.getByRole("link", { name: "审核列表" })).toHaveAttribute("href", "/review");
     expect(screen.getByTestId("annotator-dashboard")).toBeInTheDocument();
     expect(screen.queryByTestId("reviewer-dashboard")).not.toBeInTheDocument();
 

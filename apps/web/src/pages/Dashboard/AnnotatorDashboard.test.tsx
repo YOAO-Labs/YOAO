@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { rememberWorkbenchTask } from "@/utils/workbenchNavigation";
 import { ApiError } from "@/api/client";
 
 const mockUseAnnotatorStats = vi.fn();
@@ -15,9 +17,6 @@ vi.mock("@/hooks/useDashboard", () => ({
 }));
 vi.mock("@/hooks/useProjects", () => ({
   useProjects: () => mockUseProjects(),
-}));
-vi.mock("./MyBatchesCard", () => ({
-  MyBatchesCard: () => <div data-testid="my-batches-card-stub" />,
 }));
 
 import { AnnotatorDashboard } from "./AnnotatorDashboard";
@@ -43,10 +42,16 @@ const fullStats = {
 
 function renderUI() {
   return render(
-    <MemoryRouter>
-      <AnnotatorDashboard />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={["/dashboard?tab=mine"]}>
+        <AnnotatorDashboard />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+}
+
+function openWorkStats() {
+  fireEvent.click(screen.getByText("工作统计"));
 }
 
 describe("AnnotatorDashboard", () => {
@@ -67,6 +72,7 @@ describe("AnnotatorDashboard", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: undefined, isLoading: true });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByText("加载中...")).toBeInTheDocument();
   });
 
@@ -80,15 +86,15 @@ describe("AnnotatorDashboard", () => {
     });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "网络连接已断开，标注统计会在恢复后自动继续",
-    );
+    openWorkStats();
+    expect(screen.getByText(/标注统计会在恢复后自动继续/)).toBeVisible();
   });
 
   it("stats=null（未加载完）→ 显示加载中文案，不崩", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: null, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByText("加载中...")).toBeInTheDocument();
   });
 
@@ -103,6 +109,7 @@ describe("AnnotatorDashboard", () => {
     });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByRole("alert")).toHaveTextContent("无法加载标注统计");
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(refetch).toHaveBeenCalledOnce();
@@ -119,6 +126,7 @@ describe("AnnotatorDashboard", () => {
     });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByText("5")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("标注统计更新失败");
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
@@ -196,32 +204,36 @@ describe("AnnotatorDashboard", () => {
     expect(screen.getByText("暂无分配项目")).toBeInTheDocument();
   });
 
-  it("有 stats → 渲染 24-bar 直方图（hour_buckets 长度 24）", () => {
+  it("工作统计默认收起，展开后可以查看逐小时标注时长和本周目标", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: fullStats, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
-    const { container } = renderUI();
-    expect(screen.getByText("今日专注时段分布")).toBeInTheDocument();
-    const bars = Array.from(container.querySelectorAll("div")).filter(
-      (el) => (el as HTMLElement).style.borderRadius === "2px 2px 0 0",
-    );
-    expect(bars.length).toBe(24);
+    renderUI();
+    expect(screen.getByText("今日专注时段分布")).not.toBeVisible();
+    openWorkStats();
+    expect(screen.getByRole("heading", { name: "今日专注时段分布" })).toBeVisible();
+    expect(screen.getByTitle("00:00: 0")).toBeVisible();
+    expect(screen.getByTitle("5")).toBeVisible();
+    expect(screen.getByText("18 / 200 个标注")).toBeVisible();
+    fireEvent.click(screen.getByText("工作统计"));
+    expect(screen.getByText("18 / 200 个标注")).not.toBeVisible();
   });
 
-  it("hour_buckets 为 undefined → 用全 0 兜底渲染 24 bar", () => {
+  it("缺少逐小时统计时，时段分布覆盖全天，各小时均为零", () => {
     const stats = { ...fullStats, hour_buckets: undefined };
     mockUseAnnotatorStats.mockReturnValue({ data: stats, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
-    const { container } = renderUI();
-    const bars = Array.from(container.querySelectorAll("div")).filter(
-      (el) => (el as HTMLElement).style.borderRadius === "2px 2px 0 0",
-    );
-    expect(bars.length).toBe(24);
+    renderUI();
+    openWorkStats();
+    expect(screen.getByTitle("00:00: 0")).toBeVisible();
+    expect(screen.getByTitle("23:00: 0")).toBeVisible();
+    expect(screen.getAllByTitle("0")).toHaveLength(22);
   });
 
   it("产能/质量/投入卡片显示具体数值", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: fullStats, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByText("待标任务")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
     expect(screen.getByText("92.5%")).toBeInTheDocument();
@@ -234,6 +246,7 @@ describe("AnnotatorDashboard", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: s, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     const dashes = screen.getAllByText("—");
     expect(dashes.length).toBeGreaterThanOrEqual(2);
   });
@@ -243,6 +256,7 @@ describe("AnnotatorDashboard", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: s, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
     const { unmount } = renderUI();
+    openWorkStats();
     expect(screen.getByText("45.0s")).toBeInTheDocument();
     unmount();
 
@@ -250,7 +264,46 @@ describe("AnnotatorDashboard", () => {
     mockUseAnnotatorStats.mockReturnValue({ data: s, isLoading: false });
     mockUseProjects.mockReturnValue({ data: [] });
     renderUI();
+    openWorkStats();
     expect(screen.getByText("2m05s")).toBeInTheDocument();
+  });
+
+  it("在统计之前提供退回批次、批次任务和上次打开的标注任务", () => {
+    mockUseAnnotatorStats.mockReturnValue({ data: { ...fullStats, rejected_tasks_count: 2 } });
+    mockUseProjects.mockReturnValue({ data: [] });
+    mockUseMyBatches.mockReturnValue({
+      data: [
+        {
+          project_id: "p1",
+          project_name: "项目一",
+          batch_id: "b1",
+          batch_display_id: "B-1",
+          batch_name: "批次一",
+          status: "rejected",
+          total_tasks: 2,
+          rejected_tasks: 2,
+          completed_tasks: 0,
+          review_tasks: 0,
+        },
+      ],
+    });
+    rememberWorkbenchTask("b1", "t1", localStorage, "annotate");
+    renderUI();
+
+    const stats = screen.getByText("工作统计");
+    const routes = [
+      ["查看退回批次", "/annotate?status=rejected"],
+      ["继续标注", "/projects/p1/annotate?batch=b1&task=t1&returnTo=%2Fdashboard%3Ftab%3Dmine"],
+      ["查看该批次的退回任务", "/annotate?batch=b1&status=rejected"],
+      ["查看批次一的任务", "/annotate?batch=b1"],
+    ];
+    for (const [name, href] of routes) {
+      const link = screen.getByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toBeVisible();
+      expect(link.compareDocumentPosition(stats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByText("今日专注时段分布")).not.toBeVisible();
   });
 
   it("项目按剩余任务数倒序", () => {

@@ -84,17 +84,21 @@ describe("MyBatchesCard", () => {
     expect(screen.queryByText("提交质检")).not.toBeInTheDocument();
   });
 
-  it("勾选可提交批次时标记行选中态并更新头部计数", () => {
+  it("选择批次后可以批量提交，也可以单独打开批次任务", () => {
     mockUseMyBatches.mockReturnValue(batchesQuery([batch]));
     renderUI();
     const checkbox = screen.getByRole("checkbox", { name: "选择 批次一" });
-    const rowButton = checkbox.closest("button");
-    expect(rowButton).not.toHaveAttribute("data-selected");
+    const submit = screen.getByRole("button", { name: "批量提交质检" });
+    expect(submit).toBeDisabled();
     expect(screen.getByText("已选 0 / 1 可提交")).toBeInTheDocument();
 
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
-    expect(rowButton).toHaveAttribute("data-selected", "true");
+    expect(submit).toBeEnabled();
+    expect(screen.getByRole("link", { name: "查看批次一的任务" })).toHaveAttribute(
+      "href",
+      "/annotate?batch=b1",
+    );
     expect(screen.getByText("已选 1 / 1 可提交")).toBeInTheDocument();
   });
 });
