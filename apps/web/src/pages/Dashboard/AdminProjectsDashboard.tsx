@@ -366,7 +366,7 @@ export function AdminProjectsDashboard() {
         }
       />
       <section aria-label="项目列表" className={listStyles.pane}>
-        <div className={projectListLayout.viewport}>
+        <div className={listStyles.viewport}>
           <StatStrip>
             <StatCard
               icon="layers"
