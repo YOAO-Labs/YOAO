@@ -200,13 +200,13 @@ describe("system health navigation", () => {
     const [first] = StatsSocket.connections;
     act(() => first.report("node-super"));
     expect(screen.getByRole("heading", { name: "node-super" })).toBeVisible();
-    act(() => useAuthStore.getState().setUser({ ...admin, role: "project_admin" }));
+    await act(async () => useAuthStore.getState().setUser({ ...admin, role: "project_admin" }));
     expect(first.close).toHaveBeenCalledOnce();
     expect(screen.queryByText("node-super")).not.toBeInTheDocument();
     const second = StatsSocket.connections[1];
     act(() => second.report("node-project"));
     expect(screen.getByRole("heading", { name: "node-project" })).toBeVisible();
-    act(() =>
+    await act(async () =>
       useAuthStore
         .getState()
         .setAuth("token-B", { ...admin, role: "project_admin", id: "account-B" }),

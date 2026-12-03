@@ -485,14 +485,22 @@ async def ml_backend_stats_socket(
     token: str = Query(...),
 ):
     """实时推送推理服务统计，仅允许当前管理员通过 JWT 或 API key 订阅。"""
-    user_id: str | None = None
-    try:
-        actor = await _authenticate_socket_token(token, allow_api_key=True)
+
+    async def admitted():
+        try:
+            actor = await get_identity_gateway().authenticate(token)
+        except IdentityGatewayUnavailable:
+            await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER)
+            return None
+        except IdentityCredentialRejected:
+            actor = None
         if actor is None or actor.role not in _ADMIN_SOCKET_ROLES:
-            raise PermissionError("not admin")
-        user_id = str(actor.actor_id)
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return None
+        return actor
+
+    actor = await admitted()
+    if actor is None:
         return
 
     await websocket.accept()
@@ -505,13 +513,13 @@ async def ml_backend_stats_socket(
         await _run_pubsub_ws(
             websocket,
             pubsub,
-            revalidate=lambda: _revalidate_admin_stream(token, allow_api_key=True),
+            revalidate=admitted,
             maintain=presence.maintain,
         )
     except WebSocketDisconnect:
         pass
     except Exception as e:
-        log.warning("ml-backend-stats WS error user=%s err=%s", user_id, e)
+        log.warning("ml-backend-stats WS error user=%s err=%s", actor.actor_id, e)
     finally:
         await presence.detach()
         try:

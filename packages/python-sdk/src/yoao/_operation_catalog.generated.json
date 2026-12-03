@@ -649,6 +649,66 @@
                 "default": null,
                 "title": "Device Name"
               },
+              "device_index": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Device Index"
+              },
+              "device_uuid": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Device Uuid"
+              },
+              "mig_uuid": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Mig Uuid"
+              },
+              "physical_device_token": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Physical Device Token"
+              },
+              "uuid_source": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Uuid Source"
+              },
               "memory_used_mb": {
                 "anyOf": [
                   {
@@ -684,6 +744,18 @@
                 ],
                 "default": null,
                 "title": "Memory Free Mb"
+              },
+              "process_memory_mb": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Process Memory Mb"
               },
               "gpu_utilization_percent": {
                 "anyOf": [
@@ -808,6 +880,23 @@
                 ],
                 "default": null,
                 "title": "Url Host"
+              },
+              "node_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Node Id"
+              },
+              "node_identity_conflict": {
+                "default": false,
+                "title": "Node Identity Conflict",
+                "type": "boolean"
               },
               "state": {
                 "title": "State",

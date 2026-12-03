@@ -571,7 +571,6 @@ class BackendControlManager:
         try:
             endpoints = await self.stats_data.snapshots(request.request_id)
             groups = _group_stats_endpoints(endpoints)
-            timestamp = datetime.now(timezone.utc).isoformat()
             snapshots: list[BackendStatsSnapshot] = []
             for group in groups:
                 backend = group["backend"]
@@ -612,7 +611,7 @@ class BackendControlManager:
                         backend_name=backend.fact.name,
                         bindings=tuple(group["bindings"]),
                         state=state,
-                        timestamp=timestamp,
+                        timestamp=datetime.now(timezone.utc).isoformat(),
                         meta=meta,
                     )
                 )

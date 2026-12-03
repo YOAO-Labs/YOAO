@@ -22173,6 +22173,17 @@
               }
             ],
             "title": "Process Memory Mb"
+          },
+          "uuid_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uuid Source"
           }
         },
         "title": "GpuInfo",

@@ -1,0 +1,135 @@
+.health-trends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
+  gap: 1rem 1.5rem;
+}
+.health-plot {
+  height: 3.25rem;
+  margin-block: 0.375rem;
+}
+.health-services {
+  border-collapse: collapse;
+  text-align: start;
+}
+.health-name-column {
+  width: 40%;
+}
+.health-state-column {
+  width: 20%;
+}
+.health-services thead {
+  background: var(--sc-muted);
+  color: var(--sc-muted-foreground);
+}
+.health-services th {
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-align: start;
+}
+.health-service-row td {
+  padding: 0.375rem 0.75rem;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.health-service-row {
+  border-block-start: 1px solid var(--sc-border);
+}
+.health-service-row[data-open="true"] {
+  background: var(--sc-muted);
+}
+.health-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  max-width: 100%;
+  text-align: start;
+  font-weight: 500;
+  cursor: pointer;
+}
+.health-disclosure:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 2px;
+}
+.health-disclosure svg {
+  flex: none;
+}
+.health-disclosure[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.health-detail-cell {
+  padding: 0;
+}
+.health-detail-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.health-detail-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.health-detail-panel > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.health-detail-body {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem 0.75rem 1.25rem;
+}
+.health-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.75rem 1.5rem;
+}
+.health-facts dt {
+  color: var(--sc-muted-foreground);
+  font-size: var(--text-xs);
+}
+.health-facts dd {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .health-disclosure svg {
+    transition: rotate 150ms ease-out;
+  }
+  .health-detail-panel {
+    transition:
+      grid-template-rows 150ms cubic-bezier(0.2, 0, 0, 1),
+      opacity 150ms ease-out;
+  }
+  .health-detail-panel[data-open="true"] {
+    transition-duration: 220ms;
+  }
+}
+@media (hover: hover) {
+  .health-disclosure:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+@container health-stage (max-width: 34rem) {
+  .health-host-select {
+    font-size: 1rem;
+  }
+  .health-name-column {
+    width: 34%;
+  }
+  .health-state-column {
+    width: 26%;
+  }
+  .health-container-prefix {
+    display: none;
+  }
+  .health-services th,
+  .health-service-row td {
+    padding-inline: 0.25rem;
+  }
+  .health-service-row [data-slot="badge"] {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

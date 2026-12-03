@@ -58,8 +58,7 @@ def _stats_socket_app(revoked: Event | None = None):
 
     actor_id = uuid.uuid4()
 
-    async def authenticate(token, *, allow_api_key):
-        assert allow_api_key
+    async def authenticate(token):
         if token not in {"jwt", "ak_stats"}:
             return None
         role = (
@@ -69,14 +68,14 @@ def _stats_socket_app(revoked: Event | None = None):
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(ws.router)
-    return app, authenticate
+    return app, lambda: SimpleNamespace(authenticate=authenticate)
 
 
 def _subscribe_in_child(key: str):
     presence._LEASES_KEY = key
     presence._LEASE_MILLISECONDS = _LEASE_MS
     presence._RENEW_SECONDS = _RENEW_SECONDS
-    app, ws._authenticate_socket_token = _stats_socket_app()
+    app, ws.get_identity_gateway = _stats_socket_app()
     with (
         TestClient(app) as client,
         client.websocket_connect("/ws/ml-backend-stats?token=jwt") as socket,
@@ -101,8 +100,8 @@ def test_beat_and_stats_socket_converge_after_socket_process_is_killed(
 ):
     url, key = isolated_presence
     revoked = Event()
-    app, authenticate = _stats_socket_app(revoked)
-    monkeypatch.setattr(ws, "_authenticate_socket_token", authenticate)
+    app, gateway = _stats_socket_app(revoked)
+    monkeypatch.setattr(ws, "get_identity_gateway", gateway)
     monkeypatch.setattr(ws, "_REDIS_POOL", None)
     owner_calls = []
 
@@ -172,6 +171,8 @@ def test_beat_and_stats_socket_converge_after_socket_process_is_killed(
 
                 revoked.set()
                 assert tick() == {"published": 0, "subscribers": 1}
+                closing = socket.receive()
+                assert (closing["type"], closing["code"]) == ("websocket.close", 1008)
                 _wait_for_count(broker, 0)
                 assert tick() == {"skipped": True, "subscribers": 0}
                 assert owner_calls == ["stats_snapshots"] * 4
