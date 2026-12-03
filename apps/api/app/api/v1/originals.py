@@ -1,6 +1,7 @@
 """Authenticated full downloads; native media and image decoding stay separate."""
 
 import logging
+from functools import partial
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -9,6 +10,7 @@ from app.deps import get_current_user, get_db, require_scopes
 from app.middleware.request_id import request_id_var
 from app.schemas.original import OriginalIdentity
 from app.services import original_binary as svc
+from app.services import original_binary_response
 from app.services.dataset_content import content_http_error
 from app.services.original_binary_response import BinaryResponse, close_stage
 from app.services.original_request import connected_snapshot
@@ -25,6 +27,7 @@ _ROUTE_TEMPLATES = {
         "item",
         "identity",
     ): "/api/v1/datasets/{dataset_id}/items/{item_id}/original-identity",
+    ("task", "image"): "/api/v1/files/tasks/{task_id}/original-image",
     ("task", "download"): "/api/v1/files/tasks/{task_id}/original",
     ("camera", "download"): "/api/v1/files/tasks/{task_id}/links/{link_id}/original",
     ("item", "download"): "/api/v1/datasets/{dataset_id}/items/{item_id}/original",
@@ -36,6 +39,22 @@ _BINARY_RESPONSES = {
             "application/octet-stream": {
                 "schema": {"type": "string", "format": "binary"}
             }
+        },
+    }
+}
+_IMAGE_RESPONSES = {
+    200: {
+        **_BINARY_RESPONSES[200],
+        "description": "Complete verified bytes of the current managed task image",
+        "headers": {
+            "X-Original-Content-Id": {"schema": {"type": "string", "format": "uuid"}},
+            "X-Original-Owner-Kind": {
+                "schema": {"type": "string", "enum": ["dataset_asset", "task_original"]}
+            },
+            "X-Content-SHA256": {
+                "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            },
+            "Content-Length": {"schema": {"type": "integer", "minimum": 0}},
         },
     }
 }
@@ -83,7 +102,7 @@ def _log_conflict(
         "task_id": str(resource.task_id) if resource.task_id is not None else None,
         "item_id": str(item_id) if item_id is not None else None,
     }
-    if operation == "download":
+    if operation in {"download", "image"}:
         actual_content_id = getattr(exc, "actual_content_id", None)
         actual_sha256 = getattr(exc, "actual_sha256", None)
         fields.update(
@@ -166,38 +185,57 @@ async def _identity(resource, request, db, actor, response):
 
 
 async def _download(resource, request, db, actor, content_id, sha256):
+    return await _binary_response(
+        resource,
+        request,
+        partial(
+            svc.snapshot,
+            db,
+            resource,
+            actor,
+            expected_content_id=content_id,
+            expected_sha256=sha256,
+            request=request,
+            api_key_id=getattr(request.state, "api_key_id", None),
+        ),
+        expected_content_id=content_id,
+        expected_sha256=sha256,
+    )
+
+
+async def _binary_response(
+    resource,
+    request,
+    capture,
+    *,
+    expected_content_id=None,
+    expected_sha256=None,
+    image_headers=None,
+):
     if request.headers.get("range") is not None:
         raise HTTPException(416, detail={"code": "original_range_unsupported"})
     try:
-        stage = await connected_snapshot(
-            request,
-            svc.snapshot(
-                db,
-                resource,
-                actor,
-                expected_content_id=content_id,
-                expected_sha256=sha256,
-                request=request,
-                api_key_id=getattr(request.state, "api_key_id", None),
-            ),
-        )
+        stage = await connected_snapshot(request, capture())
     except Exception as exc:
         http_error = content_http_error(exc)
         if http_error.status_code == 409:
             _log_conflict(
-                "download",
+                "image" if image_headers is not None else "download",
                 resource,
                 request,
                 exc,
                 http_error,
-                expected_content_id=content_id,
-                expected_sha256=sha256,
+                expected_content_id=expected_content_id,
+                expected_sha256=expected_sha256,
             )
         raise http_error from None
     if stage is None:
         return Response(status_code=499)
     try:
-        return BinaryResponse(stage)
+        response = BinaryResponse(stage)
+        if image_headers is not None:
+            response.headers.update(image_headers)
+        return response
     except BaseException:
         await close_stage(stage)
         raise
@@ -242,6 +280,38 @@ async def download_task_original(
         content_id,
         sha256,
     )
+
+
+@router.get(
+    "/files/tasks/{task_id}/original-image",
+    response_class=Response,
+    responses=_IMAGE_RESPONSES,
+    dependencies=[Depends(require_scopes("tasks:read"))],
+)
+async def download_current_task_image(
+    task_id: UUID, request: Request, db=Depends(get_db), actor=Depends(get_current_user)
+):
+    resource = svc.Resource(kind="task", task_id=task_id)
+    headers = {}
+
+    async def capture():
+        context = await svc.authorize_original(
+            db,
+            resource,
+            actor,
+            request=request,
+            api_key_id=getattr(request.state, "api_key_id", None),
+        )
+        source = context.source
+        if source.media_type != "image":
+            raise HTTPException(415, detail={"code": "original_image_requires_image"})
+        headers["X-Original-Content-Id"] = str(source.content_id)
+        headers["X-Original-Owner-Kind"] = source.owner_kind
+        return await svc.capture_authorized(
+            db, context, original_binary_response.capture_download
+        )
+
+    return await _binary_response(resource, request, capture, image_headers=headers)
 
 
 @router.get(

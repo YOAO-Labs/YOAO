@@ -679,6 +679,7 @@ watched_tags = ["*"]
 "GET /api/v1/files/tasks/{task_id}/content-identity" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/files/tasks/{task_id}/original-identity" = { status = "covered" }
 "GET /api/v1/files/tasks/{task_id}/original" = { status = "covered" }
+"GET /api/v1/files/tasks/{task_id}/original-image" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/files/tasks/{task_id}/links/{link_id}/original-identity" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/files/tasks/{task_id}/links/{link_id}/original" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items/{item_id}/original-identity" = { status = "uncovered", reason = "not-implemented" }

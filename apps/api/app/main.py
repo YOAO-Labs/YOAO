@@ -286,7 +286,13 @@ app.add_middleware(
     allow_headers=["*"]
     if settings.environment != "production"
     else settings.cors_allow_headers,
-    expose_headers=["Idempotency-Key", "X-Request-ID"],
+    expose_headers=[
+        "Idempotency-Key",
+        "X-Request-ID",
+        "X-Original-Content-Id",
+        "X-Original-Owner-Kind",
+        "X-Content-SHA256",
+    ],
 )
 
 app.add_middleware(UploadBodyLimitMiddleware)

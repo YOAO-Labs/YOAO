@@ -15,6 +15,7 @@ from app.db.models.task_dataset_item_link import TaskDatasetItemLink
 from app.services import managed_original_reader as reader
 from app.services import managed_original_creation as creations
 from app.services.dataset_assets import register_item_asset
+from app.services.reference_keys import reference_key
 from app.services.storage import storage_service
 from app.db.models.task import Task
 from app.db.models.api_key import ApiKey
@@ -89,6 +90,52 @@ async def test_standalone_generic_original_download_preserves_bytes_without_imag
     assert result.status_code == 200, result.text
     assert result.content == raw
     assert result.headers["x-content-sha256"] == hashlib.sha256(raw).hexdigest()
+    if content_type.startswith("image/"):
+        current = await httpx_client.get(
+            task_path(task) + "-image", headers=headers(project_admin)
+        )
+        assert current.status_code == 200, current.text
+        assert current.content == raw
+        assert current.headers["x-original-content-id"] == identity.json()["content_id"]
+        assert current.headers["x-original-owner-kind"] == "task_original"
+
+
+async def test_current_task_image_returns_verified_identity_and_original_bytes(
+    httpx_client, stored_world, annotator
+):
+    task, asset, _, raw, _ = stored_world
+    result = await httpx_client.get(
+        task_path(task) + "-image", headers=headers(annotator)
+    )
+    assert result.status_code == 200, result.text
+    assert result.content == raw
+    assert result.headers["x-original-content-id"] == str(asset.id)
+    assert result.headers["x-original-owner-kind"] == "dataset_asset"
+    assert result.headers["x-content-sha256"] == hashlib.sha256(raw).hexdigest()
+    assert result.headers["content-length"] == str(len(raw))
+    assert result.headers["content-type"] == "application/octet-stream"
+    assert result.headers["cache-control"] == "no-store"
+
+
+async def test_current_task_image_rejects_foreign_task_and_reference_before_capture(
+    httpx_client, db_session, stored_world, reviewer, annotator, monkeypatch
+):
+    task, asset, _, _, _ = stored_world
+    path = task_path(task) + "-image"
+    capture = AsyncMock(side_effect=AssertionError("physical capture forbidden"))
+    monkeypatch.setattr(reader, "capture", capture)
+    foreign = await httpx_client.get(path, headers=headers(reviewer))
+    assert foreign.status_code == 404, foreign.text
+    assert "x-original-content-id" not in foreign.headers
+
+    item = await db_session.get(DatasetItem, task.dataset_item_id)
+    item.file_path = task.file_path = reference_key(item.id, asset.checksum_value)
+    await db_session.flush()
+    reference = await httpx_client.get(path, headers=headers(annotator))
+    assert reference.status_code == 409, reference.text
+    assert reference.json()["detail"]["code"] == "reference_requires_verified_content"
+    assert "x-original-content-id" not in reference.headers
+    capture.assert_not_awaited()
 
 
 async def describe(client, path, actor):
@@ -195,6 +242,14 @@ async def test_identity_is_zero_physical_io_and_range_head_and_stale_identity_do
             params={"content_id": str(content_id), "sha256": sha},
         )
         assert result.status_code == 409, result.text
+    current_path = task_path(task) + "-image"
+    rejected = await httpx_client.get(current_path, headers=headers(project_admin))
+    assert rejected.status_code == 415
+    assert rejected.json()["detail"]["code"] == "original_image_requires_image"
+    ranged = await httpx_client.get(
+        current_path, headers={**headers(project_admin), "Range": "bytes=0-1"}
+    )
+    assert ranged.status_code == 416
     forbidden.assert_not_awaited()
 
 
@@ -287,8 +342,17 @@ async def test_unverified_history_does_not_guess_current_bucket(
 
 
 @pytest.mark.parametrize("change", ["jwt", "api_key", "gate"])
+@pytest.mark.parametrize(
+    "current_image", [False, True], ids=["pinned", "current-image"]
+)
 async def test_download_rechecks_original_http_credentials_and_gate_after_real_capture(
-    httpx_client, db_session, stored_world, project_admin, monkeypatch, change
+    httpx_client,
+    db_session,
+    stored_world,
+    project_admin,
+    monkeypatch,
+    change,
+    current_image,
 ):
     task, _, _, _, _ = stored_world
     actor = project_admin
@@ -301,8 +365,12 @@ async def test_download_rechecks_original_http_credentials_and_gate_after_real_c
         assert created.status_code == 201, created.text
         key = created.json()
         actor = (project_admin[0], key["plaintext"])
-    identity = await describe(httpx_client, task_path(task), actor)
-    assert identity.status_code == 200, identity.text
+    if current_image:
+        path = task_path(task) + "-image"
+    else:
+        identity = await describe(httpx_client, task_path(task), actor)
+        assert identity.status_code == 200, identity.text
+        path = identity.json()["download_path"]
     stages, capture = [], reader.capture
 
     async def revoke(*args, **kwargs):
@@ -330,9 +398,8 @@ async def test_download_rechecks_original_http_credentials_and_gate_after_real_c
         return stage
 
     monkeypatch.setattr(reader, "capture", revoke)
-    rejected = await httpx_client.get(
-        identity.json()["download_path"], headers=headers(actor)
-    )
+    rejected = await httpx_client.get(path, headers=headers(actor))
+    assert "x-original-content-id" not in rejected.headers
     assert rejected.status_code == (409 if change == "gate" else 403), rejected.text
     assert len(stages) == 1 and stages[0].file.closed
 

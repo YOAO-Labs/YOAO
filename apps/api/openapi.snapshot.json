@@ -87707,6 +87707,84 @@
         ]
       }
     },
+    "/api/v1/files/tasks/{task_id}/original-image": {
+      "get": {
+        "operationId": "download_current_task_image_api_v1_files_tasks__task_id__original_image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Complete verified bytes of the current managed task image",
+            "headers": {
+              "Content-Length": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-Content-SHA256": {
+                "schema": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "X-Original-Content-Id": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "X-Original-Owner-Kind": {
+                "schema": {
+                  "enum": [
+                    "dataset_asset",
+                    "task_original"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Current Task Image",
+        "tags": [
+          "originals"
+        ]
+      }
+    },
     "/api/v1/files/tasks/{task_id}/original-playback": {
       "post": {
         "operationId": "prepare_task_original_api_v1_files_tasks__task_id__original_playback_post",
