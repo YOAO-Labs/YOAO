@@ -86,6 +86,12 @@ describe("useDeleteComment 乐观删除", () => {
     mockCreate.mockResolvedValue({ annotation_id: "annotation-b" });
     const feedKey = discussionKeys.feed("task-b", "all", null, 50);
     qc.setQueryData(feedKey, seedPage([{ id: "c1" }]));
+    const historyKeys = [
+      ["annotation-history", "annotation-b"],
+      ["task-audit-history", "task-b"],
+    ];
+    const otherHistory = ["annotation-history", "annotation-a"];
+    for (const key of [...historyKeys, otherHistory]) qc.setQueryData(key, { entries: [] });
 
     const { result } = renderHook(() => useCreateComment("annotation-a", "task-a"), { wrapper });
     await act(async () => {
@@ -108,6 +114,8 @@ describe("useDeleteComment 乐观删除", () => {
       canvas_drawing: null,
     });
     expect(qc.getQueryState(feedKey)?.isInvalidated).toBe(true);
+    for (const key of historyKeys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(otherHistory)?.isInvalidated).toBe(false);
   });
 
   it("带 task scope 的删除失败只回滚原任务缓存", async () => {

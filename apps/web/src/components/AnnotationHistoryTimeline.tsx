@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Badge } from "@/components/ui/Badge";
 import type { HistoryEntry } from "@/api/annotationHistory";
@@ -69,11 +70,28 @@ export function AnnotationHistoryTimeline({
   presentation = "bounded",
   scopeLabel,
 }: Props) {
+  const visible = loading || error ? null : entries;
+  const [snapshot, setSnapshot] = useState<{
+    entries: HistoryEntry[] | null;
+    reply: string | null;
+  }>({ entries: visible, reply: null });
+  if (visible !== snapshot.entries) {
+    const previous = snapshot.entries;
+    const latest = visible?.find((entry) => entry.kind === "comment");
+    const isNew =
+      previous &&
+      latest?.comment_id &&
+      latest.detail?.is_active !== false &&
+      (!previous.length || Date.parse(latest.timestamp) >= Date.parse(previous[0].timestamp)) &&
+      !previous.some((entry) => entry.comment_id === latest.comment_id);
+    setSnapshot({ entries: visible, reply: isNew ? latest.comment_id : null });
+  }
+
   if (loading) {
     return (
       <div className={styles.emptyState} role="status" aria-live="polite">
         {scopeLabel && <div className={styles.scope}>{scopeLabel}</div>}
-        <span>加载历史…</span>
+        <span className={styles.loading}>加载历史…</span>
       </div>
     );
   }
@@ -81,7 +99,7 @@ export function AnnotationHistoryTimeline({
     return (
       <div className={styles.emptyState} role="alert">
         {scopeLabel && <div className={styles.scope}>{scopeLabel}</div>}
-        <div>无法加载历史记录。</div>
+        <div className={styles.error}>无法加载历史记录。</div>
         {onRetry && (
           <button type="button" className={styles.retry} onClick={onRetry}>
             重试
@@ -107,28 +125,43 @@ export function AnnotationHistoryTimeline({
         const summary =
           e.kind === "audit" ? summarizeDetail(e.action, e.detail) : (e.body ?? "").slice(0, 200);
         const isInactive = e.kind === "comment" && e.detail && e.detail["is_active"] === false;
+        const badgeLabel =
+          e.kind === "comment" ? (isInactive ? "评论（已撤回）" : "评论") : meta?.label;
+        const timeLabel = formatRelative(e.timestamp);
 
         return (
           <div
-            key={`${e.kind}-${i}-${e.timestamp}`}
-            className={isInactive ? styles.inactiveEntry : styles.entry}
+            key={e.comment_id ?? `${e.kind}-${e.timestamp}-${entries.length - i}`}
+            className={styles.entry}
+            data-withdrawn={isInactive || undefined}
+            data-new-reply={
+              (snapshot.reply !== null && e.comment_id === snapshot.reply) || undefined
+            }
           >
             <div className={styles.avatarCell}>
               <UserAvatar user={e.actor ?? {}} size="sm" />
             </div>
             <div className={styles.content}>
               <div className={styles.header}>
-                <span className={styles.actor}>{e.actor?.name ?? "—"}</span>
-                {e.kind === "audit" && meta ? (
-                  <Badge variant={meta.variant} dot>
-                    {meta.label}
+                <span className={styles.actor} title={e.actor?.name}>
+                  {e.actor?.name ?? "—"}
+                </span>
+                {badgeLabel ? (
+                  <Badge
+                    variant={meta?.variant ?? "outline"}
+                    dot={e.kind === "audit"}
+                    title={badgeLabel}
+                  >
+                    <span className={styles.badgeText}>{badgeLabel}</span>
                   </Badge>
-                ) : e.kind === "audit" ? (
-                  <span className={styles.actionText}>{e.action}</span>
                 ) : (
-                  <Badge variant="outline">评论{isInactive ? "（已撤回）" : ""}</Badge>
+                  <span className={styles.actionText} title={e.action ?? undefined}>
+                    {e.action}
+                  </span>
                 )}
-                <span className={styles.time}>{formatRelative(e.timestamp)}</span>
+                <time className={styles.time} dateTime={e.timestamp} title={timeLabel}>
+                  {timeLabel}
+                </time>
               </div>
               {summary && <div className={styles.summary}>{summary}</div>}
             </div>

@@ -1,0 +1,140 @@
+.state-page {
+  container: state-page / inline-size;
+  padding: clamp(16px, 4vw, 48px);
+}
+
+.state-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 384px;
+  margin-inline: auto;
+}
+
+.state-switcher,
+.state-switcher-select select {
+  all: unset;
+  box-sizing: border-box;
+  color: #fff;
+  background: #202020;
+  font:
+    13px/1.25 system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+
+.state-switcher {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100dvh - 48px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+}
+
+.state-switcher-group {
+  display: grid;
+  gap: 2px;
+}
+.state-switcher-heading,
+.switcher-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #aaa;
+}
+.switcher-keys {
+  border-top: 1px solid #444;
+  padding-top: 10px;
+}
+.state-switcher button {
+  all: unset;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+  color: #c7c7c7;
+  cursor: pointer;
+  transition: font-weight 150ms ease-out;
+}
+@media (hover: hover) {
+  .state-switcher button:hover {
+    color: #fff;
+  }
+}
+.state-switcher button[aria-pressed="true"] {
+  background: #414141;
+  color: #fff;
+  font-weight: 600;
+}
+.state-switcher button:focus-visible,
+.state-switcher-select select:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
+.state-switcher-select {
+  position: relative;
+  align-self: start;
+  max-width: 100%;
+}
+.state-switcher-select select {
+  max-width: 100%;
+  padding: 10px 36px 10px 16px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.state-switcher-select svg {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: #ddd;
+}
+
+@container state-page (min-width: 616px) {
+  .state-layout {
+    display: grid;
+    grid-template-columns: 208px 384px;
+    align-items: start;
+    justify-content: center;
+    max-width: none;
+    gap: 24px;
+  }
+  .state-switcher {
+    display: flex;
+    position: sticky;
+    top: 24px;
+  }
+  .state-switcher-select {
+    display: none;
+  }
+  .state-stage {
+    grid-column: 2;
+  }
+}
+[data-switcher="hidden"] :is(.state-switcher, .state-switcher-select) {
+  display: none;
+}
+
+.state-stage {
+  min-width: 0;
+}
+.stage-header {
+  padding: 4px 12px 16px;
+  border-bottom: 1px solid var(--sc-border-strong);
+}
+.timeline-preview {
+  display: flex;
+  flex-direction: column;
+  height: min(480px, 70dvh);
+}
+@media (prefers-reduced-motion: reduce) {
+  .state-switcher button {
+    transition: none;
+  }
+}

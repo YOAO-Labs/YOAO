@@ -58,6 +58,7 @@ export function HistoryPanel({
       aria-label="历史"
     >
       <AnnotationHistoryTimeline
+        key={history?.annotation_id ?? history?.task_id}
         entries={history?.entries ?? []}
         loading={historyLoading}
         error={historyError}

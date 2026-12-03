@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -13,6 +14,16 @@ import {
   type CreateCommentPayload,
 } from "@/api/comments";
 import { discussionKeys } from "@/pages/Workbench/state/discussionTypes";
+import { historyKeys } from "./useAnnotationAuditHistory";
+
+function invalidateHistory(
+  qc: QueryClient,
+  annotationId: string | null | undefined,
+  taskId: string | null | undefined,
+) {
+  if (annotationId) void qc.invalidateQueries({ queryKey: historyKeys.annotation(annotationId) });
+  if (taskId) void qc.invalidateQueries({ queryKey: historyKeys.task(taskId) });
+}
 
 function invalidateDiscussionFeed(qc: ReturnType<typeof useQueryClient>, taskId?: string | null) {
   qc.invalidateQueries({
@@ -93,6 +104,7 @@ export function useCreateComment(annotationId: string | null | undefined, taskId
       qc.invalidateQueries({ queryKey: ["annotation-comments-page", targetAnnotationId] });
       qc.invalidateQueries({ queryKey: ["task-comments-page"] });
       invalidateDiscussionFeed(qc, targetTaskId);
+      invalidateHistory(qc, targetAnnotationId, targetTaskId);
       qc.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
@@ -117,6 +129,7 @@ export function usePatchComment(annotationId: string | null | undefined, taskId?
       qc.invalidateQueries({ queryKey: ["annotation-comments-page", targetAnnotationId] });
       qc.invalidateQueries({ queryKey: ["task-comments-page"] });
       invalidateDiscussionFeed(qc, targetTaskId);
+      invalidateHistory(qc, targetAnnotationId, targetTaskId);
     },
   });
 }
@@ -191,7 +204,7 @@ export function useDeleteComment(annotationId: string | null | undefined, taskId
       if (ctx?.prevList !== undefined) qc.setQueryData(ctx.listKey, ctx.prevList);
       ctx?.prevTaskPages?.forEach(([key, data]) => qc.setQueryData(key, data));
     },
-    onSettled: (_data, _error, input, ctx) => {
+    onSettled: (_data, error, input, ctx) => {
       const scoped = ctx ?? normalizeDeleteCommentInput(input, annotationId, taskId);
       const pageKey = ctx?.pageKey ?? ["annotation-comments-page", scoped.annotationId];
       const listKey = ctx?.listKey ?? ["annotation-comments", scoped.annotationId];
@@ -202,6 +215,7 @@ export function useDeleteComment(annotationId: string | null | undefined, taskId
       qc.invalidateQueries({ queryKey: pageKey });
       qc.invalidateQueries({ queryKey: taskPageKey });
       invalidateDiscussionFeed(qc, scoped.taskId);
+      if (!error) invalidateHistory(qc, scoped.annotationId, scoped.taskId);
     },
   });
 }

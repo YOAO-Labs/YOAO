@@ -187,6 +187,70 @@ describe("HistoryPanel", () => {
     expect(region).toHaveTextContent("类别：car");
   });
 
+  it("highlights only a new comment within an already displayed annotation history", () => {
+    const existing = {
+      ...sampleAnnotationHistory.entries[0],
+      kind: "comment" as const,
+      timestamp: "2026-10-01T12:00:00Z",
+      comment_id: "c1",
+      body: "请复核车道边界",
+      action: null,
+      detail: { is_active: true },
+    };
+    const reply = {
+      ...existing,
+      timestamp: "2026-10-01T12:03:00Z",
+      comment_id: "c2",
+      body: "已修正",
+    };
+    const props = { annotationId: "ann-1", taskId: "task-1", projectId: "proj-1" };
+    mocks.annotationQuery.data = { ...sampleAnnotationHistory, entries: [existing] };
+    const { container, rerender } = render(<HistoryPanel {...props} />);
+    const highlighted = () => container.querySelector("[data-new-reply]");
+    expect(highlighted()).toBeNull();
+
+    const pairedAudit = {
+      ...sampleAnnotationHistory.entries[0],
+      timestamp: reply.timestamp,
+      action: "annotation.comment_add",
+    };
+    mocks.annotationQuery.data = {
+      ...sampleAnnotationHistory,
+      entries: [pairedAudit, reply, existing],
+    };
+    rerender(<HistoryPanel {...props} />);
+    expect(highlighted()).toContainElement(screen.getByText("已修正"));
+    expect(highlighted()).not.toContainElement(screen.getByText("请复核车道边界"));
+
+    mocks.annotationQuery.data = {
+      ...sampleAnnotationHistory,
+      entries: [{ ...reply, body: "已修正并提交" }, existing],
+    };
+    rerender(<HistoryPanel {...props} />);
+    expect(highlighted()).toBeNull();
+
+    mocks.annotationQuery.data = {
+      ...sampleAnnotationHistory,
+      annotation_id: "ann-2",
+      entries: [{ ...reply, comment_id: "c3", timestamp: "2026-10-01T13:00:00Z" }],
+    };
+    rerender(<HistoryPanel {...props} annotationId="ann-2" />);
+    expect(screen.getByText("已修正")).toBeVisible();
+    expect(highlighted()).toBeNull();
+
+    mocks.annotationQuery.error = new Error("offline");
+    rerender(<HistoryPanel {...props} annotationId="ann-2" />);
+    expect(screen.getByRole("alert")).toBeVisible();
+    mocks.annotationQuery.error = null;
+    mocks.annotationQuery.data = {
+      ...mocks.annotationQuery.data,
+      entries: [{ ...reply, comment_id: "c4", timestamp: "2026-10-01T14:00:00Z" }],
+    };
+    rerender(<HistoryPanel {...props} annotationId="ann-2" />);
+    expect(screen.getByText("已修正")).toBeVisible();
+    expect(highlighted()).toBeNull();
+  });
+
   it("uses bounded presentation when projectId is absent", () => {
     mocks.annotationQuery.data = sampleAnnotationHistory;
     render(<HistoryPanel annotationId="ann-1" taskId={null} projectId={null} />);
