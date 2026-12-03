@@ -4,7 +4,7 @@ import { Popover, PopoverContent } from "@ui-sdk/react/popover";
 const OPEN_EVENT = "shell:popover-open";
 
 export interface ShellPopoverPanelProps {
-  id: "performance" | "jobs" | "notifications";
+  id: "jobs" | "notifications";
   label: string;
   onClose: () => void;
   children: ReactNode;

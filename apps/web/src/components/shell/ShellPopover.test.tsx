@@ -1,10 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeResponse } from "@/api/auth";
 import { useAuthStore } from "@/stores/authStore";
-import { PerfHud, usePerfHudStore } from "@/components/PerfHud";
 import { JobsBell } from "./JobsBell";
 import { NotificationsPopover } from "./NotificationsPopover";
 
@@ -20,12 +19,6 @@ vi.mock("@/hooks/useNotifications", () => ({
   useClearReadNotifications: () => ({ mutate: vi.fn() }),
   useDeleteNotification: () => ({ mutate: vi.fn() }),
 }));
-vi.mock("@/components/PerfHud/useMLBackendStats", () => ({
-  useMLBackendStats: () => ({ snapshots: {}, history: {}, connected: false, status: "idle" }),
-}));
-vi.mock("@/components/PerfHud/useBrowserStats", () => ({
-  useBrowserStats: () => ({ longtaskCount60s: 0, wsReconnects: 0, taskBoxCount: 0 }),
-}));
 
 function renderPanels() {
   const outsideClick = vi.fn();
@@ -34,15 +27,8 @@ function renderPanels() {
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <button onClick={outsideClick}>正文操作</button>
-        <button
-          data-shell-popover-trigger="performance"
-          onClick={() => usePerfHudStore.getState().toggle()}
-        >
-          性能监控
-        </button>
         <JobsBell />
         <NotificationsPopover />
-        <PerfHud />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -50,7 +36,6 @@ function renderPanels() {
 }
 
 const panels = [
-  { trigger: "性能监控", label: "GPU 性能监控" },
   { trigger: "后台任务", label: "后台任务" },
   { trigger: "通知，0 条未读", label: "通知" },
 ];
@@ -61,7 +46,6 @@ describe("top-bar information panels", () => {
       id: "fixture-admin",
       role: "super_admin",
     } as MeResponse);
-    usePerfHudStore.setState({ visible: false, expanded: false });
   });
 
   it.each(panels)(
@@ -100,18 +84,14 @@ describe("top-bar information panels", () => {
     },
   );
 
-  it("replaces the open panel, including performance opened by a shortcut", async () => {
+  it("replaces the open jobs panel with notifications", async () => {
     renderPanels();
     fireEvent.click(screen.getByRole("button", { name: "后台任务" }));
     await screen.findByRole("dialog", { name: "后台任务" });
     fireEvent.click(screen.getByRole("button", { name: "通知，0 条未读" }));
     await screen.findByRole("dialog", { name: "通知" });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-
-    act(() => usePerfHudStore.getState().open());
-    await screen.findByRole("dialog", { name: "GPU 性能监控" });
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "通知，0 条未读" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "后台任务" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );

@@ -40,13 +40,6 @@ vi.mock("@/components/shell/Sidebar", () => ({
   Sidebar: () => <aside data-testid="shell-sidebar" />,
 }));
 vi.mock("@/components/shell/SidebarDrawer", () => ({ SidebarDrawer: () => null }));
-vi.mock("@/components/PerfHud", () => ({
-  PerfHud: () => null,
-  usePerfHudStore: Object.assign(
-    (selector: (state: { visible: boolean }) => unknown) => selector({ visible: false }),
-    { getState: () => ({ toggle: vi.fn() }) },
-  ),
-}));
 vi.mock("@/hooks/useHeartbeat", () => ({ useHeartbeat: () => {} }));
 vi.mock("@/pages/Workbench/state/useUserPreferences", () => ({ useUserPreferences: () => ({}) }));
 vi.mock("@/components/bugreport/BugReportFAB", () => ({ BugReportFAB: () => null }));
@@ -180,6 +173,9 @@ describe("dashboard navigation preserves the notification session", () => {
 
     fireEvent.click(screen.getByTestId("jump-workbench"));
     expect(await screen.findByTestId("workbench-page")).toBeInTheDocument();
+    expect(fireEvent.keyDown(document.body, { key: "P", ctrlKey: true, shiftKey: true })).toBe(
+      true,
+    );
     expect(socketLifecycle.mounts).toBe(1);
     expect(socketLifecycle.unmounts).toBe(0);
   });

@@ -408,6 +408,7 @@ export function App() {
               </RequirePagePermission>
             }
           />
+          <Route path="/health" element={<RedirectWithSearch to="/admin/health" />} />
           <Route
             path="/admin/health"
             element={

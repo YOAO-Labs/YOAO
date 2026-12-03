@@ -3,13 +3,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 
-vi.mock("@/hooks/usePermissions", () => ({
-  usePermissions: () => ({
-    canAccessPage: () => true,
-    hasAnyPermission: () => true,
-    role: "super_admin",
-  }),
-}));
+import { useAuthStore } from "@/stores/authStore";
+import { createTestUser } from "@/test/auth";
+
 vi.mock("@/hooks/useFailedPredictions", () => ({
   useFailedPredictions: () => ({ data: { total: 2 } }),
 }));
@@ -28,7 +24,22 @@ const handle = () => screen.getByRole("separator", { name: "调整侧边栏宽�
 describe("Sidebar layout", () => {
   beforeEach(() => {
     localStorage.removeItem("anno.sidebar-layout");
+    useAuthStore.getState().setAuth("sidebar-token", createTestUser({ role: "super_admin" }));
   });
+  it.each(["super_admin", "project_admin", "employee", "viewer"])(
+    "exposes the system health bookmark only to administrators (%s)",
+    (role) => {
+      useAuthStore.getState().setUser(createTestUser({ role }));
+      mount();
+      const link = screen.queryByRole("link", { name: "系统健康" });
+      if (role === "super_admin" || role === "project_admin") {
+        expect(link).toHaveAttribute("href", "/admin/health");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
+
   it("marks just the matching navigation destination as current", () => {
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>

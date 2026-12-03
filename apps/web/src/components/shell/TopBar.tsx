@@ -22,7 +22,6 @@ import {
 import { PreannotateJobsBadge } from "./PreannotateJobsBadge";
 import { JobsBell } from "./JobsBell";
 import { useWhatsNewStore } from "./WhatsNewDialog";
-import { usePerfHudStore } from "@/components/PerfHud";
 import { appVersion } from "@/utils/releaseNotes";
 import { ROLE_LABELS } from "@/constants/roles";
 import type { UserRole } from "@/types";
@@ -44,7 +43,6 @@ interface TopBarProps {
 
 export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
   const user = useAuthStore((s) => s.user);
-  const perfHudVisible = usePerfHudStore((s) => s.visible);
   const logout = useLogout();
   const qc = useQueryClient();
   const isFetching = useIsFetching();
@@ -175,22 +173,6 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
           >
             <Icon name={themeIcon} size={15} />
           </button>
-
-          {user?.role === "super_admin" || user?.role === "project_admin" ? (
-            <button
-              type="button"
-              title="性能监控 (Ctrl+Shift+P)"
-              onClick={() => usePerfHudStore.getState().toggle()}
-              aria-label="切换性能监控浮窗"
-              aria-haspopup="dialog"
-              aria-expanded={perfHudVisible}
-              aria-controls={perfHudVisible ? "shell-popover-performance" : undefined}
-              data-shell-popover-trigger="performance"
-              className={clsx(ICON_BTN_CLASS, perfHudVisible && "border-border bg-muted")}
-            >
-              <Icon name="activity" size={15} />
-            </button>
-          ) : null}
 
           <PreannotateJobsBadge />
 

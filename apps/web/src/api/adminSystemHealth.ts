@@ -35,5 +35,6 @@ export interface SystemHealthResponse {
 }
 
 export const adminSystemHealthApi = {
-  get: () => apiClient.get<SystemHealthResponse>("/admin/system-health"),
+  get: (signal: AbortSignal) =>
+    apiClient.silentGet<SystemHealthResponse>("/admin/system-health", { signal }),
 };

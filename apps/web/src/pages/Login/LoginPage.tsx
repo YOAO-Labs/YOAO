@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { createPath, Link, Navigate, useLocation, type Path } from "react-router-dom";
 import { useLogin } from "@/hooks/useAuth";
 import { useRegistrationStatus, useResendVerification } from "@/hooks/useInvitation";
 import { useAuthStore } from "@/stores/authStore";
@@ -16,11 +16,10 @@ export function LoginPage() {
   const user = useAuthStore((s) => s.user);
   const location = useLocation();
   const requestedNext = new URLSearchParams(location.search).get("next");
+  const returnLocation: Partial<Path> | undefined = location.state?.from;
   const from =
     sanitizeLoginRedirect(requestedNext) ??
-    sanitizeLoginRedirect(
-      (location.state as { from?: { pathname?: string } } | null)?.from?.pathname,
-    ) ??
+    sanitizeLoginRedirect(returnLocation?.pathname ? createPath(returnLocation) : null) ??
     defaultHomePath((user?.role ?? undefined) as UserRole | undefined);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

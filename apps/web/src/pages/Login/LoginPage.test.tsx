@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import {
+  createMemoryRouter,
+  createPath,
+  MemoryRouter,
+  Routes,
+  Route,
+  RouterProvider,
+} from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { ApiError } from "@/api/client";
 
@@ -256,19 +263,26 @@ describe("LoginPage", () => {
     expect(screen.getByText("忘记密码？")).toBeInTheDocument();
   });
 
-  it("location state from → 登录后回跳到来源路径", () => {
+  it("登录后保留来源书签的路径、查询参数和锚点", () => {
     useAuthStore.setState({ token: "t", user: null });
-    render(
-      <MemoryRouter
-        initialEntries={[{ pathname: "/login", state: { from: { pathname: "/projects" } } }]}
-      >
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/projects" element={<div>PROJECTS</div>} />
-        </Routes>
-      </MemoryRouter>,
+    const router = createMemoryRouter(
+      [
+        { path: "/login", element: <LoginPage /> },
+        { path: "/health", element: <div>系统健康</div> },
+      ],
+      {
+        initialEntries: [
+          {
+            pathname: "/login",
+            state: {
+              from: { pathname: "/health", search: "?tab=performance", hash: "#resources" },
+            },
+          },
+        ],
+      },
     );
-    expect(screen.getByText("PROJECTS")).toBeInTheDocument();
+    render(<RouterProvider router={router} />);
+    expect(createPath(router.state.location)).toBe("/health?tab=performance#resources");
   });
 
   it("来源是 /unauthorized → 回落 /dashboard,不再回错误页", () => {

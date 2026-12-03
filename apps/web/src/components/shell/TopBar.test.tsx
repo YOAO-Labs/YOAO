@@ -32,12 +32,6 @@ vi.mock("./NotificationsPopover", () => ({
 }));
 vi.mock("./PreannotateJobsBadge", () => ({ PreannotateJobsBadge: () => null }));
 vi.mock("./JobsBell", () => ({ JobsBell: () => null }));
-vi.mock("@/components/PerfHud", () => ({
-  usePerfHudStore: Object.assign(
-    (selector: (state: { visible: boolean }) => unknown) => selector({ visible: false }),
-    { getState: () => ({ toggle: vi.fn() }) },
-  ),
-}));
 
 import type { MeResponse } from "@/api/auth";
 import { searchApi, type SearchResponse } from "@/api/search";
@@ -92,6 +86,17 @@ describe("TopBar", () => {
     expect(await screen.findByRole("button", { name: "通知" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "通知加载中" })).not.toBeInTheDocument();
   });
+
+  it.each([false, true])(
+    "keeps health and performance out of the admin top bar (compact=%s)",
+    async (compact) => {
+      useAuthStore.getState().setAuth("jwt", { ...user, role: "super_admin" });
+      renderTopBar(compact);
+      expect(await screen.findByRole("button", { name: "通知" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: /系统健康|性能监控/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /系统健康|性能监控/ })).not.toBeInTheDocument();
+    },
+  );
 
   it("有离线操作时先展示同步或保留记录的明确选择", async () => {
     mockOfflineQueue.count.mockResolvedValue(2);

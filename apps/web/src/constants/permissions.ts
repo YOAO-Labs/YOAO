@@ -34,6 +34,7 @@ export const ROLE_PAGE_ACCESS: Record<UserRole, PageKey[]> = {
     "settings",
     "project-templates",
     "admin-people",
+    "admin-health",
     "my-performance",
   ],
   employee: ["dashboard", "annotate", "review", "datasets", "settings", "my-performance"],

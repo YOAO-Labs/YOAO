@@ -76,6 +76,14 @@ export const NAV: Record<DestinationId, NavDestination> = {
   settings: { page: "settings", path: "/settings", icon: "settings", label: "设置" },
 };
 
+export function systemHealthPath(tab: "services" | "performance", search = "") {
+  const params = new URLSearchParams(search);
+  if (tab === "services") params.delete("tab");
+  else params.set("tab", tab);
+  const query = params.toString();
+  return query ? `${NAV.adminHealth.path}?${query}` : NAV.adminHealth.path;
+}
+
 export interface NavSection {
   label: string;
   items: readonly DestinationId[];
@@ -101,7 +109,9 @@ export const navSectionsForRole = (isSuperAdmin: boolean): NavSection[] => [
       "users",
       "audit",
       "adminPeople",
-      ...(isSuperAdmin ? (["adminAnalytics", "adminHealth", "bugs"] as const) : []),
+      "adminAnalytics",
+      "adminHealth",
+      ...(isSuperAdmin ? (["bugs"] as const) : []),
       "myPerformance",
       "settings",
     ],
