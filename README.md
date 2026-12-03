@@ -93,6 +93,7 @@ pnpm docs:dev
 - **[使用指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — 项目管理、数据集、多模态工作台、AI 预标注、审阅与在线学习
 - **[开发文档](https://yoao-labs.github.io/YOAO-Docs/dev/)** — 架构概念、本地开发、Python SDK 与 ML 协议
 - **[API 参考](https://yoao-labs.github.io/YOAO-Docs/api/)** — OpenAPI 契约与模块接口指南，包括[服务池与可见项目绑定数](https://yoao-labs.github.io/YOAO-Docs/api/guides/ml-backend#服务池管理与观测)、[外部预测导入、预检与审计](https://yoao-labs.github.io/YOAO-Docs/api/guides/import)、[单请求读取托管任务原图](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#单请求读取托管任务原图)和[视频原件准备、范围读取与租约归还](https://yoao-labs.github.io/YOAO-Docs/api/guides/verified-content#视频原件准备与范围读取)。
+- **[系统健康与性能监控](https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/system-monitoring)** — 在 Web `/health` 查看服务探测和按宿主机归并的推理资源。性能快照沿用 `/ws/ml-backend-stats`；API `/health` 仍是健康探针。
 - **[部署与运维](https://yoao-labs.github.io/YOAO-Docs/ops/)** — Docker Compose、局域网生产部署、站点 Agent 与备份恢复
 - **[更新日志](./CHANGELOG.md)** — 版本演进记录
 
