@@ -18,6 +18,7 @@ import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
 import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import { ProjectGrid } from "./ProjectGrid";
 import { ProjectPagination } from "./ProjectPagination";
+import { ProjectTable, projectListLayout } from "./ProjectTable";
 import { ProjectFilterControl } from "./ProjectFilterControl";
 import { ProjectFilterSummary } from "./ProjectFilterSummary";
 import type { DashboardFilters } from "./dashboardUrlState";
@@ -50,9 +51,6 @@ const FILTER_STATUS_MAP: Record<string, DashboardStatus | undefined> = {
 };
 const WORKBENCH_DATA_TYPES = new Set(["image", "video", "lidar"]);
 
-const TD_CLASS = "border-b border-border p-3 align-middle";
-const TH_CLASS =
-  "border-b border-border bg-muted px-3 py-2.5 text-left text-xs font-medium text-muted-foreground whitespace-nowrap first:pl-4 last:pr-4";
 const BATCH_LINK_CLASS =
   "mt-1 inline-flex items-center gap-1 cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-muted-foreground underline decoration-dotted underline-offset-2";
 
@@ -76,7 +74,7 @@ function AdminProjectRow({
 
   return (
     <tr>
-      <td className={`${TD_CLASS} pl-4`}>
+      <td>
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
             <Icon name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"} size={14} />
@@ -93,7 +91,7 @@ function AdminProjectRow({
           </div>
         </div>
       </td>
-      <td className={TD_CLASS}>
+      <td>
         <div className="flex items-center gap-2">
           <UserAvatar size="sm" user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }} />
           <div>
@@ -104,7 +102,7 @@ function AdminProjectRow({
           </div>
         </div>
       </td>
-      <td className={`${TD_CLASS} min-w-[220px]`}>
+      <td>
         <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
         <div className="mt-1 flex justify-between text-xs text-muted-foreground">
           <span className="mono">
@@ -144,7 +142,7 @@ function AdminProjectRow({
           <Icon name="layers" size={10} /> 查看批次分派
         </button>
       </td>
-      <td className={TD_CLASS}>
+      <td>
         {p.ai_enabled ? (
           <Badge variant="ai">
             <Icon name="sparkles" size={10} />
@@ -154,7 +152,7 @@ function AdminProjectRow({
           <span className="whitespace-nowrap text-xs text-muted-foreground">未启用</span>
         )}
       </td>
-      <td className={TD_CLASS}>
+      <td>
         {p.status === "in_progress" && (
           <Badge variant="accent" dot>
             进行中
@@ -171,14 +169,11 @@ function AdminProjectRow({
           </Badge>
         )}
       </td>
-      <td className={TD_CLASS}>
+      <td>
         <div className="whitespace-nowrap text-xs">{due}</div>
         <div className="text-xs text-muted-foreground">更新 {updated}</div>
       </td>
-      <td
-        className={`${TD_CLASS} w-px whitespace-nowrap pr-4 text-right`}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <td className="whitespace-nowrap text-end" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-end gap-1">
           <Tooltip name="打开工作台" side="top">
             <Button
@@ -371,7 +366,7 @@ export function AdminProjectsDashboard() {
         }
       />
       <section aria-label="项目列表" className={listStyles.pane}>
-        <div className={`${listStyles.viewport} lg:flex lg:flex-col`}>
+        <div className={projectListLayout.viewport}>
           <StatStrip>
             <StatCard
               icon="layers"
@@ -411,7 +406,7 @@ export function AdminProjectsDashboard() {
             />
           </StatStrip>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
+          <div className={projectListLayout.toolbar}>
             <SegmentedControl
               aria-label="状态"
               value={filter}
@@ -426,7 +421,7 @@ export function AdminProjectsDashboard() {
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
-            <div className="flex max-w-full flex-wrap gap-2">
+            <div className={projectListLayout.toolbarActions}>
               <SearchInput
                 placeholder="搜索项目..."
                 value={query}
@@ -465,7 +460,7 @@ export function AdminProjectsDashboard() {
               </Button>
             </div>
           )}
-          <div className={listStyles.viewport}>
+          <div className={listStyles.scroll}>
             {isError && !projectPage ? (
               <div
                 role="alert"
@@ -488,44 +483,21 @@ export function AdminProjectsDashboard() {
                 />
               )
             ) : (
-              <table className={`${listStyles.table} min-w-[1040px]`}>
-                <thead>
-                  <tr>
-                    {["项目", "负责人", "进度", "AI 模型", "状态", "截止 / 更新", ""].map(
-                      (h, i) => (
-                        <th key={i} className={TH_CLASS}>
-                          {h}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {isLoading && (
-                    <tr>
-                      <td colSpan={7} className="p-10 text-center text-muted-foreground">
-                        加载中...
-                      </td>
-                    </tr>
-                  )}
-                  {!isLoading &&
-                    projects.map((p) => (
-                      <AdminProjectRow
-                        key={p.id}
-                        p={p}
-                        onOpen={onOpenProject}
-                        onSettings={onSettings}
-                      />
-                    ))}
-                  {!isLoading && projects.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="p-10 text-center text-muted-foreground">
-                        没有匹配的项目
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+              <ProjectTable
+                loading={isLoading}
+                rows={
+                  isLoading
+                    ? []
+                    : projects.map((p) => (
+                        <AdminProjectRow
+                          key={p.id}
+                          p={p}
+                          onOpen={onOpenProject}
+                          onSettings={onSettings}
+                        />
+                      ))
+                }
+              />
             )}
           </div>
         </div>

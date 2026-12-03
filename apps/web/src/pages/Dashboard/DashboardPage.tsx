@@ -32,6 +32,7 @@ import {
 } from "./dashboardUrlState";
 import { ProjectGrid } from "./ProjectGrid";
 import { ProjectPagination } from "./ProjectPagination";
+import { ProjectTable, projectListLayout } from "./ProjectTable";
 import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
@@ -48,9 +49,6 @@ const DATA_TYPE_ICONS: Record<string, IconName> = {
 };
 const WORKBENCH_DATA_TYPES = new Set(["image", "video", "lidar"]);
 
-const TD_CLASS = "border-b border-border p-3 align-middle";
-const TH_CLASS =
-  "border-b border-border bg-muted px-3 py-2.5 text-left text-xs font-medium text-muted-foreground whitespace-nowrap first:pl-4 last:pr-4";
 const BATCH_LINK_CLASS =
   "mt-1 cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-muted-foreground underline decoration-dotted underline-offset-2 [font:inherit]";
 
@@ -76,7 +74,7 @@ function ProjectRow({
 
   return (
     <tr>
-      <td className={`${TD_CLASS} pl-4`}>
+      <td>
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
             <Icon name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"} size={14} />
@@ -93,7 +91,7 @@ function ProjectRow({
           </div>
         </div>
       </td>
-      <td className={TD_CLASS}>
+      <td>
         <div className="flex items-center gap-2">
           <UserAvatar size="sm" user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }} />
           <div>
@@ -104,7 +102,7 @@ function ProjectRow({
           </div>
         </div>
       </td>
-      <td className={`${TD_CLASS} min-w-[220px]`}>
+      <td>
         <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
         <div className="mt-1 flex justify-between text-xs text-muted-foreground">
           <span className="mono">
@@ -149,7 +147,7 @@ function ProjectRow({
           </>
         )}
       </td>
-      <td className={TD_CLASS}>
+      <td>
         {p.ai_enabled ? (
           <Badge variant="ai">
             <Icon name="sparkles" size={10} />
@@ -159,7 +157,7 @@ function ProjectRow({
           <span className="whitespace-nowrap text-xs text-muted-foreground">未启用</span>
         )}
       </td>
-      <td className={TD_CLASS}>
+      <td>
         {p.status === "in_progress" && (
           <Badge variant="accent" dot>
             进行中
@@ -176,14 +174,11 @@ function ProjectRow({
           </Badge>
         )}
       </td>
-      <td className={TD_CLASS}>
+      <td>
         <div className="whitespace-nowrap text-xs">{due}</div>
         <div className="text-xs text-muted-foreground">更新 {updated}</div>
       </td>
-      <td
-        className={`${TD_CLASS} whitespace-nowrap pr-4 text-right`}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <td className="whitespace-nowrap text-end" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-end gap-1">
           {canManage && (
             <Button size="sm" variant="ghost" onClick={() => onSettings(p)}>
@@ -393,7 +388,7 @@ export function DashboardPage() {
           }
         />
         <section aria-labelledby="my-projects-title" className={listStyles.pane}>
-          <div className={`${listStyles.viewport} lg:flex lg:flex-col`}>
+          <div className={projectListLayout.viewport}>
             <StatStrip>
               <StatCard
                 icon="layers"
@@ -433,8 +428,8 @@ export function DashboardPage() {
               />
             </StatStrip>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 max-[900px]:flex-col max-[900px]:items-start">
-              <div className="flex items-center gap-3 max-[900px]:flex-wrap">
+            <div className={projectListLayout.toolbar}>
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <h3 id="my-projects-title" className="text-sm font-semibold">
                   我的项目
                 </h3>
@@ -453,7 +448,7 @@ export function DashboardPage() {
                   ))}
                 </SegmentedControl>
               </div>
-              <div className="flex gap-2 max-[900px]:flex-wrap">
+              <div className={projectListLayout.toolbarActions}>
                 <SearchInput
                   placeholder="搜索项目..."
                   value={query}
@@ -492,7 +487,7 @@ export function DashboardPage() {
                 </Button>
               </div>
             )}
-            <div className={listStyles.viewport}>
+            <div className={listStyles.scroll}>
               {isError && !projectPage ? (
                 <div
                   role="alert"
@@ -515,45 +510,22 @@ export function DashboardPage() {
                   />
                 )
               ) : (
-                <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-sm">
-                  <thead>
-                    <tr>
-                      {["项目", "负责人", "进度", "AI 模型", "状态", "截止 / 更新", ""].map(
-                        (h, i) => (
-                          <th key={i} className={TH_CLASS}>
-                            {h}
-                          </th>
-                        ),
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {isLoading && (
-                      <tr>
-                        <td colSpan={7} className="p-10 text-center text-muted-foreground">
-                          加载中...
-                        </td>
-                      </tr>
-                    )}
-                    {!isLoading &&
-                      projects.map((p) => (
-                        <ProjectRow
-                          key={p.id}
-                          p={p}
-                          onOpen={onOpenProject}
-                          canManage={canManageProject(p)}
-                          onSettings={onSettings}
-                        />
-                      ))}
-                    {!isLoading && projects.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className="p-10 text-center text-muted-foreground">
-                          没有匹配的项目
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                <ProjectTable
+                  loading={isLoading}
+                  rows={
+                    isLoading
+                      ? []
+                      : projects.map((p) => (
+                          <ProjectRow
+                            key={p.id}
+                            p={p}
+                            onOpen={onOpenProject}
+                            canManage={canManageProject(p)}
+                            onSettings={onSettings}
+                          />
+                        ))
+                  }
+                />
               )}
             </div>
           </div>
