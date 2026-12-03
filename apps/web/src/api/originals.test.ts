@@ -12,6 +12,7 @@ import {
   promoteOriginalRead,
   readOriginal,
   readOriginalBytes,
+  readTaskOriginalImage,
   type OriginalResource,
 } from "./originals";
 
@@ -98,6 +99,70 @@ it("reads identity then exact full bytes with one API prefix and silent authenti
     cache: "no-store",
     headers: { Authorization: "Bearer private-token" },
   });
+});
+
+function taskImageResponse(headers: Record<string, string> = {}) {
+  return new Response("abc", {
+    headers: {
+      "Content-Length": "3",
+      "X-Content-SHA256": digest,
+      "X-Original-Content-Id": contentId,
+      "X-Original-Owner-Kind": "dataset_asset",
+      ...headers,
+    },
+  });
+}
+
+it("receives a task image and its binding from a single authenticated request", async () => {
+  fetchMock.mockResolvedValueOnce(taskImageResponse());
+  const download = await readTaskOriginalImage(resource);
+  expect(download.identity).toEqual(identity());
+  expect(download.blob.size).toBe(3);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith(
+    `/api/v1/files/tasks/${taskId}/original-image`,
+    expect.objectContaining({
+      cache: "no-store",
+      redirect: "error",
+      headers: expect.objectContaining({ Authorization: "Bearer private-token" }),
+    }),
+  );
+});
+
+it.each([
+  ["X-Original-Owner-Kind", "other", 409],
+  ["X-Original-Content-Id", "bad", 409],
+  ["X-Content-SHA256", "", 409],
+  ["Content-Length", "1.5", 409],
+  ["Content-Length", String(512 * 1024 ** 2 + 1), 413],
+] as const)(
+  "rejects malformed or oversized task image headers %s=%s before consuming bytes",
+  async (header, value, status) => {
+    const response = taskImageResponse({ [header]: value });
+    const read = vi.spyOn(response, "blob");
+    fetchMock.mockResolvedValueOnce(response);
+    await expect(readTaskOriginalImage(resource)).rejects.toMatchObject({ status });
+    expect(read).not.toHaveBeenCalled();
+    expect(response.bodyUsed).toBe(true);
+  },
+);
+
+it("rejects a mismatching task image body even after retrying a capacity error", async () => {
+  vi.useFakeTimers();
+  fetchMock
+    .mockResolvedValueOnce(readError(429, { code: "snapshot_capacity_exceeded" }))
+    .mockResolvedValueOnce(
+      taskImageResponse({ "Content-Length": "4", "x-request-id": "size-check" }),
+    );
+  const pending = readTaskOriginalImage(resource).catch((error) => error);
+  await vi.runAllTimersAsync();
+  expect(await pending).toMatchObject({
+    status: 409,
+    detailRaw: { code: "content_mismatch" },
+    requestId: "size-check",
+    requestPath: `/files/tasks/${taskId}/original-image`,
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it.each([

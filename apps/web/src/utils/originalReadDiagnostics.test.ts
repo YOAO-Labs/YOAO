@@ -29,6 +29,9 @@ describe("originalReadDiagnostics", () => {
     const datasetId = "33333333-3333-3333-3333-333333333333";
     const itemId = "44444444-4444-4444-4444-444444444444";
 
+    expect(sanitizeOriginalReadPath(`/files/tasks/${taskId}/original-image?token=secret`)).toBe(
+      "/api/v1/files/tasks/{task_id}/original-image",
+    );
     expect(sanitizeOriginalReadPath(`/files/tasks/${taskId}/original-identity`)).toBe(
       "/api/v1/files/tasks/{task_id}/original-identity",
     );

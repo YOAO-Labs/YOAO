@@ -8,6 +8,10 @@ const TASK_ORIGINAL_IDENTITY_RE = new RegExp(
   `^/api/v1/files/tasks/${UUID_SEGMENT}/original-identity$`,
   "i",
 );
+const TASK_ORIGINAL_IMAGE_RE = new RegExp(
+  `^/api/v1/files/tasks/${UUID_SEGMENT}/original-image$`,
+  "i",
+);
 const TASK_ORIGINAL_RE = new RegExp(`^/api/v1/files/tasks/${UUID_SEGMENT}/original$`, "i");
 const CAMERA_ORIGINAL_IDENTITY_RE = new RegExp(
   `^/api/v1/files/tasks/${UUID_SEGMENT}/links/${UUID_SEGMENT}/original-identity$`,
@@ -109,6 +113,9 @@ export function sanitizeOriginalReadPath(rawPath: string): string {
   }
   if (TASK_ORIGINAL_IDENTITY_RE.test(pathname)) {
     return "/api/v1/files/tasks/{task_id}/original-identity";
+  }
+  if (TASK_ORIGINAL_IMAGE_RE.test(pathname)) {
+    return "/api/v1/files/tasks/{task_id}/original-image";
   }
   if (TASK_ORIGINAL_RE.test(pathname)) {
     return "/api/v1/files/tasks/{task_id}/original";

@@ -9,13 +9,15 @@ vi.mock("@/api/originals", async (load) => {
     ...actual,
     describeOriginal: vi.fn(),
     readOriginal: vi.fn(),
+    readTaskOriginalImage: vi.fn(),
     promoteOriginalRead: vi.fn(),
   };
 });
 const user = { id: "image-cache-reader" } as Parameters<
   ReturnType<typeof useAuthStore.getState>["setAuth"]
 >[1];
-const target = { kind: "task" as const, taskId: "one" };
+const ids = ["1", "2", "3"].map((n) => n.repeat(8) + "-1111-1111-1111-111111111111");
+const target = { kind: "task" as const, taskId: ids[0] };
 const blob = new Blob(["GIF89a"]);
 let generation = 1;
 function identity(resource: originals.OriginalResource): originals.OriginalIdentity {
@@ -42,6 +44,9 @@ beforeEach(() => {
   vi.mocked(originals.readOriginal)
     .mockReset()
     .mockImplementation(async (resource) => ({ identity: identity(resource), blob }));
+  vi.mocked(originals.readTaskOriginalImage)
+    .mockReset()
+    .mockImplementation(async (resource) => ({ identity: identity(resource), blob }));
   vi.mocked(originals.promoteOriginalRead).mockClear();
 });
 afterEach(() => useAuthStore.getState().logout());
@@ -54,6 +59,39 @@ describe("bounded owned image prefetch", () => {
     generation++;
     await readOriginalImage(target, options());
     expect(originals.readOriginal).toHaveBeenCalledTimes(2);
+  });
+  it("reads a cold task image once and revalidates permission before reusing its bytes", async () => {
+    expect((await readOriginalImage(target, options()))?.blob).toBe(blob);
+    expect(originals.describeOriginal).not.toHaveBeenCalled();
+    expect(originals.readOriginal).not.toHaveBeenCalled();
+    vi.mocked(originals.describeOriginal).mockRejectedValueOnce(new Error("Forbidden"));
+    await expect(readOriginalImage(target, options())).rejects.toThrow("Forbidden");
+    expect((await readOriginalImage(target, options()))?.blob).toBe(blob);
+    expect(originals.describeOriginal).toHaveBeenCalledTimes(2);
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(1);
+  });
+  it("does not reuse a pending cold read after its content binding changes", async () => {
+    let complete!: (value: { identity: originals.OriginalIdentity; blob: Blob }) => void;
+    const initialIdentity = identity(target);
+    vi.mocked(originals.readTaskOriginalImage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const first = readOriginalImage(target, options());
+    generation++;
+    const second = readOriginalImage(target, options());
+    await vi.waitFor(() => expect(originals.describeOriginal).toHaveBeenCalledOnce());
+    const firstBlob = new Blob(["retired"]);
+    complete({ identity: initialIdentity, blob: firstBlob });
+    expect((await first)?.blob).toBe(firstBlob);
+    expect((await second)?.blob).toBe(blob);
+    expect(originals.readOriginal).toHaveBeenCalledWith(
+      target,
+      expect.objectContaining({ identity: identity(target) }),
+    );
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(1);
   });
   it("joins private pending work without one consumer cancelling another", async () => {
     let complete!: (value: { identity: originals.OriginalIdentity; blob: Blob }) => void;
@@ -92,10 +130,11 @@ describe("bounded owned image prefetch", () => {
     expect(vi.mocked(originals.readOriginal).mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
   it("keeps at most two ready speculative entries", async () => {
-    for (const taskId of ["one", "two", "three"])
+    for (const taskId of ids)
       await readOriginalImage({ kind: "task", taskId }, options("prefetch"));
     await readOriginalImage(target, options());
-    expect(originals.readOriginal).toHaveBeenCalledTimes(4);
+    expect(originals.readOriginal).toHaveBeenCalledTimes(3);
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(1);
   });
   it("skips oversized speculative originals before starting a download", async () => {
     vi.mocked(originals.describeOriginal).mockResolvedValue({
@@ -116,17 +155,18 @@ describe("bounded owned image prefetch", () => {
       blob: large,
     }));
     await readOriginalImage(target, options("prefetch"));
-    await readOriginalImage({ kind: "task", taskId: "two" }, options("prefetch"));
+    await readOriginalImage({ kind: "task", taskId: ids[1] }, options("prefetch"));
     await readOriginalImage(target, options());
-    expect(originals.readOriginal).toHaveBeenCalledTimes(3);
+    expect(originals.readOriginal).toHaveBeenCalledTimes(2);
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(1);
   });
   it("retains bytes on token refresh and clears them for the next login", async () => {
     await readOriginalImage(target, options());
     useAuthStore.getState().setToken("refreshed");
     await readOriginalImage(target, options());
-    expect(originals.readOriginal).toHaveBeenCalledTimes(1);
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(1);
     useAuthStore.getState().setAuth("next-login", user);
     await readOriginalImage(target, options());
-    expect(originals.readOriginal).toHaveBeenCalledTimes(2);
+    expect(originals.readTaskOriginalImage).toHaveBeenCalledTimes(2);
   });
 });

@@ -99,9 +99,16 @@ beforeEach(() => {
         download_path: `/api/v1/files/tasks/${params.id}/original?content_id=${contentId}&sha256=${digest}`,
       });
     }),
-    http.get("*/api/v1/files/tasks/:id/original", ({ params, request }) => {
-      download(params.id, new URL(request.url).search, request.headers.get("Authorization"));
-      return new HttpResponse("img");
+    http.get("*/api/v1/files/tasks/:id/original-image", ({ params, request }) => {
+      download(params.id, request.headers.get("Authorization"));
+      return new HttpResponse("img", {
+        headers: {
+          "Content-Length": "3",
+          "X-Original-Content-Id": contentId,
+          "X-Original-Owner-Kind": "task_original",
+          "X-Content-SHA256": digest,
+        },
+      });
     }),
   );
 });
@@ -113,7 +120,7 @@ afterEach(() => {
 });
 
 it.each(["self", "other", "refused"] as const)(
-  "starts identity and bytes only after the initial claim settles (%s)",
+  "starts the cold image read only after the initial claim settles (%s)",
   async (outcome) => {
     const pending = holdResponse();
     const requests: string[] = [];
@@ -144,11 +151,9 @@ it.each(["self", "other", "refused"] as const)(
     });
 
     await waitFor(() => expect(result.current.image.source?.kind).toBe("single"));
-    expect(requests).toEqual(["claim finished", "identity", "bytes"]);
-    expect(inspect.mock.calls).toEqual([[firstTaskId, "Bearer token"]]);
-    expect(download.mock.calls).toEqual([
-      [firstTaskId, `?content_id=${contentId}&sha256=${digest}`, "Bearer token"],
-    ]);
+    expect(requests).toEqual(["claim finished", "bytes"]);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(download.mock.calls).toEqual([[firstTaskId, "Bearer token"]]);
     await waitFor(() => expect(result.current.reviewClaim.canDecide).toBe(outcome === "self"));
   },
 );
@@ -187,7 +192,7 @@ it("keeps the admitted image mounted while retrying a failed claim by hand", asy
   await waitFor(() => expect(result.current.reviewClaim.canDecide).toBe(true));
   expect(result.current.image.source).toEqual(source);
   expect(releaseImage).not.toHaveBeenCalled();
-  expect(inspect).toHaveBeenCalledTimes(1);
+  expect(inspect).not.toHaveBeenCalled();
   expect(download).toHaveBeenCalledTimes(1);
 });
 
@@ -226,7 +231,8 @@ it.each(["task", "actor", "session"] as const)(
 
     await act(async () => active.resolve(claim(activeTask.id, activeActor)));
     await waitFor(() => expect(result.current.image.source?.kind).toBe("single"));
-    expect(inspect.mock.calls).toEqual([[activeTask.id, `Bearer ${activeToken}`]]);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(download).toHaveBeenCalledWith(activeTask.id, `Bearer ${activeToken}`);
     expect(download).toHaveBeenCalledTimes(1);
   },
 );

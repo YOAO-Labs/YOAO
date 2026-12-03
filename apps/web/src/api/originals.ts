@@ -239,18 +239,16 @@ function delay(signal: AbortSignal, milliseconds: number): Promise<void> {
   });
 }
 
-async function fetchBinary(
-  path: string,
+async function fetchBinary<T>(
+  read: (signal: AbortSignal) => Promise<T>,
   owner: OriginalOwner,
   signal: AbortSignal,
   abandoned: () => boolean,
-): Promise<Blob> {
+): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     if (abandoned()) throw aborted();
     try {
-      return await requestForOwner(owner, signal, () =>
-        apiClient.silentGetBlob(path, { signal, cache: "no-store" }),
-      );
+      return await requestForOwner(owner, signal, () => read(signal));
     } catch (error) {
       if (attempt >= 3 || abandoned() || !(error instanceof ApiError)) throw error;
       const { detailRaw: detail, status } = error;
@@ -264,11 +262,10 @@ async function fetchBinary(
   }
 }
 
-export async function readOriginalBytes(
-  downloadPath: string,
-  options: ReadOptions = {},
-): Promise<Blob> {
-  const { path } = parseDownloadPath(downloadPath);
+function scheduleDownload<T>(
+  options: ReadOptions,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const owner = requireOwner(options);
   return new Promise((resolve, reject) => {
     const controller = new AbortController();
@@ -307,7 +304,7 @@ export async function readOriginalBytes(
         if (!isOriginalOwnerCurrent(owner) || options.signal?.aborted) return job.cancel();
         job.running = true;
         active++;
-        void fetchBinary(path, owner, controller.signal, () => job.draining)
+        void fetchBinary(read, owner, controller.signal, () => job.draining)
           .then(resolve, reject)
           .finally(() => {
             active--;
@@ -323,6 +320,79 @@ export async function readOriginalBytes(
   });
 }
 
+export async function readOriginalBytes(
+  downloadPath: string,
+  options: ReadOptions = {},
+): Promise<Blob> {
+  const { path } = parseDownloadPath(downloadPath);
+  return scheduleDownload(options, (signal) =>
+    apiClient.silentGetBlob(path, { signal, cache: "no-store" }),
+  );
+}
+
+function requireDownloadSize(size: number): void {
+  if (size > MAX_BYTES) {
+    throw new ApiError(413, "原件超过当前完整下载的512MiB限制", { code: "content_too_large" });
+  }
+}
+
+function checkLength(blob: Blob, identity: OriginalIdentity): void {
+  if (blob.size !== identity.size_bytes) {
+    throw new ApiError(409, "原件响应大小与身份不符，请刷新后重试", { code: "content_mismatch" });
+  }
+}
+
+export async function readTaskOriginalImage(
+  resource: Extract<OriginalResource, { kind: "task" }>,
+  options: ReadOptions = {},
+): Promise<{ identity: OriginalIdentity; blob: Blob }> {
+  const path = originalResourcePath(resource);
+  const imagePath = `${path}-image`;
+  return scheduleDownload(options, async (signal) => {
+    const response = await apiClient.silentGetResponse(imagePath, {
+      signal,
+      cache: "no-store",
+      redirect: "error",
+    });
+    try {
+      const ownerKind = response.headers.get("X-Original-Owner-Kind");
+      const contentId = response.headers.get("X-Original-Content-Id") ?? "";
+      const sha256 = response.headers.get("X-Content-SHA256") ?? "";
+      const length = response.headers.get("Content-Length");
+      if (
+        response.status !== 200 ||
+        (ownerKind !== "dataset_asset" && ownerKind !== "task_original") ||
+        length === null ||
+        !/^\d+$/.test(length)
+      )
+        invalidPath();
+      const identity = validateIdentity(resource, {
+        content_id: contentId,
+        owner_kind: ownerKind,
+        sha256,
+        size_bytes: Number(length),
+        media_type: "image",
+        verification_state: "verified",
+        original_availability: "unchecked",
+        download_path: `/api/v1${path}?content_id=${contentId}&sha256=${sha256}`,
+      });
+      requireDownloadSize(identity.size_bytes);
+      const blob = await response.blob();
+      checkLength(blob, identity);
+      return { identity, blob };
+    } catch (error) {
+      if (error instanceof ApiError) {
+        error.requestPath = imagePath;
+        const requestId = response.headers.get("x-request-id");
+        if (requestId) error.headers = { "x-request-id": requestId };
+      }
+      throw error;
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+    }
+  });
+}
+
 export async function readOriginal(
   resource: OriginalResource,
   options: ReadOptions & { identity?: OriginalIdentity } = {},
@@ -331,14 +401,10 @@ export async function readOriginal(
   const identity = options.identity
     ? validateIdentity(resource, options.identity)
     : await describeOriginal(resource, { ...options, owner });
-  if (identity.size_bytes > MAX_BYTES) {
-    throw new ApiError(413, "原件超过当前完整下载的512MiB限制", { code: "content_too_large" });
-  }
+  requireDownloadSize(identity.size_bytes);
   const blob = await readOriginalBytes(identity.download_path, { ...options, owner });
   if (!isOriginalOwnerCurrent(owner)) throw aborted();
   options.signal?.throwIfAborted();
-  if (blob.size !== identity.size_bytes) {
-    throw new ApiError(409, "原件响应大小与身份不符，请刷新后重试", { code: "content_mismatch" });
-  }
+  checkLength(blob, identity);
   return { identity, blob };
 }

@@ -74,7 +74,7 @@ async function request<T>(
     anonymous?: boolean;
     bearerToken?: string;
     silent?: boolean;
-    responseType?: "blob";
+    responseType?: "blob" | "response";
     session?: AuthSessionOwner;
     expectedEtag?: string;
   },
@@ -165,6 +165,7 @@ async function request<T>(
       path,
     );
   }
+  if (opts?.responseType === "response") return res as T;
   if (res.status === 204) return undefined as T;
   return opts?.responseType === "blob" ? (res.blob() as Promise<T>) : res.json();
 }
@@ -181,6 +182,8 @@ export const apiClient = {
   ) => request<T>(path, init, { session, expectedEtag }),
   getBlob: (path: string, init?: RequestInit) =>
     request<Blob>(path, init, { responseType: "blob" }),
+  silentGetResponse: (path: string, init?: RequestInit) =>
+    request<Response>(path, init, { responseType: "response", silent: true }),
   silentGetBlob: (path: string, init?: RequestInit) =>
     request<Blob>(path, init, { responseType: "blob", silent: true }),
   silentGet: <T>(path: string, init?: RequestInit) => request<T>(path, init, { silent: true }),

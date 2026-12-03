@@ -184,6 +184,11 @@ export const imageWorkbenchAborts: readonly AbortAllowRule[] = [
   ...dashboardViewAborts,
   ...taskContextAborts,
   ...originalMediaAborts,
+  {
+    method: "GET",
+    path: new RegExp(`^/api/v1/files/tasks/${UUID}/original-image$`),
+    reason: "leaving an image task cancels its active image read",
+  },
   ...maskEditorAborts,
 ];
 

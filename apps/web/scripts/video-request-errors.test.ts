@@ -65,6 +65,7 @@ test("image workbench reload permits aborted bootstrap and task reads", () => {
     task,
     `${task}/annotations`,
     `${project}/access`,
+    "/api/v1/files/tasks/00000000-0000-0000-0000-000000000000/original-image",
   ])
     expectAllowed({ ...abort, method: "GET", path }, imageWorkbenchAborts);
 });

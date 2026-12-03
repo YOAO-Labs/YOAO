@@ -83,31 +83,31 @@ async function openOwnedImage(
         response.request().method() === "GET" && new URL(response.url()).pathname === path,
       { timeout: 30_000 },
     );
-  const [identityResponse, originalResponse, annotationResponse] = await Promise.all([
-    waitForGet(`${originalPath}-identity`),
-    waitForGet(originalPath),
+  const [originalResponse, annotationResponse] = await Promise.all([
+    waitForGet(`${originalPath}-image`),
     waitForGet(annotationsPath),
     page.goto(`/projects/${data.project_id}/annotate?task=${taskId}`),
   ]);
-  expect(identityResponse.status()).toBe(200);
   expect(originalResponse.status()).toBe(200);
   expect(annotationResponse.status()).toBe(200);
 
+  const identityResponse = await request.get(`${originalPath}-identity`, { headers });
+  expect(identityResponse.status()).toBe(200);
   const identity = (await identityResponse.json()) as {
     owner_kind: string;
     verification_state: string;
     content_id: string;
     sha256: string;
     size_bytes: number;
-    download_path: string;
   };
-  const originalURL = new URL(originalResponse.url());
+  const receipt = originalResponse.headers();
   const bytes = await originalResponse.body();
   expect(identity.owner_kind).toBe("dataset_asset");
   expect(identity.verification_state).toBe("verified");
-  expect(identity.download_path).toBe(originalURL.pathname + originalURL.search);
-  expect(originalURL.searchParams.get("content_id")).toBe(identity.content_id);
-  expect(originalURL.searchParams.get("sha256")).toBe(identity.sha256);
+  expect(receipt["x-original-owner-kind"]).toBe(identity.owner_kind);
+  expect(receipt["x-original-content-id"]).toBe(identity.content_id);
+  expect(receipt["x-content-sha256"]).toBe(identity.sha256);
+  expect(receipt["content-length"]).toBe(String(identity.size_bytes));
   expect(bytes.length).toBe(identity.size_bytes);
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(identity.sha256);
   expect(bytes.subarray(0, 16).toString("hex")).toBe("89504e470d0a1a0a0000000d49484452");
