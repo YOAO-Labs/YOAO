@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authApi, type UserPreferences } from "@/api/auth";
 import { ApiError } from "@/api/client";
@@ -84,6 +84,25 @@ function contextEnvelope(workspace: unknown, context: WorkspaceContext): unknown
   return (contexts as Record<string, unknown>)[context] ?? false;
 }
 
+function readRemoteLayout(preferences: UserPreferences, context: WorkspaceContext) {
+  const envelope = contextEnvelope(preferences.workbench?.layout?.workspace, context);
+  const { snapshot, readOnlyReason } = readWorkspaceEnvelope(envelope);
+  const needsMigration =
+    typeof envelope === "object" &&
+    envelope !== null &&
+    "schemaVersion" in envelope &&
+    typeof envelope.schemaVersion === "number" &&
+    envelope.schemaVersion < THREE_D_MIGRATION_SCHEMA_VERSION;
+  return {
+    snapshot:
+      snapshot && needsMigration
+        ? migrateThreeDWorkspace(snapshot, preferences.workbench ?? {}, context)
+        : snapshot,
+    readOnlyReason,
+    needsMigration,
+  };
+}
+
 function createSession(
   userId: string | undefined,
   context: WorkspaceContext,
@@ -143,8 +162,29 @@ export function useWorkbenchWorkspaceLayout(
   });
   const [revision, refresh] = useReducer((value: number) => value + 1, 0);
   const sessionRef = useRef<WorkspaceSession | null>(null);
-  if (sessionRef.current?.userId !== userId || sessionRef.current?.context !== context) {
-    sessionRef.current = createSession(userId, context, fallbackSnapshot, standardSnapshot);
+  const previous = sessionRef.current;
+  const starting = previous?.userId !== userId || previous?.context !== context;
+  const settled = !query.isPending && !query.isFetching && !query.isPlaceholderData;
+  const preferences =
+    userId && (starting || !previous?.initialized) && settled && !query.isError
+      ? query.data
+      : undefined;
+  const remote = useMemo(
+    () => (preferences ? readRemoteLayout(preferences, context) : null),
+    [preferences, context],
+  );
+  if (starting) {
+    const session = createSession(userId, context, fallbackSnapshot, standardSnapshot);
+    if (
+      remote?.snapshot &&
+      !query.isStale &&
+      activeWorkspaceRequest?.userId !== userId &&
+      !(previous?.dirty && previous.userId === userId)
+    ) {
+      session.snapshot = remote.snapshot;
+      session.readOnlyReason = null;
+    }
+    sessionRef.current = session;
   }
   const session = sessionRef.current!;
   session.paused = paused;
@@ -291,7 +331,7 @@ export function useWorkbenchWorkspaceLayout(
   }, [flush, session]);
 
   useEffect(() => {
-    if (!userId || session.initialized || query.isPending || query.isFetching) return;
+    if (!userId || session.initialized || !settled) return;
     if (activeWorkspaceRequest?.userId === userId) {
       let cancelled = false;
       void activeWorkspaceRequest.promise
@@ -307,31 +347,22 @@ export function useWorkbenchWorkspaceLayout(
     if (query.isError) {
       session.error = "暂时无法读取账号布局，当前使用本地布局。";
     } else {
-      const workspace = query.data?.workbench?.layout?.workspace;
-      const envelope = contextEnvelope(workspace, context);
-      const remote = readWorkspaceEnvelope(envelope);
-      const needsMigration =
-        envelope === undefined ||
-        (typeof envelope === "object" &&
-          envelope !== null &&
-          "schemaVersion" in envelope &&
-          typeof envelope.schemaVersion === "number" &&
-          envelope.schemaVersion < THREE_D_MIGRATION_SCHEMA_VERSION);
-      if (remote.readOnlyReason) {
+      if (remote?.readOnlyReason) {
         session.readOnlyReason = remote.readOnlyReason;
         session.snapshot = session.standard;
         session.restoreRevision += 1;
-      } else if (remote.snapshot) {
+      } else if (remote?.snapshot) {
         session.readOnlyReason = null;
-        const snapshot = needsMigration
-          ? migrateThreeDWorkspace(remote.snapshot, query.data?.workbench ?? {}, context)
-          : remote.snapshot;
-        if (JSON.stringify(snapshot) !== JSON.stringify(session.snapshot)) {
+        const { snapshot } = remote;
+        if (
+          snapshot !== session.snapshot &&
+          JSON.stringify(snapshot) !== JSON.stringify(session.snapshot)
+        ) {
           session.snapshot = snapshot;
           session.restoreRevision += 1;
         }
         writeLocal(session, snapshot);
-        if (needsMigration && context.endsWith(":3d")) {
+        if (remote.needsMigration && context.endsWith(":3d")) {
           session.dirty = snapshot;
           schedule(session);
         }
@@ -349,17 +380,7 @@ export function useWorkbenchWorkspaceLayout(
       }
     }
     refresh();
-  }, [
-    context,
-    query.data,
-    query.isError,
-    query.isFetching,
-    query.isPending,
-    revision,
-    schedule,
-    session,
-    userId,
-  ]);
+  }, [context, query.data, query.isError, settled, remote, revision, schedule, session, userId]);
 
   useEffect(() => {
     if (paused && session.timer !== null) {

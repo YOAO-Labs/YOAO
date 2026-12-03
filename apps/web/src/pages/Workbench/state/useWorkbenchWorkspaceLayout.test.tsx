@@ -244,17 +244,47 @@ describe("workspace layout owner", () => {
     expect(result.current.restoreRevision).toBe(1);
   });
 
+  it("presents the fresh account and context snapshot on first render without a second restore", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const remote = preferences(v6(changed));
+    contextsOf(remote)["review:image"] = v6(latest);
+    client.setQueryData(userPreferencesQueryKey("u1"), remote);
+    const shown: WorkspaceSnapshot[] = [];
+    const { result } = renderHook(
+      () => {
+        const owner = useWorkbenchWorkspaceLayout("review:image", initial);
+        shown.push(owner.snapshot);
+        return owner;
+      },
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    expect(shown[0]).toEqual(latest);
+    expect(shown.every((snapshot) => snapshot === shown[0])).toBe(true);
+    expect(result.current.restoreRevision).toBe(0);
+    expect(result.current.initialized).toBe(true);
+    expect(
+      JSON.parse(window.localStorage.getItem(workspaceStorageKey("u1", "review:image"))!),
+    ).toEqual(v6(latest));
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.patch).not.toHaveBeenCalled();
+  });
+
   it("waits for an initial refetch even when the shared query already has stale data", async () => {
     const get = deferred<UserPreferences>();
     mocks.get.mockReturnValue(get.promise);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(userPreferencesQueryKey("u1"), preferences(), { updatedAt: 1 });
+    client.setQueryData(userPreferencesQueryKey("u1"), preferences(v6(latest)), { updatedAt: 1 });
     const { result } = renderHook(() => useWorkbenchWorkspaceLayout("annotate:image", initial), {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
     });
     expect(result.current.initialized).toBe(false);
+    expect(result.current.snapshot).toEqual(initial);
     await act(async () => get.resolve(preferences(v2(changed))));
     await waitFor(() => expect(result.current.initialized).toBe(true));
     expect(result.current.snapshot).toEqual(changed);
