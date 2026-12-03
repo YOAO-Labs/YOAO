@@ -23,6 +23,7 @@ import { useProject, useUpdateProject } from "@/hooks/useProjects";
 import { WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import { workbenchQueueParams } from "@/hooks/workbenchOpeningQueries";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
+import { isQueryPaused } from "@/pages/shared/QueryState";
 import { useProjectPipelines } from "@/hooks/useProjectPipelines";
 import {
   useTaskList,
@@ -299,15 +300,6 @@ interface WorkbenchShellIssueSection {
   createModal: ComponentProps<typeof IssueCreateModal>;
 }
 
-interface WorkbenchShellEmptyState {
-  kind: "empty";
-  emptyState: {
-    icon: "warning" | "inbox";
-    message: string;
-    onBack: () => void;
-  };
-}
-
 interface WorkbenchShellReadyModel {
   kind: "ready";
   layout: Omit<ComponentProps<typeof WorkbenchLayout>, "videoTracker">;
@@ -320,7 +312,9 @@ interface WorkbenchShellReadyModel {
 
 export type UseWorkbenchShellModelResult =
   | { kind: "loading" }
-  | WorkbenchShellEmptyState
+  | { kind: "empty"; icon: "warning" | "inbox"; message: string; onBack: () => void }
+  | { kind: "paused"; resource: string; onBack: () => void }
+  | { kind: "task-list-error"; error: Error; onRetry: () => void; onBack: () => void }
   | WorkbenchShellReadyModel;
 
 function instanceObjNumber(instanceId: string | null | undefined): number {
@@ -414,7 +408,8 @@ export function useWorkbenchShellModel({
   const pushToast = useToastStore((s) => s.push);
   const queryClient = useQueryClient();
 
-  const { data: currentProject, isLoading: isProjectLoading } = useProject(routeId ?? "");
+  const projectQuery = useProject(routeId ?? "");
+  const { data: currentProject, isLoading: isProjectLoading } = projectQuery;
   const projectId = currentProject?.id;
   const projectAccess = useProjectAccess(projectId);
   const requiredWriteCapability = mode === "review" ? "review.write" : "annotation.write";
@@ -522,13 +517,14 @@ export function useWorkbenchShellModel({
     () => workbenchQueueParams(mode, selectedBatchId),
     [mode, selectedBatchId],
   );
+  const taskListQuery = useTaskList(routeId, taskListParams);
   const {
     data: taskListData,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
     isLoading: isTaskListLoading,
-  } = useTaskList(routeId, taskListParams);
+  } = taskListQuery;
   const taskPages = taskListData?.pages;
   const tasks = useMemo(() => taskPages?.flatMap((p) => p.items) ?? [], [taskPages]);
   const tasksTotal = taskListData?.pages[0]?.total ?? tasks.length;
@@ -5223,52 +5219,49 @@ export function useWorkbenchShellModel({
   }
 
   if (!currentProject) {
+    if (isQueryPaused(projectQuery)) return { kind: "paused", resource: "项目信息", onBack };
     return {
       kind: "empty",
-      emptyState: {
-        icon: "warning",
-        message: "项目不存在或无访问权限",
-        onBack,
-      },
-    };
-  }
-
-  if (!task && (discussionRequest.status === "invalid" || discussionTaskError)) {
-    return {
-      kind: "empty",
-      emptyState: {
-        icon: "warning",
-        message:
-          discussionTaskError ??
-          (discussionRequest.status === "invalid" ? discussionRequest.message : "讨论目标不可访问"),
-        onBack,
-      },
-    };
-  }
-
-  if (!task && shouldLoadDirectTask && (directTaskQuery.isError || directTaskQuery.data)) {
-    return {
-      kind: "empty",
-      emptyState: {
-        icon: "warning",
-        message: directTaskQuery.isError ? "任务不存在或无访问权限" : "任务不属于当前项目",
-        onBack,
-      },
-    };
-  }
-
-  if (tasks.length === 0 && !task) {
-    return {
-      kind: "empty",
-      emptyState: {
-        icon: "inbox",
-        message: "该项目暂无任务",
-        onBack,
-      },
+      icon: "warning",
+      message: "项目不存在或无访问权限",
+      onBack,
     };
   }
 
   if (!task) {
+    const discussionError =
+      discussionTaskError ??
+      (discussionRequest.status === "invalid" ? discussionRequest.message : null);
+    if (discussionError) {
+      return { kind: "empty", icon: "warning", message: discussionError, onBack };
+    }
+
+    if (shouldLoadDirectTask) {
+      if (directTaskQuery.isError || directTaskQuery.data) {
+        return {
+          kind: "empty",
+          icon: "warning",
+          message: directTaskQuery.isError ? "任务不存在或无访问权限" : "任务不属于当前项目",
+          onBack,
+        };
+      }
+      if (isQueryPaused(directTaskQuery)) return { kind: "paused", resource: "目标任务", onBack };
+      return { kind: "loading" };
+    }
+
+    if (taskListData === undefined) {
+      if (isQueryPaused(taskListQuery)) return { kind: "paused", resource: "任务列表", onBack };
+      if (taskListQuery.isError) {
+        return {
+          kind: "task-list-error",
+          error: taskListQuery.error,
+          onRetry: () => void taskListQuery.refetch(),
+          onBack,
+        };
+      }
+    } else if (tasks.length === 0) {
+      return { kind: "empty", icon: "inbox", message: "该项目暂无任务", onBack };
+    }
     return { kind: "loading" };
   }
 

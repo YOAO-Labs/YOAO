@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
+import { BatchQueueError } from "@/pages/shared/BatchQueue";
+import { QueryPausedState } from "@/pages/shared/QueryState";
 import { useFabRevealed } from "@/stores/fabRevealStore";
 import { VideoMaskCorrectionDialog } from "../stage/VideoMaskCorrectionDialog";
 import { MaskConversionDialog } from "../stage/MaskConversionDialog";
@@ -22,12 +24,24 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
     return <WorkbenchSkeleton />;
   }
 
-  if (model.kind === "empty") {
+  if (model.kind !== "ready") {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
-        <Icon name={model.emptyState.icon} size={40} />
-        <div className="text-sm">{model.emptyState.message}</div>
-        <Button onClick={model.emptyState.onBack}>
+      <div className="flex h-full flex-col items-center justify-center gap-3">
+        {model.kind === "task-list-error" ? (
+          <BatchQueueError resource="任务列表" error={model.error} onRetry={model.onRetry} />
+        ) : model.kind === "paused" ? (
+          <QueryPausedState resource={model.resource} />
+        ) : (
+          <>
+            <Icon name={model.icon} size={40} className="text-muted-foreground" />
+            <div className="text-sm text-muted-foreground">{model.message}</div>
+          </>
+        )}
+        <Button
+          type="button"
+          variant={model.kind === "empty" ? "default" : "ghost"}
+          onClick={model.onBack}
+        >
           <Icon name="chevLeft" size={12} />
           返回
         </Button>
