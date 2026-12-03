@@ -97,7 +97,10 @@ export function TopBar({
 
   return (
     <>
-      <header className="surface-shadow-sm z-base col-[1/-1] flex items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-sm:px-1">
+      <header
+        data-app-topbar=""
+        className="surface-shadow-sm z-base col-[1/-1] flex items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-1 max-sm:py-1"
+      >
         <div className="flex min-w-0 shrink-0 items-center gap-6 max-sm:gap-1">
           {showHamburger && (
             <button
@@ -169,7 +172,7 @@ export function TopBar({
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 max-sm:gap-0.5">
+        <div className="flex shrink-0 items-center gap-2 max-sm:ms-auto max-sm:max-w-full max-sm:flex-wrap max-sm:justify-end max-sm:gap-0.5">
           <button type="button" title="刷新" onClick={handleRefresh} className={ICON_BTN_CLASS}>
             <Icon
               name="refresh"

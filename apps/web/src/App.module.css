@@ -5,7 +5,7 @@
 .appShell {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: 48px 1fr;
+  grid-template-rows: minmax(48px, max-content) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--sc-background);

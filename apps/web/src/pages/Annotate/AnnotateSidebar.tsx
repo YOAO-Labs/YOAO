@@ -3,7 +3,7 @@ import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from "@ui
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import type { MyBatchItem } from "@/api/dashboard";
-import styles from "./AnnotateSidebar.module.css";
+import styles from "@/pages/shared/BatchQueueSidebar.module.css";
 
 interface Props {
   batches: MyBatchItem[];
@@ -75,15 +75,6 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
     [groups, collapsed, selectedProjectId],
   );
 
-  if (batches.length === 0) {
-    return (
-      <div className={styles.emptyState}>
-        <div>暂无分派批次</div>
-        <div className={styles.emptyHint}>请联系项目管理员将你加入批次</div>
-      </div>
-    );
-  }
-
   return (
     <div className={styles.root}>
       <button
@@ -93,7 +84,7 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
         className={`${styles.allButton} ${selectedBatchId === "" ? styles.allButtonActive : ""}`}
       >
         <Icon name="layers" size={12} />
-        <span>全部待标任务</span>
+        <span>全部批次</span>
       </button>
 
       <Tree
@@ -134,7 +125,7 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                 <TreeItemIndicator>
                   <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
                 </TreeItemIndicator>
-                <span className={styles.ellipsis}>{g.project_name}</span>
+                <span className={styles.projectName}>{g.project_name}</span>
                 {g.remaining > 0 && <Badge>{g.remaining}</Badge>}
               </TreeItemLabel>
 
@@ -153,20 +144,20 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                         className={`${styles.batchButton} ${active ? styles.batchButtonActive : ""}`}
                       >
                         <div className={styles.batchTitleRow}>
-                          <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
                           <span className={styles.batchName}>{b.batch_name}</span>
+                          <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
                           <Badge variant={variant}>
                             {b.status === "annotating"
-                              ? "进行"
+                              ? "标注中"
                               : b.status === "rejected"
-                                ? "驳回"
+                                ? "已驳回"
                                 : b.status === "reviewing"
-                                  ? "送审"
-                                  : "未启"}
+                                  ? "审核中"
+                                  : "未开始"}
                           </Badge>
                         </div>
                         <div className={styles.batchMeta}>
-                          共 {b.total_tasks} · 完成 {b.completed_tasks}
+                          共 {b.total_tasks} 个任务 · 完成 {b.completed_tasks}
                           {remaining > 0 && ` · 待标 ${remaining}`}
                         </div>
                       </TreeItemLabel>

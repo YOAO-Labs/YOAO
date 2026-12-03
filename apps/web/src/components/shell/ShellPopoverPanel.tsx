@@ -17,6 +17,7 @@ export default function ShellPopoverPanel({
   children,
 }: ShellPopoverPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const topbar = document.querySelector("[data-app-topbar]");
   const closeRef = useRef(onClose);
 
   useLayoutEffect(() => {
@@ -67,12 +68,20 @@ export default function ShellPopoverPanel({
       <PopoverContent
         ref={panelRef}
         container={document.body}
+        anchor={topbar ?? undefined}
+        align="end"
+        sideOffset={12}
+        collisionPadding={12}
         id={`shell-popover-${id}`}
         aria-label={label}
         data-shell-popover={id}
         initialFocus="none"
         finalFocus={`[data-shell-popover-trigger="${id}"]`}
-        className="fixed right-3 top-[60px] z-notification flex h-[min(480px,calc(100dvh-72px))] w-[min(420px,calc(100vw-24px))] min-w-0 flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg outline-none"
+        className={`z-notification flex w-[min(420px,calc(100vw-24px))] min-w-0 flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg outline-none ${
+          topbar
+            ? "h-[min(480px,var(--available-height))]"
+            : "fixed right-3 top-[60px] h-[min(480px,calc(100dvh-72px))]"
+        }`}
       >
         {children}
       </PopoverContent>
