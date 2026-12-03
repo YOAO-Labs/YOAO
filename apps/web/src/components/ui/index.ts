@@ -7,7 +7,7 @@ export { ProgressBar } from "./ProgressBar";
 export { SearchInput } from "./SearchInput";
 export { Sparkline } from "./Sparkline";
 export { StatCard } from "./StatCard";
-export { ToastRack, useToastStore } from "./Toast";
+export { useToastStore } from "./Toast";
 export { Icon } from "./Icon";
 export type { IconName } from "./Icon";
 export { SelectionBar, SelectionCheckbox } from "./SelectionBar";

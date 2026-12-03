@@ -4,7 +4,8 @@ import { TopBar } from "@/components/shell/TopBar";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
 import { PerfHud, usePerfHudStore } from "@/components/PerfHud";
-import { ToastRack, useToastStore } from "@/components/ui/Toast";
+import { Toaster } from "@/components/shadcn/ui/sonner";
+import { useToastStore } from "@/components/ui/Toast";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { BugReportFAB } from "@/components/bugreport/BugReportFAB";
 import { PageLoader } from "@/components/PageLoader";
@@ -72,7 +73,7 @@ export function AppShell() {
           <Outlet />
         </Suspense>
       </main>
-      <ToastRack />
+      <Toaster />
       <DecisionDialogHost />
       <BugReportFAB onClick={() => openBugDrawer()} />
       {bugDrawerOpen && (

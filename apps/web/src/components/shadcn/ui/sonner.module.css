@@ -1,0 +1,27 @@
+.toaster[data-sonner-toaster][data-sonner-theme] {
+  font-family: var(--sc-font-sans);
+  --border-radius: var(--sc-radius);
+  --normal-bg: var(--sc-popover);
+  --normal-text: var(--sc-popover-foreground);
+  --normal-border: var(--sc-border);
+  --success-text: var(--sc-status-positive);
+  --success-bg: var(--sc-status-positive-soft);
+  --success-border: color-mix(in srgb, var(--success-text) 25%, var(--normal-bg));
+  --warning-text: var(--sc-status-caution);
+  --warning-bg: color-mix(in srgb, var(--warning-text) 8%, var(--normal-bg));
+  --warning-border: color-mix(in srgb, var(--warning-text) 25%, var(--normal-bg));
+  --error-text: var(--sc-status-danger);
+  --error-bg: color-mix(in srgb, var(--error-text) 8%, var(--normal-bg));
+  --error-border: color-mix(in srgb, var(--error-text) 25%, var(--normal-bg));
+  --info-text: var(--sc-status-info);
+  --info-bg: color-mix(in srgb, var(--info-text) 8%, var(--normal-bg));
+  --info-border: color-mix(in srgb, var(--info-text) 25%, var(--normal-bg));
+}
+
+.toaster [data-sonner-toast][data-styled="true"] {
+  font-size: var(--sc-text-sm);
+}
+
+.toaster [data-description] {
+  font-size: var(--sc-text-xs);
+}

@@ -7,7 +7,7 @@ import type { ProjectCreatePayload } from "@/api/projects";
 import { projectTemplatesApi } from "@/api/projectTemplates";
 import type { ProjectTemplateOut } from "@/api/projectTemplates";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
-import { ToastRack } from "@/components/ui/Toast";
+import { Toaster } from "@/components/shadcn/ui/sonner";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -95,7 +95,7 @@ function open(...entries: string[]) {
     <>
       <ProjectTemplatesPage />
       <DecisionDialogHost />
-      <ToastRack />
+      <Toaster />
     </>,
     {
       initialEntries: entries,

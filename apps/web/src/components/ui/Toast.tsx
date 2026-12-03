@@ -1,68 +1,47 @@
 import { create } from "zustand";
-import type { MouseEvent } from "react";
-import { toast } from "sonner";
+import { toast, type ExternalToast } from "sonner";
 
-import { Toaster } from "@/components/shadcn/ui/sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 
-type ToastKind = "success" | "warning" | "error" | "";
+const duration = { success: 3500, warning: 4500, error: 6000, "": 3500 };
 
 interface ToastData {
   msg: string;
   sub?: string;
-  kind?: ToastKind;
+  kind?: keyof typeof duration;
   retry?: () => boolean;
 }
 
-interface ToastStore {
-  push: (toast: ToastData) => void;
-}
-
-export const useToastStore = create<ToastStore>(() => ({
-  push: ({ msg, sub, kind, retry }) => {
-    const duration = retry ? Infinity : kind === "error" ? 6000 : kind === "warning" ? 4500 : 3500;
-    const diagnostic = kind === "error" || (kind !== "success" && !!sub);
-    const opts = {
+function pushToast({ msg, sub, kind = "", retry }: ToastData): void {
+  if (retry) {
+    toast.error(msg, {
       description: sub,
-      duration,
-      closeButton: !!retry,
-      ...(diagnostic && {
-        classNames: {
-          content: "min-w-0",
-          title: "max-h-40 overflow-auto whitespace-pre-wrap break-words",
-          description: "max-h-40 overflow-auto whitespace-pre-wrap break-words",
+      duration: Infinity,
+      closeButton: true,
+      action: {
+        label: "重试",
+        onClick: (event) => {
+          if (!retry()) event.preventDefault();
         },
-        action: {
-          label: "复制详情",
-          onClick: async (event: MouseEvent<HTMLButtonElement>) => {
-            event.preventDefault();
-            const copied = await copyToClipboard(sub ? `${msg}\n${sub}` : msg);
-            const feedback = copied ? "已复制完整错误信息" : "复制失败，请检查浏览器剪贴板权限";
-            if (copied) toast.success(feedback);
-            else toast.error(feedback);
-          },
-        },
-      }),
-    };
-    if (retry) {
-      toast.error(msg, {
-        ...opts,
-        action: {
-          label: "重试",
-          onClick: (event) => {
-            if (!retry()) event.preventDefault();
-          },
-        },
-      });
-      return;
-    }
-    if (kind === "success") toast.success(msg, opts);
-    else if (kind === "warning") toast.warning(msg, opts);
-    else if (kind === "error") toast.error(msg, opts);
-    else toast(msg, opts);
-  },
-}));
+      },
+    });
+    return;
+  }
 
-export function ToastRack() {
-  return <Toaster position="top-right" richColors />;
+  const options: ExternalToast = { description: sub, duration: duration[kind] };
+  if (kind === "error" || (kind !== "success" && sub)) {
+    options.action = {
+      label: "复制详情",
+      onClick: async (event) => {
+        event.preventDefault();
+        const copied = await copyToClipboard(sub ? `${msg}\n${sub}` : msg);
+        if (copied) toast.success("已复制完整错误信息");
+        else toast.error("复制失败，请检查浏览器剪贴板权限");
+      },
+    };
+  }
+  const show = kind ? toast[kind] : toast;
+  show(msg, options);
 }
+
+export const useToastStore = create(() => ({ push: pushToast }));

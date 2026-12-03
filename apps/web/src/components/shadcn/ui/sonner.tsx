@@ -1,27 +1,27 @@
-import type { CSSProperties } from "react";
-import { Toaster as Sonner, type ToasterProps } from "sonner";
+import { Toaster as Sonner } from "sonner";
 
 import { useTheme } from "@/hooks/useTheme";
+import styles from "./sonner.module.css";
 
-const Toaster = ({ ...props }: ToasterProps) => {
+export function Toaster() {
   const { resolved } = useTheme();
 
   return (
     <Sonner
       theme={resolved}
-      className="toaster group"
+      className={styles.toaster}
+      position="top-right"
+      richColors
       containerAriaLabel="通知"
-      // eslint-disable-next-line no-restricted-syntax
-      style={
-        {
-          "--normal-bg": "var(--sc-popover)",
-          "--normal-text": "var(--sc-popover-foreground)",
-          "--normal-border": "var(--sc-border)",
-        } as CSSProperties
-      }
-      {...props}
+      toastOptions={{
+        closeButtonAriaLabel: "关闭通知",
+        classNames: {
+          content: "min-w-0",
+          title: "max-h-40 overflow-auto whitespace-pre-wrap break-words",
+          description: "max-h-40 overflow-auto whitespace-pre-wrap break-words",
+          actionButton: "shrink-0",
+        },
+      }}
     />
   );
-};
-
-export { Toaster };
+}

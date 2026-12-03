@@ -6,7 +6,7 @@ import { useUserPreferences } from "@/pages/Workbench/state/useUserPreferences";
 import { WhatsNewDialog } from "@/components/shell/WhatsNewDialog";
 import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
-import { ToastRack } from "@/components/ui/Toast";
+import { Toaster } from "@/components/shadcn/ui/sonner";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { useDecisionDialogStore } from "@/components/ui/decisionDialog";
 import { LoginPage } from "@/pages/Login/LoginPage";
@@ -272,7 +272,7 @@ function FullScreenWorkbench({ mode }: { mode?: "annotate" | "review" }) {
           <WorkbenchPage mode={mode} />
         </Suspense>
       </WorkbenchImageReadContext.Provider>
-      <ToastRack />
+      <Toaster />
       <DecisionDialogHost />
       {bugDrawerOpen && (
         <Suspense fallback={null}>
