@@ -245,6 +245,7 @@ describe("resolveWorkbenchImageSource", () => {
       const retryOriginal = vi.fn();
       const image = vi.spyOn(original, "useOriginalImage").mockReturnValue({
         url: "blob:decoded-owned",
+        image: new Image(),
         version: 7,
         error: null,
         errorReceipt: null,
@@ -327,6 +328,7 @@ describe("resolveWorkbenchImageSource", () => {
   it("refreshes a Task whose original URL was unavailable before metadata completed", async () => {
     const image = vi.spyOn(original, "useOriginalImage").mockReturnValue({
       url: "blob:resolved-owned",
+      image: new Image(),
       version: 11,
       error: null,
       errorReceipt: null,
@@ -497,6 +499,7 @@ describe("authenticated single selection", () => {
     const original = await import("@/hooks/useOriginalImage");
     const image = vi.spyOn(original, "useOriginalImage").mockReturnValue({
       url: null,
+      image: undefined,
       version: 0,
       error: null,
       errorReceipt: null,
@@ -517,8 +520,10 @@ describe("authenticated single selection", () => {
   });
   it("uses owned addresses and their actual versions without signed original fallback", async () => {
     const original = await import("@/hooks/useOriginalImage");
+    const decoded = new Image();
     const image = vi.spyOn(original, "useOriginalImage").mockReturnValue({
       url: "blob:owned-one",
+      image: decoded,
       version: 1,
       error: null,
       errorReceipt: null,
@@ -537,9 +542,12 @@ describe("authenticated single selection", () => {
       wrapper,
     });
     expect(result.current.source).toMatchObject({ kind: "single", url: "blob:owned-one" });
-    const firstIdentity = result.current.source?.identity;
+    const firstSource = result.current.source;
+    const firstIdentity = firstSource?.identity;
+    expect(firstSource?.kind === "single" && firstSource.image).toBe(decoded);
     image.mockReturnValue({
       url: "blob:owned-two",
+      image: new Image(),
       version: 2,
       error: null,
       errorReceipt: null,
@@ -550,6 +558,7 @@ describe("authenticated single selection", () => {
     expect(result.current.source?.identity).not.toBe(firstIdentity);
     image.mockReturnValue({
       url: null,
+      image: undefined,
       version: 0,
       error: "来源已变化",
       errorReceipt: {
@@ -587,6 +596,7 @@ describe("session-scoped task retention", () => {
     const original = await import("@/hooks/useOriginalImage");
     const image = vi.spyOn(original, "useOriginalImage").mockReturnValue({
       url: "blob:owned",
+      image: new Image(),
       version: 1,
       error: null,
       errorReceipt: null,

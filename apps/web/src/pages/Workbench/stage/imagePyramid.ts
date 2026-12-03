@@ -93,6 +93,7 @@ export type WorkbenchImageSource =
       kind: "single";
       identity: string;
       url: string;
+      image?: HTMLImageElement;
       width?: number;
       height?: number;
       thumbnailUrl?: string;

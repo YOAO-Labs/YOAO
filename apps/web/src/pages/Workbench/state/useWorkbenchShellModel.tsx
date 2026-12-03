@@ -784,6 +784,7 @@ export function useWorkbenchShellModel({
     reviewClaim,
     image: {
       source: workbenchImageSource,
+      contentPending: imageReadPending,
       retry: retryWorkbenchImagePyramid,
       contentBlockedReason,
       contentBlockedDetail,
@@ -2361,10 +2362,13 @@ export function useWorkbenchShellModel({
 
   useEffect(() => {
     const idx = tasks.findIndex((t) => t.id === taskId);
+    if (idx < 0 || (stageKind === "image" && imageReadPending)) return;
     const controller = new AbortController();
     const imageOwner = captureOriginalOwner();
     const imageCurrent = () => !controller.signal.aborted && isOriginalOwnerCurrent(imageOwner);
-    const prefetch = (t: TaskResponse | undefined) => {
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const budget = imageTileDeviceBudget(memory).retainedBytes;
+    const prefetch = (t: TaskResponse | undefined, next: boolean) => {
       if (!t) return;
       if (!videoCollaborationEnabled) {
         queryClient.prefetchQuery({
@@ -2394,29 +2398,19 @@ export function useWorkbenchShellModel({
           })
           .catch(() => {});
       } else if (
+        mode === "annotate" &&
         stageKind === "image" &&
-        t.thumbnail_url &&
-        !t.image_pyramid?.required &&
-        imageCurrent()
-      ) {
-        void loadAbortableImage(t.thumbnail_url, controller.signal).catch(() => {});
-      } else if (
-        stageKind === "image" &&
+        t.file_type === "image" &&
         !t.image_pyramid &&
         t.storage_mode !== "reference" &&
+        t.original_identity_path &&
+        (next || !t.thumbnail_url) &&
         imageOwner &&
-        imageCurrent()
+        imageCurrent() &&
+        (!t.image_width ||
+          !t.image_height ||
+          singleImageFitsDecodedBudget(t.image_width, t.image_height, budget))
       ) {
-        const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-        const budget = imageTileDeviceBudget(
-          typeof memory === "number" ? memory : null,
-        ).retainedBytes;
-        if (
-          t.image_width &&
-          t.image_height &&
-          !singleImageFitsDecodedBudget(t.image_width, t.image_height, budget)
-        )
-          return;
         void readOriginalImage(
           { kind: "task", taskId: t.id },
           {
@@ -2425,17 +2419,33 @@ export function useWorkbenchShellModel({
             priority: "prefetch",
           },
         ).catch(() => {});
+      } else if (
+        stageKind === "image" &&
+        t.thumbnail_url &&
+        !t.image_pyramid?.required &&
+        imageCurrent()
+      ) {
+        void loadAbortableImage(t.thumbnail_url, controller.signal).catch(() => {});
       }
     };
     const timer = window.setTimeout(() => {
-      prefetch(tasks[idx + 1]);
-      prefetch(tasks[idx - 1]);
+      prefetch(tasks[idx + 1], true);
+      prefetch(tasks[idx - 1], false);
     }, TASK_NAVIGATION_SETTLE_MS);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [taskId, tasks, queryClient, debouncedConf, stageKind, videoCollaborationEnabled]);
+  }, [
+    taskId,
+    tasks,
+    queryClient,
+    debouncedConf,
+    stageKind,
+    videoCollaborationEnabled,
+    mode,
+    imageReadPending,
+  ]);
 
   const aiRequest = useWorkbenchAiRequest({
     scopeKey:

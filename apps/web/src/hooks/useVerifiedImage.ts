@@ -221,6 +221,7 @@ export function useVerifiedImage(path: string | null) {
     owner: string;
     epoch: number;
     url?: string;
+    image?: HTMLImageElement;
     error?: string;
     errorReceipt?: VerifiedContentErrorReceipt | null;
   } | null>(null);
@@ -266,7 +267,7 @@ export function useVerifiedImage(path: string | null) {
               sha256: sha256FromPath(path),
             });
           }
-          setResult({ owner, epoch, url });
+          setResult({ owner, epoch, url, image });
         } else {
           URL.revokeObjectURL(url);
           url = undefined;
@@ -305,6 +306,7 @@ export function useVerifiedImage(path: string | null) {
     path && token && localStorage.getItem("token") === token ? (owned?.url ?? null) : null;
   return {
     url,
+    image: url ? owned?.image : undefined,
     error: owned?.error ?? null,
     errorReceipt: owned?.errorReceipt ?? null,
     ready: !!url,

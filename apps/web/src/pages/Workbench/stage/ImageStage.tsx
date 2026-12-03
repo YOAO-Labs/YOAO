@@ -627,7 +627,10 @@ export function ImageStage({
     imageSourceRef.current.url = previewUrl;
   }
   const previewSourceUrl = imageSourceRef.current.url;
-  const [image, imageStatus] = useAbortableImage(previewSourceUrl ?? "");
+  const decoded = resolvedImageSource?.kind === "single" ? resolvedImageSource.image : undefined;
+  const [loaded, loadStatus] = useAbortableImage(decoded ? "" : (previewSourceUrl ?? ""));
+  const image = decoded ?? loaded;
+  const imageStatus = decoded ? "loaded" : loadStatus;
   const overviewResourceRef = useRef<RasterResourceReservation | null>(null);
   const [overviewAdmitted, setOverviewAdmitted] = useState(() => !resourceCoordinator);
   const [overviewLifecycleEpoch, setOverviewLifecycleEpoch] = useState(0);

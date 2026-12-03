@@ -346,10 +346,13 @@ export function useWorkbenchImageSource(
       ? {
           ...selection,
           url: original.url,
+          image: original.image,
           identity: `${selection.identity}/address/${original.version}`,
         }
       : null
-    : selection;
+    : selection?.kind === "single" && verified.image
+      ? { ...selection, image: verified.image }
+      : selection;
   const refetch = query.refetch;
   const retryContent = verified.retry;
   const retryOriginal = original.retry;

@@ -112,7 +112,9 @@ describe("owned original image", () => {
     await waitFor(() => expect(decodes).toHaveLength(1));
     await act(async () => decodes[0].resolve());
     expect(result.current.url).toBe("blob:image-1");
+    expect(result.current.image?.src).toBe(result.current.url);
     rerender({ item: "second-item" });
+    expect(result.current.image).toBeUndefined();
     expect(result.current.url).toBeNull();
     expect(releases[0]).toHaveBeenCalled();
     await waitFor(() => expect(decodes).toHaveLength(2));

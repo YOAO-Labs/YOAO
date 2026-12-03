@@ -49,6 +49,7 @@ export function useOriginalImage(resource: OriginalResource | null, sourceKey?: 
     identity: string;
     epoch: number;
     url: string;
+    image?: HTMLImageElement;
     version: number;
     error: string | null;
     errorReceipt: VerifiedContentErrorReceipt | null;
@@ -102,6 +103,7 @@ export function useOriginalImage(resource: OriginalResource | null, sourceKey?: 
             identity,
             epoch,
             url: address.url,
+            image,
             version: ++addressVersion,
             error: null,
             errorReceipt: null,
@@ -160,6 +162,7 @@ export function useOriginalImage(resource: OriginalResource | null, sourceKey?: 
       : null;
   return {
     url: owned?.url || null,
+    image: owned?.image,
     version: owned?.version ?? 0,
     error: owned?.error ?? null,
     errorReceipt: owned?.errorReceipt ?? null,
