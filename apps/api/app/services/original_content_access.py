@@ -83,7 +83,7 @@ async def visible_task(db, task_id, actor, *, lock=False, wait_for_task=False):
     from app.services.original_sources import lock_task_for_original_read
     from app.services.project_access import (
         get_workspace_project,
-        lock_current_project_rows,
+        lock_current_project_access,
         resolve_project_access,
     )
 
@@ -112,7 +112,7 @@ async def visible_task(db, task_id, actor, *, lock=False, wait_for_task=False):
                 task = await lock_task_for_original_read(
                     db, task_id, project_id=project_id, wait=wait_for_task
                 )
-                _, project = await lock_current_project_rows(
+                _, project, access = await lock_current_project_access(
                     db, actor_id=actor.id, project_id=project_id
                 )
             else:
@@ -127,12 +127,6 @@ async def visible_task(db, task_id, actor, *, lock=False, wait_for_task=False):
                 raise HTTPException(401, {"code": "content_authority_revoked"})
             if project is None:
                 raise HTTPException(404, "Task not found")
-            access = await resolve_project_access(
-                db,
-                actor_id=actor.id,
-                project=project,
-                lock_membership=lock,
-            )
             if lock:
                 batch = (
                     (
@@ -149,6 +143,9 @@ async def visible_task(db, task_id, actor, *, lock=False, wait_for_task=False):
                     else None
                 )
             else:
+                access = await resolve_project_access(
+                    db, actor_id=actor.id, project=project
+                )
                 batch = (
                     await get_core_row(db, batch_row, batch_id, populate_existing=True)
                     if batch_id is not None
