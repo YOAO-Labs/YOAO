@@ -24,7 +24,10 @@ async function toggle(page: Page, long: boolean) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/**", (route) => route.abort());
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => route.abort(),
+  );
 });
 
 test("native panels and textareas keep content width when scrolling starts and stops", async ({
@@ -142,5 +145,77 @@ for (const surface of ["shell", "workbench"] as const) {
     await expect(page.getByRole("dialog")).toBeHidden();
     await toggle(page, false);
     expect((await geometry(panel)).clientWidth).toBe(before.clientWidth);
+  });
+}
+
+for (const role of ["super_admin", "project_admin"] as const) {
+  test(`dashboard ${role} aligns controls to the list outer edges`, async ({ page }, testInfo) => {
+    await page.goto(`/e2e/fixtures/dashboard-list-layout.html?role=${role}`);
+    const leading =
+      role === "super_admin"
+        ? page.getByLabel("状态", { exact: true })
+        : page.getByRole("heading", { name: "我的项目" });
+    const trailing = page.getByRole("button", { name: "切换到网格视图" });
+    const table = page.getByRole("table");
+    const checkEdges = async () => {
+      await expect(table.getByRole("row").nth(1)).toBeVisible();
+      const { left, right, headerText, rowContent, gutter, overflow, horizontal, pageWidth } =
+        await table.evaluate((element: HTMLTableElement) => {
+          const scroller = element.parentElement!;
+          const viewport = scroller.parentElement!;
+          const { left } = scroller.getBoundingClientRect();
+          const header = element.tHead!.rows[0].cells[0];
+          const text = document.createRange();
+          text.selectNodeContents(header);
+          return {
+            left,
+            right: left + scroller.clientWidth,
+            headerText: text.getBoundingClientRect().left,
+            rowContent:
+              element.tBodies[0].rows[0].cells[0].firstElementChild!.getBoundingClientRect().left,
+            gutter: viewport.offsetWidth - viewport.clientWidth,
+            overflow: viewport.scrollHeight - viewport.clientHeight,
+            horizontal: scroller.scrollWidth - scroller.clientWidth,
+            pageWidth: document.documentElement.scrollWidth,
+          };
+        });
+      expect((await page.getByRole("heading", { level: 1 }).boundingBox())!.x).toBeCloseTo(left, 1);
+      const stats = (await page.locator('[data-slot="stat-strip"]').boundingBox())!;
+      expect(stats.x).toBeCloseTo(left, 1);
+      expect(stats.x + stats.width).toBeCloseTo(right, 1);
+      expect((await leading.boundingBox())!.x, "leading control to list outer edge").toBeCloseTo(
+        left,
+        1,
+      );
+      const last = (await trailing.boundingBox())!;
+      expect(last.x + last.width, "trailing control to list outer edge").toBeCloseTo(right, 1);
+      expect(headerText).toBeGreaterThan(left);
+      expect(rowContent).toBeCloseTo(headerText, 1);
+      expect(pageWidth).toBe(page.viewportSize()!.width);
+      expect(gutter).toBeGreaterThan(0);
+      return { left, right, overflow, horizontal };
+    };
+
+    const short = await checkEdges();
+    if (testInfo.project.name !== "mobile") expect(short.overflow).toBe(0);
+    await toggle(page, true);
+    await expect(table.getByRole("row")).toHaveCount(21);
+    const long = await checkEdges();
+    expect(long.overflow).toBeGreaterThan(short.overflow);
+    expect([long.left, long.right]).toEqual([short.left, short.right]);
+
+    if (testInfo.project.name === "mobile") {
+      expect(long.horizontal).toBeGreaterThan(0);
+      await page.setViewportSize({ width: 320, height: 844 });
+      expect((await checkEdges()).horizontal).toBeGreaterThan(0);
+      const before = await trailing.boundingBox();
+      const scrollLeft = await table.evaluate((element) => {
+        const scroller = element.parentElement!;
+        scroller.scrollLeft = scroller.scrollWidth;
+        return scroller.scrollLeft;
+      });
+      expect(scrollLeft).toBeGreaterThan(0);
+      expect(await trailing.boundingBox()).toEqual(before);
+    }
   });
 }

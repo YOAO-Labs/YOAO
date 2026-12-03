@@ -388,7 +388,7 @@ export function DashboardPage() {
           }
         />
         <section aria-labelledby="my-projects-title" className={listStyles.pane}>
-          <div className={projectListLayout.viewport}>
+          <div className={listStyles.viewport}>
             <StatStrip>
               <StatCard
                 icon="layers"

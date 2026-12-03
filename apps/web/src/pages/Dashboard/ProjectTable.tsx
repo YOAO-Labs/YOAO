@@ -3,8 +3,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 
 export const projectListLayout = {
-  viewport: `${listStyles.viewport} [--project-list-inset:calc(var(--spacing)*4)]`,
-  toolbar: "flex flex-wrap items-center gap-2 px-(--project-list-inset) py-3.5",
+  toolbar: "flex flex-wrap items-center gap-2 py-3.5",
   toolbarActions: "ms-auto flex max-w-full justify-end gap-2 *:min-w-0",
 } as const;
 
@@ -23,7 +22,7 @@ export function ProjectTable({ loading, rows }: { loading: boolean; rows: ReactN
     <table
       className={cn(
         listStyles.table,
-        "min-w-[1040px] text-start [&_tr>:first-child]:ps-(--project-list-inset) [&_tr>:last-child]:pe-(--project-list-inset)",
+        "min-w-[1040px] text-start [&_tr>:first-child]:ps-4 [&_tr>:last-child]:pe-4",
       )}
     >
       <thead>
