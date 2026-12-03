@@ -1,7 +1,12 @@
 import { useId } from "react";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
-import { TOOL_UNIT_GROUPS, PROJECT_DATA_TYPES, type ToolUnitId } from "@/constants/toolUnits";
+import {
+  TOOL_UNIT_GROUPS,
+  PROJECT_DATA_TYPES,
+  type ProjectDataTypeSpec,
+  type ToolUnitId,
+} from "@/constants/toolUnits";
 import { defaultUnitBindings, type FormState } from "../CreateProjectWizard";
 import styles from "../CreateProjectWizard.module.css";
 
@@ -18,8 +23,30 @@ export function Step1DataTypeAndTools({
 }) {
   const nameId = useId();
   const dueId = useId();
+  const dataTypeId = useId();
   const nameErrorId = `${nameId}-error`;
   const dueErrorId = `${dueId}-error`;
+
+  function selectDataType(type: ProjectDataTypeSpec) {
+    setForm((s) => {
+      const next = defaultUnitBindings(type.legacyTypeKey);
+      for (const k of Object.keys(next) as ToolUnitId[]) {
+        const prev = s.unitBindings[k];
+        if (prev) next[k] = { ...next[k]!, ...prev };
+      }
+      const stillEnabled = (Object.keys(next) as ToolUnitId[]).find((k) => next[k]?.enabled);
+      return {
+        ...s,
+        dataType: type.id,
+        typeKey: type.legacyTypeKey,
+        unitBindings: next,
+        activeUnit: stillEnabled ?? "bbox",
+        sceneMode: type.id === "video" ? false : s.sceneMode,
+        splitStrategy:
+          type.id === "video" && s.splitStrategy === "by_scene" ? "none" : s.splitStrategy,
+      };
+    });
+  }
 
   return (
     <div className={styles.formStackLarge}>
@@ -44,53 +71,30 @@ export function Step1DataTypeAndTools({
         )}
       </div>
 
-      <div>
-        <label className={styles.label}>数据类型</label>
+      <fieldset role="radiogroup" className={styles.typeGroup}>
+        <legend className={styles.label}>数据类型</legend>
         <div className={styles.typeGrid}>
-          {PROJECT_DATA_TYPES.map((t) => {
-            const active = t.id === form.dataType;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() =>
-                  setForm((s) => {
-                    const next = defaultUnitBindings(t.legacyTypeKey);
-                    for (const k of Object.keys(next) as ToolUnitId[]) {
-                      const prev = s.unitBindings[k];
-                      if (prev) next[k] = { ...next[k]!, ...prev };
-                    }
-                    const stillEnabled = (Object.keys(next) as ToolUnitId[]).find(
-                      (k) => next[k]?.enabled,
-                    );
-                    return {
-                      ...s,
-                      dataType: t.id,
-                      typeKey: t.legacyTypeKey,
-                      unitBindings: next,
-                      activeUnit: stillEnabled ?? "bbox",
-                      sceneMode: t.id === "video" ? false : s.sceneMode,
-                      splitStrategy:
-                        t.id === "video" && s.splitStrategy === "by_scene"
-                          ? "none"
-                          : s.splitStrategy,
-                    };
-                  })
-                }
-                className={clsx(styles.typeButton, active && styles.typeButtonActive)}
-              >
-                <span className={clsx(styles.typeIcon, active && styles.typeIconActive)}>
-                  <Icon name={t.icon} size={14} />
+          {PROJECT_DATA_TYPES.map((type) => (
+            <label key={type.id} className={styles.typeOption}>
+              <input
+                type="radio"
+                name={dataTypeId}
+                value={type.id}
+                aria-label={type.label}
+                aria-describedby={`${dataTypeId}-${type.id}-hint`}
+                checked={form.dataType === type.id}
+                onChange={() => selectDataType(type)}
+              />
+              <span className={styles.typeBody}>
+                <span className={styles.typeLabel}>{type.label}</span>
+                <span id={`${dataTypeId}-${type.id}-hint`} className={styles.typeHint}>
+                  {type.hint}
                 </span>
-                <span className={styles.typeBody}>
-                  <span className={styles.typeLabel}>{t.label}</span>
-                  <span className={styles.typeHint}>{t.hint}</span>
-                </span>
-              </button>
-            );
-          })}
+              </span>
+            </label>
+          ))}
         </div>
-      </div>
+      </fieldset>
 
       {form.dataType !== "video" && (
         <label className={styles.unitChip}>

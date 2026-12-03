@@ -1,4 +1,5 @@
 .wizard {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   max-height: min(720px, calc(100dvh - 144px));
@@ -57,7 +58,9 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  margin-bottom: 20px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
 }
 
 .stepperItem {
@@ -66,7 +69,7 @@
   flex: 0 0 auto;
 }
 
-.stepperItemGrow {
+.stepperItem:not(:last-child) {
   flex: 1;
 }
 
@@ -95,7 +98,7 @@
 }
 
 .stepperLabel {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   color: var(--sc-muted-foreground);
   font-size: 12px;
   font-weight: 500;
@@ -109,15 +112,49 @@
   font-weight: 600;
 }
 
-.stepperLine {
+.stepperItem:not(:last-child)::after {
+  content: "";
   flex: 1;
   height: 1px;
   margin: 0 8px;
   background: var(--sc-border);
 }
 
-.stepperLineDone {
+.stepperItemDone:not(:last-child)::after {
   background: var(--sc-foreground);
+}
+
+@container (width >= 28rem) {
+  .stepperCount {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (width < 28rem) {
+  .stepperItem:not([aria-current]),
+  .stepperDot,
+  .stepperItem:not(:last-child)::after {
+    display: none;
+  }
+
+  .stepperItem {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .stepperCount {
+    color: var(--sc-muted-foreground);
+    font-size: 12px;
+  }
+
+  .stepperLabel {
+    margin-inline-start: 0;
+  }
 }
 
 .formStack {
@@ -174,13 +211,17 @@
   font-size: 11px;
 }
 
+.typeGroup {
+  min-inline-size: 0;
+}
+
 .typeGrid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 8px;
 }
 
-.typeButton {
+.typeOption {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -190,31 +231,17 @@
   background: var(--sc-muted);
   color: var(--sc-foreground);
   cursor: pointer;
-  text-align: left;
-  font-family: inherit;
+  text-align: start;
 }
 
-.typeButtonActive {
+.typeOption:has(:checked) {
   border-color: var(--sc-border-strong);
   background: var(--sc-selected);
 }
 
-.typeIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.typeOption input {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--sc-border);
-  border-radius: 6px;
-  background: var(--sc-card);
-  color: var(--sc-muted-foreground);
-}
-
-.typeIconActive {
-  background: var(--sc-primary);
-  color: var(--sc-primary-foreground);
+  accent-color: var(--sc-primary);
 }
 
 .typeBody {
@@ -529,7 +556,7 @@
 
 .unitChipGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 8px;
   margin-top: 6px;
 }

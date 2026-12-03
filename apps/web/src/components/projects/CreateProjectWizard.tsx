@@ -103,16 +103,7 @@ const INITIAL: FormState = {
   copyAnnotationGuide: true,
 };
 
-type StepperStep = 1 | 2 | 3 | 4 | 5 | 6;
-
-const STEP_LABELS: Record<StepperStep, string> = {
-  1: "类型",
-  2: "类别",
-  3: "属性",
-  4: "AI 接入",
-  5: "数据",
-  6: "成员",
-};
+const STEP_LABELS = ["类型", "类别", "属性", "AI 接入", "数据", "成员"];
 
 const DRAFT_KEY = "create_project_draft_v0_14_4";
 
@@ -400,8 +391,6 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
     setStep(7);
   };
 
-  const stepperCurrent = (step >= 1 && step <= 6 ? step : 6) as StepperStep;
-
   return (
     <Modal
       open={open}
@@ -418,7 +407,7 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
       width={620}
     >
       <div className={styles.wizard} data-testid="project-wizard">
-        {step !== 7 && <Stepper current={stepperCurrent} />}
+        {step !== 7 && <Stepper current={step} />}
         {templateId && !sourceProjectId && step !== 7 && (
           <div className={styles.copyBanner}>
             <Icon name="book" size={12} />
@@ -535,17 +524,21 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
   );
 }
 
-function Stepper({ current }: { current: StepperStep }) {
-  const steps: StepperStep[] = [1, 2, 3, 4, 5, 6];
-  const lastIdx = steps.length - 1;
+function Stepper({ current }: { current: Exclude<Step, 7> }) {
   return (
-    <div className={styles.stepper}>
-      {steps.map((n, i) => {
+    <ol aria-label="创建项目步骤" className={styles.stepper}>
+      {STEP_LABELS.map((label, index) => {
+        const n = index + 1;
         const active = n === current;
         const done = n < current;
         return (
-          <div key={n} className={clsx(styles.stepperItem, i < lastIdx && styles.stepperItemGrow)}>
-            <div
+          <li
+            key={label}
+            aria-current={active ? "step" : undefined}
+            className={clsx(styles.stepperItem, done && styles.stepperItemDone)}
+          >
+            <span
+              aria-hidden="true"
               className={clsx(
                 styles.stepperDot,
                 (done || active) && styles.stepperDotActive,
@@ -553,7 +546,12 @@ function Stepper({ current }: { current: StepperStep }) {
               )}
             >
               {done ? <Icon name="check" size={11} /> : n}
-            </div>
+            </span>
+            {active && (
+              <span className={styles.stepperCount}>
+                第 {n} 步，共 {STEP_LABELS.length} 步
+              </span>
+            )}
             <span
               className={clsx(
                 styles.stepperLabel,
@@ -561,15 +559,12 @@ function Stepper({ current }: { current: StepperStep }) {
                 active && styles.stepperLabelCurrent,
               )}
             >
-              {STEP_LABELS[n]}
+              {label}
             </span>
-            {i < lastIdx && (
-              <div className={clsx(styles.stepperLine, n < current && styles.stepperLineDone)} />
-            )}
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
