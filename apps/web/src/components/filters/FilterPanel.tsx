@@ -85,15 +85,12 @@ export function FilterPanel({
 
   if (mobile)
     return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetTrigger asChild>{trigger}</SheetTrigger>
+      <Sheet side="bottom" open={open} onOpenChange={onOpenChange}>
+        <SheetTrigger render={trigger} />
         <SheetContent
-          side="bottom"
           showCloseButton={false}
-          aria-labelledby={titleId}
-          aria-describedby={description ? descriptionId : undefined}
           data-filter-panel="sheet"
-          className="max-h-[85dvh] gap-0 overflow-hidden rounded-t-xl border-border bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground data-[state=open]:duration-150 data-[state=closed]:duration-150 motion-reduce:animate-none"
+          className="max-h-[85dvh] gap-0 overflow-hidden rounded-t-xl border-border bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground"
         >
           {header}
           {body}
@@ -103,7 +100,7 @@ export function FilterPanel({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange} modal={false}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverTrigger render={trigger} />
       <PopoverContent
         side="bottom"
         align={align}
@@ -113,7 +110,7 @@ export function FilterPanel({
         aria-describedby={description ? descriptionId : undefined}
         data-filter-panel="popover"
         className={cn(
-          "flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-24px)] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 shadow-lg motion-reduce:animate-none",
+          "flex max-h-[min(36rem,var(--available-height))] w-96 max-w-[calc(100vw-24px)] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 shadow-lg motion-reduce:animate-none",
           className,
         )}
       >

@@ -63,6 +63,23 @@ describe("ContinuousCreationControls", () => {
     expect(props.onPickClass).not.toHaveBeenCalled();
   });
 
+  it("聚焦连续创建时 Enter 请求一次切换，等待所有者回传新值", async () => {
+    const props = makeProps();
+    const user = userEvent.setup();
+    const { rerender } = render(palette(props));
+    const toggle = screen.getByRole("switch", { name: "连续创建" });
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    expect(props.onEnabledChange).toHaveBeenCalledTimes(1);
+    expect(props.onEnabledChange).toHaveBeenCalledWith(true);
+    expect(toggle).not.toBeChecked();
+    rerender(palette({ ...props, enabled: true }));
+    expect(toggle).toBeChecked();
+    await user.keyboard(" ");
+    expect(props.onEnabledChange).toHaveBeenCalledTimes(2);
+    expect(props.onEnabledChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("工具单元选择与类别选择分开回调，同名类别保持单位边界", async () => {
     const user = userEvent.setup();
     const props = makeProps({ enabled: true });

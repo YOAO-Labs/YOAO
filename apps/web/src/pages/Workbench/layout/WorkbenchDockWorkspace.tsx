@@ -940,18 +940,14 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         />
       )}
       panelAriaLabel="布局快捷设置"
-      minWidth={296}
-      disablePanelPadding
-      trigger={({ ref, toggle, open }) => (
+      panelClassName="min-w-[296px] p-0"
+      trigger={(trigger) => (
         <button
-          ref={ref}
+          {...trigger}
           type="button"
           data-workbench-layout-control
           aria-label="布局"
           title="布局"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={toggle}
           className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
         >
           <span className="@max-[1100px]:hidden">布局</span>

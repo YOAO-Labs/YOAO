@@ -341,19 +341,16 @@ export function VideoTrackCardContent({
             </Button>
             <DropdownMenu
               items={convertTrackMenuItems}
-              minWidth={168}
-              zIndex={60}
-              trigger={({ open, toggle, ref }) => (
+              panelClassName="z-overlay-high min-w-[168px]"
+              trigger={(trigger) => (
                 <Button
-                  ref={ref}
+                  {...trigger}
                   type="button"
                   size="sm"
                   className={ICON_BUTTON_CLASS}
                   disabled={readOnly || selectedTrackLocked || !onConvertToBboxes}
                   title="转换为独立框"
                   aria-label="转换为独立框"
-                  aria-expanded={open}
-                  onClick={toggle}
                 >
                   <Icon name="more" size={14} />
                 </Button>

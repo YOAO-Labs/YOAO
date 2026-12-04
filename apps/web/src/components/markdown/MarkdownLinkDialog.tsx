@@ -23,29 +23,14 @@ import {
   AutocompleteLabel,
   AutocompleteList,
 } from "@ui-sdk/react/autocomplete";
-import { Popover } from "radix-ui";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type Ref,
-} from "react";
+import { Popover, PopoverContent } from "@ui-sdk/react/popover";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 
 import styles from "./MarkdownEditor.module.css";
 
 export const MarkdownLinkSuggestions = createContext<readonly string[]>([]);
 
-function LinkForm({
-  state,
-  addressRef,
-}: {
-  state: EditLinkDialog;
-  addressRef: Ref<HTMLInputElement>;
-}) {
+function LinkForm({ state }: { state: EditLinkDialog }) {
   const t = useTranslation();
   const updateLink = usePublisher(updateLink$);
   const cancel = usePublisher(cancelLinkEdit$);
@@ -90,7 +75,7 @@ function LinkForm({
           <AutocompleteLabel htmlFor={id}>{t("createLink.url", "URL")}</AutocompleteLabel>
           <AutocompleteInput
             id={id}
-            ref={addressRef}
+            autoFocus
             placeholder={t("createLink.urlPlaceholder", "Select or paste an URL")}
             autoComplete="off"
             onClick={() => setOpen(true)}
@@ -112,7 +97,7 @@ function LinkForm({
           </label>
           <input
             id={id}
-            ref={addressRef}
+            autoFocus
             value={url}
             placeholder={t("createLink.urlPlaceholder", "Select or paste an URL")}
             onChange={(event) => setUrl(event.target.value)}
@@ -206,7 +191,6 @@ export function MarkdownLinkDialog() {
   const setState = usePublisher(linkDialogState$);
   const refresh = usePublisher(onWindowChange$);
   const contentRef = useRef<HTMLDivElement>(null);
-  const addressRef = useRef<HTMLInputElement>(null);
   const preview = state.type === "preview";
 
   useEffect(() => {
@@ -222,7 +206,6 @@ export function MarkdownLinkDialog() {
 
   if (readOnly || state.type === "inactive" || !portal?.current) return <></>;
   const { top, left, width, height } = state.rectangle;
-  const editMode = state.type === "edit";
   const dialogLabel =
     state.type === "preview"
       ? t("linkPreview.open", "Open link")
@@ -230,51 +213,43 @@ export function MarkdownLinkDialog() {
         ? t("linkPreview.edit", "Edit link")
         : t("toolbar.link", "Insert link");
   return (
-    <Popover.Root open>
-      <Popover.Anchor
-        aria-hidden
-        className={styles.linkAnchor}
-        // eslint-disable-next-line no-restricted-syntax -- Selection geometry is only known in the browser.
-        style={
-          {
-            "--link-anchor-top": `${top}px`,
-            "--link-anchor-left": `${left}px`,
-            "--link-anchor-width": `${width}px`,
-            "--link-anchor-height": `${height}px`,
-          } as CSSProperties
+    <Popover
+      key={state.type}
+      open
+      onOpenChange={(next, details) => {
+        if (next || details.reason !== "escape-key") {
+          details.cancel();
+          return;
         }
-      />
-      <Popover.Portal container={portal.current}>
-        <Popover.Content
-          key={state.type}
-          ref={contentRef}
-          className={styles.linkPopover}
-          aria-label={dialogLabel}
-          sideOffset={5}
-          updatePositionStrategy="always"
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            if (editMode) addressRef.current?.focus();
-          }}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.isComposing) return;
-            if (editMode) cancel();
-            else {
-              if (contentRef.current?.contains(document.activeElement)) editor?.focus();
-              setState({ type: "inactive" });
-            }
-          }}
-        >
-          {state.type === "edit" ? (
-            <LinkForm state={state} addressRef={addressRef} />
-          ) : (
-            <LinkPreview key={state.url} state={state} />
-          )}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+        const event = details.event;
+        if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) {
+          details.cancel();
+          return;
+        }
+        event?.stopPropagation();
+        if (state.type === "edit") cancel();
+        else {
+          if (contentRef.current?.contains(document.activeElement)) editor?.focus();
+          setState({ type: "inactive" });
+        }
+      }}
+    >
+      <PopoverContent
+        ref={contentRef}
+        anchor={{ getBoundingClientRect: () => new DOMRect(left, top, width, height) }}
+        container={portal.current}
+        className={styles.linkPopover}
+        aria-label={dialogLabel}
+        sideOffset={5}
+        initialFocus="none"
+        finalFocus="none"
+      >
+        {state.type === "edit" ? (
+          <LinkForm state={state} />
+        ) : (
+          <LinkPreview key={state.url} state={state} />
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

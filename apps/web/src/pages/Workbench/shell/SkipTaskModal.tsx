@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal } from "@/components/ui/Modal";
+import { LazyModal as Modal } from "@/components/ui/LazyModal";
 import { Button } from "@/components/ui/Button";
 
 export type SkipReason = "image_corrupt" | "no_target" | "unclear" | "other";

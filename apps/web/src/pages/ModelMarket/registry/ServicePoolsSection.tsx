@@ -42,13 +42,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/shadcn/ui/alert-dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/shadcn/ui/select";
+import { Select } from "@/components/shadcn/ui/select";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { useToastStore } from "@/components/ui/Toast";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -545,12 +539,14 @@ function PoolRow({
         <TableCell>
           {pool.capacity.saturated ? (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="danger">
-                  <Icon name="alert-triangle" size={11} />
-                  <span>饱和</span>
-                </Badge>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Badge tabIndex={0} variant="danger">
+                    <Icon name="alert-triangle" size={11} />
+                    <span>饱和</span>
+                  </Badge>
+                }
+              />
               <TooltipContent>存在成员被动熔断（circuit_open）</TooltipContent>
             </Tooltip>
           ) : (
@@ -915,19 +911,14 @@ function PoolActionsMenu({
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-2">
-              <label className="text-sm font-medium">实例</label>
-              <Select value={registryId} onValueChange={setRegistryId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="选择实例" />
-                </SelectTrigger>
-                <SelectContent>
-                  {candidates.map((backend) => (
-                    <SelectItem key={backend.id} value={backend.id}>
-                      {backend.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <span className="text-sm font-medium">实例</span>
+              <Select
+                label="实例"
+                placeholder="选择实例"
+                value={registryId || null}
+                onValueChange={setRegistryId}
+                items={candidates.map((backend) => ({ value: backend.id, label: backend.name }))}
+              />
             </div>
             <div className="grid gap-2">
               <label htmlFor={`member-weight-${pool.id}`} className="text-sm font-medium">

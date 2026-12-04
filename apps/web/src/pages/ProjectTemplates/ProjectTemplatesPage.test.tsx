@@ -127,6 +127,26 @@ it("加载中的私有列表不显示空态，请求完成才提示新建", asyn
   expect(screen.queryByText("加载中…")).not.toBeInTheDocument();
 });
 
+it("restores the actual new or edit button even if activation did not move focus", async () => {
+  serveList([own]);
+  open("/project-templates");
+  const saved = within(await screen.findByTestId(`template-card-${own.id}`));
+  const newButton = screen.getByRole("button", { name: "新建模板" });
+  const editButton = saved.getByRole("button", { name: "编辑" });
+  const user = userEvent.setup();
+  for (const [button, title] of [
+    [newButton, "新建模板"],
+    [editButton, "编辑模板"],
+  ] as const) {
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    await user.click(within(dialog).getByPlaceholderText("如：道路场景标准模板"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(button).toHaveFocus();
+  }
+});
+
 it("克隆可见的组织模板：只有自己拥有的卡片能编辑或删除", async () => {
   const rows = [own, shared, published];
   serveList(rows);

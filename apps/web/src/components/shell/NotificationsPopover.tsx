@@ -1,6 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
@@ -16,9 +16,8 @@ import {
 import type { NotificationItem } from "@/api/notifications";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
-import { Modal } from "@/components/ui/Modal";
+import { LazyModal } from "@/components/ui/LazyModal";
 import { Button } from "@/components/ui/Button";
-import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { jobNotificationVerb } from "@/components/jobs/asyncJobPresentation";
 import { ApiError } from "@/api/client";
 import { tasksApi } from "@/api/tasks";
@@ -44,6 +43,12 @@ import {
   notificationPayloadRecord,
   type NotificationFilter,
 } from "./NotificationsPopover.helpers";
+
+const AsyncJobDetailModal = lazy(() =>
+  import("@/components/jobs/AsyncJobDetailModal").then((module) => ({
+    default: module.AsyncJobDetailModal,
+  })),
+);
 
 type NotificationTone = "default" | "danger" | "success" | "ai" | "accent";
 
@@ -513,15 +518,17 @@ export function NotificationsPopover({
         </ShellPopover>
       )}
       {selectedJobId && (
-        <AsyncJobDetailModal
-          key={selectedJobId}
-          jobId={selectedJobId}
-          navigate={go}
-          onClose={() => setSelectedJobId(null)}
-        />
+        <Suspense fallback={null}>
+          <AsyncJobDetailModal
+            key={selectedJobId}
+            jobId={selectedJobId}
+            navigate={go}
+            onClose={() => setSelectedJobId(null)}
+          />
+        </Suspense>
       )}
       {target && (
-        <Modal
+        <LazyModal
           open
           title="打开通知目标"
           onClose={() => {
@@ -552,7 +559,7 @@ export function NotificationsPopover({
               正在核对任务和访问权限…
             </p>
           )}
-        </Modal>
+        </LazyModal>
       )}
     </>
   );

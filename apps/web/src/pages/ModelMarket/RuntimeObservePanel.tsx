@@ -147,7 +147,7 @@ export function RuntimeObservePanel(): React.ReactElement {
   const memberCount = topology?.pools.reduce((sum, p) => sum + p.members.length, 0) ?? 0;
 
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delay={200}>
       <div className="mb-4">
         <section aria-labelledby="runtime-observe-title" className="space-y-3">
           <header className="flex flex-wrap items-start justify-between gap-3">

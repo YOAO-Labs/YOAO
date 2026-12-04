@@ -1,5 +1,7 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -11,7 +13,6 @@ import {
 import { Icon } from "@/components/ui/Icon";
 import { CommentsPanel, type DiscussionAnnotationReadRequest } from "./CommentsPanel";
 import { DiscussionIssuesTab } from "./DiscussionIssuesTab";
-import { MaskQcPanel } from "./MaskQcPanel";
 import { useActiveIssueStore } from "../state/useActiveIssueStore";
 import { Button } from "@/components/ui/Button";
 import { useTaskDiscussion } from "@/hooks/useTaskDiscussion";
@@ -20,6 +21,8 @@ import type {
   DiscussionReplyFocus,
   DiscussionCommentFocus,
 } from "../state/useDiscussionNavigation";
+
+const MaskQcPanel = lazy(() => import("./MaskQcPanel").then((m) => ({ default: m.MaskQcPanel })));
 
 function DiscussionCountBadge({
   count,
@@ -386,7 +389,9 @@ export function DiscussionPanel({
         >
           {tab === "mask_qc" ? (
             maskQc ? (
-              <MaskQcPanel {...maskQc} />
+              <Suspense fallback={<p role="status">正在加载 Mask 质检…</p>}>
+                <MaskQcPanel {...maskQc} />
+              </Suspense>
             ) : null
           ) : tab === "issues" ? (
             projectId && taskId ? (

@@ -1,15 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { tasksApi } from "@/api/tasks";
-import {
-  Avatar,
-  AvatarBadge,
-  AvatarFallback,
-  AvatarGroup,
-  AvatarImage,
-} from "@/components/shadcn/ui/avatar";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
 import type { TaskResponse, UserBrief } from "@/types";
-import { avatarInitial, resolveAvatarUrl } from "@/utils/avatar";
 
 function ParticipantAvatar({
   user,
@@ -22,21 +15,26 @@ function ParticipantAvatar({
 }) {
   const name = user.name || user.email;
   const label = `${role}：${name}${online ? "（在线）" : ""}`;
-  const avatarUrl = resolveAvatarUrl(user.avatar_ref);
   return (
-    <Avatar
-      size="sm"
-      className="size-7 data-[size=sm]:size-7 overflow-visible"
+    <span
+      data-slot="avatar"
+      className="relative inline-flex size-7 shrink-0 rounded-full"
       role="img"
       aria-label={label}
       title={label}
     >
-      {avatarUrl && <AvatarImage src={avatarUrl} alt="" className="rounded-full object-cover" />}
-      <AvatarFallback className="text-sm group-data-[size=sm]/avatar:text-sm">
-        {avatarInitial(user.name, user.email, user.avatar_initial)}
-      </AvatarFallback>
-      {online && <AvatarBadge className="bg-status-positive ring-card" aria-hidden="true" />}
-    </Avatar>
+      <UserAvatar
+        user={user}
+        size="md"
+        className="border-0 text-sm font-normal text-muted-foreground"
+      />
+      {online && (
+        <span
+          aria-hidden="true"
+          className="absolute right-0 bottom-0 size-2 rounded-full bg-status-positive ring-2 ring-card"
+        />
+      )}
+    </span>
   );
 }
 
@@ -55,10 +53,11 @@ export function TaskParticipantAvatars({ task }: { task: TaskResponse }) {
   const sameParticipant = assignee?.id === reviewer?.id;
 
   return (
-    <AvatarGroup
+    <div
+      data-slot="avatar-group"
       role="group"
       aria-label="任务负责人"
-      className="shrink-0 -space-x-1 *:data-[slot=avatar]:ring-card"
+      className="flex shrink-0 -space-x-1 *:ring-2 *:ring-card"
     >
       {assignee && (
         <ParticipantAvatar
@@ -74,6 +73,6 @@ export function TaskParticipantAvatars({ task }: { task: TaskResponse }) {
           online={isSuccess && onlineUserIds.includes(reviewer.id)}
         />
       )}
-    </AvatarGroup>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  lazy,
   useCallback,
   useMemo,
   useRef,
@@ -18,14 +19,13 @@ import { HistoryPanel } from "./HistoryPanel";
 import type { FloatingPanelRect } from "./FloatingPanelShell";
 import { clampFloatingPosition, type FloatingPanelPoint } from "./useDragMove";
 import { SelectedAnnotationCard, type SelectedAnnotationCardProps } from "./SelectedAnnotationCard";
-import { HotkeyCheatSheet } from "./HotkeyCheatSheet";
+import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
 import { OfflineQueueDrawer } from "./OfflineQueueDrawer";
 import { StatusBar } from "./StatusBar";
 import { TaskQueuePanel } from "./TaskQueuePanel";
 import { ToolDock } from "./ToolDock";
 import { Topbar } from "./Topbar";
 import { WorkbenchBanners } from "./WorkbenchBanners";
-import { WorkbenchSettingsDialog } from "./WorkbenchSettingsDialog";
 import { WorkbenchStageHost } from "./WorkbenchStageHost";
 import {
   WorkbenchPet,
@@ -40,6 +40,15 @@ import {
   WorkbenchDockWorkspace,
   type WorkbenchDockWorkspaceProps,
 } from "../layout/WorkbenchDockWorkspace";
+
+const WorkbenchSettingsDialog = lazy(() =>
+  import("./WorkbenchSettingsDialog").then((module) => ({
+    default: module.WorkbenchSettingsDialog,
+  })),
+);
+const HotkeyCheatSheet = lazy(() =>
+  import("./HotkeyCheatSheet").then((module) => ({ default: module.HotkeyCheatSheet })),
+);
 
 const PET_CARRY_VISIBLE_HEIGHT = WORKBENCH_PET_SIZE.h / 2;
 
@@ -179,11 +188,13 @@ export function WorkbenchLayout({
               layoutDisabled={state.disabled}
               sides={state.sides}
             />
-            <WorkbenchSettingsDialog
-              {...workbenchSettings}
-              layoutSettings={layoutSettings}
-              backdropBlur={dialogBackdropBlur}
-            />
+            <AfterFirstOpen open={workbenchSettings.open}>
+              <WorkbenchSettingsDialog
+                {...workbenchSettings}
+                layoutSettings={layoutSettings}
+                backdropBlur={dialogBackdropBlur}
+              />
+            </AfterFirstOpen>
           </>
         )}
         slots={{
@@ -274,7 +285,9 @@ export function WorkbenchLayout({
         />
       )}
 
-      <HotkeyCheatSheet {...hotkeys} />
+      <AfterFirstOpen open={hotkeys.open}>
+        <HotkeyCheatSheet {...hotkeys} />
+      </AfterFirstOpen>
       <OfflineQueueDrawer {...offlineQueue} />
       <ConflictModal {...conflict} />
       {deleteConfirm && <DeleteConfirmModal {...deleteConfirm} />}

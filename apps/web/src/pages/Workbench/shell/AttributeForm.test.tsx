@@ -1,18 +1,43 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
 import { renderHook } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { AttributeSchema } from "@/api/projects";
 import { AttributeForm } from "./AttributeForm";
 import { useDirtyTracker } from "../state/useDirtyTracker";
 
-const schema: AttributeSchema = {
+const schema = {
   fields: [
     { key: "color", label: "颜色", type: "text", mutable: false },
     { key: "occluded", label: "遮挡", type: "boolean", mutable: true },
   ],
-};
+} satisfies AttributeSchema;
 
 describe("AttributeForm immediate drafts", () => {
+  it("布尔属性的标签和空格各提交一次，不覆盖其他草稿值", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const { getByRole, getByText } = render(
+      <AttributeForm
+        schema={{ fields: [{ ...schema.fields[1], description: "是否被遮挡" }] }}
+        className="car"
+        attributes={{ color: "red", occluded: false }}
+        onChange={onChange}
+        immediate
+      />,
+    );
+    const toggle = getByRole("switch", { name: "遮挡" });
+    await user.click(getByText("遮挡"));
+    expect(toggle).toBeChecked();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ color: "red", occluded: true });
+    toggle.focus();
+    await user.keyboard(" ");
+    expect(toggle).not.toBeChecked();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({ color: "red", occluded: false });
+  });
+
   it("输入立即上抛，卸载和定时器不再重复提交", () => {
     vi.useFakeTimers();
     try {

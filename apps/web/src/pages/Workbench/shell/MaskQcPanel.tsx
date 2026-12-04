@@ -1,7 +1,7 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -27,7 +27,11 @@ import {
 } from "@/hooks/useMaskQc";
 import type { RasterMaskCompareMode } from "../stage/shared/rasterMaskWorkerProtocol";
 import type { MaskQcNavigationPhase, MaskQcTrackerCandidate } from "../state/useMaskQcReview";
-import { MaskRepairSheet } from "./MaskRepairSheet";
+import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
+
+const MaskRepairSheet = lazy(() =>
+  import("./MaskRepairSheet").then((module) => ({ default: module.MaskRepairSheet })),
+);
 
 const MODE_LABELS: Array<{ mode: RasterMaskCompareMode; label: string }> = [
   { mode: "overlay", label: "叠加" },
@@ -908,14 +912,16 @@ export function MaskQcPanel({
           </div>
         </div>
       )}
-      <MaskRepairSheet
-        open={repairOpen}
-        projectId={projectId}
-        actions={repairActions}
-        ownerKey={`${projectId}\u001f${taskId}\u001f${scope}`}
-        onOpenChange={setRepairOpen}
-        onFinished={finishRepair}
-      />
+      <AfterFirstOpen open={repairOpen}>
+        <MaskRepairSheet
+          open={repairOpen}
+          projectId={projectId}
+          actions={repairActions}
+          ownerKey={`${projectId}\u001f${taskId}\u001f${scope}`}
+          onOpenChange={setRepairOpen}
+          onFinished={finishRepair}
+        />
+      </AfterFirstOpen>
     </div>
   );
 }

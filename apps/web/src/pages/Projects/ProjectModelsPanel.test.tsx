@@ -482,6 +482,7 @@ describe("ProjectModelsPanel", () => {
         .map((cell) => cell.textContent),
     ).toEqual(["person", "0.6100", "0.5200", "0.4300", "0.3400", "—", "—", "0.1200", "0.0000"]);
   });
+
   it("opens registration from an experiment with the exact execution outside the first source page", async () => {
     vi.mocked(trainingRunsApi.list).mockResolvedValue({ items: [], total: 40 });
     vi.mocked(trainingRunsApi.get).mockResolvedValue({
@@ -507,7 +508,7 @@ describe("ProjectModelsPanel", () => {
     expect(trainedModelsApi.register).not.toHaveBeenCalled();
     await user.selectOptions(screen.getByLabelText("原生类别 0 · car"), "车辆");
     await user.selectOptions(screen.getByLabelText("原生类别 1 · person"), "行人");
-    await user.click(screen.getByRole("button", { name: "从训练结果添加模型" }));
+    await user.click(registrationSubmit());
     await waitFor(() => expect(trainedModelsApi.register).toHaveBeenCalledOnce());
     expect(trainedModelsApi.register).toHaveBeenCalledWith(
       "project-1",
@@ -531,13 +532,13 @@ describe("ProjectModelsPanel", () => {
     const user = userEvent.setup();
     mount("/projects/project-1/learning?tab=models&register_run=run-1&register_attempt=attempt-1");
     expect(await screen.findByText(/本次执行已回流为项目模型“已有模型”/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+    expect(registrationSubmit()).toBeDisabled();
     expect(screen.queryByLabelText("原生类别 0 · car")).not.toBeInTheDocument();
     expect(trainedModelsApi.register).not.toHaveBeenCalled();
     await user.selectOptions(screen.getByLabelText("成功执行尝试"), "attempt-2");
     await user.selectOptions(screen.getByLabelText("原生类别 0 · car"), "车辆");
     await user.selectOptions(screen.getByLabelText("原生类别 1 · person"), "行人");
-    expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeEnabled();
+    expect(registrationSubmit()).toBeEnabled();
   });
   it("keeps a linked registration draft when closed without leaving an auto-open URL", async () => {
     const user = userEvent.setup();
@@ -583,10 +584,10 @@ describe("ProjectModelsPanel", () => {
     await screen.findByText("指定的执行记录不可用于回流，请选择成功的执行记录。");
     await user.selectOptions(screen.getByLabelText("原生类别 0 · car"), "车辆");
     await user.selectOptions(screen.getByLabelText("原生类别 1 · person"), "行人");
-    expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+    expect(registrationSubmit()).toBeDisabled();
     expect(trainedModelsApi.register).not.toHaveBeenCalled();
     await user.selectOptions(screen.getByLabelText("成功执行尝试"), "attempt-1");
-    expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeEnabled();
+    expect(registrationSubmit()).toBeEnabled();
   });
   it("registers all 80 bindings in original order even when the editor is filtered", async () => {
     const user = userEvent.setup();
@@ -606,7 +607,7 @@ describe("ProjectModelsPanel", () => {
     expect(trainedModelsApi.register).not.toHaveBeenCalled();
     await user.selectOptions(screen.getByLabelText("原生类别 79 · 类别79"), "类别0");
     await user.click(screen.getByRole("button", { name: "按同名绑定" }));
-    await user.click(screen.getByRole("button", { name: "从训练结果添加模型" }));
+    await user.click(registrationSubmit());
     await waitFor(() => expect(trainedModelsApi.register).toHaveBeenCalledOnce());
     expect(vi.mocked(trainedModelsApi.register).mock.calls[0][1].bindings).toEqual(
       classes.map((name, index) => (index === 0 ? "类别1" : index === 79 ? "类别0" : name)),
@@ -625,7 +626,7 @@ describe("ProjectModelsPanel", () => {
     await user.selectOptions(source, "run-1");
     await screen.findByRole("combobox", { name: /原生类别 0/ });
     expect(name).toHaveValue("");
-    expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+    expect(registrationSubmit()).toBeDisabled();
     expect(trainedModelsApi.register).not.toHaveBeenCalled();
   });
   it("keeps loading release and candidate states distinct from an empty model library", async () => {
@@ -662,7 +663,7 @@ describe("ProjectModelsPanel", () => {
       await user.type(screen.getByLabelText("模型名称"), "回流候选");
       await user.selectOptions(await screen.findByLabelText("来源训练实验"), "run-1");
       await screen.findByRole("combobox", { name: /原生类别 0/ });
-      const button = screen.getByRole("button", { name: "从训练结果添加模型" });
+      const button = registrationSubmit();
       expect(button).toBeDisabled();
       await user.selectOptions(screen.getByRole("combobox", { name: /原生类别 0/ }), "车辆");
       expect(button).toBeDisabled();
@@ -892,7 +893,7 @@ it("explains and disables registration when native return is unqualified", async
   await user.type(screen.getByLabelText("模型名称"), "Libre候选");
   await user.selectOptions(await screen.findByLabelText("来源训练实验"), "run-1");
   await screen.findByText(/该原生模型家族尚未通过资格检查/);
-  expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+  expect(registrationSubmit()).toBeDisabled();
   expect(screen.queryByLabelText(/原生类别 0/)).not.toBeInTheDocument();
   expect(trainedModelsApi.register).not.toHaveBeenCalled();
 });
@@ -1072,7 +1073,7 @@ it("keeps registration disabled when the server has not supplied eligibility", a
   await user.type(screen.getByLabelText("模型名称"), "待核验候选");
   await user.selectOptions(await screen.findByLabelText("来源训练实验"), "run-1");
   await screen.findByText(/尚未取得模型回流资格/);
-  expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+  expect(registrationSubmit()).toBeDisabled();
   expect(trainedModelsApi.register).not.toHaveBeenCalled();
 });
 
@@ -1480,9 +1481,13 @@ it("uses the segmentation release alias and does not open unqualified segmentati
     navigate("/projects/project-1/learning?tab=models&model_task=segment&register_run=run-1"),
   );
   await screen.findByText("该分割规格尚未资格验证");
-  expect(screen.getByRole("button", { name: "从训练结果添加模型" })).toBeDisabled();
+  expect(registrationSubmit()).toBeDisabled();
   expect(screen.queryByLabelText("原生类别 0 · car")).not.toBeInTheDocument();
 });
+
+function registrationSubmit() {
+  return within(screen.getByRole("dialog")).getByRole("button", { name: "从训练结果添加模型" });
+}
 
 it.each(["segment", "all"])(
   "binds qualified segmentation runs only to region categories from %s",
@@ -1500,7 +1505,7 @@ it.each(["segment", "all"])(
     const binding = await screen.findByLabelText("原生类别 0 · car");
     expect(within(binding).queryByRole("option", { name: "检测车辆" })).not.toBeInTheDocument();
     await user.selectOptions(binding, "分割车辆");
-    await user.click(screen.getByRole("button", { name: "从训练结果添加模型" }));
+    await user.click(registrationSubmit());
     await waitFor(() =>
       expect(trainedModelsApi.register).toHaveBeenCalledWith(
         "project-1",

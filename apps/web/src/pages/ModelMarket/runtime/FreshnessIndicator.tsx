@@ -31,17 +31,19 @@ export function FreshnessIndicator({ source }: FreshnessIndicatorProps): ReactNo
       : `${source.label}：新鲜（更新于 ${time || "未知"}）`;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant={variant} className="cursor-help">
-          <Icon name={icon} size={11} />
-          {source.error ? (
-            <CopyableError message={source.error} preview={source.label} />
-          ) : (
-            <span>{source.label}</span>
-          )}
-          <span className="text-muted-foreground">{time}</span>
-        </Badge>
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <Badge tabIndex={0} variant={variant} className="cursor-help">
+            <Icon name={icon} size={11} />
+            {source.error ? (
+              <CopyableError message={source.error} preview={source.label} />
+            ) : (
+              <span>{source.label}</span>
+            )}
+            <span className="text-muted-foreground">{time}</span>
+          </Badge>
+        }
+      />
       <TooltipContent>{tooltipText}</TooltipContent>
     </Tooltip>
   );

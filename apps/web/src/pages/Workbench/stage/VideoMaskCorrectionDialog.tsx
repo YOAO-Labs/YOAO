@@ -23,7 +23,7 @@ import {
 } from "@/components/shadcn/ui/field";
 import { Input } from "@/components/shadcn/ui/input";
 import { Spinner } from "@/components/shadcn/ui/spinner";
-import { ToggleGroup, ToggleGroupItem } from "@/components/shadcn/ui/toggle-group";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type { VideoTrackerDirection } from "@/api/videoTracker";
 
 type CorrectionMode = "save_only" | "backward" | "forward" | "bidirectional";
@@ -181,33 +181,34 @@ export function VideoMaskCorrectionDialog({
         <FieldGroup>
           <FieldSet>
             <FieldLegend variant="label">保存后动作</FieldLegend>
-            <ToggleGroup
-              type="single"
+            <SegmentedControl
               value={mode}
-              onValueChange={(value) => value && setMode(value as CorrectionMode)}
-              className="flex w-full flex-wrap justify-start"
+              onValueChange={(next) => {
+                if (next !== null) setMode(next);
+              }}
+              className="flex w-full flex-wrap justify-start [&_button]:h-9"
               aria-label="保存后动作"
             >
-              <ToggleGroupItem value="save_only">仅保存</ToggleGroupItem>
-              <ToggleGroupItem
+              <SegmentedControlItem value="save_only">仅保存</SegmentedControlItem>
+              <SegmentedControlItem
                 value="backward"
                 disabled={!propagationAvailable || frameIndex <= minFrame}
               >
                 ← 更早帧
-              </ToggleGroupItem>
-              <ToggleGroupItem
+              </SegmentedControlItem>
+              <SegmentedControlItem
                 value="forward"
                 disabled={!propagationAvailable || frameIndex >= maxFrame}
               >
                 更晚帧 →
-              </ToggleGroupItem>
-              <ToggleGroupItem
+              </SegmentedControlItem>
+              <SegmentedControlItem
                 value="bidirectional"
                 disabled={!propagationAvailable || frameIndex <= minFrame || frameIndex >= maxFrame}
               >
                 ⇆ 双向
-              </ToggleGroupItem>
-            </ToggleGroup>
+              </SegmentedControlItem>
+            </SegmentedControl>
           </FieldSet>
 
           <Alert>

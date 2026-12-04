@@ -3,12 +3,7 @@ import { Clock3, Gauge, Server, Waypoints, type LucideIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/shadcn/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/shadcn/ui/tooltip";
 import { isCpuFallback } from "@/utils/mlBackendCompute";
 import type { GlobalBackendItem, ObserveTarget } from "@/api/adminMlIntegrations";
 import {
@@ -141,14 +136,16 @@ export function BackendInstanceRow({
           <Badge variant={health.variant}>{health.detail}</Badge>
         </span>
         {isCpuFallback(compute) && (
-          <TooltipProvider delayDuration={200}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="warning">CPU 回退</Badge>
-              </TooltipTrigger>
-              <TooltipContent side="top">配置了 GPU 但已静默退回 CPU 推理</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          <Tooltip delay={200}>
+            <TooltipTrigger
+              render={
+                <Badge tabIndex={0} variant="warning">
+                  CPU 回退
+                </Badge>
+              }
+            />
+            <TooltipContent side="top">配置了 GPU 但已静默退回 CPU 推理</TooltipContent>
+          </Tooltip>
         )}
         {backend?.gpu_resource_id && (
           <Badge variant="outline" className="max-w-full font-mono">

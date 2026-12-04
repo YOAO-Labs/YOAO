@@ -34,13 +34,7 @@ import {
   DialogTitle,
 } from "@/components/shadcn/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/shadcn/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/shadcn/ui/select";
+import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 
 export interface MaskConversionDialogRequest {
@@ -238,21 +232,13 @@ export function MaskConversionDialog({
             <Field>
               <FieldLabel>目标类型</FieldLabel>
               <Select
+                label="目标类型"
+                className="w-full"
+                items={targets.map((option) => ({ value: option, label: targetLabel(option) }))}
                 value={target}
                 disabled={busy || !!preview}
-                onValueChange={(value) => setTarget(value as AnnotationConversionTarget)}
-              >
-                <SelectTrigger className="w-full" aria-label="目标类型">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {targets.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {targetLabel(option)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onValueChange={setTarget}
+              />
               {target === "bbox" ? (
                 <FieldDescription>生成前景像素的紧致 AABB；不会冒充旋转框。</FieldDescription>
               ) : null}
@@ -261,18 +247,16 @@ export function MaskConversionDialog({
             <Field>
               <FieldLabel>结果策略</FieldLabel>
               <Select
+                label="结果策略"
+                className="w-full"
+                items={[
+                  { value: "copy", label: "创建副本并保留来源" },
+                  { value: "replace", label: "替换来源" },
+                ]}
                 value={operation}
                 disabled={busy || !!preview}
-                onValueChange={(value) => setOperation(value as AnnotationConversionOperation)}
-              >
-                <SelectTrigger className="w-full" aria-label="结果策略">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="copy">创建副本并保留来源</SelectItem>
-                  <SelectItem value="replace">替换来源</SelectItem>
-                </SelectContent>
-              </Select>
+                onValueChange={setOperation}
+              />
               <FieldDescription>
                 视频 current-frame 替换只抑制当前帧，不会删除范围外关键帧。
               </FieldDescription>
@@ -282,24 +266,16 @@ export function MaskConversionDialog({
               <Field>
                 <FieldLabel>转换范围</FieldLabel>
                 <Select
+                  label="转换范围"
+                  className="w-full"
+                  items={scopes.map((option) => ({ value: option, label: scopeLabel(option) }))}
                   value={scope}
                   disabled={busy || !!preview}
                   onValueChange={(value) => {
-                    setScope(value as AnnotationConversionScope);
+                    setScope(value);
                     setMaterializeHeld(false);
                   }}
-                >
-                  <SelectTrigger className="w-full" aria-label="转换范围">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {scopes.map((option) => (
-                      <SelectItem key={option} value={option}>
-                        {scopeLabel(option)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               </Field>
             ) : null}
 

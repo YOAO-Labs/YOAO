@@ -274,11 +274,11 @@ describe("DiscussionPanel Mask 质检", () => {
     expect(screen.getByTitle("评论数量暂不可用")).toHaveTextContent("?");
   });
 
-  it("把 Mask 质检与人工 Issue 作为独立页签", () => {
+  it("把 Mask 质检与人工 Issue 作为独立页签", async () => {
     render(<DiscussionPanel {...baseProps} maskQc={{} as never} />);
 
     fireEvent.click(screen.getByRole("tab", { name: "Mask 质检" }));
-    expect(screen.getByTestId("mask-qc-panel")).toBeTruthy();
+    expect(await screen.findByTestId("mask-qc-panel")).toBeVisible();
     expect(screen.queryByTestId("human-issues")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "问题" }));
@@ -298,10 +298,10 @@ describe("DiscussionPanel Mask 质检", () => {
     expect(screen.getByTestId("comments-comments")).toBeTruthy();
   });
 
-  it("跨任务重挂载时根据活动质检问题恢复页签", () => {
+  it("跨任务重挂载时根据活动质检问题恢复页签", async () => {
     render(<DiscussionPanel {...baseProps} maskQc={{ activeIssue: { id: "issue-1" } } as never} />);
     expect(screen.getByRole("tab", { name: "Mask 质检" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("mask-qc-panel")).toBeTruthy();
+    expect(await screen.findByTestId("mask-qc-panel")).toBeVisible();
   });
 
   it("关联页签和面板，并支持方向键与 Home/End 导航", () => {

@@ -300,6 +300,7 @@ function GpuResourceRow({
             </div>
             {staticPct != null ? (
               <Progress
+                aria-label="静态显存预算占用"
                 value={Math.min(100, staticPct)}
                 className={staticPct > 100 ? "bg-status-caution-soft" : undefined}
               />
@@ -320,7 +321,7 @@ function GpuResourceRow({
                 <span className="mono">{committed.toLocaleString()} MiB</span>
                 <span>{Math.round(runtimePct)}%</span>
               </div>
-              <Progress value={runtimePct} />
+              <Progress aria-label="运行时显存预算占用" value={runtimePct} />
             </div>
           ) : committed != null ? (
             <div className="flex flex-col gap-0.5">

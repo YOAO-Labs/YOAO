@@ -36,8 +36,8 @@ export function MaskConfirmDialogs({
     <>
       <AlertDialog
         open={videoToolConfirmation.open}
-        onOpenChange={(open) => {
-          if (!open) videoToolConfirmation.settle(false);
+        onOpenChange={(open, details) => {
+          if (!open) videoToolConfirmation.settle(details.returnValue === "confirm");
         }}
       >
         <AlertDialogContent
@@ -54,12 +54,7 @@ export function MaskConfirmDialogs({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>继续绘制</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => videoToolConfirmation.settle(true)}
-            >
-              丢弃并切换
-            </AlertDialogAction>
+            <AlertDialogAction variant="destructive">丢弃并切换</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -385,8 +385,8 @@ async function begin(page: Page, id: string) {
   await openMaskSettings(page);
   await expect(controls(page)).toContainText("就绪", { timeout: 15_000 });
   await controls(page).getByTitle("Mask 高级工具").click();
-  await page.getByRole("menuitem", { name: "直线切割为两个实例", exact: true }).click();
-  await expect(page.getByRole("menu")).toBeHidden();
+  await page.getByRole("button", { name: "直线切割为两个实例", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toBeHidden();
   await expect(controls(page)).toContainText("拖动两点定义直线");
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 10_000 });
 }
@@ -801,7 +801,7 @@ test("H4b-3 source locking conflicts preserve preview; active children disable t
   await openMaskSettings(page);
   await expect(controls(page)).toContainText("就绪");
   await controls(page).getByTitle("Mask 高级工具").click();
-  await expect(page.getByRole("menuitem", { name: "直线切割为两个实例" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "直线切割为两个实例" })).toBeDisabled();
   fixture.evidence.push({
     lockedVersion: locked.version,
     unlockedVersion: unlocked.version,

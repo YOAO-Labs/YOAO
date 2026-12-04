@@ -722,24 +722,25 @@ function InstanceConfirmDialog({
           <AlertDialogTitle>
             {kind === "delete" ? "删除实例" : "卸载实例"}「{backend.name}」
           </AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="flex flex-col gap-2 text-sm text-foreground">
-              {kind === "delete" ? (
-                <p>
-                  确认删除实例？此操作不可撤销，且仅在没有运行中预标任务时可成功。删除前请先解除服务池成员关系。
-                </p>
-              ) : (
-                <>
-                  <p>卸载会释放模型资源，服务端将先核验停止接流和后台任务状态。</p>
-                  {unloadBlocked && (
-                    <div className="flex items-start gap-1.5 rounded-md border border-status-caution bg-status-caution-soft px-2.5 py-2 text-xs text-status-caution">
-                      <Icon name="warning" size={12} className="mt-0.5 flex-shrink-0" />
-                      <span>{unloadGate.reasons.join("；")}</span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+          <AlertDialogDescription
+            render={<div />}
+            className="flex flex-col gap-2 text-sm text-foreground"
+          >
+            {kind === "delete" ? (
+              <p>
+                确认删除实例？此操作不可撤销，且仅在没有运行中预标任务时可成功。删除前请先解除服务池成员关系。
+              </p>
+            ) : (
+              <>
+                <p>卸载会释放模型资源，服务端将先核验停止接流和后台任务状态。</p>
+                {unloadBlocked && (
+                  <div className="flex items-start gap-1.5 rounded-md border border-status-caution bg-status-caution-soft px-2.5 py-2 text-xs text-status-caution">
+                    <Icon name="warning" size={12} className="mt-0.5 flex-shrink-0" />
+                    <span>{unloadGate.reasons.join("；")}</span>
+                  </div>
+                )}
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -777,7 +778,7 @@ function InstanceDetailSheet({
 }): ReactNode {
   return (
     <Sheet open={!!detail} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-[min(560px,100vw)] sm:max-w-[560px]">
+      <SheetContent className="w-[min(560px,100vw)] sm:max-w-[560px]">
         <SheetHeader>
           <SheetTitle>{detail?.backend.name ?? ""}</SheetTitle>
           <SheetDescription>实例身份、服务池关系、GPU 配置与健康诊断</SheetDescription>

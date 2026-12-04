@@ -1,12 +1,13 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-function render(ui: Parameters<typeof rtlRender>[0]) {
+async function render(ui: Parameters<typeof rtlRender>[0]) {
   const result = rtlRender(ui);
   const trigger = screen.queryByTestId("tracker-review-settings-trigger");
   if (trigger) {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "更多 追踪审阅 工具" }));
+    await screen.findByTestId("tracker-review-toolbar");
   }
   return result;
 }
@@ -106,6 +107,7 @@ describe("VideoTrackerReviewBar", () => {
     expect(initial.onDecide).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByTestId("tracker-review-settings-trigger"));
     fireEvent.click(screen.getByRole("button", { name: "更多 追踪审阅 工具" }));
+    await screen.findByTestId("tracker-review-toolbar");
     expect(screen.getByTestId("tracker-review-accept")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "收起" }));
     expect(screen.getByTestId("tracker-review-accept")).toBeDisabled();
@@ -118,14 +120,14 @@ describe("VideoTrackerReviewBar", () => {
     expect(initial.onSetInstances).not.toHaveBeenCalled();
     expect(initial.onSetWindow).not.toHaveBeenCalled();
   });
-  it("没有当前审阅任务时不渲染", () => {
-    render(<VideoTrackerReviewBar {...props({ review: null })} />);
+  it("没有当前审阅任务时不渲染", async () => {
+    await render(<VideoTrackerReviewBar {...props({ review: null })} />);
     expect(screen.queryByTestId("video-tracker-review-bar")).toBeNull();
   });
 
   it("按目标和帧窗提交局部 selector", async () => {
     const initial = props();
-    const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+    const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
     expect(screen.getByText(/已审 2\/5/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("tracker-review-instance-B"));
     expect(initial.onSetInstances).toHaveBeenCalledWith(["A"]);
@@ -154,9 +156,9 @@ describe("VideoTrackerReviewBar", () => {
     );
   });
 
-  it("显式选择 job，展示同一份范围与待审计数", () => {
+  it("显式选择 job，展示同一份范围与待审计数", async () => {
     const initial = props({ review: review({ instanceIds: ["A"], fromFrame: 12 }) });
-    const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+    const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
     expect(screen.getByTestId("video-tracker-review-bar")).toHaveAttribute(
       "data-workbench-tracker-review",
     );
@@ -179,6 +181,7 @@ describe("VideoTrackerReviewBar", () => {
     );
     fireEvent.click(screen.getByTestId("tracker-review-settings-trigger"));
     fireEvent.click(screen.getByRole("button", { name: "更多 追踪审阅 工具" }));
+    await screen.findByTestId("tracker-review-toolbar");
     expect(screen.getByTestId("tracker-review-job")).toHaveValue("job-2");
     expect(screen.getByTestId("video-tracker-review-bar")).toHaveAttribute(
       "data-review-job-id",
@@ -188,9 +191,9 @@ describe("VideoTrackerReviewBar", () => {
     expect(initial.onSetWindow).not.toHaveBeenCalled();
   });
 
-  it("revision 刷新遵循 owner 范围，剩余入口只跳源帧", () => {
+  it("revision 刷新遵循 owner 范围，剩余入口只跳源帧", async () => {
     const initial = props({ review: review({ instanceIds: ["A"], fromFrame: 12 }) });
-    const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+    const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
     rerender(
       <VideoTrackerReviewBar
         {...initial}
@@ -217,7 +220,7 @@ describe("VideoTrackerReviewBar", () => {
       .fn()
       .mockResolvedValueOnce({ ok: false, reason: "manual_keyframe_protected" })
       .mockResolvedValueOnce({ ok: true });
-    render(<VideoTrackerReviewBar {...props({ onDecide })} />);
+    await render(<VideoTrackerReviewBar {...props({ onDecide })} />);
     expect(screen.getByTestId("tracker-review-manual-warning")).toHaveTextContent("1 个");
     expect(screen.getByTestId("tracker-review-accept")).not.toBeDisabled();
     expect(screen.getByTestId("tracker-review-discard")).not.toBeDisabled();
@@ -246,9 +249,9 @@ describe("VideoTrackerReviewBar", () => {
     { review: review({ fromFrame: 11, toFrame: 10 }) },
     { review: review({}, { ...preview, results: [], candidate_pending: 0 }) },
     { submitting: true },
-  ])("无可选 candidate、无效窗口或提交中时禁用决策 %#", (overrides) => {
+  ])("无可选 candidate、无效窗口或提交中时禁用决策 %#", async (overrides) => {
     const initial = props(overrides);
-    render(<VideoTrackerReviewBar {...initial} />);
+    await render(<VideoTrackerReviewBar {...initial} />);
     expect(screen.getByTestId("tracker-review-accept")).toBeDisabled();
     expect(screen.getByTestId("tracker-review-discard")).toBeDisabled();
     fireEvent.click(screen.getByTestId("tracker-review-accept"));
@@ -258,7 +261,7 @@ describe("VideoTrackerReviewBar", () => {
   it("等待决定时仍能操作 job 与范围，但不重复提交", async () => {
     const deferred = deferredOutcome();
     const initial = props({ onDecide: vi.fn(() => deferred.promise) });
-    render(<VideoTrackerReviewBar {...initial} />);
+    await render(<VideoTrackerReviewBar {...initial} />);
     fireEvent.click(screen.getByTestId("tracker-review-discard"));
     fireEvent.click(screen.getByTestId("tracker-review-accept"));
     expect(initial.onDecide).toHaveBeenCalledOnce();
@@ -283,7 +286,7 @@ describe("VideoTrackerReviewBar", () => {
       const first = deferredOutcome();
       const second = deferredOutcome();
       const initial = props({ onDecide: vi.fn(() => first.promise) });
-      const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+      const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
       fireEvent.click(screen.getByTestId("tracker-review-accept"));
       expect(screen.getByTestId("tracker-review-accept")).toBeDisabled();
       const nextReview =
@@ -311,7 +314,7 @@ describe("VideoTrackerReviewBar", () => {
     async (change) => {
       const deferred = deferredOutcome();
       const initial = props({ onDecide: vi.fn(() => deferred.promise) });
-      const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+      const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
       fireEvent.click(screen.getByTestId("tracker-review-accept"));
       const next =
         change === "job"
@@ -337,7 +340,7 @@ describe("VideoTrackerReviewBar", () => {
   it("卸载后不弹出人工帧确认", async () => {
     const deferred = deferredOutcome();
     const initial = props({ onDecide: vi.fn(() => deferred.promise) });
-    const { unmount } = render(<VideoTrackerReviewBar {...initial} />);
+    const { unmount } = await render(<VideoTrackerReviewBar {...initial} />);
     fireEvent.click(screen.getByTestId("tracker-review-accept"));
     unmount();
     await act(async () => deferred.resolve({ ok: false, reason: "manual_keyframe_protected" }));
@@ -351,7 +354,7 @@ describe("VideoTrackerReviewBar", () => {
       onDecide: vi.fn().mockResolvedValue({ ok: false, reason: "manual_keyframe_protected" }),
       isIntentCurrent: () => current,
     });
-    render(<VideoTrackerReviewBar {...initial} />);
+    await render(<VideoTrackerReviewBar {...initial} />);
     fireEvent.click(screen.getByTestId("tracker-review-accept"));
     await waitFor(() => expect(useDecisionDialogStore.getState().queue[0]).toBeDefined());
     current = false;
@@ -368,7 +371,7 @@ describe("VideoTrackerReviewBar", () => {
       review: review({ instanceIds: ["A"], fromFrame: 12 }),
       onDecide,
     });
-    const { rerender } = render(<VideoTrackerReviewBar {...initial} />);
+    const { rerender } = await render(<VideoTrackerReviewBar {...initial} />);
     fireEvent.click(screen.getByTestId("tracker-review-accept"));
     rerender(<VideoTrackerReviewBar {...initial} onDecide={replacementDecide} />);
     await act(async () => deferred.resolve({ ok: false, reason: "manual_keyframe_protected" }));
@@ -396,7 +399,7 @@ describe("VideoTrackerReviewBar", () => {
       seedLabel: "原生 Mask 起点",
       fallbackReason: null,
     },
-  ] as const)("区分 $seedMode 的纠错来源", ({ seedMode, seedLabel, fallbackReason }) => {
+  ] as const)("区分 $seedMode 的纠错来源", async ({ seedMode, seedLabel, fallbackReason }) => {
     const correctionPreview: VideoTrackerJobPreview = {
       ...preview,
       job_kind: "correction",
@@ -423,7 +426,7 @@ describe("VideoTrackerReviewBar", () => {
         },
       })),
     };
-    render(<VideoTrackerReviewBar {...props()} review={review({}, correctionPreview)} />);
+    await render(<VideoTrackerReviewBar {...props()} review={review({}, correctionPreview)} />);
 
     expect(screen.getByRole("heading", { name: "Mask 纠错传播候选" })).toBeInTheDocument();
     const summary = screen.getByTestId("tracker-review-correction-summary");

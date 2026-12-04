@@ -4,7 +4,7 @@ import { HighlightText } from "@/components/ui/HighlightText";
 import { Icon } from "@/components/ui/Icon";
 import { Switch } from "@/components/shadcn/ui/switch";
 import { Badge } from "@/components/shadcn/ui/badge";
-import { Tabs as TabsPrimitive } from "radix-ui";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/shadcn/ui/field";
 import { cn } from "@/lib/utils";
 import type { LabelContentByType } from "@/api/auth";
@@ -126,7 +126,7 @@ export function SettingsFieldControl({
               {...inputProps}
               checked={Boolean(value)}
               disabled={blocked}
-              onCheckedChange={onCommit}
+              onCheckedChange={(next) => onCommit(next)}
             />
             {!detailed && (control.onText || control.offText) && (
               <span className="whitespace-nowrap text-xs workbench:text-sm text-muted-foreground">
@@ -247,32 +247,27 @@ function LabelContentByTypeControl({
   const [active, setActive] = useState<"single" | "track" | "ai">(segments[0]?.key ?? "single");
   const activeSeg = segments.find((s) => s.key === active) ?? segments[0];
   const selected: string[] = value[active] ?? [];
-  const toggle = (optValue: string) => {
-    const has = selected.includes(optValue);
+  const setOption = (optValue: string, checked: boolean) => {
     const next = activeSeg.options
       .map((o) => o.value)
-      .filter((v) => (v === optValue ? !has : selected.includes(v)));
+      .filter((v) => (v === optValue ? checked : selected.includes(v)));
     onCommit({ ...value, [active]: next } as LabelContentByType);
   };
   return (
-    <TabsPrimitive.Root
-      value={active}
-      onValueChange={(next) => setActive(next as typeof active)}
-      className="flex flex-col gap-2"
-    >
-      <TabsPrimitive.List aria-label="标签类型" className="flex gap-1 rounded-md bg-muted p-1">
+    <Tabs value={active} onValueChange={setActive}>
+      <TabsList aria-label="标签类型" className="gap-1 rounded-md border-0 bg-muted p-1">
         {segments.map((s) => (
-          <TabsPrimitive.Trigger
+          <TabsTrigger
             key={s.key}
             value={s.key}
-            className="flex-1 rounded-sm px-2 py-1 text-xs workbench:text-sm text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+            className="h-auto flex-1 rounded-sm border-0 px-2 py-1 text-xs workbench:text-sm data-selected:bg-card data-selected:text-foreground"
             disabled={disabled}
           >
             {s.label}
-          </TabsPrimitive.Trigger>
+          </TabsTrigger>
         ))}
-      </TabsPrimitive.List>
-      <TabsPrimitive.Content value={active} className="flex flex-col gap-0.5">
+      </TabsList>
+      <TabsContent value={active} className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between gap-3 min-h-[30px] px-1 py-0.5 text-foreground text-xs workbench:text-sm cursor-default text-muted-foreground">
           <span>类别名</span>
           <span className="px-1.5 py-px rounded-full bg-muted text-muted-foreground text-xs">
@@ -288,12 +283,12 @@ function LabelContentByTypeControl({
             <Switch
               checked={selected.includes(opt.value)}
               disabled={disabled}
-              onCheckedChange={() => toggle(opt.value)}
+              onCheckedChange={(checked) => setOption(opt.value, checked)}
             />
           </label>
         ))}
-      </TabsPrimitive.Content>
-    </TabsPrimitive.Root>
+      </TabsContent>
+    </Tabs>
   );
 }
 

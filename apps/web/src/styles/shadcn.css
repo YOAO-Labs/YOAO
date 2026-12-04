@@ -6,7 +6,7 @@
 
 @custom-variant dark ([data-theme="dark"] &);
 @custom-variant workbench (&:where([data-density="workbench"] *));
-@custom-variant toggle-on (&:is([data-state="on"], [aria-checked="true"]));
+@custom-variant toggle-on (&:is([aria-checked="true"], [aria-pressed="true"]));
 
 @theme inline {
   --color-background: var(--sc-background);

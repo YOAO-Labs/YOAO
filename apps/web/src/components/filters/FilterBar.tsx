@@ -87,21 +87,23 @@ export function FilterBar({
       )}
       {chips.map((chip) => (
         <Popover key={chip.id}>
-          <PopoverTrigger asChild>
-            <ActiveFilterChip
-              label={chip.label}
-              value={chip.value}
-              invalid={chip.invalid}
-              onRemove={chip.onRemove}
-              aria-label={`${chip.label} ${chip.value}${chip.invalid ? "（条件无效）" : ""}`}
-            />
-          </PopoverTrigger>
+          <PopoverTrigger
+            render={
+              <ActiveFilterChip
+                label={chip.label}
+                value={chip.value}
+                invalid={chip.invalid}
+                onRemove={chip.onRemove}
+                aria-label={`${chip.label} ${chip.value}${chip.invalid ? "（条件无效）" : ""}`}
+              />
+            }
+          />
           <PopoverContent
             align="start"
             sideOffset={8}
             collisionPadding={12}
             aria-label={chip.label}
-            className="max-h-[var(--radix-popover-content-available-height)] w-96 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl"
+            className="max-h-(--available-height) w-96 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl"
           >
             <PopoverHeader>
               <PopoverTitle>{chip.label}</PopoverTitle>

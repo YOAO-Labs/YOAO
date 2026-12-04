@@ -9,6 +9,12 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import type * as ShellModel from "../state/useWorkbenchShellModel";
 
 const mockUseWorkbenchShellModel = vi.fn();
+const readyModel = {
+  kind: "ready",
+  layout: {},
+  maskCorrectionDialog: { open: false },
+  conversionDialog: { open: false },
+};
 
 vi.mock("../state/useWorkbenchShellModel", () => ({
   useWorkbenchShellModel: (...args: unknown[]) => mockUseWorkbenchShellModel(...args),
@@ -73,8 +79,7 @@ describe("WorkbenchShell", () => {
     const onOpenList = vi.fn();
     const onToggleIssuePinDrop = vi.fn();
     mockUseWorkbenchShellModel.mockReturnValue({
-      kind: "ready",
-      layout: {},
+      ...readyModel,
       issueSection: {
         openIssueCount: 2,
         issuePinsComplete: true,
@@ -112,8 +117,7 @@ describe("WorkbenchShell", () => {
       }),
     );
     mockUseWorkbenchShellModel.mockReturnValue({
-      kind: "ready",
-      layout: {},
+      ...readyModel,
       issueSection: {
         stageKind: "image",
         openIssueCount: 0,
@@ -159,8 +163,7 @@ describe("WorkbenchShell", () => {
       const onRetryIssueNavigation = vi.fn(async () => {});
       const onToggleIssuePinDrop = vi.fn();
       mockUseWorkbenchShellModel.mockReturnValue({
-        kind: "ready",
-        layout: {},
+        ...readyModel,
         issueSection: {
           openIssueCount: 0,
           issuePinsComplete: true,
@@ -204,13 +207,12 @@ describe("WorkbenchShell", () => {
       onRetryIssuePins,
       createModal: { open: false },
     };
-    mockUseWorkbenchShellModel.mockReturnValue({ kind: "ready", layout: {}, issueSection });
+    mockUseWorkbenchShellModel.mockReturnValue({ ...readyModel, issueSection });
     const view = render(<WorkbenchShell />);
     expect(screen.getByTestId("issue-fab")).toHaveAccessibleName("查看问题（数量加载中）");
     expect(screen.getByTestId("issue-pin-coverage")).toHaveTextContent("已显示 200 个");
     mockUseWorkbenchShellModel.mockReturnValue({
-      kind: "ready",
-      layout: {},
+      ...readyModel,
       issueSection: {
         ...issueSection,
         openIssueCountLoading: false,

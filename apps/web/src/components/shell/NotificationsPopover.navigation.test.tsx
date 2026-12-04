@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -384,7 +384,7 @@ describe("通知直达当前目标", () => {
     expect(mocks.read).toHaveBeenCalledWith(taskCommentNotification.id);
   });
 
-  it("新的讨论通知点击会中止较早的查找请求", async () => {
+  it("关闭查找并打开另一条讨论通知后，旧请求不能覆盖新目标", async () => {
     let firstSignal!: AbortSignal;
     let finishFirst!: () => void;
     mocks.notifications = [feedbackNotification, commentNotification];
@@ -409,7 +409,10 @@ describe("通知直达当前目标", () => {
     renderUI();
     fireEvent.click(screen.getByTitle("通知，1 条未读"));
     fireEvent.click(await screen.findByRole("button", { name: "打开通知：回复了问题" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("正在核对任务和访问权限");
+    const pending = within(await screen.findByRole("dialog", { name: "打开通知目标" }));
+    expect(pending.getByRole("status")).toHaveTextContent("正在核对任务和访问权限");
+    fireEvent.click(pending.getByRole("button", { name: "关闭" }));
+    expect(firstSignal.aborted).toBe(true);
 
     fireEvent.click(screen.getByTitle("通知，1 条未读"));
     fireEvent.click(await screen.findByRole("button", { name: "打开通知：在标注评论中提到了你" }));

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CanvasDrawingEditor } from "./CanvasDrawingEditor";
 import { isWorkbenchInteractionBlocked } from "@/pages/Workbench/state/workbenchInteractionGuards";
 
-function setCanvasBounds(svg: SVGSVGElement) {
+function setCanvasBounds(svg: Element) {
   vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
     bottom: 100,
     height: 100,
@@ -18,7 +18,7 @@ function setCanvasBounds(svg: SVGSVGElement) {
 }
 
 function firePointer(
-  svg: SVGSVGElement,
+  svg: Element,
   type: "pointerDown" | "pointerMove" | "pointerUp",
   clientX: number,
   clientY: number,
@@ -34,22 +34,23 @@ function firePointer(
 }
 
 describe("CanvasDrawingEditor draft ownership", () => {
-  it("keeps portal header and editor keyboard input away from the underlying canvas", () => {
+  it("keeps portal header and editor keyboard input away from the underlying canvas", async () => {
     const view = render(<CanvasDrawingEditor open onClose={vi.fn()} onSave={vi.fn()} />);
     const event = new KeyboardEvent("keydown", { key: "Enter" });
     expect(isWorkbenchInteractionBlocked(event)).toBe(true);
-    const headerClose = screen.getByRole("button", { name: "关闭" });
+    const headerClose = await screen.findByRole("button", { name: "关闭" });
+    expect(isWorkbenchInteractionBlocked(event)).toBe(true);
     expect(headerClose.closest("[data-workbench-discussion]")).toBeNull();
     view.unmount();
     expect(isWorkbenchInteractionBlocked(event)).toBe(false);
   });
 
-  it("reports pointer progress synchronously before React flushes state", () => {
+  it("reports pointer progress synchronously before React flushes state", async () => {
     const onDraftChange = vi.fn();
     render(
       <CanvasDrawingEditor open onClose={vi.fn()} onSave={vi.fn()} onDraftChange={onDraftChange} />,
     );
-    const svg = screen.getByTestId("canvas-drawing-editor") as unknown as SVGSVGElement;
+    const svg = await screen.findByTestId("canvas-drawing-editor");
     setCanvasBounds(svg);
 
     firePointer(svg, "pointerDown", 10, 20, 1);
@@ -80,12 +81,12 @@ describe("CanvasDrawingEditor draft ownership", () => {
     });
   });
 
-  it("does not reset an in-progress stroke when autosave changes initial props", () => {
+  it("does not reset an in-progress stroke when autosave changes initial props", async () => {
     const onDraftChange = vi.fn();
     const view = render(
       <CanvasDrawingEditor open onClose={vi.fn()} onSave={vi.fn()} onDraftChange={onDraftChange} />,
     );
-    const svg = screen.getByTestId("canvas-drawing-editor") as unknown as SVGSVGElement;
+    const svg = await screen.findByTestId("canvas-drawing-editor");
     setCanvasBounds(svg);
     firePointer(svg, "pointerDown", 10, 10, 1);
     firePointer(svg, "pointerMove", 30, 30, 1);
@@ -111,12 +112,12 @@ describe("CanvasDrawingEditor draft ownership", () => {
     });
   });
 
-  it("reports the latest partial pointer when Escape closes the modal", () => {
+  it("reports the latest partial pointer when Escape closes the modal", async () => {
     const onDraftChange = vi.fn();
     render(
       <CanvasDrawingEditor open onClose={vi.fn()} onSave={vi.fn()} onDraftChange={onDraftChange} />,
     );
-    const svg = screen.getByTestId("canvas-drawing-editor") as unknown as SVGSVGElement;
+    const svg = await screen.findByTestId("canvas-drawing-editor");
     setCanvasBounds(svg);
     firePointer(svg, "pointerDown", 15, 25, 1);
     fireEvent.keyDown(document, { key: "Escape" });
@@ -126,12 +127,12 @@ describe("CanvasDrawingEditor draft ownership", () => {
     });
   });
 
-  it("reports clear and undo as draft replacements", () => {
+  it("reports clear and undo as draft replacements", async () => {
     const onDraftChange = vi.fn();
     render(
       <CanvasDrawingEditor open onClose={vi.fn()} onSave={vi.fn()} onDraftChange={onDraftChange} />,
     );
-    const svg = screen.getByTestId("canvas-drawing-editor") as unknown as SVGSVGElement;
+    const svg = await screen.findByTestId("canvas-drawing-editor");
     setCanvasBounds(svg);
     firePointer(svg, "pointerDown", 10, 10, 1);
     firePointer(svg, "pointerMove", 20, 20, 1);

@@ -124,7 +124,7 @@ import { useVideoMaskFrames, type VideoMaskCandidate } from "./videoMaskFrames";
 import { useVideoTrackActions } from "./useVideoTrackActions";
 import { buildVideoContextMenuItems } from "./videoContextMenuItems";
 import type { VideoMaskKeyframeActionHandlers } from "./videoMaskKeyframeActions";
-import { useCanvasContextMenu } from "./useCanvasContextMenu";
+import { openCanvasMenuFromKey, useCanvasContextMenu } from "./useCanvasContextMenu";
 import type {
   VideoManagedTrackAnnotation,
   VideoTrackCompositionOptions,
@@ -2376,6 +2376,16 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       !issuePinDropArmed &&
       !issueNavigationPending;
 
+    const keyboardMenuTarget =
+      !readOnly &&
+      !keypointDrawEnabled &&
+      !issuePinDropArmed &&
+      !issueNavigationPending &&
+      selectedAnnotation &&
+      (isAnyVideoSingleFrame(selectedAnnotation) || isAnyVideoTrack(selectedAnnotation))
+        ? selectedAnnotation
+        : null;
+
     const canvas = (
       <div
         ref={setContainerNode}
@@ -2401,6 +2411,17 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         data-media-height={size.h * vp.scale}
         data-active-class={activeClass}
         className={`${styles.root} ${cursorClass}`}
+        tabIndex={0}
+        role="region"
+        aria-label="视频标注画布"
+        aria-haspopup={keyboardMenuTarget ? "menu" : undefined}
+        onKeyDown={(event) => {
+          if (!keyboardMenuTarget) return;
+          openCanvasMenuFromKey(event, (x, y) => {
+            setContextMenuTargetId(keyboardMenuTarget.id);
+            contextMenu.openAt(x, y);
+          });
+        }}
         onContextMenu={handleContextMenu}
         onPointerDown={issuePinDropArmed || issueNavigationPending ? undefined : beginPan}
         onPointerMove={onPointerMove}
@@ -2895,6 +2916,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           open={contextMenu.open && contextMenuItems.length > 0}
           x={contextMenu.x}
           y={contextMenu.y}
+          trigger={containerRef.current}
           items={contextMenuItems}
           onClose={closeContextMenu}
         />

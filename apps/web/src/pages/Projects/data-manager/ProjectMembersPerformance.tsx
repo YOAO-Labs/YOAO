@@ -531,7 +531,7 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
       )}
 
       <Sheet open={Boolean(selectedMemberId)} onOpenChange={(open) => !open && selectMember(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           {selectedMemberId && (
             <MemberDetail
               member={selectedMember}

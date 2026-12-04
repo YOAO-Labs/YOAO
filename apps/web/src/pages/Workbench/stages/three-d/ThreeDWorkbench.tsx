@@ -2,7 +2,16 @@ import { cancelPointCloudFramePrefetch } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { viewportRegionClipPath } from "../../layout/workbenchViewportRegions";
@@ -71,7 +80,7 @@ import {
 import { usePointCloudScene } from "./usePointCloudScene";
 import { ContextMenu } from "@/components/ui/ContextMenu";
 import { Icon } from "@/components/ui/Icon";
-import { useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
+import { openCanvasMenuFromKey, useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
 import {
   buildThreeDBoxContextMenuItems,
@@ -82,7 +91,6 @@ import CameraProjectionView from "./CameraProjectionView";
 import FloatingCameraPanel from "./FloatingCameraPanel";
 import TriViewPanel from "./TriViewPanel";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
-import { SensorCalibrationSheet } from "./SensorCalibrationSheet";
 import type { TriSelected } from "./TriOrthoView";
 import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
 import { psrToCorners } from "./geometry/box3d";
@@ -138,6 +146,10 @@ import {
   readPointCloudWebGpuExperiment,
   type PointCloudRendererStatus,
 } from "./rendering/pointCloudRenderer";
+
+const SensorCalibrationSheet = lazy(() =>
+  import("./SensorCalibrationSheet").then((module) => ({ default: module.SensorCalibrationSheet })),
+);
 
 const ROOT = "flex flex-col size-full min-h-0 bg-transparent";
 const VIEWPORT_WRAP = "relative flex-1 min-h-0";
@@ -1805,6 +1817,7 @@ export function ThreeDWorkbench({
     contextMenu.close();
     setCtxTargetId(null);
   };
+  const keyboardMenuAvailable = !measuring && !drawingSelection && !isBoxSelecting;
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     if (measuring) {
@@ -2755,6 +2768,17 @@ export function ThreeDWorkbench({
               : VIEWPORT
           }
           data-testid="pc-viewport"
+          tabIndex={0}
+          role="region"
+          aria-label="点云标注画布"
+          aria-haspopup={keyboardMenuAvailable ? "menu" : undefined}
+          onKeyDown={(event) => {
+            if (!keyboardMenuAvailable) return;
+            openCanvasMenuFromKey(event, (x, y) => {
+              setCtxTargetId(selectedBox?.id ?? null);
+              contextMenu.openAt(x, y);
+            });
+          }}
           onMouseDown={handleViewportMouseDown}
           onMouseMove={handleViewportMouseMove}
           onClick={handleViewportClick}
@@ -2847,6 +2871,7 @@ export function ThreeDWorkbench({
           open={contextMenu.open && contextMenuItems.length > 0}
           x={contextMenu.x}
           y={contextMenu.y}
+          trigger={viewportRef.current}
           items={contextMenuItems}
           onClose={closeContextMenu}
         />
@@ -3679,21 +3704,24 @@ export function ThreeDWorkbench({
             onLocate={handleLocateQualityIssue}
           />
         )}
-        {enlargedCalibrationSource?.calibration &&
+        {calibrationSheetOpen &&
+          enlargedCalibrationSource?.calibration &&
           enlargedCalibrationSource.calibration_revision &&
           enlargedCalibrationSource.calibration_digest && (
-            <SensorCalibrationSheet
-              open={calibrationSheetOpen}
-              onOpenChange={setCalibrationSheetOpen}
-              taskId={taskId}
-              projectId={task?.project_id ?? null}
-              cameraName={enlargedCalibrationSource.name}
-              cameraRole={enlargedCalibrationSource.role}
-              calibration={enlargedCalibrationSource.calibration}
-              revision={enlargedCalibrationSource.calibration_revision}
-              digest={enlargedCalibrationSource.calibration_digest}
-              canManage={!readOnly && canManageCalibration}
-            />
+            <Suspense fallback={null}>
+              <SensorCalibrationSheet
+                open
+                onOpenChange={setCalibrationSheetOpen}
+                taskId={taskId}
+                projectId={task?.project_id ?? null}
+                cameraName={enlargedCalibrationSource.name}
+                cameraRole={enlargedCalibrationSource.role}
+                calibration={enlargedCalibrationSource.calibration}
+                revision={enlargedCalibrationSource.calibration_revision}
+                digest={enlargedCalibrationSource.calibration_digest}
+                canManage={!readOnly && canManageCalibration}
+              />
+            </Suspense>
           )}
       </div>
       <SceneTimeline

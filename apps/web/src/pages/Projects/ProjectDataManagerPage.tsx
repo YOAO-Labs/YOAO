@@ -107,14 +107,7 @@ import {
   DialogTitle,
 } from "@/components/shadcn/ui/dialog";
 import { useToastStore } from "@/components/ui/Toast";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/shadcn/ui/select";
+import { Select } from "@/components/shadcn/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1396,29 +1389,20 @@ function TaskDataManagerPage({
                   </div>
                   <div className="flex gap-2 max-sm:flex-col">
                     <Select
+                      label="选择任务视图"
+                      placeholder="选择视图"
+                      className="hidden w-44 max-lg:flex"
+                      items={views.map((view) => ({
+                        value: dataManagerViewKey(view),
+                        label: view.name,
+                      }))}
                       value={selectedKey}
                       onValueChange={(key) => {
                         if (key === selectedKey) return;
                         if (isDirty) setPendingViewKey(key);
                         else switchView(key);
                       }}
-                    >
-                      <SelectTrigger aria-label="选择任务视图" className="hidden w-44 max-lg:flex">
-                        <SelectValue placeholder="选择视图" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {views.map((view) => {
-                            const key = dataManagerViewKey(view);
-                            return (
-                              <SelectItem key={key} value={key}>
-                                {view.name}
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                    />
                     <div className="relative min-w-0 flex-1">
                       <Icon
                         name="search"
@@ -1434,25 +1418,16 @@ function TaskDataManagerPage({
                       />
                     </div>
                     <Select
+                      label="任务排序字段"
+                      placeholder="排序字段"
+                      className="w-40"
+                      items={schemaQ.data?.sort_fields ?? []}
                       value={sort[0]?.field ?? "task.created_at"}
                       onValueChange={(field) => {
                         setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
                         setPage(0);
                       }}
-                    >
-                      <SelectTrigger aria-label="任务排序字段" className="w-40">
-                        <SelectValue placeholder="排序字段" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {(schemaQ.data?.sort_fields ?? []).map((field) => (
-                            <SelectItem key={field.value} value={field.value}>
-                              {field.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                    />
                     <Button
                       onClick={() => {
                         const current = sort[0] ?? {
@@ -1489,10 +1464,8 @@ function TaskDataManagerPage({
                       </SegmentedControlItem>
                     </SegmentedControl>
                     <Popover>
-                      <PopoverTrigger asChild>
-                        <Button>列设置</Button>
-                      </PopoverTrigger>
-                      <PopoverContent align="end" className="w-72">
+                      <PopoverTrigger render={<Button>列设置</Button>} />
+                      <PopoverContent align="end" aria-label="列设置" className="w-72">
                         <div className="mb-2 text-sm font-medium">显示列</div>
                         <div className="max-h-80 overflow-y-auto">
                           {columnOptions.map((column) => (

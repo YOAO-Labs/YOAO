@@ -42,7 +42,9 @@ describe("CameraDockPanel", () => {
       "后置",
     ]);
     expect(screen.getByText("前方")).toBeInTheDocument();
-    expect(screen.getByText("前置 · 正对 · 无标定")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "前置" }).querySelector("figcaption"),
+    ).toHaveTextContent("前置 · 正对 · 无标定");
     fireEvent.click(screen.getByRole("button", { name: "放大前置" }));
     expect(props.onEnlarge).toHaveBeenCalledWith("CAM_FRONT");
 
@@ -82,7 +84,7 @@ describe("CameraDockPanel", () => {
 describe("floating camera mode switch", () => {
   it.each([false, true])(
     "offers whole-group docking while collapsed=%s without changing geometry",
-    (collapsed) => {
+    async (collapsed) => {
       const onDockAll = vi.fn();
       const onPositionChange = vi.fn();
       const onCollapsedChange = vi.fn();
@@ -102,7 +104,7 @@ describe("floating camera mode switch", () => {
         />,
       );
       fireEvent.click(screen.getByRole("button", { name: "前置布局菜单" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: "全部相机停靠" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "全部相机停靠" }));
       expect(onDockAll).toHaveBeenCalledTimes(1);
       expect(onPositionChange).not.toHaveBeenCalled();
       expect(onCollapsedChange).not.toHaveBeenCalled();

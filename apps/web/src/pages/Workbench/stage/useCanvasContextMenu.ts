@@ -1,10 +1,27 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type KeyboardEvent } from "react";
 
 type CanvasContextMenuState = {
   open: boolean;
   x: number;
   y: number;
 };
+
+export function openCanvasMenuFromKey(
+  event: KeyboardEvent<HTMLElement>,
+  openAt: (x: number, y: number) => void,
+) {
+  if (
+    event.target !== event.currentTarget ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    !(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = event.currentTarget.getBoundingClientRect();
+  openAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+}
 
 export function useCanvasContextMenu() {
   const [state, setState] = useState<CanvasContextMenuState>({

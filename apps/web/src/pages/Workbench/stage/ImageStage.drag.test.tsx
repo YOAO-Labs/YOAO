@@ -123,6 +123,22 @@ const rotatedProps: ComponentProps<typeof ImageStage> = {
 const rotatedGroup = () => document.querySelector('[data-konva="Group"][data-id="rotated"]')!;
 const rotatedBody = () => rotatedGroup().querySelector('[data-konva="Rect"]')!;
 
+it("runs the selected image annotation's context action without a pointer hit", async () => {
+  const changeClass = vi.fn();
+  const view = render(<ImageStage {...rotatedProps} onChangeUserBoxClass={changeClass} />);
+  const stage = screen.getByRole("region", { name: "图像标注画布" });
+  stage.focus();
+  fireEvent.keyDown(stage, { key: "F10", shiftKey: true });
+  const action = await screen.findByRole("menuitem", { name: "改类别" });
+  fireEvent.click(action);
+  expect(changeClass.mock.calls).toEqual([["rotated"]]);
+  expect(stage).toHaveFocus();
+
+  view.rerender(<ImageStage {...rotatedProps} onChangeUserBoxClass={changeClass} readOnly />);
+  fireEvent.keyDown(stage, { key: "ContextMenu" });
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
 describe("ImageStage drag scheduling", () => {
   let frames: Map<number, FrameRequestCallback>;
   beforeEach(() => {

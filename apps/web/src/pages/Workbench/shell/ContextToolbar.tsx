@@ -1,5 +1,6 @@
 import {
-  useEffect,
+  lazy,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,14 +8,11 @@ import {
   type ReactNode,
 } from "react";
 import { ChevronDown, Ellipsis } from "lucide-react";
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/shadcn/ui/popover";
+import { DeferredPopup } from "@/components/ui/DeferredPopup";
 import { cn } from "@/lib/utils";
 import styles from "./ContextToolbar.module.css";
+
+const ContextToolbarPanel = lazy(() => import("./ContextToolbarPanel"));
 
 export interface ContextToolbarAction {
   id: string;
@@ -38,13 +36,6 @@ interface ContextToolbarProps {
   children: (close: () => void) => ReactNode;
 }
 
-function isWithinModalDialog(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    !!target.closest('[data-modal], [role="dialog"], [role="alertdialog"]')
-  );
-}
-
 export function ContextToolbar({
   id,
   label,
@@ -56,7 +47,8 @@ export function ContextToolbar({
   panelSize = "wide",
   children,
 }: ContextToolbarProps) {
-  const [open, setOpen] = useState(false);
+  const [panelState, setPanelState] = useState<"untouched" | "open" | "closed">("untouched");
+  const open = panelState === "open";
   const [quickOpen, setQuickOpen] = useState(false);
   const summaryRef = useRef<HTMLButtonElement>(null);
   const summaryContentRef = useRef<HTMLSpanElement>(null);
@@ -74,21 +66,22 @@ export function ContextToolbar({
     observer.observe(content);
     return () => observer.disconnect();
   }, []);
-  const interactedOutsideRef = useRef(false);
+  const returnFocus = useRef(false);
   const capsuleRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const motionFrameRef = useRef(0);
-  const [boundary, setBoundary] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    setBoundary(capsuleRef.current?.offsetParent as HTMLElement | null);
-  }, []);
-  useEffect(() => () => cancelAnimationFrame(motionFrameRef.current), []);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (panelState === "closed" && returnFocus.current) {
+      summaryRef.current?.focus({ preventScroll: true });
+      setQuickOpen(false);
+    }
+  }, [panelState]);
   const sourceRef = useRef<DOMRect | null>(null);
 
-  function prepareMotion(opening: boolean) {
+  const prepareMotion = useCallback((opening: boolean, compactWidth?: number | null) => {
     const panel = panelRef.current;
     const source = opening ? sourceRef.current : capsuleRef.current?.getBoundingClientRect();
-    const target = panel?.parentElement?.getBoundingClientRect();
+    const target = panel?.getBoundingClientRect();
     if (!panel || !source || !target || !target.width || !target.height) return;
     const sourceWidth =
       !opening && compactWidth != null ? Math.min(compactWidth, source.width) : source.width;
@@ -103,21 +96,22 @@ export function ContextToolbar({
     panel.style.setProperty("--toolbar-from-radius", radius);
     panel.style.setProperty("--toolbar-target", capsuleTransform);
     panel.setAttribute("data-motion-ready", "true");
-  }
+  }, []);
+  const prepareOpenMotion = useCallback(() => prepareMotion(true), [prepareMotion]);
 
-  function changeOpen(next: boolean) {
-    cancelAnimationFrame(motionFrameRef.current);
+  function changeOpen(next: boolean, restoreFocus = true) {
     if (next) {
       sourceRef.current = capsuleRef.current?.getBoundingClientRect() ?? null;
-      setBoundary(capsuleRef.current?.offsetParent as HTMLElement | null);
-      interactedOutsideRef.current = false;
+      returnFocus.current = false;
+    } else {
+      returnFocus.current = restoreFocus;
     }
-    prepareMotion(next);
-    setOpen(next);
+    prepareMotion(next, compactWidth);
+    setPanelState(next ? "open" : "closed");
   }
 
   return (
-    <Popover open={open} onOpenChange={changeOpen} modal={false}>
+    <>
       <div
         ref={capsuleRef}
         data-testid={`${id}-tool-capsule`}
@@ -137,10 +131,11 @@ export function ContextToolbar({
         )}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.key === "Escape" && quickOpen) {
+          if (event.key === "Escape" && (open || quickOpen)) {
             event.preventDefault();
             event.stopPropagation();
-            setQuickOpen(false);
+            if (open) changeOpen(false);
+            else setQuickOpen(false);
           }
         }}
         onPointerEnter={(event) => {
@@ -231,7 +226,12 @@ export function ContextToolbar({
                     {primaryContent}
                   </div>
                 )}
-                <PopoverTrigger
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={open}
+                  aria-controls={open ? `${id}-settings-panel` : undefined}
+                  onClick={() => changeOpen(true)}
                   aria-label={`更多 ${label} 工具`}
                   title="更多工具与设置"
                   tabIndex={quickOpen ? 0 : -1}
@@ -239,61 +239,29 @@ export function ContextToolbar({
                 >
                   <Ellipsis className="size-4" />
                   <span>更多设置</span>
-                </PopoverTrigger>
+                </button>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <PopoverAnchor asChild>
-        <div className="pointer-events-none absolute left-1/2 top-3 h-0 w-0" />
-      </PopoverAnchor>
-      <PopoverContent
-        asChild
-        align="center"
-        sideOffset={0}
-        collisionPadding={12}
-        collisionBoundary={boundary}
-        className={cn(
-          "z-workbench-top flex w-[min(42rem,calc(100vw-1.5rem))] max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-card px-3 py-3 shadow-lg",
-          panelSize === "compact" && "w-[min(28rem,calc(100vw-1.5rem))]",
-          styles.panel,
-        )}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          motionFrameRef.current = requestAnimationFrame(() => {
-            if (panelRef.current?.dataset.state !== "open") return;
-            prepareMotion(true);
-            panelRef.current.focus({ preventScroll: true });
-          });
-        }}
-        onEscapeKeyDown={(event) => {
-          if (event.isComposing || event.keyCode === 229) event.preventDefault();
-        }}
-        onInteractOutside={(event) => {
-          interactedOutsideRef.current = true;
-          if (isWithinModalDialog(event.target)) event.preventDefault();
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (!interactedOutsideRef.current) {
-            summaryRef.current?.focus({ preventScroll: true });
-            setQuickOpen(false);
-          }
-        }}
-      >
-        <div
-          ref={panelRef}
-          aria-hidden={!open || undefined}
-          inert={!open}
-          data-workbench-context-toolbar
-          aria-label={`${label} 设置`}
-          data-testid={`${id}-toolbar`}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          {children(() => changeOpen(false))}
-        </div>
-      </PopoverContent>
-    </Popover>
+      <div ref={anchorRef} className="pointer-events-none absolute inset-x-0 top-3 h-0" />
+      {panelState !== "untouched" && (
+        <DeferredPopup cancel={() => changeOpen(false, false)}>
+          <ContextToolbarPanel
+            id={id}
+            open={open}
+            anchor={anchorRef.current}
+            label={label}
+            panelRef={panelRef}
+            compact={panelSize === "compact"}
+            onClose={(restoreFocus) => changeOpen(false, restoreFocus)}
+            onReady={prepareOpenMotion}
+          >
+            {children(() => changeOpen(false))}
+          </ContextToolbarPanel>
+        </DeferredPopup>
+      )}
+    </>
   );
 }

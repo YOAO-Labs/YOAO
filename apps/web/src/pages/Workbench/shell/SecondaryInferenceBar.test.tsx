@@ -57,12 +57,13 @@ const annotation = {
 let queryClient: QueryClient;
 const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(QueryClientProvider, { client: queryClient }, children);
-const render = (ui: Parameters<typeof rtlRender>[0]) => {
+const render = async (ui: Parameters<typeof rtlRender>[0]) => {
   const result = rtlRender(ui, { wrapper });
   const trigger = result.queryByTestId("secondary-settings-trigger");
   if (trigger) {
     fireEvent.click(trigger);
     fireEvent.click(result.getByRole("button", { name: "更多 二次推理 工具" }));
+    await result.findByTestId("secondary-toolbar");
   }
   return result;
 };
@@ -77,7 +78,7 @@ beforeEach(() => {
 });
 
 describe("SecondaryInferenceBar", () => {
-  it("keeps required text and Run usable while settings are collapsed", () => {
+  it("keeps required text and Run usable while settings are collapsed", async () => {
     capabilitiesRef.current = [attrCap({ supported_prompts: ["text"] })];
     const view = rtlRender(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
@@ -89,6 +90,7 @@ describe("SecondaryInferenceBar", () => {
     expect(view.getByTestId("secondary-run")).toBeEnabled();
     fireEvent.click(view.getByTestId("secondary-settings-trigger"));
     fireEvent.click(view.getByRole("button", { name: "更多 二次推理 工具" }));
+    await view.findByTestId("secondary-toolbar");
     expect(view.getByTestId("secondary-prompt")).toHaveValue("car");
     fireEvent.click(view.getByRole("button", { name: "收起二次推理设置" }));
     expect(view.getByTestId("secondary-prompt")).toHaveValue("car");
@@ -127,6 +129,7 @@ describe("SecondaryInferenceBar", () => {
     expect(quick.queryByTestId("schema-field-iou")).toBeNull();
     fireEvent.change(quick.getByRole("slider"), { target: { value: "0.8" } });
     fireEvent.click(view.getByRole("button", { name: "更多 二次推理 工具" }));
+    await view.findByTestId("secondary-toolbar");
     fireEvent.click(view.getByTestId("secondary-params-toggle"));
     expect(within(view.getByTestId("schema-field-custom_score")).getByRole("slider")).toHaveValue(
       "0.8",
@@ -142,6 +145,7 @@ describe("SecondaryInferenceBar", () => {
     expect(view.getByTestId("secondary-summary-capability")).toHaveTextContent("车牌检测");
     fireEvent.click(view.getByTestId("secondary-settings-trigger"));
     fireEvent.click(view.getByRole("button", { name: "更多 二次推理 工具" }));
+    await view.findByTestId("secondary-toolbar");
     fireEvent.change(view.getByTestId("secondary-cap-select"), { target: { value: "be-1:m1" } });
     fireEvent.click(view.getByRole("button", { name: "收起二次推理设置" }));
     fireEvent.click(view.getByTestId("secondary-settings-trigger"));
@@ -239,7 +243,7 @@ describe("SecondaryInferenceBar", () => {
       { ...geomCap(), model: { ...geomCap().model, supported_prompts: ["text"] } },
     ];
     mutateAsync.mockRejectedValue(new Error("离线"));
-    const view = render(
+    const view = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     fireEvent.change(view.getByTestId("secondary-cap-select"), { target: { value: "be-2:det" } });
@@ -253,27 +257,28 @@ describe("SecondaryInferenceBar", () => {
     expect(view.getByTestId("secondary-run")).toBeEnabled();
     fireEvent.click(view.getByTestId("secondary-settings-trigger"));
     fireEvent.click(view.getByRole("button", { name: "更多 二次推理 工具" }));
+    await view.findByTestId("secondary-toolbar");
     expect(view.getByTestId("secondary-cap-select")).toHaveValue("be-2:det");
     expect(mutateAsync).toHaveBeenCalledOnce();
   });
-  it("无能力 → 不渲染", () => {
-    const { container } = render(
+  it("无能力 → 不渲染", async () => {
+    const { container } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     expect(container.firstChild).toBeNull();
   });
 
-  it("readOnly → 不渲染 (即便有能力)", () => {
+  it("readOnly → 不渲染 (即便有能力)", async () => {
     capabilitiesRef.current = [attrCap()];
-    const { container } = render(
+    const { container } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} readOnly />,
     );
     expect(container.firstChild).toBeNull();
   });
 
-  it("有能力 → 渲染能力下拉 + 运行按钮", () => {
+  it("有能力 → 渲染能力下拉 + 运行按钮", async () => {
     capabilitiesRef.current = [attrCap(), geomCap()];
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     const select = getByTestId("secondary-cap-select") as HTMLSelectElement;
@@ -281,7 +286,7 @@ describe("SecondaryInferenceBar", () => {
     expect(getByTestId("secondary-run")).toBeTruthy();
   });
 
-  it("有变体轴的能力 → 渲染档位下拉; 无变体轴 → 无", () => {
+  it("有变体轴的能力 → 渲染档位下拉; 无变体轴 → 无", async () => {
     capabilitiesRef.current = [
       attrCap(),
       {
@@ -302,7 +307,7 @@ describe("SecondaryInferenceBar", () => {
         label: "车牌检测",
       },
     ];
-    const { getByTestId, queryByTestId } = render(
+    const { getByTestId, queryByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     expect(queryByTestId("ai-variant-size")).toBeNull();
@@ -312,7 +317,7 @@ describe("SecondaryInferenceBar", () => {
     expect(getByTestId("ai-variant-size")).toBeTruthy();
   });
 
-  it("OCR 属性能力有变体轴 → 也渲染档位下拉 (不再只认几何)", () => {
+  it("OCR 属性能力有变体轴 → 也渲染档位下拉 (不再只认几何)", async () => {
     capabilitiesRef.current = [
       attrCap({
         id: "ocr-rec",
@@ -323,7 +328,7 @@ describe("SecondaryInferenceBar", () => {
         ] as MLModelCapability["supported_variants"],
       }),
     ];
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     expect(getByTestId("ai-variant-lang")).toBeTruthy();
@@ -348,7 +353,7 @@ describe("SecondaryInferenceBar", () => {
       annotation: { ...annotation, attributes_meta: {} },
       created_children: [{ id: "c1" }],
     });
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     const input = getByTestId("secondary-prompt") as HTMLInputElement;
@@ -361,9 +366,9 @@ describe("SecondaryInferenceBar", () => {
     expect(mutateAsync.mock.calls[0][0].body.prompt).toBe("car . person");
   });
 
-  it("非开集能力 → 无文本框", () => {
+  it("非开集能力 → 无文本框", async () => {
     capabilitiesRef.current = [geomCap()];
-    const { queryByTestId } = render(
+    const { queryByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     expect(queryByTestId("secondary-prompt")).toBeNull();
@@ -375,7 +380,7 @@ describe("SecondaryInferenceBar", () => {
       annotation: { ...annotation, attributes_meta: {} },
       created_children: [{ id: "c1" }, { id: "c2" }],
     });
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     fireEvent.change(getByTestId("secondary-cap-select"), {
@@ -390,7 +395,7 @@ describe("SecondaryInferenceBar", () => {
     );
   });
 
-  it("attributes 缺承接字段 → 渲染补全 CTA, 点击回调带缺失字段", () => {
+  it("attributes 缺承接字段 → 渲染补全 CTA, 点击回调带缺失字段", async () => {
     capabilitiesRef.current = [
       attrCap({
         output_attribute_schema: [
@@ -399,7 +404,7 @@ describe("SecondaryInferenceBar", () => {
       }),
     ];
     const onEnsure = vi.fn();
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar
         projectId="p"
         taskId="task-1"
@@ -414,7 +419,7 @@ describe("SecondaryInferenceBar", () => {
     ]);
   });
 
-  it("attributes 已有承接字段 → 无补全 CTA", () => {
+  it("attributes 已有承接字段 → 无补全 CTA", async () => {
     capabilitiesRef.current = [
       attrCap({
         output_attribute_schema: [
@@ -422,7 +427,7 @@ describe("SecondaryInferenceBar", () => {
         ] as MLModelCapability["output_attribute_schema"],
       }),
     ];
-    const { queryByTestId } = render(
+    const { queryByTestId } = await render(
       <SecondaryInferenceBar
         projectId="p"
         taskId="task-1"
@@ -434,7 +439,7 @@ describe("SecondaryInferenceBar", () => {
     expect(queryByTestId("secondary-fill")).toBeNull();
   });
 
-  it("选中能力有可调参数 → 显示 ⚙, 点击展开参数面板; 无参数 → 无 ⚙", () => {
+  it("选中能力有可调参数 → 显示 ⚙, 点击展开参数面板; 无参数 → 无 ⚙", async () => {
     capabilitiesRef.current = [
       attrCap({
         id: "withp",
@@ -444,7 +449,7 @@ describe("SecondaryInferenceBar", () => {
         },
       }),
     ];
-    const { getByTestId, queryByTestId } = render(
+    const { getByTestId, queryByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     const toggle = getByTestId("secondary-params-toggle");
@@ -453,9 +458,9 @@ describe("SecondaryInferenceBar", () => {
     expect(getByTestId("secondary-params-panel")).toBeTruthy();
   });
 
-  it("选中能力无可调参数 → 无 ⚙", () => {
+  it("选中能力无可调参数 → 无 ⚙", async () => {
     capabilitiesRef.current = [attrCap({ id: "nop" })];
-    const { queryByTestId } = render(
+    const { queryByTestId } = await render(
       <SecondaryInferenceBar projectId="p" taskId="task-1" annotation={annotation} />,
     );
     expect(queryByTestId("secondary-params-toggle")).toBeNull();
@@ -467,7 +472,7 @@ describe("SecondaryInferenceBar", () => {
       annotation: { ...annotation, attributes_meta: { color: { origin: "ai" } } },
       created_children: [],
     });
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <SecondaryInferenceBar
         projectId="p"
         taskId="task-1"

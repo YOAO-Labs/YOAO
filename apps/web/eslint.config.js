@@ -45,6 +45,18 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/**/*.{js,jsx,ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: ["radix-ui"],
+          patterns: ["radix-ui/*", "@radix-ui/*"],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**/*.{ts,tsx}"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

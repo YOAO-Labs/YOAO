@@ -5,12 +5,7 @@ import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/shadcn/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/shadcn/ui/tooltip";
 import { useRegistryHealth, useRegistryUnload } from "../useGlobalRegistry";
 import {
   evaluateUnloadGate,
@@ -114,21 +109,17 @@ export function LifecycleActions({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {member.traffic_state === "active" && (
-        <TooltipProvider delayDuration={200}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size={compact ? "xs" : "xs"}
-                onClick={() => drain.mutate()}
-                disabled={drain.isPending}
-              >
+        <Tooltip delay={200}>
+          <TooltipTrigger
+            render={
+              <Button size="xs" onClick={() => drain.mutate()} disabled={drain.isPending}>
                 <Icon name="pause" size={10} />
                 停流
               </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{drainTip}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+            }
+          />
+          <TooltipContent side="top">{drainTip}</TooltipContent>
+        </Tooltip>
       )}
       {member.traffic_state === "draining" && (
         <Button
@@ -141,25 +132,21 @@ export function LifecycleActions({
           恢复接流
         </Button>
       )}
-      <TooltipProvider delayDuration={200}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0} aria-label="卸载状态">
-              <Button
-                size="xs"
-                onClick={onUnload}
-                disabled={!gate.can_request_unload || unload.isPending}
-              >
-                <Icon name="pause" size={10} />
-                卸载
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="top" className="max-w-xs whitespace-normal text-left">
-            {unloadTip}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      <Tooltip delay={200}>
+        <TooltipTrigger render={<span tabIndex={0} aria-label="卸载状态" />}>
+          <Button
+            size="xs"
+            onClick={onUnload}
+            disabled={!gate.can_request_unload || unload.isPending}
+          >
+            <Icon name="pause" size={10} />
+            卸载
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-xs whitespace-normal text-left">
+          {unloadTip}
+        </TooltipContent>
+      </Tooltip>
 
       <Button size="xs" onClick={onHealth} disabled={health.isPending} title="触发健康检查">
         <Icon name="refresh" size={10} />

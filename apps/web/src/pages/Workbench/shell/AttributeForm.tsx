@@ -1,8 +1,8 @@
 import { Badge } from "@/components/ui/Badge";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { AttributesMeta, AttributeMetaEntry } from "@/types";
-import { Switch } from "@/components/ui/Switch";
+import { WorkbenchSwitch } from "../components/WorkbenchSwitch";
 import type { DirtyTracker } from "../state/useDirtyTracker";
 
 const LazyAttributeDescriptionPopover = lazy(() => import("./AttributeDescriptionPopover"));
@@ -87,6 +87,7 @@ export function AttributeForm({
   attributesMeta,
   shortcutRegion = false,
 }: AttributeFormProps) {
+  const id = useId();
   const [draft, setDraft] = useState<Record<string, unknown>>(attributes ?? {});
   const [regionActive, setRegionActive] = useState(false);
   const regionRef = useRef<HTMLDivElement>(null);
@@ -184,10 +185,12 @@ export function AttributeForm({
   const fieldsList = visible.map((f) => {
     const v = draft[f.key];
     const isMissing = f.required && missing.includes(f.key);
+    const switchId = f.type === "boolean" ? `${id}-${f.key}` : undefined;
     const setValue = (newV: unknown) => scheduleCommit({ ...draft, [f.key]: newV });
     return (
       <label
         key={f.key}
+        htmlFor={switchId}
         className={cn(
           "flex flex-col gap-1 rounded border border-transparent px-1.5 py-1",
           f.type === "boolean" && "flex-row items-center justify-between gap-2",
@@ -251,10 +254,12 @@ export function AttributeForm({
           />
         )}
         {f.type === "boolean" && (
-          <Switch
+          <WorkbenchSwitch
+            id={switchId}
+            aria-label={f.label}
             checked={!!v}
             disabled={readOnly}
-            onChange={(next) => setValue(next)}
+            onCheckedChange={setValue}
             data-attribute-key={f.key}
           />
         )}

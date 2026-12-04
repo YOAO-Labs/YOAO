@@ -1,12 +1,13 @@
 import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-function render(ui: Parameters<typeof rtlRender>[0]) {
+async function render(ui: Parameters<typeof rtlRender>[0]) {
   const result = rtlRender(ui);
   const trigger = screen.queryByTestId("interactive-settings-trigger");
   if (trigger) {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    await screen.findByTestId("interactive-toolbar");
   }
   return result;
 }
@@ -50,43 +51,43 @@ function renderDrawer(model: MLModelCapability) {
 }
 
 describe("InteractiveToolBar · exemplar 能力门控", () => {
-  it("negative_box=false 隐藏负极性按钮", () => {
-    renderDrawer(exemplarModel({ negative_box: false, text_combination: false }));
+  it("negative_box=false 隐藏负极性按钮", async () => {
+    await renderDrawer(exemplarModel({ negative_box: false, text_combination: false }));
     expect(screen.queryByTestId("ai-tool-polarity")).toBeNull();
   });
 
-  it("text_combination=false 隐藏叠加文本输入", () => {
-    renderDrawer(exemplarModel({ negative_box: false, text_combination: false }));
+  it("text_combination=false 隐藏叠加文本输入", async () => {
+    await renderDrawer(exemplarModel({ negative_box: false, text_combination: false }));
     expect(screen.queryByTestId("exemplar-text")).toBeNull();
   });
 
-  it("全支持 (sam3 风格) 显示负极性按钮与文本输入", () => {
-    renderDrawer(exemplarModel({ negative_box: true, text_combination: true }));
+  it("全支持 (sam3 风格) 显示负极性按钮与文本输入", async () => {
+    await renderDrawer(exemplarModel({ negative_box: true, text_combination: true }));
     expect(screen.getByTestId("ai-tool-polarity")).toBeVisible();
     expect(screen.getByTestId("exemplar-text")).toBeVisible();
     expect(screen.getByTestId("exemplar-threshold")).not.toBeVisible();
   });
 
-  it("缺 exemplar_capabilities 向后兼容: 控件全显示", () => {
-    renderDrawer(exemplarModel(undefined));
+  it("缺 exemplar_capabilities 向后兼容: 控件全显示", async () => {
+    await renderDrawer(exemplarModel(undefined));
     expect(screen.queryByTestId("ai-tool-polarity")).not.toBeNull();
     expect(screen.queryByTestId("exemplar-text")).not.toBeNull();
   });
 
-  it("输出形态三选恒显示 (与能力无关)", () => {
-    renderDrawer(exemplarModel({ negative_box: false }));
+  it("输出形态三选恒显示 (与能力无关)", async () => {
+    await renderDrawer(exemplarModel({ negative_box: false }));
     expect(screen.queryByTestId("exemplar-output-mode")).not.toBeNull();
   });
 
-  it("单帧持久几何与 exemplar 召回形态分别显示", () => {
-    renderDrawer(exemplarModel({ negative_box: false }));
+  it("单帧持久几何与 exemplar 召回形态分别显示", async () => {
+    await renderDrawer(exemplarModel({ negative_box: false }));
     expect(screen.getByTestId("single-frame-output-geometry")).toBeVisible();
     expect(screen.getByTestId("exemplar-output-mode")).toBeVisible();
   });
 
-  it("能力门禁关闭时禁用原生 Mask 选项并保留显式 polygon", () => {
+  it("能力门禁关闭时禁用原生 Mask 选项并保留显式 polygon", async () => {
     const onChange = vi.fn();
-    render(
+    await render(
       <InteractiveToolBar
         tool="smart-point"
         backendName="backend"

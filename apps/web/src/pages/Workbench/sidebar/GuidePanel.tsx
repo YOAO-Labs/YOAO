@@ -1,25 +1,12 @@
-import { CopyableError } from "@/components/ui/CopyableError";
-import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 
+import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { useGuideAssets } from "@/hooks/useGuideAssets";
 import { useOnboardingProjectState } from "@/hooks/useOnboardingProjectState";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/shadcn/ui/dialog";
 import { annotationGuideVersion, isGuideSeen, markGuideSeen } from "@/utils/annotationGuide";
-import {
-  WORKBENCH_DIALOG_CONTENT_CLASS,
-  workbenchDialogOverlayClass,
-} from "../shell/workbenchDialogClasses";
 
-const GuideMarkdownView = lazy(() => import("@/components/markdown/GuideMarkdownView"));
+const GuideDialog = lazy(() => import("./GuideDialog"));
 
 export interface GuidePanelProps {
   projectId: string;
@@ -51,7 +38,6 @@ export function GuidePanel({
   const trimmed = (content ?? "").trim();
   const version = guideVersion ?? annotationGuideVersion(content);
   const scopeKey = guidePanelScopeKey({ projectId, userId, guideVersion, content });
-  const { resolveImage, imageScope } = useGuideAssets(projectId);
   const {
     markGuideRead,
     retry,
@@ -62,10 +48,7 @@ export function GuidePanel({
   const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(() => isGuideSeen(userId, projectId, version));
   const scopeRef = useRef(scopeKey);
-  const dialogContentRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const overlayPointerRef = useRef(false);
-  const wasOpenRef = useRef(false);
 
   scopeRef.current = scopeKey;
   useEffect(() => {
@@ -73,16 +56,6 @@ export function GuidePanel({
     setOpen(false);
     setConfirmed(isGuideSeen(userId, projectId, version));
   }, [projectId, scopeKey, userId, version]);
-
-  useEffect(() => {
-    if (open) {
-      wasOpenRef.current = true;
-      return;
-    }
-    if (!wasOpenRef.current) return;
-    wasOpenRef.current = false;
-    triggerRef.current?.focus();
-  }, [open]);
 
   const guideRead = serverGuideRead || confirmed || isGuideSeen(userId, projectId, version);
 
@@ -105,24 +78,25 @@ export function GuidePanel({
   if (!trimmed) return null;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <>
       <div className="relative flex shrink-0 items-center">
-        <DialogTrigger asChild>
-          <Button
-            ref={triggerRef}
-            variant="ghost"
-            size="sm"
-            type="button"
-            aria-label="标注指引"
-            title="标注指引"
-            data-workbench-guide-trigger=""
-            data-testid="wb-guide-trigger"
-            className="h-7 gap-1.5 px-2 text-muted-foreground hover:text-foreground @max-[700px]:w-7 @max-[700px]:p-0"
-          >
-            <Icon name="book" size={14} />
-            <span className="@max-[700px]:hidden">标注指引</span>
-          </Button>
-        </DialogTrigger>
+        <Button
+          ref={triggerRef}
+          variant="ghost"
+          size="sm"
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+          aria-label="标注指引"
+          title="标注指引"
+          data-workbench-guide-trigger=""
+          data-testid="wb-guide-trigger"
+          className="h-7 gap-1.5 px-2 text-muted-foreground hover:text-foreground @max-[700px]:w-7 @max-[700px]:p-0"
+        >
+          <Icon name="book" size={14} />
+          <span className="@max-[700px]:hidden">标注指引</span>
+        </Button>
         {!guideRead && (
           <span
             role="status"
@@ -133,120 +107,23 @@ export function GuidePanel({
           />
         )}
       </div>
-      <DialogContent
-        ref={dialogContentRef}
-        showCloseButton={false}
-        aria-describedby={undefined}
-        data-testid="wb-guide-dialog"
-        data-workbench-guide=""
-        className={WORKBENCH_DIALOG_CONTENT_CLASS}
-        overlayProps={{
-          className: workbenchDialogOverlayClass(backdropBlur),
-          "data-testid": "wb-guide-overlay",
-          "data-workbench-guide": "",
-          onPointerDown: (event) => {
-            overlayPointerRef.current = event.target === event.currentTarget;
-          },
-          onClick: (event) => {
-            if (event.target !== event.currentTarget || !overlayPointerRef.current) return;
-            event.preventDefault();
-            event.stopPropagation();
-            overlayPointerRef.current = false;
-            setOpen(false);
-          },
-        }}
-        onPointerDownCapture={() => {
-          overlayPointerRef.current = false;
-        }}
-        onPointerDownOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          dialogContentRef.current?.focus();
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          triggerRef.current?.focus();
-        }}
-      >
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 md:px-8 md:py-5">
-          <div className="flex min-w-0 flex-col gap-1">
-            <DialogTitle className="text-md font-semibold leading-6 text-foreground">
-              标注指引
-            </DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">
-              {projectName ? `项目：${projectName}` : "当前项目的标注规则与示例"}
-            </DialogDescription>
-          </div>
-          <DialogClose asChild>
-            <button
-              type="button"
-              aria-label="关闭指引"
-              title="关闭指引"
-              data-testid="wb-guide-close"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              <Icon name="x" size={16} />
-            </button>
-          </DialogClose>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-8 md:py-7">
-          <div className="mx-auto w-full max-w-3xl">
-            <Suspense
-              fallback={
-                <p role="status" className="text-sm text-muted-foreground">
-                  加载指引正文…
-                </p>
-              }
-            >
-              <GuideMarkdownView
-                content={trimmed}
-                resolveImage={resolveImage}
-                imageScope={JSON.stringify([scopeKey, imageScope])}
-                modalContainerRef={dialogContentRef as RefObject<HTMLElement | null>}
-              />
-            </Suspense>
-          </div>
-        </div>
-
-        <footer
-          data-testid="wb-guide-footer"
-          className="flex shrink-0 flex-col gap-3 border-t border-border bg-card px-4 py-3.5 md:flex-row md:items-center md:justify-between md:px-8"
-        >
-          <div className="min-w-0 text-sm text-muted-foreground">
-            {guideRead ? "已确认阅读当前版本" : "阅读完整指引后确认，指南更新后需重新确认"}
-            {saveError && (
-              <p role="alert" className="mt-1 text-sm text-status-danger">
-                <CopyableError message={saveError} />
-              </p>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center justify-end gap-2">
-            {saveError && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => void retryRead()}
-                disabled={isSaving}
-                data-testid="wb-guide-retry"
-              >
-                {isSaving ? "保存中…" : "重试"}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => void confirmRead()}
-              disabled={guideRead || isSaving}
-              data-testid="wb-guide-confirm"
-            >
-              {isSaving ? "保存中…" : guideRead ? "已确认阅读" : "确认已阅读"}
-            </Button>
-          </div>
-        </footer>
-      </DialogContent>
-    </Dialog>
+      <AfterFirstOpen open={open}>
+        <GuideDialog
+          open={open}
+          onOpenChange={setOpen}
+          backdropBlur={backdropBlur}
+          triggerRef={triggerRef}
+          projectName={projectName}
+          projectId={projectId}
+          scopeKey={scopeKey}
+          guide={trimmed}
+          guideRead={guideRead}
+          saveError={saveError}
+          isSaving={isSaving}
+          confirmRead={confirmRead}
+          retryRead={retryRead}
+        />
+      </AfterFirstOpen>
+    </>
   );
 }

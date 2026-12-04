@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 
 const mocks = vi.hoisted(() => ({
   markGuideRead: vi.fn(),
@@ -53,16 +54,17 @@ describe("GuidePanel", () => {
     renderGuide();
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "标注指引" }));
-    const dialog = screen.getByRole("dialog", { name: "标注指引" });
+    const user = userEvent.setup();
+    await user.tab();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "标注指引" });
     expect(dialog).toBeInTheDocument();
     expect(dialog).toHaveFocus();
     expect(await screen.findByRole("heading", { name: "当前指南" })).toBeInTheDocument();
     const overlay = screen.getByTestId("wb-guide-overlay");
     expect(overlay).toHaveClass("backdrop-blur-overlay");
-    fireEvent.pointerDown(overlay);
-    fireEvent.click(overlay);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(overlay);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "标注指引" })).toHaveFocus();
     expect(mocks.markGuideRead).not.toHaveBeenCalled();
   });
@@ -72,7 +74,7 @@ describe("GuidePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "标注指引" }));
 
     expect(screen.getByTestId("wb-guide-unread")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("wb-guide-confirm"));
+    fireEvent.click(await screen.findByTestId("wb-guide-confirm"));
     await waitFor(() => expect(mocks.markGuideRead).toHaveBeenCalledOnce());
     expect(screen.queryByTestId("wb-guide-unread")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-guide-confirm")).toHaveTextContent("已确认阅读");
@@ -85,7 +87,7 @@ describe("GuidePanel", () => {
     mocks.state.saveError = "保存失败";
     renderGuide();
     fireEvent.click(screen.getByRole("button", { name: "标注指引" }));
-    fireEvent.click(screen.getByTestId("wb-guide-confirm"));
+    fireEvent.click(await screen.findByTestId("wb-guide-confirm"));
     await waitFor(() => expect(mocks.markGuideRead).toHaveBeenCalledOnce());
 
     fireEvent.click(screen.getByTestId("wb-guide-retry"));
@@ -98,7 +100,7 @@ describe("GuidePanel", () => {
     mocks.markGuideRead.mockReturnValueOnce(pending.promise);
     const view = renderGuide();
     fireEvent.click(screen.getByRole("button", { name: "标注指引" }));
-    fireEvent.click(screen.getByTestId("wb-guide-confirm"));
+    fireEvent.click(await screen.findByTestId("wb-guide-confirm"));
 
     view.rerender(
       <GuidePanel projectId="project-b" userId="user-a" projectName="项目 B" content="# B" />,
@@ -108,7 +110,7 @@ describe("GuidePanel", () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it("drops the overlay blur on a live 3D canvas while keeping the dim", () => {
+  it("drops the overlay blur on a live 3D canvas while keeping the dim", async () => {
     render(
       <GuidePanel
         projectId="project-a"
@@ -119,7 +121,7 @@ describe("GuidePanel", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "标注指引" }));
-    const overlay = screen.getByTestId("wb-guide-overlay");
+    const overlay = await screen.findByTestId("wb-guide-overlay");
     expect(overlay).not.toHaveClass("backdrop-blur-overlay");
     expect(overlay).toHaveClass("bg-black/25");
   });

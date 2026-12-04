@@ -1,75 +1,100 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { openCanvasMenuFromKey } from "@/pages/Workbench/stage/useCanvasContextMenu";
 import { ContextMenu } from "./ContextMenu";
-import type { DropdownItem } from "./DropdownMenu";
 
-function renderMenu(items: DropdownItem[], props?: Partial<ComponentProps<typeof ContextMenu>>) {
-  const onClose = props?.onClose ?? vi.fn();
-  render(
-    <ContextMenu open x={props?.x ?? 20} y={props?.y ?? 30} items={items} onClose={onClose} />,
+function Canvas({ select }: { select: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <>
+      <button
+        ref={ref}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setPoint({ x: event.clientX, y: event.clientY });
+        }}
+        onKeyDown={(event) => openCanvasMenuFromKey(event, (x, y) => setPoint({ x, y }))}
+      >
+        Canvas
+      </button>
+      {point && (
+        <ContextMenu
+          open
+          {...point}
+          trigger={ref.current}
+          onClose={() => setPoint(null)}
+          items={[
+            { id: "mark", label: "Mark", onSelect: select },
+            { id: "off", label: "Unavailable", disabled: true, onSelect: select },
+          ]}
+        />
+      )}
+    </>
   );
-  return { onClose };
 }
 
-describe("<ContextMenu />", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+describe("canvas context menu", () => {
+  it("positions at the requested point and invokes only enabled actions", async () => {
+    const user = userEvent.setup();
+    const select = vi.fn();
+    render(<Canvas select={select} />);
+    const viewport = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1024);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(768);
+    try {
+      fireEvent.contextMenu(screen.getByRole("button"), { clientX: 120, clientY: 170 });
+      const menu = await screen.findByRole("menu", { name: "画布操作" });
+      await waitFor(() => expect(menu).toHaveStyle({ left: "120px", top: "170px" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Unavailable" }));
+      expect(select).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("menuitem", { name: "Mark" }));
+      expect(select).toHaveBeenCalledOnce();
+      expect(menu).not.toBeInTheDocument();
+    } finally {
+      viewport.mockRestore();
+      height.mockRestore();
+    }
   });
 
-  it("renders at fixed coordinates and closes after selecting an enabled item", () => {
-    const onSelect = vi.fn();
-    const { onClose } = renderMenu([{ id: "mark", label: "Mark", onSelect }]);
-
-    const menu = screen.getByRole("menu");
-    expect(menu).toHaveStyle({ "--context-menu-x": "20px", "--context-menu-y": "30px" });
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "Mark" }));
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
+  it("keeps actions inside the viewport when the point is at its bottom-right edge", async () => {
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(200);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(140);
+    const menuWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    const menuHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+    try {
+      render(<Canvas select={vi.fn()} />);
+      fireEvent.contextMenu(screen.getByRole("button"), { clientX: 190, clientY: 130 });
+      const menu = await screen.findByRole("menu");
+      await waitFor(() => {
+        const x = Number.parseFloat(menu.style.left);
+        const y = Number.parseFloat(menu.style.top);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(x + menu.offsetWidth).toBeLessThanOrEqual(200);
+        expect(y + menu.offsetHeight).toBeLessThanOrEqual(130);
+      });
+    } finally {
+      menuHeight.mockRestore();
+      menuWidth.mockRestore();
+      height.mockRestore();
+      width.mockRestore();
+    }
   });
 
-  it("does not select disabled items", () => {
-    const onSelect = vi.fn();
-    const { onClose } = renderMenu([
-      { id: "disabled", label: "Disabled", disabled: true, onSelect },
-    ]);
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "Disabled" }));
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("closes on Escape and outside mousedown", () => {
-    const { onClose } = renderMenu([{ id: "mark", label: "Mark" }]);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
-
-    fireEvent.mouseDown(document.body);
-    expect(onClose).toHaveBeenCalledTimes(2);
-  });
-
-  it("flips when the menu would overflow the viewport", async () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 180,
-      height: 120,
-      right: 180,
-      bottom: 120,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 200 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 140 });
-
-    renderMenu([{ id: "mark", label: "Mark" }], { x: 190, y: 130 });
-
-    await waitFor(() => {
-      expect(screen.getByRole("menu").className).toContain("-translate-x-full");
-      expect(screen.getByRole("menu").className).toContain("-translate-y-full");
-    });
-  });
+  it.each(["{Shift>}{F10}{/Shift}", "{ContextMenu}"])(
+    "opens from the canvas keyboard and restores focus: %s",
+    async (keys) => {
+      const user = userEvent.setup();
+      render(<Canvas select={vi.fn()} />);
+      const stage = screen.getByRole("button");
+      await user.tab();
+      await user.keyboard(keys);
+      expect(await screen.findByRole("menuitem", { name: "Mark" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(stage).toHaveFocus();
+    },
+  );
 });

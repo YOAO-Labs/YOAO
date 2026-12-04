@@ -111,7 +111,7 @@ import { ImageStageCommentBadges } from "./ImageStageCommentBadges";
 import { useWorkbenchConfig } from "../state/useWorkbenchConfig";
 import { useWorkbenchPerf } from "./shared/useWorkbenchPerf";
 import { useRafThrottle } from "./shared/useRafThrottle";
-import { useCanvasContextMenu } from "./useCanvasContextMenu";
+import { openCanvasMenuFromKey, useCanvasContextMenu } from "./useCanvasContextMenu";
 import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/rasterMaskRender";
 import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
 import { RasterMaskVisual } from "./RasterMaskVisual";
@@ -1847,11 +1847,26 @@ export function ImageStage({
     ],
   );
 
+  const keyboardMenuTarget =
+    !readOnly && !keypointDraftPending && !polygonSlice.session && !isSelectedAi
+      ? selectedBox
+      : null;
+
   return (
     <div
       ref={setContainerNode}
       data-testid="workbench-stage"
-      tabIndex={polygonSlice.session ? 0 : undefined}
+      tabIndex={0}
+      role="region"
+      aria-label="图像标注画布"
+      aria-haspopup={keyboardMenuTarget ? "menu" : undefined}
+      onKeyDown={(event) => {
+        if (!keyboardMenuTarget) return;
+        openCanvasMenuFromKey(event, (x, y) => {
+          setContextMenuTargetId(keyboardMenuTarget.id);
+          contextMenu.openAt(x, y);
+        });
+      }}
       onKeyDownCapture={(event) => polygonSlice.keyDown(event.nativeEvent)}
       data-image-identity={imageIdentity}
       data-image-ready={imageReady ? "true" : "false"}
@@ -3184,6 +3199,7 @@ export function ImageStage({
         open={contextMenu.open && contextMenuItems.length > 0}
         x={contextMenu.x}
         y={contextMenu.y}
+        trigger={containerRef.current}
         items={contextMenuItems}
         onClose={closeContextMenu}
       />

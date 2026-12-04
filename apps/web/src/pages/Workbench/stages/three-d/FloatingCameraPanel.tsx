@@ -121,22 +121,20 @@ export function FloatingCameraPanel({
           onSelect: onDockAll,
         },
       ]}
-      trigger={({ ref, toggle, open }) => (
+      trigger={(trigger) => (
         <Tooltip name="相机布局" side="bottom">
           <Button
-            ref={ref}
+            {...trigger}
             type="button"
             variant="ghost"
             size="xs"
             className="w-6 px-0"
             aria-label={`${name}布局菜单`}
-            aria-haspopup="menu"
-            aria-expanded={open}
             onPointerDown={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              toggle();
+              trigger.onClick();
             }}
           >
             <Icon name="more" size={12} />

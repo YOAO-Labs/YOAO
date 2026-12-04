@@ -1,4 +1,5 @@
 import {
+  lazy,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -169,14 +170,14 @@ import {
   resolveWorkbenchAiAvailability,
   resolveWorkbenchAiRunUnavailableReason,
 } from "./workbenchAiAvailability";
-import {
+import type {
   VideoMaskCorrectionDialog,
-  type VideoMaskCorrectionModel,
+  VideoMaskCorrectionModel,
 } from "../stage/VideoMaskCorrectionDialog";
 import { VideoTrackerReviewBar } from "../stage/VideoTrackerReviewBar";
-import {
+import type {
   MaskConversionDialog,
-  type MaskConversionDialogRequest,
+  MaskConversionDialogRequest,
 } from "../stage/MaskConversionDialog";
 import {
   isVideoBbox,
@@ -242,7 +243,7 @@ import type { UseMaskEditorReturn } from "./useMaskEditor";
 import { maskEditBlockReason } from "./canEditMask";
 import { MaskToolbar } from "../shell/MaskToolbar";
 import { useMaskPrimaryActionOwner } from "./useMaskPrimaryActionOwner";
-import { MaskConfirmDialogs } from "../shell/MaskConfirmDialogs";
+import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
 import { SelectionCardContent } from "../shell/SelectionCardContent";
 import { useVideoAnnotationActions } from "../stages/video/useVideoAnnotationActions";
 import { maskSliceUnavailableReason } from "../stage/shared/geometry/maskMutationDraft";
@@ -259,6 +260,7 @@ import {
   resolveFloatingSelectionRect,
   classifyAccessLookupError,
 } from "./useWorkbenchShellModel.helpers";
+
 import {
   commitAfterNavigationGuard,
   LatestTaskNavigationScheduler,
@@ -275,6 +277,10 @@ import { useMaskMutationWorkflows } from "./useMaskMutationWorkflows";
 import { useBatchBackendSelection } from "./useBatchBackendSelection";
 import { useVideoMaskCorrection } from "./useVideoMaskCorrection";
 import { useTrackerSeedCollection, type TrackerSourceAnnotation } from "./useTrackerSeedCollection";
+
+const MaskConfirmDialogs = lazy(() =>
+  import("../shell/MaskConfirmDialogs").then((module) => ({ default: module.MaskConfirmDialogs })),
+);
 
 type WorkbenchShellMode = "annotate" | "review";
 
@@ -5726,23 +5732,31 @@ export function useWorkbenchShellModel({
                 }
               />
             )}
-            <MaskConfirmDialogs
-              videoToolConfirmation={{
-                open: videoToolConfirmationOpen,
-                settle: settleVideoToolConfirmation,
-              }}
-              emptyRegion={{
-                open: maskPrimary.emptyConfirmationOpen,
-                close: maskPrimary.closeEmptyConfirmation,
-                confirm: maskPrimary.confirmEmptyRegion,
-              }}
-              instanceDelete={{
-                open: maskInstanceDeleteConfirmOpen,
-                setOpen: setMaskInstanceDeleteConfirmOpen,
-                count: maskInstanceDeleteCount,
-                confirm: confirmDestructiveMaskInstanceOperation,
-              }}
-            />
+            <AfterFirstOpen
+              open={
+                videoToolConfirmationOpen ||
+                maskPrimary.emptyConfirmationOpen ||
+                maskInstanceDeleteConfirmOpen
+              }
+            >
+              <MaskConfirmDialogs
+                videoToolConfirmation={{
+                  open: videoToolConfirmationOpen,
+                  settle: settleVideoToolConfirmation,
+                }}
+                emptyRegion={{
+                  open: maskPrimary.emptyConfirmationOpen,
+                  close: maskPrimary.closeEmptyConfirmation,
+                  confirm: maskPrimary.confirmEmptyRegion,
+                }}
+                instanceDelete={{
+                  open: maskInstanceDeleteConfirmOpen,
+                  setOpen: setMaskInstanceDeleteConfirmOpen,
+                  count: maskInstanceDeleteCount,
+                  confirm: confirmDestructiveMaskInstanceOperation,
+                }}
+              />
+            </AfterFirstOpen>
             {(isAIToolId(activeAiTool) || (stageKind !== "3d" && capabilityError)) && (
               <InteractiveToolBar
                 presentationHidden={

@@ -58,7 +58,7 @@ interface ScopeCase {
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const scopeControl = (page: Page, scope: Scope, includeHidden = false) =>
-  page.getByRole("button", {
+  page.getByRole("radio", {
     name: scope === "frame" ? "单帧范围" : "轨迹范围",
     exact: true,
     includeHidden,
@@ -213,11 +213,8 @@ async function open(page: Page, fixture: ScopeCase, layout = "标准标注布局
 
 async function expectScope(page: Page, scope: Scope) {
   await expect(page.getByTestId("video-tool-scope")).toHaveAttribute("data-scope", scope);
-  await expect(scopeControl(page, scope, true)).toHaveAttribute("aria-pressed", "true");
-  await expect(scopeControl(page, scope === "frame" ? "track" : "frame", true)).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await expect(scopeControl(page, scope, true)).toBeChecked();
+  await expect(scopeControl(page, scope === "frame" ? "track" : "frame", true)).not.toBeChecked();
 }
 
 async function chooseTool(page: Page, id: string) {
@@ -760,7 +757,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     await clickPoint(page, [0.32, 0.3]);
     await clickPoint(page, [0.58, 0.3]);
     await expect(hint(page)).toHaveText("仅当前源帧");
-    await scopeControl(page, "track").click();
+    await scopeControl(page, "frame").press("ArrowDown");
     await confirmSwitch(page, "继续绘制");
     await expectScope(page, "frame");
     expect(scopeCase.writes).toEqual([]);

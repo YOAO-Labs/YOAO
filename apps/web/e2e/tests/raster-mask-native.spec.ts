@@ -661,10 +661,10 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await expect(toolbar).toContainText("大画布分块模式");
     const advancedTools = toolbar.getByTitle("Mask 高级工具");
     await advancedTools.click();
-    await expect(page.getByRole("menuitem", { name: "填充全部孔洞" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "填充全部孔洞" })).toBeDisabled();
     await expect(page.getByText("形态学（当前视口 ROI）", { exact: true })).toBeVisible();
     await page.mouse.click(1, 1);
-    await expect(page.getByRole("menuitem", { name: "填充全部孔洞" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "填充全部孔洞" })).toHaveCount(0);
     await openMaskSettings(page);
     await expect(toolbar).toBeVisible();
 

@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { TrainingLoading } from "./TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Button as NavigationButton } from "@/components/shadcn/ui/button";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import type { ModelReturnEligibility, TrainingRegisteredModel } from "@/api/generated/types.gen";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -201,18 +201,17 @@ export function TrainingRunMonitor({
               </Button>
             ) : (
               registrationEligibility?.qualified && (
-                <NavigationButton asChild size="sm">
-                  <Link
-                    to={`/projects/${run.project_id}/learning?${new URLSearchParams({
-                      tab: "models",
-                      model_task: task,
-                      register_run: run.id,
-                      register_attempt: attempt.id,
-                    })}`}
-                  >
-                    回流到项目模型
-                  </Link>
-                </NavigationButton>
+                <Link
+                  className={buttonVariants({ size: "sm" })}
+                  to={`/projects/${run.project_id}/learning?${new URLSearchParams({
+                    tab: "models",
+                    model_task: task,
+                    register_run: run.id,
+                    register_attempt: attempt.id,
+                  })}`}
+                >
+                  回流到项目模型
+                </Link>
               )
             )}
           </div>

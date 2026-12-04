@@ -108,7 +108,6 @@ describe("模型目录分组与详情", () => {
     const trigger = within(table).getByRole("button", { name: "查看详情" });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "YOLO 目标检测" });
-    expect(dialog).toHaveAttribute("data-slot", "sheet-content");
     await user.click(within(dialog).getByRole("radio", { name: "s" }));
     expect(within(dialog).getByRole("radio", { name: "s" })).toBeChecked();
     expect(within(dialog).getByText("0 · s-class")).toBeInTheDocument();

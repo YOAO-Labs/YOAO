@@ -22,11 +22,7 @@ export function DataManagerLensTabs({
   children: ReactNode;
 }) {
   return (
-    <Tabs
-      value={scope}
-      onValueChange={(value) => onScopeChange(value as DataManagerEntityScope)}
-      className={listStyles.pane}
-    >
+    <Tabs value={scope} onValueChange={onScopeChange} className={listStyles.pane}>
       <TabsList aria-label="Data Manager 数据粒度">
         {availableScopes.map((item) => (
           <TabsTrigger key={item} value={item}>

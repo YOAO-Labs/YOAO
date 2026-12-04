@@ -162,11 +162,9 @@ export function HotkeyCheatSheet({
   const [actionError, setActionError] = useState<string | null>(null);
   const candidateActionRef = useRef<HTMLSpanElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
-  const overlayPointerRef = useRef(false);
 
   const currentStage = stageTypeOf(stageKind);
   const desktop = useMediaQuery("(min-width: 768px)");
@@ -694,14 +692,26 @@ export function HotkeyCheatSheet({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) close();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (
+          details.reason === "escape-key" &&
+          (details.event?.isComposing || composingRef.current)
+        ) {
+          details.cancel();
+        } else if (
+          recording &&
+          (details.reason === "outside-press" || details.reason === "escape-key")
+        ) {
+          details.cancel();
+          cancelRecording();
+        } else {
+          close();
+        }
       }}
     >
       <DialogContent
-        ref={contentRef}
         showCloseButton={false}
-        aria-describedby={undefined}
         data-testid="workbench-hotkeys-dialog"
         data-workbench-hotkeys=""
         className={WORKBENCH_DIALOG_CONTENT_CLASS}
@@ -709,64 +719,29 @@ export function HotkeyCheatSheet({
           className: workbenchDialogOverlayClass(stageKind !== "3d"),
           "data-testid": "workbench-hotkeys-overlay",
           "data-workbench-hotkeys": "",
-          onPointerDown: (event) => {
-            overlayPointerRef.current = event.target === event.currentTarget;
-          },
-          onClick: (event) => {
-            if (event.target === event.currentTarget && overlayPointerRef.current) {
-              event.preventDefault();
-              event.stopPropagation();
-              overlayPointerRef.current = false;
-              if (recording) {
-                setRecording(null);
-                setCandidate(null);
-                setCandidateError(null);
-                return;
-              }
-              close();
-            }
-          },
         }}
         onPointerDownCapture={(event) => {
-          overlayPointerRef.current = false;
           const row =
             event.target instanceof Element ? event.target.closest("[data-hotkey-command]") : null;
           if (recording && row?.getAttribute("data-hotkey-command") !== recording.commandId)
             cancelRecording();
         }}
-        onPointerDownOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
+        initialFocus={() => {
           returnFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          searchRef.current?.focus();
+          return searchRef.current;
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
+        finalFocus={() => {
           const previous = returnFocusRef.current;
-          const trigger =
-            previous?.isConnected && previous !== document.body
-              ? previous
-              : document.querySelector<HTMLElement>('button[aria-label="快捷键"]');
-          trigger?.focus();
+          return previous?.isConnected && previous !== document.body
+            ? previous
+            : document.querySelector<HTMLElement>('button[aria-label="快捷键"]');
         }}
         onCompositionStart={() => {
           composingRef.current = true;
         }}
         onCompositionEnd={() => {
           composingRef.current = false;
-        }}
-        onEscapeKeyDown={(event) => {
-          if (event.isComposing || composingRef.current) {
-            event.preventDefault();
-            return;
-          }
-          if (recording) {
-            event.preventDefault();
-            setRecording(null);
-            setCandidate(null);
-            setCandidateError(null);
-          }
         }}
       >
         <Tabs

@@ -1012,6 +1012,26 @@ describe("RegisteredBackendsTab · 服务池和成员", () => {
   });
 
   describe("URL 子视图状态（plan §5）", () => {
+    it("方向键只移动焦点，Enter 导航一次，后退回到原视图", async () => {
+      const user = userEvent.setup();
+      const { router } = renderUI();
+      const pools = await screen.findByRole("tab", { name: /服务池/ });
+      const instances = screen.getByRole("tab", { name: /实例/ });
+      const initialSearch = currentSearch();
+      pools.focus();
+      await user.keyboard("{ArrowRight}");
+      expect(instances).toHaveFocus();
+      expect(pools).toHaveAttribute("aria-selected", "true");
+      expect(currentSearch()).toBe(initialSearch);
+      await user.keyboard("{Enter}");
+      expect(new URLSearchParams(currentSearch()).get("registry_view")).toBe("instances");
+      await act(async () => {
+        await router.navigate(-1);
+      });
+      expect(currentSearch()).toBe(initialSearch);
+      expect(pools).toHaveAttribute("aria-selected", "true");
+    });
+
     it("搜索逐字输入保留空格并匹配实例名称", async () => {
       const user = userEvent.setup();
       mockListAll.mockResolvedValue({ items: [makeBackend({ name: "SAM 2" })] });

@@ -316,12 +316,11 @@ export function RegisteredBackendsTab(): ReactNode {
           </div>
         </div>
 
-        <Tabs
-          value={url.registryView}
-          activationMode="manual"
-          onValueChange={(value) => setRegistryView(value as RegistryView)}
-        >
-          <TabsList className="mb-2 max-md:mb-2 max-md:w-full max-md:justify-start max-md:overflow-x-auto">
+        <Tabs value={url.registryView} activation="manual" onValueChange={setRegistryView}>
+          <TabsList
+            aria-label="后端注册表"
+            className="mb-2 max-md:mb-2 max-md:w-full max-md:justify-start max-md:overflow-x-auto"
+          >
             <TabsTrigger value="pools">
               <Icon name="layers" size={12} />
               服务池
@@ -429,12 +428,14 @@ function TabCount({ value }: { value: string | number }): ReactNode {
 function SourceErrorBadge({ label, message }: { label: string; message: string }): ReactNode {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant="danger" className="cursor-help">
-          <Icon name="alert-triangle" size={11} />
-          <CopyableError message={message} preview={`${label}加载失败`} />
-        </Badge>
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <Badge tabIndex={0} variant="danger" className="cursor-help">
+            <Icon name="alert-triangle" size={11} />
+            <CopyableError message={message} preview={`${label}加载失败`} />
+          </Badge>
+        }
+      />
       <TooltipContent>{message}</TooltipContent>
     </Tooltip>
   );

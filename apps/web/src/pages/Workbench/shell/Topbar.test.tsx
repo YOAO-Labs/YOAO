@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -7,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Topbar } from "./Topbar";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 
-it("omits release-note entries from the header and overflow menu", () => {
+it("omits release-note entries from the header and overflow menu", async () => {
   render(
     <Topbar
       projectName="测试"
@@ -27,7 +28,7 @@ it("omits release-note entries from the header and overflow menu", () => {
   expect(screen.queryByTestId("workbench-whats-new")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /更新内容/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "更多工具" }));
-  expect(within(screen.getByRole("menu")).queryByText(/本次更新/)).not.toBeInTheDocument();
+  expect(within(await screen.findByRole("menu")).queryByText(/本次更新/)).not.toBeInTheDocument();
 });
 
 it("opens the shared bug drawer from the workbench header", () => {
@@ -55,7 +56,8 @@ it("opens the shared bug drawer from the workbench header", () => {
   act(() => useBugDrawerStore.getState().close());
 });
 
-it("preserves native segment selector keys without activating overflow menu actions", () => {
+it("preserves native segment selector keys without activating overflow menu actions", async () => {
+  const user = userEvent.setup();
   const onSmartNextOpen = vi.fn();
   const onSelectVideoSegment = vi.fn();
   render(
@@ -79,7 +81,7 @@ it("preserves native segment selector keys without activating overflow menu acti
   );
   const trigger = screen.getByRole("button", { name: "更多工具" });
   fireEvent.click(trigger);
-  const menu = screen.getByRole("menu");
+  const menu = await screen.findByRole("dialog", { name: "更多工具" });
   const select = within(menu).getByRole("combobox", { name: "当前视频分段" });
   expect(within(select).getByRole("option", { name: "退出当前分段" })).toBeEnabled();
   select.focus();
@@ -91,14 +93,14 @@ it("preserves native segment selector keys without activating overflow menu acti
   }
   fireEvent.change(select, { target: { value: "" } });
   expect(onSelectVideoSegment).toHaveBeenCalledWith(null);
-  fireEvent.keyDown(select, { key: "Tab" });
-  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(menu).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
 
   fireEvent.click(trigger);
-  fireEvent.keyDown(screen.getByRole("menuitem", { name: /下一未标注/ }), { key: "Enter" });
+  await user.click(await screen.findByRole("button", { name: /下一未标注/ }));
   expect(onSmartNextOpen).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "更多工具" })).not.toBeInTheDocument();
 });
 
 describe("Topbar · AI 工具入口", () => {

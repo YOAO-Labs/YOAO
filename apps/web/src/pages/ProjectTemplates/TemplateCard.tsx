@@ -1,3 +1,4 @@
+import type { MouseEventHandler } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -11,7 +12,7 @@ interface Props {
   canEdit: boolean;
   onApply: () => void;
   onDuplicate: () => void;
-  onEdit: () => void;
+  onEdit: MouseEventHandler<HTMLButtonElement>;
   onDelete: () => void;
 }
 

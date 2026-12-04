@@ -23,7 +23,7 @@ export function Switch({
   const control = (
     <ShadcnSwitch
       checked={checked}
-      onCheckedChange={onChange}
+      onCheckedChange={(next) => onChange(next)}
       disabled={disabled}
       title={title}
       data-testid={testId}

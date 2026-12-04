@@ -1,6 +1,5 @@
-import type { ReactNode, RefObject } from "react";
-import { Dialog as DialogPrimitive } from "radix-ui";
-
+import { useRef, type ReactNode, type RefObject } from "react";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/shadcn/ui/dialog";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 import { useElementStyle } from "./useElementStyle";
@@ -35,77 +34,63 @@ export function Modal({
   children,
 }: ModalProps) {
   const contentRef = useElementStyle<HTMLDivElement>({ width });
-  const portalContainer = containerRef?.current ?? container ?? undefined;
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const portalContainer = containerRef?.current ?? container;
 
   return (
-    <DialogPrimitive.Root
+    <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
+      container={portalContainer}
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (details.reason === "escape-key" && stopEscapePropagation) {
+          details.event?.stopPropagation();
+        }
+        const target = details.event?.target;
+        if (
+          details.reason === "outside-press" &&
+          target instanceof Element &&
+          target !== backdropRef.current &&
+          target.closest('[role="dialog"], [role="alertdialog"]')
+        ) {
+          details.cancel();
+          return;
+        }
+        onClose();
       }}
     >
-      <DialogPrimitive.Portal container={portalContainer}>
-        <DialogPrimitive.Overlay
-          data-modal=""
-          data-testid="modal-overlay"
-          className={cn(
-            "fixed inset-0 z-modal bg-black/40 motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in data-[state=open]:fade-in-0",
-            backdropBlur && "backdrop-blur-overlay",
-          )}
-        />
-        <DialogPrimitive.Content
-          data-modal=""
-          ref={contentRef}
-          aria-describedby={undefined}
-          onOpenAutoFocus={(event) => {
-            const target = initialFocusRef?.current;
-            if (target?.isConnected) {
-              event.preventDefault();
-              target.focus();
-            }
-          }}
-          onCloseAutoFocus={(event) => {
-            const target = returnFocusRef?.current;
-            if (target?.isConnected) {
-              event.preventDefault();
-              target.focus();
-            }
-          }}
-          onEscapeKeyDown={(event) => {
-            if (stopEscapePropagation) event.stopPropagation();
-          }}
-          onPointerDownOutside={(event) => {
-            const target = event.detail.originalEvent.target;
-            if (
-              target instanceof Element &&
-              target.closest('[role="dialog"], [role="alertdialog"]')
-            ) {
-              event.preventDefault();
-            }
-          }}
-          className="fixed left-1/2 top-1/2 z-modal flex max-h-[calc(100vh-48px)] w-full max-w-[calc(100%-48px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg outline-none motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in data-[state=open]:fade-in-0"
-        >
-          {title !== undefined ? (
-            <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3.5">
-              <DialogPrimitive.Title className="text-sm font-semibold text-foreground workbench:text-md">
-                {title}
-              </DialogPrimitive.Title>
-              <DialogPrimitive.Close
-                aria-label="关闭"
-                className="inline-flex appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <Icon name="x" size={16} />
-              </DialogPrimitive.Close>
-            </div>
-          ) : (
-            <DialogPrimitive.Title className="sr-only">对话框</DialogPrimitive.Title>
-          )}
-          <div className="min-h-0 overflow-y-auto px-4 py-4">{children}</div>
-          {footer != null && (
-            <div className="shrink-0 border-t border-border px-4 py-3">{footer}</div>
-          )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+      <DialogContent
+        ref={contentRef}
+        showCloseButton={false}
+        initialFocus={initialFocusRef && (() => initialFocusRef.current)}
+        finalFocus={returnFocusRef && (() => returnFocusRef.current)}
+        overlayProps={{
+          ref: backdropRef,
+          "data-testid": "modal-overlay",
+          className: cn("bg-black/40", backdropBlur && "backdrop-blur-overlay"),
+        }}
+        className="flex max-h-[calc(100vh-48px)] max-w-[calc(100%-48px)] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 sm:max-w-[calc(100%-48px)]"
+      >
+        {title !== undefined ? (
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3.5">
+            <DialogTitle className="text-sm font-semibold text-foreground workbench:text-md">
+              {title}
+            </DialogTitle>
+            <DialogClose
+              aria-label="关闭"
+              className="inline-flex appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Icon name="x" size={16} />
+            </DialogClose>
+          </div>
+        ) : (
+          <DialogTitle className="sr-only">对话框</DialogTitle>
+        )}
+        <div className="min-h-0 overflow-y-auto px-4 py-4">{children}</div>
+        {footer != null && (
+          <div className="shrink-0 border-t border-border px-4 py-3">{footer}</div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

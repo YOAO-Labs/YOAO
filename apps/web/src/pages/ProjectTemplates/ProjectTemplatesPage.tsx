@@ -52,6 +52,7 @@ export function ProjectTemplatesPage() {
   const me = useAuthStore((s) => s.user);
   const [editTarget, setEditTarget] = useState<ProjectTemplateOut | undefined>();
   const [editOpen, setEditOpen] = useState(false);
+  const editOpener = useRef<HTMLButtonElement>(null);
   const [fromProjectOpen, setFromProjectOpen] = useState(false);
   const [applyTemplateId, setApplyTemplateId] = useState<string | null>(null);
   const urlState = useUrlFilterState({
@@ -104,8 +105,9 @@ export function ProjectTemplatesPage() {
     });
   };
 
-  const handleEdit = (t: ProjectTemplateOut) => {
-    setEditTarget(t);
+  const openEditor = (opener: HTMLButtonElement, template?: ProjectTemplateOut) => {
+    editOpener.current = opener;
+    setEditTarget(template);
     setEditOpen(true);
   };
 
@@ -131,11 +133,6 @@ export function ProjectTemplatesPage() {
     });
   };
 
-  const openNew = () => {
-    setEditTarget(undefined);
-    setEditOpen(true);
-  };
-
   const updateSearch = (next: string) => {
     setSearch(next);
     localSearchWriteRef.current = next.trim();
@@ -151,7 +148,10 @@ export function ProjectTemplatesPage() {
         description="模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。"
         actions={
           <>
-            <Button onClick={openNew} data-testid="template-new-btn">
+            <Button
+              onClick={(event) => openEditor(event.currentTarget)}
+              data-testid="template-new-btn"
+            >
               <Icon name="plus" size={12} /> 新建模板
             </Button>
             <Button variant="ghost" onClick={() => setFromProjectOpen(true)}>
@@ -202,7 +202,7 @@ export function ProjectTemplatesPage() {
                   canEdit={isSuperAdmin || t.created_by === me?.id}
                   onApply={() => handleApply(t)}
                   onDuplicate={() => handleDuplicate(t)}
-                  onEdit={() => handleEdit(t)}
+                  onEdit={(event) => openEditor(event.currentTarget, t)}
                   onDelete={() => handleDelete(t)}
                 />
               ))}
@@ -223,6 +223,7 @@ export function ProjectTemplatesPage() {
           open={editOpen}
           onClose={() => setEditOpen(false)}
           initial={editTarget}
+          returnFocusRef={editOpener}
         />
 
         <CreateFromProjectDialog open={fromProjectOpen} onClose={() => setFromProjectOpen(false)} />

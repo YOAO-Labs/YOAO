@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsFieldControl } from "./SettingsFieldControl";
 import type { WorkbenchSettingField } from "../state/workbenchSettingsFields";
@@ -74,12 +75,42 @@ const multiselectField: WorkbenchSettingField = {
 };
 
 describe("SettingsFieldControl", () => {
-  it("toggle:渲染 switch,切换触发 onCommit(boolean)", () => {
+  it("toggle:标签命名的开关按空格只提交一次 boolean", async () => {
     const onCommit = vi.fn();
     render(<SettingsFieldControl field={toggleField} value={true} onCommit={onCommit} />);
-    const box = screen.getByRole("switch");
-    fireEvent.click(box);
+    screen.getByRole("switch", { name: "图像平滑" }).focus();
+    await userEvent.setup().keyboard(" ");
+    expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith(false);
+  });
+
+  it("切换标签类型不写配置，只更新当前类型的选项", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+    render(
+      <SettingsFieldControl
+        field={{
+          key: "common.labelContent",
+          label: "标签内容",
+          control: {
+            type: "labelContentByType",
+            segments: [
+              { key: "single", label: "单帧", options: [{ value: "attrs", label: "属性" }] },
+              { key: "ai", label: "AI预测", options: [{ value: "score", label: "置信度" }] },
+            ],
+          },
+        }}
+        value={{ single: ["attrs"], track: ["id"], ai: [] }}
+        onCommit={onCommit}
+      />,
+    );
+    screen.getByRole("tab", { name: "单帧" }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "AI预测", selected: true })).toHaveFocus();
+    expect(onCommit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("switch", { name: "置信度" }));
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith({ single: ["attrs"], track: ["id"], ai: ["score"] });
   });
 
   it("slider:label 含格式化值和说明 tooltip,松手提交 onCommit(number)", () => {

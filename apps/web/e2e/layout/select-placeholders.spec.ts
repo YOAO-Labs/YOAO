@@ -54,7 +54,7 @@ test("real empty filter values and explicit binding reset remain usable", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("Radix placeholders remain outside the listbox and restore normal value color", async ({
+test("model placeholders remain outside the listbox and restore normal value color", async ({
   page,
 }) => {
   const select = page.getByRole("combobox", { name: "模型配置" });

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -89,14 +90,21 @@ describe("VideoMaskCorrectionDialog", () => {
     );
   });
 
-  it("分段边界禁用无效方向，未加载 segment 时阻止传播", () => {
-    renderDialog({ frameIndex: 40, segmentId: undefined });
+  it("方向键跳过不可用的传播方向，未加载 segment 时阻止传播", async () => {
+    const user = userEvent.setup();
+    const props = renderDialog({ frameIndex: 40, segmentId: undefined });
 
     expect(screen.getByRole("radio", { name: "← 更早帧" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "⇆ 双向" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "更晚帧 →" }));
+    await user.click(screen.getByRole("radio", { name: "← 更早帧" }));
+    const saveOnly = screen.getByRole("radio", { name: "仅保存" });
+    expect(saveOnly).toBeChecked();
+    saveOnly.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "更晚帧 →", checked: true })).toHaveFocus();
     expect(screen.getByText("尚未取得当前视频分段")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存并启动传播" })).toBeDisabled();
+    expect(props.onSubmit).not.toHaveBeenCalled();
   });
 
   it("模型单窗只有种子帧时禁用传播", () => {

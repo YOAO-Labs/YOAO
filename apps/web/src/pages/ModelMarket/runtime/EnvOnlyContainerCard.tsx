@@ -7,12 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/shadcn/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/shadcn/ui/tooltip";
 import { isCpuFallback } from "@/utils/mlBackendCompute";
 import { NO_METRICS_LABEL } from "../runtimeTopology";
 
@@ -69,14 +64,16 @@ export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCar
           <Badge variant="outline">未纳管容器</Badge>
         </span>
         {isCpuFallback(compute) && (
-          <TooltipProvider delayDuration={200}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="warning">⚠ CPU 回退</Badge>
-              </TooltipTrigger>
-              <TooltipContent side="top">配置了 GPU 但已静默退回 CPU 推理</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          <Tooltip delay={200}>
+            <TooltipTrigger
+              render={
+                <Badge tabIndex={0} variant="warning">
+                  ⚠ CPU 回退
+                </Badge>
+              }
+            />
+            <TooltipContent side="top">配置了 GPU 但已静默退回 CPU 推理</TooltipContent>
+          </Tooltip>
         )}
         <span className={URL_CLASS}>{target.url}</span>
         {target.ok && <span className="text-xs text-muted-foreground">{target.latency_ms}ms</span>}

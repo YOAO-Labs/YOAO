@@ -125,7 +125,7 @@ describe("ToolDock · 高度溢出", () => {
     expect(screen.getByTestId("video-tool-btn-mask")).toBeVisible();
     expect(screen.queryByTestId("video-tool-btn-polygon")).toBeNull();
     await user.click(screen.getByRole("button", { name: "更多工具" }));
-    expect(screen.getByTestId("tool-overflow-item-smart-point")).toHaveAttribute(
+    expect(await screen.findByTestId("tool-overflow-item-smart-point")).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -144,7 +144,7 @@ describe("ToolDock · 高度溢出", () => {
     render(<ToolDock tool="box" onSetTool={vi.fn()} />);
     const more = screen.getByRole("button", { name: "更多工具" });
     await user.click(more);
-    expect(screen.getByTestId("tool-dock-menu")).toContainElement(
+    expect(await screen.findByTestId("tool-dock-menu")).toContainElement(
       document.activeElement as HTMLElement,
     );
     resize(300);
@@ -414,6 +414,8 @@ describe("ToolDock · 视频范围命令", () => {
       expect(onSetVideoTool).not.toHaveBeenCalled();
       expect(screen.getByTestId("video-tool-scope")).toHaveAttribute("data-scope", "frame");
       expect(screen.getByTestId("video-tool-btn-polygon")).toHaveAttribute("aria-pressed", "true");
+      await user.click(scopeButton);
+      expect(onSetVideoToolScope.mock.calls).toEqual([["track"], ["track"]]);
       rerender(<ToolDock {...props} videoTool="polygon-track" videoToolScope="track" />);
       expect(screen.getByRole("radio", { name: "轨迹范围" })).toHaveAttribute(
         "aria-checked",
@@ -431,30 +433,35 @@ describe("ToolDock · 视频范围命令", () => {
     }
   });
 
-  it("范围按钮保留原生 Enter/Space 激活，字母键不变成范围或工具命令", async () => {
+  it("方向键立即请求一次范围切换，已选范围不重复提交", async () => {
     const onSetVideoToolScope = vi.fn();
     const onSetVideoTool = vi.fn();
     const user = userEvent.setup();
-    render(
+    const dock = (scope: "frame" | "track") => (
       <ToolDock
         tool="select"
         onSetTool={vi.fn()}
         videoMode
         videoTool="select"
-        videoToolScope="frame"
+        videoToolScope={scope}
         onSetVideoTool={onSetVideoTool}
         onSetVideoToolScope={onSetVideoToolScope}
-      />,
+      />
     );
-    const button = screen.getByRole("radio", { name: "轨迹范围" });
-    button.focus();
-    await user.keyboard("{Enter}");
-    expect(onSetVideoToolScope).toHaveBeenCalledTimes(1);
-    expect(onSetVideoToolScope).toHaveBeenLastCalledWith("track");
-    await user.keyboard(" ");
-    expect(onSetVideoToolScope).toHaveBeenCalledTimes(2);
-    await user.keyboard("bpmtv");
-    expect(onSetVideoToolScope).toHaveBeenCalledTimes(2);
+    const { rerender } = render(dock("frame"));
+    act(() => screen.getByRole("radio", { name: "单帧范围" }).focus());
+    await user.keyboard("{ArrowDown}");
+    const track = screen.getByRole("radio", { name: "轨迹范围" });
+    expect(track).toHaveFocus();
+    expect(onSetVideoToolScope.mock.calls).toEqual([["track"]]);
+    expect(screen.getByRole("radio", { name: "单帧范围" })).toBeChecked();
+    rerender(dock("track"));
+    expect(track).toBeChecked();
+    await user.keyboard(" {Enter}bpmtv");
+    await user.click(track);
+    expect(onSetVideoToolScope.mock.calls).toEqual([["track"]]);
+    await user.keyboard("{ArrowUp}");
+    expect(onSetVideoToolScope.mock.calls).toEqual([["track"], ["frame"]]);
     expect(onSetVideoTool).not.toHaveBeenCalled();
     expect(screen.getByTestId("tool-dock")).not.toHaveAttribute(
       "data-workbench-video-tool-command",
@@ -478,7 +485,7 @@ describe("ToolDock · 视频范围命令", () => {
     const { rerender } = render(view("frame"));
     for (const target of ["track", "frame", "track"] as const) {
       await user.click(screen.getByRole("button", { name: "更多工具" }));
-      expect(screen.getByTestId("tool-dock-menu")).toBeVisible();
+      expect(await screen.findByTestId("tool-dock-menu")).toBeVisible();
       rerender(view(target));
       await waitFor(() => expect(screen.queryByTestId("tool-dock-menu")).toBeNull());
       await waitFor(() => expect(screen.getByRole("button", { name: "更多工具" })).toHaveFocus());
@@ -486,7 +493,7 @@ describe("ToolDock · 视频范围命令", () => {
       expect(screen.getByTestId("video-tool-scope")).toHaveAttribute("data-scope", target);
     }
     await user.click(screen.getByRole("button", { name: "更多工具" }));
-    expect(screen.getByTestId("tool-overflow-item-polygon-track")).toHaveAttribute(
+    expect(await screen.findByTestId("tool-overflow-item-polygon-track")).toHaveAttribute(
       "data-workbench-video-tool-command",
     );
     expect(screen.queryByTestId("tool-overflow-item-polygon")).toBeNull();

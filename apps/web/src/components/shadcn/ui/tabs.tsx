@@ -1,32 +1,31 @@
-import * as React from "react";
-import { Tabs as TabsPrimitive } from "radix-ui";
+import type { ComponentProps } from "react";
+import { Tabs as TabsRoot, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 
 import { cn } from "@/lib/utils";
 
-function Tabs({
+type StyledProps<P> = Omit<P, "className"> & { className?: string };
+
+function Tabs<T extends string>({
   className,
-  orientation = "horizontal",
+  onValueChange,
   ...props
-}: React.ComponentProps<typeof TabsPrimitive.Root>) {
+}: StyledProps<Omit<ComponentProps<typeof TabsRoot<T>>, "onValueChange">> & {
+  onValueChange?: (value: T) => void;
+}) {
   return (
-    <TabsPrimitive.Root
-      data-slot="tabs"
-      data-orientation={orientation}
-      orientation={orientation}
+    <TabsRoot<T>
+      onValueChange={(next) => {
+        if (next !== null) onValueChange?.(next);
+      }}
       className={cn("group/tabs flex gap-2 data-[orientation=horizontal]:flex-col", className)}
       {...props}
     />
   );
 }
 
-function TabsList(props: React.ComponentProps<typeof TabsPrimitive.List>) {
-  return <TabsPrimitive.List data-slot="tabs-list" {...props} />;
-}
-
-function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+function TabsTrigger({ className, ...props }: StyledProps<ComponentProps<typeof TabsTab>>) {
   return (
-    <TabsPrimitive.Trigger
-      data-slot="tabs-trigger"
+    <TabsTab
       className={cn(
         "group-data-[orientation=vertical]/tabs:justify-start [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
@@ -36,14 +35,8 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
   );
 }
 
-function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return (
-    <TabsPrimitive.Content
-      data-slot="tabs-content"
-      className={cn("flex-1 outline-none", className)}
-      {...props}
-    />
-  );
+function TabsContent({ className, ...props }: StyledProps<ComponentProps<typeof TabsPanel>>) {
+  return <TabsPanel className={cn("flex-1 outline-none", className)} {...props} />;
 }
 
 export { Tabs, TabsList, TabsTrigger, TabsContent };

@@ -376,7 +376,7 @@ test.describe("E1 interactive toolbar layers", () => {
     await expect(page.getByTestId("mask-toolbar")).toContainText("就绪");
     await expect(page.getByTestId("interactive-toolbar")).toBeHidden();
     await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
-    await expect(page.getByRole("menuitem", { name: "直线切割为两个实例" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "直线切割为两个实例" })).toBeVisible();
     await page.keyboard.press("Escape");
     await selectTool(page, "image", "select");
     await page.getByTestId("interactive-settings-trigger").hover();

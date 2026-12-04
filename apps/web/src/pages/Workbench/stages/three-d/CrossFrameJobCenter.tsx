@@ -6,7 +6,7 @@ const LazyCrossFrameViewTabs = lazy(() => import("./CrossFrameViewTabs"));
 import { asyncJobsApi, type AsyncJob, type CrossFrameJobCreate } from "@/api/asyncJobs";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
+import { LazyModal as Modal } from "@/components/ui/LazyModal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
 

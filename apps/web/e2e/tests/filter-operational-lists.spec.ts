@@ -350,7 +350,7 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   await trigger.click();
   await expect(dialog).toHaveAttribute("data-filter-panel", "popover");
   await expect(
-    page.locator('[data-testid="modal-overlay"], [data-slot="sheet-overlay"]'),
+    page.locator('[data-testid="modal-overlay"], [data-slot="drawer-backdrop"]'),
   ).toHaveCount(0);
   await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(448);
   const anchor = (await trigger.boundingBox())!;

@@ -84,7 +84,6 @@ export function WorkbenchSettingsDialog({
   const scrollRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
-  const overlayPointerRef = useRef(false);
   const desktop = useMediaQuery("(min-width: 768px)");
   const visibleFields = getVisibleWorkbenchSettingFields();
   const categories = Object.keys(WORKBENCH_SETTING_GROUPS) as WorkbenchSettingGroup[];
@@ -167,14 +166,31 @@ export function WorkbenchSettingsDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) close();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (details.reason === "escape-key") {
+          if (details.event?.isComposing || composingRef.current) {
+            details.cancel();
+            return;
+          }
+          const focused = document.activeElement;
+          if (
+            focused instanceof HTMLSelectElement &&
+            CSS.supports("selector(:open)") &&
+            focused.matches(":open")
+          ) {
+            details.cancel();
+            focused.blur();
+            focused.focus();
+            return;
+          }
+        }
+        close();
       }}
     >
       <DialogContent
         ref={contentRef}
         showCloseButton={false}
-        aria-describedby={undefined}
         data-testid="workbench-settings-dialog"
         data-workbench-settings=""
         data-previewing={previewField ? "true" : undefined}
@@ -183,59 +199,23 @@ export function WorkbenchSettingsDialog({
           className: `${workbenchDialogOverlayClass(backdropBlur)} ${previewField ? "opacity-0" : ""}`,
           "data-testid": "workbench-settings-overlay",
           "data-workbench-settings": "",
-          onPointerDown: (event) => {
-            overlayPointerRef.current = event.target === event.currentTarget;
-          },
-          onClick: (event) => {
-            if (event.target === event.currentTarget && overlayPointerRef.current) {
-              event.preventDefault();
-              event.stopPropagation();
-              overlayPointerRef.current = false;
-              close();
-            }
-          },
         }}
-        onPointerDownCapture={() => {
-          overlayPointerRef.current = false;
-        }}
-        onPointerDownOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
+        initialFocus={() => {
           returnFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          contentRef.current?.focus();
+          return contentRef.current;
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
+        finalFocus={() => {
           const previous = returnFocusRef.current;
-          const trigger =
-            previous?.isConnected && previous !== document.body
-              ? previous
-              : document.querySelector<HTMLElement>('button[aria-label="工作台设置"]');
-          trigger?.focus();
+          return previous?.isConnected && previous !== document.body
+            ? previous
+            : document.querySelector<HTMLElement>('button[aria-label="工作台设置"]');
         }}
         onCompositionStart={() => {
           composingRef.current = true;
         }}
         onCompositionEnd={() => {
           composingRef.current = false;
-        }}
-        onEscapeKeyDown={(event) => {
-          if (event.isComposing || composingRef.current) {
-            event.preventDefault();
-            return;
-          }
-          const focused = document.activeElement;
-          if (
-            focused instanceof HTMLSelectElement &&
-            typeof CSS !== "undefined" &&
-            CSS.supports("selector(:open)") &&
-            focused.matches(":open")
-          ) {
-            event.preventDefault();
-            focused.blur();
-            focused.focus();
-          }
         }}
       >
         <Tabs

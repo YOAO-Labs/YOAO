@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createAgent } from "@ui-sdk/react/agent";
 
 import { DecisionDialogHost } from "./DecisionDialogHost";
 import {
@@ -15,9 +17,9 @@ function renderHost() {
 }
 
 function getOverlay() {
-  const overlay = document.querySelector('[data-slot="alert-dialog-overlay"]');
-  expect(overlay).not.toBeNull();
-  return overlay as Element;
+  const overlay = document.querySelector('[data-slot="alert-dialog-backdrop"]');
+  if (!overlay) throw new Error("未找到决策弹窗遮罩");
+  return overlay;
 }
 
 function openDialog<T>(open: () => T): T {
@@ -77,8 +79,7 @@ describe("decisionDialog 服务", () => {
     renderHost();
     const promise = openDialog(() => confirmDialog({ title: "删除数据集", confirmLabel: "删除" }));
     await screen.findByRole("alertdialog", { name: "删除数据集" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    fireEvent.pointerDown(getOverlay());
+    await userEvent.setup().click(getOverlay());
     await flushTeardown();
     await expect(promise).resolves.toBe(false);
   });
@@ -128,6 +129,25 @@ describe("decisionDialog 服务", () => {
     expect(action).not.toHaveClass("bg-destructive");
   });
 
+  it("requires permission before an agent can confirm a destructive decision", async () => {
+    let approve = false;
+    const agent = createAgent({ allow: (step) => !step.confirm || approve });
+    renderHost();
+    const decision = openDialog(() =>
+      confirmDialog({ tone: "danger", title: "删除项目", confirmLabel: "永久删除" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", { name: "删除项目" });
+    const remove = { steps: [{ ref: "删除项目", action: "press", args: ["永久删除"] }] };
+    expect((await agent.act(remove)).ok).toBe(false);
+    expect(dialog).toBeVisible();
+    approve = true;
+    await act(async () => {
+      const result = await agent.act(remove);
+      expect(result.ok, result.error?.message).toBe(true);
+    });
+    await expect(decision).resolves.toBe(true);
+  });
+
   it("inputDialog:必填为空提交 → 行内报错不关窗,补填后提交 → 返回去空白值", async () => {
     renderHost();
     const promise = openDialog(() =>
@@ -169,7 +189,7 @@ describe("decisionDialog 服务", () => {
     fireEvent.change(textarea, { target: { value: "x" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "重命名" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("至少 2 个字符");
-    expect(dialog).toHaveAttribute("data-state", "open");
+    expect(dialog).toBeVisible();
 
     fireEvent.change(textarea, { target: { value: "车辆" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "重命名" }));

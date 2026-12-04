@@ -42,14 +42,7 @@ import { Input } from "@/components/shadcn/ui/input";
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/shadcn/ui/select";
+import { Select } from "@/components/shadcn/ui/select";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -985,29 +978,20 @@ export function EntityDataManagerLens({
                 </div>
                 <div className="flex gap-2 max-md:flex-col">
                   <Select
+                    label="选择实体视图"
+                    placeholder="选择视图"
+                    className="hidden w-44 max-lg:flex"
+                    items={views.map((view) => ({
+                      value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
+                      label: view.name,
+                    }))}
                     value={selectedKey}
                     onValueChange={(key) => {
                       if (key === selectedKey) return;
                       if (isDirty) setPendingViewKey(key);
                       else switchView(key);
                     }}
-                  >
-                    <SelectTrigger aria-label="选择实体视图" className="hidden w-44 max-lg:flex">
-                      <SelectValue placeholder="选择视图" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {views.map((view) => {
-                          const key = view.id ? `saved:${view.id}` : `builtin:${view.key}`;
-                          return (
-                            <SelectItem key={key} value={key}>
-                              {view.name}
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+                  />
                   <div className="relative min-w-0 flex-1">
                     <Icon
                       name="search"
@@ -1023,24 +1007,15 @@ export function EntityDataManagerLens({
                     />
                   </div>
                   <Select
-                    value={sort[0]?.field ?? ""}
+                    label="实体排序字段"
+                    placeholder="排序字段"
+                    className="w-44"
+                    items={schemaQ.data?.sort_fields ?? []}
+                    value={sort[0]?.field ?? null}
                     onValueChange={(field) =>
                       setSort([{ field, direction: sort[0]?.direction ?? "asc" }])
                     }
-                  >
-                    <SelectTrigger aria-label="实体排序字段" className="w-44">
-                      <SelectValue placeholder="排序字段" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {(schemaQ.data?.sort_fields ?? []).map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+                  />
                   <Button
                     onClick={() => {
                       const current = sort[0];
@@ -1053,10 +1028,8 @@ export function EntityDataManagerLens({
                     {sort[0]?.direction === "desc" ? "降序" : "升序"}
                   </Button>
                   <Popover>
-                    <PopoverTrigger asChild>
-                      <Button>列设置</Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" className="w-64">
+                    <PopoverTrigger render={<Button>列设置</Button>} />
+                    <PopoverContent align="end" aria-label="列设置" className="w-64">
                       <div className="flex flex-col gap-2">
                         <div className="text-sm font-medium">显示列</div>
                         {columnOptions.map((column) => (

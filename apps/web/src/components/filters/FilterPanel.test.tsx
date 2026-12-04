@@ -44,7 +44,7 @@ describe("FilterPanel", () => {
     );
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription("应用后生效");
     expect(
-      document.querySelector('[data-testid="modal-overlay"], [data-slot="sheet-overlay"]'),
+      document.querySelector('[data-testid="modal-overlay"], [data-slot="drawer-backdrop"]'),
     ).toBeNull();
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     await user.keyboard("{Escape}");

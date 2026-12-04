@@ -462,7 +462,7 @@ describe("stable Dockview React workspace", () => {
     render(fixture());
     const marker = await screen.findByTestId("canvas-marker");
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    const panel = screen.getByRole("dialog", { name: "布局快捷设置" });
+    const panel = await screen.findByRole("dialog", { name: "布局快捷设置" });
     expect(within(panel).getByRole("button", { name: "标准标注布局" })).toBeInTheDocument();
     expect(within(panel).getByLabelText("快速保存预设名称")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "保存当前布局为预设" })).toBeDisabled();
@@ -470,12 +470,12 @@ describe("stable Dockview React workspace", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "专注画布布局" }));
     expect(state.api!.hasMaximizedGroup()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    fireEvent.click(screen.getByRole("button", { name: "恢复画布布局" }));
+    fireEvent.click(await screen.findByRole("button", { name: "恢复画布布局" }));
     expect(state.api!.hasMaximizedGroup()).toBe(false);
     expect(screen.getByTestId("canvas-marker")).toBe(marker);
     expect(mounts).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    fireEvent.click(screen.getByRole("button", { name: "更多布局设置…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "更多布局设置…" }));
     expect(state.openLayoutSettings).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "布局快捷设置" })).not.toBeInTheDocument();
   });
@@ -532,7 +532,7 @@ describe("stable Dockview React workspace", () => {
     act(() => commands.current!.hide("task-queue"));
 
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    fireEvent.change(screen.getByLabelText("快速保存预设名称"), {
+    fireEvent.change(await screen.findByLabelText("快速保存预设名称"), {
       target: { value: "快捷审核" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存当前布局为预设" }));
@@ -542,7 +542,7 @@ describe("stable Dockview React workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "标准标注" }));
     await waitFor(() => expect(state.api!.getPanel("task-queue")?.group.id).not.toBe("parking"));
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    fireEvent.click(screen.getByRole("button", { name: "应用预设 快捷审核" }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用预设 快捷审核" }));
     await waitFor(() => expect(state.api!.getPanel("task-queue")?.group.id).toBe("parking"));
     expect(screen.getByTestId("canvas-marker")).toBe(marker);
     expect(mounts).toBe(1);
@@ -564,7 +564,7 @@ describe("stable Dockview React workspace", () => {
     expect(await screen.findByRole("button", { name: "应用" })).toBeDisabled();
     expect(screen.getByText("视频标注")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    const panel = screen.getByRole("dialog", { name: "布局快捷设置" });
+    const panel = await screen.findByRole("dialog", { name: "布局快捷设置" });
     expect(
       within(panel).queryByRole("button", { name: "应用预设 视频追踪自用" }),
     ).not.toBeInTheDocument();
@@ -692,7 +692,7 @@ describe("stable Dockview React workspace", () => {
     await screen.findByTestId("canvas-marker");
     expect(state.api!.hasMaximizedGroup()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "布局" }));
-    fireEvent.click(screen.getByRole("button", { name: "恢复画布布局" }));
+    fireEvent.click(await screen.findByRole("button", { name: "恢复画布布局" }));
     expect(state.api!.getPanel("inspector")!.group.api.width).toBe(240);
     expect(state.owner.failRestore).not.toHaveBeenCalled();
     expect(mounts).toBe(1);

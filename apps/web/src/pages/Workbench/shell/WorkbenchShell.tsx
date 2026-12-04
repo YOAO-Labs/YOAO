@@ -1,16 +1,27 @@
+import { lazy } from "react";
+import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 import { BatchQueueError } from "@/pages/shared/BatchQueue";
 import { QueryPausedState } from "@/pages/shared/QueryState";
 import { useFabRevealed } from "@/stores/fabRevealStore";
-import { VideoMaskCorrectionDialog } from "../stage/VideoMaskCorrectionDialog";
-import { MaskConversionDialog } from "../stage/MaskConversionDialog";
 import { VideoTrackerReviewBar } from "../stage/VideoTrackerReviewBar";
 import { useWorkbenchShellModel } from "../state/useWorkbenchShellModel";
 import { IssueCreateModal } from "./IssueCreateModal";
 import { WorkbenchLayout } from "./WorkbenchLayout";
 import { WorkbenchSkeleton } from "./WorkbenchSkeleton";
+
+const VideoMaskCorrectionDialog = lazy(() =>
+  import("../stage/VideoMaskCorrectionDialog").then((module) => ({
+    default: module.VideoMaskCorrectionDialog,
+  })),
+);
+const MaskConversionDialog = lazy(() =>
+  import("../stage/MaskConversionDialog").then((module) => ({
+    default: module.MaskConversionDialog,
+  })),
+);
 
 const ISSUE_FAB_CLASS =
   "fixed right-6 z-workbench-top inline-flex size-10 cursor-pointer appearance-none items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg hover:bg-muted transition-all duration-300 ease-out";
@@ -56,8 +67,12 @@ export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "rev
         videoTracker={model.propagateDialog}
         stageOverlay={
           <>
-            <VideoMaskCorrectionDialog {...model.maskCorrectionDialog} />
-            <MaskConversionDialog {...model.conversionDialog} />
+            <AfterFirstOpen open={model.maskCorrectionDialog.open}>
+              <VideoMaskCorrectionDialog {...model.maskCorrectionDialog} />
+            </AfterFirstOpen>
+            <AfterFirstOpen open={model.conversionDialog.open}>
+              <MaskConversionDialog {...model.conversionDialog} />
+            </AfterFirstOpen>
             <VideoTrackerReviewBar {...model.trackerReview} />
             {model.issueSection &&
               model.issueSection.stageKind !== "3d" &&

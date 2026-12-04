@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type RefObject } from "react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 
 import { Button } from "@/components/ui/Button";
@@ -27,6 +27,7 @@ interface Props {
   open: boolean;
   onClose: () => void;
   initial?: ProjectTemplateOut;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
 }
 
 type Tab = "basic" | "tools" | "rendering";
@@ -37,7 +38,7 @@ const MarkdownEditor = lazy(() =>
   })),
 );
 
-export function TemplateEditModal({ open, onClose, initial }: Props) {
+export function TemplateEditModal({ open, onClose, initial, returnFocusRef }: Props) {
   const pushToast = useToastStore((s) => s.push);
   const { role } = usePermissions();
   const isEdit = !!initial;
@@ -178,7 +179,13 @@ export function TemplateEditModal({ open, onClose, initial }: Props) {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={isEdit ? "编辑模板" : "新建模板"} width={680}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={isEdit ? "编辑模板" : "新建模板"}
+      width={680}
+      returnFocusRef={returnFocusRef}
+    >
       <div className={styles.modalBody}>
         <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} activation="manual">
           <TabsList className="mb-3.5" aria-label="模板配置分类">

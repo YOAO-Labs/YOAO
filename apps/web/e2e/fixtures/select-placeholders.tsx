@@ -2,13 +2,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FilterSelect } from "@/components/filters/FilterControls";
 import { Button } from "@/components/ui/Button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/shadcn/ui/select";
+import { Select } from "@/components/shadcn/ui/select";
 import { ModelClassBindings } from "@/pages/Projects/ModelClassBindings";
 import { trainingInputClass } from "@/pages/Training/TrainingParameterField";
 import importStyles from "@/components/datasets/ImportDatasetWizard.module.css";
@@ -18,10 +12,15 @@ document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark
   ? "dark"
   : "light";
 
+const models = [
+  { value: "model-a", label: "配置 A" },
+  { value: "model-b", label: "配置 B" },
+];
+
 function Fixture() {
   const [model, setModel] = useState("");
   const [filter, setFilter] = useState("");
-  const [radix, setRadix] = useState("");
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [bindings, setBindings] = useState<Record<number, string>>({ 0: "车辆" });
   const [submits, setSubmits] = useState(0);
   return (
@@ -81,16 +80,15 @@ function Fixture() {
         </FilterSelect>
       </label>
       <section className="space-y-1 text-xs">
-        <label htmlFor="radix-model">模型配置</label>
-        <Select value={radix} onValueChange={setRadix}>
-          <SelectTrigger id="radix-model" className="w-full">
-            <SelectValue placeholder="选择模型配置" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="model-a">配置 A</SelectItem>
-            <SelectItem value="model-b">配置 B</SelectItem>
-          </SelectContent>
-        </Select>
+        <span>模型配置</span>
+        <Select
+          label="模型配置"
+          items={models}
+          value={selectedModel}
+          onValueChange={setSelectedModel}
+          placeholder="选择模型配置"
+          className="w-full"
+        />
       </section>
       <form
         onSubmit={(e) => {

@@ -443,6 +443,28 @@ describe("VideoKonvaStage · konva mock", () => {
     } as AnnotationResponse;
   }
 
+  it("opens keyboard commands for the selected video track but not during issue placement", async () => {
+    const annotation = contextAnnotation("video_track_bbox");
+    const changeClass = vi.fn();
+    const props = {
+      manifest,
+      annotations: [annotation],
+      selectedId: annotation.id,
+      onChangeUserBoxClass: changeClass,
+    };
+    const view = render(<VideoKonvaStage {...props} issuePinDropArmed />);
+    const stage = screen.getByRole("region", { name: "视频标注画布" });
+    stage.focus();
+    fireEvent.keyDown(stage, { key: "ContextMenu" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    view.rerender(<VideoKonvaStage {...props} />);
+    fireEvent.keyDown(stage, { key: "ContextMenu" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "改类别" }));
+    expect(changeClass.mock.calls).toEqual([[annotation.id]]);
+    expect(stage).toHaveFocus();
+  });
+
   it.each(["armed", "preparing"])(
     "%s Issue input also blocks native context-menu selection",
     (phase) => {

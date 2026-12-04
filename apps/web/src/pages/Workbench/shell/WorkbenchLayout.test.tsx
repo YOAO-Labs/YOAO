@@ -157,9 +157,7 @@ describe("WorkbenchLayout", () => {
     expect(screen.getByTestId("history-panel")).toBeTruthy();
     expect(screen.getByTestId("ai-popover")).toBeTruthy();
     expect(screen.getByTestId("video-tracker")).toBeTruthy();
-    expect(screen.getByTestId("hotkeys")).toBeTruthy();
     expect(screen.getByTestId("offline-queue")).toBeTruthy();
-    expect(screen.getByTestId("workbench-settings-dialog")).toBeTruthy();
     expect(screen.getByTestId("conflict")).toBeTruthy();
 
     expect(screen.queryByTestId("delete-confirm-modal")).toBeNull();

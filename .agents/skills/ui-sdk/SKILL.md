@@ -9,6 +9,8 @@ ui-sdk is a library of UI behaviors: keyboard navigation, focus, selection, dism
 
 ## Read first
 
+In YOAO, start in `apps/web/src/components/shadcn/ui`. Use the existing business adapter for confirmation queues, fullscreen portal targets, and notifications. Sonner owns toasts. For a cold workbench or login route, check the production manifest, source maps, and first-load browser requests before adding a static SDK import. Keep the first click or key synchronous; load optional panels at the action that opens them.
+
 The docs for the installed version ship in each package, as Markdown:
 
 - `node_modules/@ui-sdk/<framework>/docs/llms.txt` is the index. Read it first. `<framework>` is `react`, `vue`, `svelte`, `solid` or `web`.

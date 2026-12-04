@@ -208,10 +208,7 @@ export function ProtocolCatalogPanel() {
           <SheetContent
             className="w-full gap-0 sm:max-w-xl"
             closeButtonLabel="关闭协议详情"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              opener.current?.focus();
-            }}
+            finalFocus={() => opener.current}
           >
             <SheetHeader className="shrink-0 border-b border-border pr-10">
               <SheetTitle>{detail.label} · 协议详情</SheetTitle>

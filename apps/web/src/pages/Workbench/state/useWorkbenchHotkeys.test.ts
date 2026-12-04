@@ -1,7 +1,9 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createElement, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { describe, expect, it, vi } from "vitest";
+import { ToolDock } from "../shell/ToolDock";
 import { isWorkbenchInputFocused, useWorkbenchHotkeys } from "./useWorkbenchHotkeys";
 import type { UseMaskEditorReturn } from "./useMaskEditor";
 import { isSamCandidateHotkeyBlocked } from "./hotkeys";
@@ -117,6 +119,30 @@ function makeMaskArgs(
 }
 
 describe("video tool admission", () => {
+  it("leaves tool letters with the focused scope group, not the canvas", async () => {
+    const user = userEvent.setup();
+    const requestVideoTool = vi.fn();
+    const requestScope = vi.fn();
+    const args = makeArgs({ videoMode: true, requestVideoTool });
+    renderHook(() => useWorkbenchHotkeys(args));
+    render(
+      createElement(ToolDock, {
+        tool: "select",
+        onSetTool: vi.fn(),
+        videoMode: true,
+        videoToolScope: "frame",
+        onSetVideoToolScope: requestScope,
+        onSetVideoTool: requestVideoTool,
+      }),
+    );
+    act(() => screen.getByRole("radio", { name: "单帧范围" }).focus());
+    await user.keyboard("bpmtv");
+    expect(requestVideoTool).not.toHaveBeenCalled();
+    expect(requestScope).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "b" });
+    expect(requestVideoTool.mock.calls).toEqual([["box"]]);
+  });
+
   it("flushes the active polygon stroke before Enter reads the existing draft", () => {
     let points: [number, number][] = [[0, 0]];
     const args = makeArgs({

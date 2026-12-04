@@ -66,7 +66,7 @@ describe("ContextToolbar", () => {
       expect(screen.queryByTestId("primary-toolbar")).toBeNull();
 
       await user.click(screen.getByRole("button", { name: "更多 示例 工具" }));
-      const panel = screen.getByTestId("primary-toolbar");
+      const panel = await screen.findByTestId("primary-toolbar");
       await whenFocused(panel);
       await user.tab();
       const fullPrompt = within(panel).getByRole("textbox", { name: "目标" });
@@ -95,8 +95,7 @@ describe("ContextToolbar", () => {
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
         if (this.dataset.testid === "closing-tool-capsule") return new DOMRect(10, 20, 100, 40);
-        if (this.hasAttribute("data-radix-popper-content-wrapper"))
-          return new DOMRect(300, 20, 600, 120);
+        if (this.dataset.testid === "closing-toolbar") return new DOMRect(300, 20, 600, 120);
         return new DOMRect();
       });
     try {
@@ -115,7 +114,7 @@ describe("ContextToolbar", () => {
       );
       await user.click(screen.getByRole("button", { name: "示例常用工具" }));
       await user.click(screen.getByRole("button", { name: "更多 示例 工具" }));
-      const panel = screen.getByTestId("closing-toolbar");
+      const panel = await screen.findByTestId("closing-toolbar");
       await waitFor(() => expect(panel).toHaveAttribute("data-motion-ready", "true"));
       panel.style.animationName = "toolbarCollapse";
       await user.click(screen.getByRole("button", { name: "收起" }));
@@ -205,8 +204,7 @@ describe("ContextToolbar", () => {
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
         if (this.dataset.testid === "geometry-tool-capsule") return new DOMRect(10, 20, 100, 40);
-        if (this.hasAttribute("data-radix-popper-content-wrapper"))
-          return new DOMRect(300, 20, 600, 120);
+        if (this.dataset.testid === "geometry-toolbar") return new DOMRect(300, 20, 600, 120);
         return new DOMRect();
       });
     try {
@@ -224,7 +222,7 @@ describe("ContextToolbar", () => {
       );
       await user.click(screen.getByRole("button", { name: "几何工具" }));
       await user.click(screen.getByRole("button", { name: "更多 几何 工具" }));
-      const panel = screen.getByTestId("geometry-toolbar");
+      const panel = await screen.findByTestId("geometry-toolbar");
       await waitFor(() => expect(panel).toHaveAttribute("data-motion-ready", "true"));
       expect(panel.style.getPropertyValue("--toolbar-from")).toBe(
         "translate(-290px, 0px) scale(0.16666666666666666, 0.3333333333333333)",
@@ -258,13 +256,13 @@ describe("ContextToolbar", () => {
     await user.click(screen.getByRole("button", { name: "点选" }));
     expect(choose).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "更多 示例 工具" }));
-    expect(screen.getByText("工具提供的内容")).toBeVisible();
+    expect(await screen.findByText("工具提供的内容")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "收起" }));
     expect(summary).toHaveFocus();
     expect(summary).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summary);
     await user.click(screen.getByRole("button", { name: "更多 示例 工具" }));
-    expect(screen.getByText("工具提供的内容")).toBeVisible();
+    expect(await screen.findByText("工具提供的内容")).toBeVisible();
   });
 
   it("keeps the expanded panel when a pointerdown lands inside a stacked modal dialog", async () => {
@@ -281,6 +279,7 @@ describe("ContextToolbar", () => {
           >
             {() => <p>工具提供的内容</p>}
           </ContextToolbar>
+          <button>画布外</button>
           <div role="alertdialog" data-modal>
             <button type="button">覆盖</button>
           </div>
@@ -290,10 +289,11 @@ describe("ContextToolbar", () => {
     render(<Owner />);
     await user.click(screen.getByRole("button", { name: "示例常用工具" }));
     await user.click(screen.getByRole("button", { name: "更多 示例 工具" }));
-    expect(screen.getByText("工具提供的内容")).toBeVisible();
+    expect(await screen.findByText("工具提供的内容")).toBeVisible();
     fireEvent.pointerDown(screen.getByRole("button", { name: "覆盖" }));
+    screen.getByRole("button", { name: "覆盖" }).focus();
     await waitFor(() => expect(screen.queryByTestId("guarded-toolbar")).not.toBeNull());
-    fireEvent.pointerDown(document.body);
+    screen.getByRole("button", { name: "画布外" }).focus();
     await waitFor(() => expect(screen.queryByTestId("guarded-toolbar")).toBeNull());
   });
 });

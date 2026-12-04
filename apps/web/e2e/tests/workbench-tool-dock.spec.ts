@@ -122,7 +122,7 @@ test("图片与视频在三种高度和原生页面缩放下保留全部工具�
           if (video) {
             for (const scope of ["frame", "track"] as const) {
               await page
-                .getByRole("button", {
+                .getByRole("radio", {
                   name: scope === "frame" ? "单帧范围" : "轨迹范围",
                   exact: true,
                 })

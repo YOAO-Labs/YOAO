@@ -29,7 +29,7 @@ import { Plus } from "lucide-react";
 import { TrainingError, TrainingLoading } from "../Training/TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Button as NavigationButton } from "@/components/shadcn/ui/button";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -758,12 +758,18 @@ function ModelsContent({
                 <Plus aria-hidden="true" />
                 从训练结果添加模型
               </Button>
-              <NavigationButton asChild variant="outline" size="sm">
-                <Link to={`/projects/${projectId}/learning/active-learning`}>主动学习人工选样</Link>
-              </NavigationButton>
-              <NavigationButton asChild variant="outline" size="sm">
-                <Link to={`/projects/${projectId}/learning/evaluations`}>逐样本评估与误差复查</Link>
-              </NavigationButton>
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                to={`/projects/${projectId}/learning/active-learning`}
+              >
+                主动学习人工选样
+              </Link>
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                to={`/projects/${projectId}/learning/evaluations`}
+              >
+                逐样本评估与误差复查
+              </Link>
             </>
           }
         />

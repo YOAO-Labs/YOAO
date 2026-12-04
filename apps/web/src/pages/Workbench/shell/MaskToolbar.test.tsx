@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactElement } from "react";
-import { act, fireEvent, render as renderComponent, screen } from "@testing-library/react";
+import { act, fireEvent, render as renderComponent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -10,13 +10,14 @@ import type { MaskInstanceOperationPreview, MaskOperationPreview } from "../stat
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import { MaskToolbar } from "./MaskToolbar";
 
-function render(element: ReactElement) {
+async function render(element: ReactElement) {
   const view = renderComponent(element);
   fireEvent(
     view.getByTestId("mask-tool-capsule"),
     new MouseEvent("pointerover", { bubbles: true, buttons: 0 }),
   );
   fireEvent.click(view.getByRole("button", { name: "更多 Mask 工具" }));
+  await view.findByTestId("mask-toolbar");
   return view;
 }
 
@@ -117,7 +118,7 @@ describe("MaskToolbar", () => {
     await user.click(screen.getByRole("button", { name: "橡皮" }));
     expect(props.onSetTool).toHaveBeenCalledWith("erase");
     await user.click(screen.getByRole("button", { name: "更多 Mask 工具" }));
-    const slider = screen.getByTestId("mask-radius-slider");
+    const slider = await screen.findByTestId("mask-radius-slider");
     fireEvent.change(slider, { target: { value: "24" } });
     expect(props.onSetRadius).toHaveBeenCalledWith(24);
     const seen: boolean[] = [];
@@ -160,27 +161,43 @@ describe("MaskToolbar", () => {
     expect(screen.queryByTestId("mask-toolbar")).toBeNull();
   });
 
+  it("高级工具不选中基础笔刷，方向键和点击各只请求一次基础工具", async () => {
+    const user = userEvent.setup();
+    const props = toolbarProps({}, { tool: "slice_mask" });
+    const view = await render(<MaskToolbar {...props} />);
+    await waitFor(() => expect(screen.getByTestId("mask-toolbar")).toHaveFocus());
+    expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+    const brush = screen.getByRole("radio", { name: "笔刷" });
+    act(() => brush.focus());
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "橡皮" })).toHaveFocus();
+    expect(props.onSetTool).toHaveBeenCalledTimes(1);
+    expect(props.onSetTool).toHaveBeenLastCalledWith("erase");
+    view.rerender(<MaskToolbar {...props} tool="erase" />);
+    expect(screen.getByRole("radio", { name: "橡皮" })).toBeChecked();
+    await user.click(brush);
+    expect(props.onSetTool).toHaveBeenCalledTimes(2);
+    expect(props.onSetTool).toHaveBeenLastCalledWith("brush");
+  });
+
   it("offers image slice only for a saved eligible source and changes only the pointer tool", async () => {
     const user = userEvent.setup();
     const props = toolbarProps({}, { sliceUnavailableReason: null });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
     await user.click(view.getByTitle("Mask 高级工具"));
-    await user.click(screen.getByRole("menuitem", { name: "直线切割为两个实例" }));
+    await user.click(await screen.findByRole("button", { name: "直线切割为两个实例" }));
     expect(props.onSetTool).toHaveBeenCalledWith("slice_mask");
     expect(props.onRunInstanceOperation).not.toHaveBeenCalled();
     view.rerender(<MaskToolbar {...props} sliceUnavailableReason="有活动子对象的 Mask 不能切割" />);
     await user.click(view.getByTitle("Mask 高级工具"));
-    expect(screen.getByRole("menuitem", { name: "直线切割为两个实例" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(await screen.findByRole("button", { name: "直线切割为两个实例" })).toBeDisabled();
     await user.keyboard("{Escape}");
     view.rerender(<MaskToolbar {...props} sliceUnavailableReason={undefined} />);
     await user.click(view.getByTitle("Mask 高级工具"));
-    expect(screen.queryByRole("menuitem", { name: "直线切割为两个实例" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "直线切割为两个实例" })).toBeNull();
   });
-  it("已保存时保留紧凑按钮和状态提示", () => {
-    const view = render(<MaskToolbar {...toolbarProps()} />);
+  it("已保存时保留紧凑按钮和状态提示", async () => {
+    const view = await render(<MaskToolbar {...toolbarProps()} />);
 
     expect(view.getByTestId("mask-toolbar").className).toContain("px-3");
     expect(view.getByTestId("mask-toolbar").className).toContain("py-3");
@@ -197,9 +214,9 @@ describe("MaskToolbar", () => {
     expect(view.getByRole("status")).toHaveTextContent("Enter 不新建标注或关键帧");
   });
 
-  it("普通脏稿只将保存和受保护退出交给 owner，保留笔画撤销重做", () => {
+  it("普通脏稿只将保存和受保护退出交给 owner，保留笔画撤销重做", async () => {
     const props = toolbarProps({ dirty: true, phase: "dirty" }, { canUndo: true, canRedo: true });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByText("未保存")).toBeVisible();
     fireEvent.click(view.getByTitle("撤销笔画 (Ctrl+Z)"));
@@ -213,14 +230,14 @@ describe("MaskToolbar", () => {
     expect(view.getByRole("status")).toHaveTextContent("保存、丢弃或继续编辑");
   });
 
-  it("普通错误通过唯一主动作恢复编辑，不展示另一个确认或重试按钮", () => {
+  it("普通错误通过唯一主动作恢复编辑，不展示另一个确认或重试按钮", async () => {
     const props = toolbarProps({
       dirty: true,
       phase: "error",
       canEdit: false,
       editBlockReason: "editor_error",
     });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByText("操作失败")).toBeVisible();
     fireEvent.click(view.getByRole("button", { name: "恢复编辑" }));
@@ -229,7 +246,7 @@ describe("MaskToolbar", () => {
     expect(view.queryByRole("button", { name: "重试" })).toBeNull();
   });
 
-  it("低内存时禁用编辑但允许保存已有像素草稿", () => {
+  it("低内存时禁用编辑但允许保存已有像素草稿", async () => {
     const props = toolbarProps(
       {
         dirty: true,
@@ -240,7 +257,7 @@ describe("MaskToolbar", () => {
       },
       { canUndo: true },
     );
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByTitle("撤销笔画 (Ctrl+Z)")).toBeDisabled();
     expect(view.getByText(/不可编辑：当前设备无法容纳可见分块/)).toBeVisible();
@@ -248,12 +265,12 @@ describe("MaskToolbar", () => {
     expect(props.onPrimaryAction).toHaveBeenCalledOnce();
   });
 
-  it("区域预览只保留一组应用和取消，继续显示变化指标与 pointer 工具", () => {
+  it("区域预览只保留一组应用和取消，继续显示变化指标与 pointer 工具", async () => {
     const props = toolbarProps(
       { operationPreview: regionPreview(), operationStatus: "preview" },
       { tool: "lasso_add" },
     );
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     fireEvent.click(view.getByTitle("橡皮 (E)"));
     expect(props.onSetTool).toHaveBeenCalledWith("erase");
@@ -267,14 +284,14 @@ describe("MaskToolbar", () => {
     expect(view.getByTestId("mask-primary-action").title).toContain("随后保存才会写入标注");
   });
 
-  it("空区域预览也交给共享主动作，工具栏不另建确认状态", () => {
+  it("空区域预览也交给共享主动作，工具栏不另建确认状态", async () => {
     const props = toolbarProps({
       dirty: true,
       phase: "dirty",
       operationPreview: regionPreview(0),
       operationStatus: "preview",
     });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     fireEvent.click(view.getByRole("button", { name: "应用区域预览" }));
     expect(props.onPrimaryAction).toHaveBeenCalledOnce();
@@ -282,12 +299,12 @@ describe("MaskToolbar", () => {
     expect(view.getByText(/面积 10→0/)).toBeVisible();
   });
 
-  it("实例预览的唯一主动作显示结果数和持久化含义", () => {
+  it("实例预览的唯一主动作显示结果数和持久化含义", async () => {
     const props = toolbarProps(
       { instanceOperationPreview: instancePreview(), operationStatus: "preview" },
       { instancePreviewDetail: "保留主对象，创建 1 个新实例" },
     );
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByText("1 个来源 → 2 个结果")).toBeVisible();
     expect(view.getByText("保留主对象，创建 1 个新实例")).toBeVisible();
@@ -298,7 +315,7 @@ describe("MaskToolbar", () => {
     expect(view.getByTestId("mask-primary-action").title).toContain("直接保存到当前任务");
   });
 
-  it("实例错误只展示 owner 允许的单一重试主动作", () => {
+  it("实例错误只展示 owner 允许的单一重试主动作", async () => {
     const props = toolbarProps({
       phase: "error",
       canEdit: false,
@@ -309,7 +326,7 @@ describe("MaskToolbar", () => {
       instanceCanRetry: true,
       instanceCanRefresh: true,
     });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByRole("alert")).toHaveTextContent("服务暂不可用");
     fireEvent.click(view.getByRole("button", { name: "重试实例提交" }));
@@ -318,7 +335,7 @@ describe("MaskToolbar", () => {
     expect(view.queryByRole("button", { name: "恢复编辑" })).toBeNull();
   });
 
-  it("实例预览被刷新清理后，错误态仍可通过主动作刷新范围", () => {
+  it("实例预览被刷新清理后，错误态仍可通过主动作刷新范围", async () => {
     const props = toolbarProps({
       phase: "error",
       canEdit: false,
@@ -326,7 +343,7 @@ describe("MaskToolbar", () => {
       instanceCommitError: "来源 Mask 已变更，草稿已保留",
       instanceCanRefresh: true,
     });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByRole("button", { name: "刷新范围" })).toBeEnabled();
     fireEvent.click(view.getByTestId("mask-primary-action"));
@@ -339,9 +356,9 @@ describe("MaskToolbar", () => {
     { instanceCommitting: true },
     { instanceRefreshing: true },
     { interactionFrozen: true },
-  ])("不可取消的处理阶段禁用唯一主次按钮：%j", (pending) => {
+  ])("不可取消的处理阶段禁用唯一主次按钮：%j", async (pending) => {
     const props = toolbarProps({ dirty: true, phase: "dirty", ...pending });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     const primary = view.getByTestId("mask-primary-action");
     const secondary = view.getByTestId("mask-secondary-action");
@@ -353,9 +370,9 @@ describe("MaskToolbar", () => {
     expect(props.onSecondaryAction).not.toHaveBeenCalled();
   });
 
-  it("计算中只有次动作可取消运算，不另显示取消按钮", () => {
+  it("计算中只有次动作可取消运算，不另显示取消按钮", async () => {
     const props = toolbarProps({ dirty: true, phase: "dirty", operationStatus: "computing" });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByTestId("mask-primary-action")).toBeDisabled();
     expect(view.getAllByRole("button", { name: "取消运算" })).toHaveLength(1);
@@ -364,14 +381,14 @@ describe("MaskToolbar", () => {
     expect(view.getByRole("status")).toHaveTextContent("保留已有像素草稿");
   });
 
-  it("运算失败保留错误说明，通过主动作恢复，不另显示关闭按钮", () => {
+  it("运算失败保留错误说明，通过主动作恢复，不另显示关闭按钮", async () => {
     const props = toolbarProps({
       dirty: true,
       phase: "dirty",
       operationStatus: "error",
       operationError: new Error("预览超出资源预算"),
     });
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.getByRole("alert")).toHaveTextContent("预览超出资源预算");
     fireEvent.click(view.getByRole("button", { name: "恢复编辑" }));
@@ -379,7 +396,7 @@ describe("MaskToolbar", () => {
     expect(view.queryByRole("button", { name: "关闭" })).toBeNull();
   });
 
-  it("未解决实例不能显示提交动作，保留受影响对象明细", () => {
+  it("未解决实例不能显示提交动作，保留受影响对象明细", async () => {
     const props = toolbarProps(
       {
         phase: "error",
@@ -399,16 +416,16 @@ describe("MaskToolbar", () => {
         ],
       },
     );
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
 
     expect(view.queryByRole("button", { name: "提交 2 个实例" })).toBeNull();
     expect(view.getByText("12345678·v7·12px·未解决")).toBeVisible();
     expect(view.getByRole("alert")).toHaveTextContent("1 个对象未解决");
   });
 
-  it("只有普通像素保存阶段允许保存并传播", () => {
+  it("只有普通像素保存阶段允许保存并传播", async () => {
     const onCommitAndPropagate = vi.fn();
-    const view = render(
+    const view = await render(
       <MaskToolbar {...toolbarProps({ dirty: true, phase: "dirty" }, { onCommitAndPropagate })} />,
     );
     fireEvent.click(view.getByRole("button", { name: "保存并传播" }));
@@ -432,7 +449,7 @@ describe("MaskToolbar", () => {
   it("高级菜单继续复用形态学和实例 runner，并让背景快捷键让位", async () => {
     const props = toolbarProps();
     const user = userEvent.setup();
-    const view = render(<MaskToolbar {...props} />);
+    const view = await render(<MaskToolbar {...props} />);
     const trigger = view.getByTitle("Mask 高级工具");
     const seen: boolean[] = [];
     const onKey = (event: KeyboardEvent) => {
@@ -442,7 +459,9 @@ describe("MaskToolbar", () => {
     try {
       trigger.focus();
       await user.keyboard("{Enter}");
-      expect(screen.getByRole("menu")).toHaveAttribute("data-workbench-tool-menu");
+      expect(await screen.findByRole("dialog", { name: "Mask 高级工具" })).toHaveAttribute(
+        "data-workbench-tool-menu",
+      );
       await user.keyboard("{Escape}");
       expect(seen).toEqual([true, true]);
     } finally {
@@ -450,7 +469,7 @@ describe("MaskToolbar", () => {
     }
 
     await user.click(trigger);
-    await user.click(screen.getByRole("menuitem", { name: "膨胀" }));
+    await user.click(await screen.findByRole("button", { name: "膨胀" }));
     expect(props.onRunOperation).toHaveBeenCalledWith("dilate", {
       type: "morphology",
       operation: "dilate",
@@ -458,7 +477,7 @@ describe("MaskToolbar", () => {
       radius: 1,
     });
     await user.click(trigger);
-    await user.click(screen.getByRole("menuitem", { name: "拆分全部组件（保留最大）" }));
+    await user.click(await screen.findByRole("button", { name: "拆分全部组件（保留最大）" }));
     expect(props.onRunInstanceOperation).toHaveBeenCalledWith("split_components", {
       type: "split_components",
       keep: "largest",
@@ -469,14 +488,14 @@ describe("MaskToolbar", () => {
   it("合并菜单继续显式区分替换与保留来源", async () => {
     const onPrepareJoin = vi.fn();
     const user = userEvent.setup();
-    const view = render(
+    const view = await render(
       <MaskToolbar {...toolbarProps({}, { canPrepareJoin: true, onPrepareJoin })} />,
     );
 
     await user.click(view.getByTitle("Mask 高级工具"));
-    await user.click(screen.getByRole("menuitem", { name: "合并已选 Mask（替换来源）" }));
+    await user.click(await screen.findByRole("button", { name: "合并已选 Mask（替换来源）" }));
     await user.click(view.getByTitle("Mask 高级工具"));
-    await user.click(screen.getByRole("menuitem", { name: "合并为副本（保留来源）" }));
+    await user.click(await screen.findByRole("button", { name: "合并为副本（保留来源）" }));
     expect(onPrepareJoin).toHaveBeenNthCalledWith(1, "replace_sources");
     expect(onPrepareJoin).toHaveBeenNthCalledWith(2, "preserve_sources");
   });

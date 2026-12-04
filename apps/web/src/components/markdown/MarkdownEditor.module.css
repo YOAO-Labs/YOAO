@@ -282,18 +282,9 @@
   color: var(--mdx-editor-foreground);
 }
 
-.linkAnchor {
-  position: fixed;
-  top: var(--link-anchor-top);
-  left: var(--link-anchor-left);
-  width: var(--link-anchor-width);
-  height: var(--link-anchor-height);
-  pointer-events: none;
-}
-
 .linkPopover {
   z-index: var(--sc-z-popover);
-  max-width: min(24rem, var(--radix-popover-content-available-width));
+  max-width: min(24rem, var(--available-width));
   border: 1px solid var(--sc-border);
   border-radius: var(--sc-radius);
   background: var(--sc-popover);

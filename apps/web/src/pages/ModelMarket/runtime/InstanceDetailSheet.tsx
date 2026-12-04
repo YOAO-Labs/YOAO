@@ -68,7 +68,7 @@ export function InstanceDetailSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-2xl">
+      <SheetContent className="w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-2xl">
         <SheetHeader className="border-b border-border">
           <div className="flex items-center gap-2">
             <SheetTitle className="text-base">{member.name}</SheetTitle>

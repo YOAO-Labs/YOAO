@@ -60,8 +60,8 @@ async function beginEdit(page: Page, annotationId: string) {
 }
 async function chooseAdvanced(page: Page, name: string) {
   await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
-  await page.getByRole("menuitem", { name, exact: true }).click();
-  await expect(page.getByRole("menu")).toBeHidden();
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toBeHidden();
 }
 async function primaryKey(page: Page, key = "Enter") {
   await closeMaskSettings(page);
@@ -204,7 +204,7 @@ test.describe("Mask phase primary actions", () => {
 
     await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
     await page.getByLabel("组件与孔洞面积阈值").fill("100000");
-    await page.getByRole("menuitem", { name: /去除小组件/ }).click();
+    await page.getByRole("button", { name: /去除小组件/ }).click();
     await expect(page.getByTestId("mask-primary-action")).toHaveText("应用区域预览");
     for (const via of ["button", "keyboard"]) {
       if (via === "button") await page.getByTestId("mask-primary-action").click();

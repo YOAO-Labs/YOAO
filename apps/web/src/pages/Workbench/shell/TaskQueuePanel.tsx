@@ -1,4 +1,4 @@
-import { Switch } from "@/components/shadcn/ui/switch";
+import { WorkbenchSwitch } from "../components/WorkbenchSwitch";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
@@ -490,7 +490,7 @@ export function TaskQueuePanel({
                   continuousCreationDisabled && "cursor-not-allowed opacity-50",
                 )}
               >
-                <Switch
+                <WorkbenchSwitch
                   size="sm"
                   checked={continuousCreation.enabled}
                   onCheckedChange={continuousCreation.onEnabledChange}

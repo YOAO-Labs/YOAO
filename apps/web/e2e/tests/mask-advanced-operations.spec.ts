@@ -153,14 +153,14 @@ async function openAdvanced(page: Page): Promise<void> {
 
 async function chooseAdvanced(page: Page, name: string | RegExp): Promise<void> {
   await openAdvanced(page);
-  await page.getByRole("menuitem", { name }).click();
-  await expect(page.locator('[role="menu"]:visible')).toHaveCount(0);
+  await page.getByRole("button", { name }).click();
+  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
 }
 
 async function chooseAdvancedRadio(page: Page, name: string): Promise<void> {
   await openAdvanced(page);
-  await page.getByRole("menuitemradio", { name }).click();
-  await expect(page.locator('[role="menu"]:visible')).toHaveCount(0);
+  await page.getByRole("radio", { name }).click();
+  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
 }
 
 async function applyPreview(page: Page): Promise<void> {
@@ -413,10 +413,10 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     const toolbar = page.getByTestId("mask-toolbar");
     await expect(toolbar).toContainText("就绪", { timeout: 15_000 });
     await openAdvanced(page);
-    const joinItem = page.getByRole("menuitem", { name: "合并为副本（保留来源）" });
+    const joinItem = page.getByRole("button", { name: "合并为副本（保留来源）" });
     await expect(joinItem).toBeEnabled();
     await joinItem.click();
-    await expect(page.locator('[role="menu"]:visible')).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
     await expect(toolbar).toContainText("2 个来源 → 1 个结果");
     await expect(toolbar).toContainText("保留 2 个来源");
     const joined = waitForApiWrite(

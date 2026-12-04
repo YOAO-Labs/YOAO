@@ -15,22 +15,6 @@ vi.mock("@/components/ui/Toast", () => ({
   useToastStore: (selector: (state: { push: typeof pushToast }) => unknown) =>
     selector({ push: pushToast }),
 }));
-vi.mock("@/components/ui/Modal", () => ({
-  Modal: ({
-    open,
-    title,
-    children,
-  }: {
-    open: boolean;
-    title: string;
-    children: React.ReactNode;
-  }) =>
-    open ? (
-      <div role="dialog" aria-label={title}>
-        {children}
-      </div>
-    ) : null,
-}));
 vi.mock("./TrackOperationsPanel", () => ({
   TrackOperationsPanel: () => (
     <section aria-label="3D 轨迹生命周期">统一管理身份、存在区间和帧成员</section>
@@ -100,7 +84,7 @@ describe("CrossFrameJobCenter", () => {
   it("submits explicit selected scope, direction, range, and conflict policy", async () => {
     renderCenter();
 
-    fireEvent.click(screen.getByRole("button", { name: "启动任务" }));
+    fireEvent.click(await screen.findByRole("button", { name: "启动任务" }));
 
     await waitFor(() =>
       expect(api.createCrossFrame).toHaveBeenCalledWith("task-12", {
@@ -115,19 +99,19 @@ describe("CrossFrameJobCenter", () => {
     );
   });
 
-  it("requires an explicit valid scope and blocks writes in read-only mode", () => {
+  it("requires an explicit valid scope and blocks writes in read-only mode", async () => {
     renderCenter({ selectedAnnotationIds: [], boxCount: 0, readOnly: true });
 
-    expect(screen.getByRole("radio", { name: /已选择对象/ })).toBeDisabled();
+    expect(await screen.findByRole("radio", { name: /已选择对象/ })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /当前帧全部框/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "启动任务" })).toBeDisabled();
     expect(screen.getByText("当前任务只读，不能启动写任务。")).toBeTruthy();
   });
 
-  it("caps one job at 500 source boxes", () => {
+  it("caps one job at 500 source boxes", async () => {
     renderCenter({ selectedAnnotationIds: [], boxCount: 501 });
 
-    expect(screen.getByText(/单个任务最多传播 500 个 3D 框/)).toBeTruthy();
+    expect(await screen.findByText(/单个任务最多传播 500 个 3D 框/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "启动任务" })).toBeDisabled();
   });
 

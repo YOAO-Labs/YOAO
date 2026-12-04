@@ -1,17 +1,8 @@
-import { ToggleGroup, ToggleGroupItem } from "@/components/shadcn/ui/toggle-group";
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { Fragment, lazy, useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from "@/components/shadcn/ui/dropdown-menu";
+import { DeferredPopup } from "@/components/ui/DeferredPopup";
 import { ALL_TOOLS, type CanvasTool, type ToolId } from "../stage/tools";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
 import type { ThreeDTool, VideoTool } from "../state/useWorkbenchState";
@@ -251,7 +242,7 @@ function unitForThreeDTool(tool: ThreeDTool): string | null {
 
 const cn = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
 
-interface DockTool extends ToolDockEntry {
+export interface DockTool extends ToolDockEntry {
   label: string;
   icon: IconName;
   description: string;
@@ -261,15 +252,7 @@ interface DockTool extends ToolDockEntry {
   onSelect: () => void;
 }
 
-const GROUP_LABELS: Record<ToolDockEntry["group"], string> = {
-  select: "选择",
-  draw: "绘制",
-  ai: "AI 工具",
-  view: "视图",
-  frame: "单帧工具",
-  sam: "SAM 工具",
-  track: "轨迹工具",
-};
+const ToolDockMenu = lazy(() => import("./ToolDockMenu"));
 
 const IMAGE_TOOL_COMMAND: Partial<Record<ToolId, string>> = {
   select: "image.tool.select",
@@ -309,7 +292,8 @@ function AdaptiveToolDock({
   const measureRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const lastFocusedId = useRef<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [menuFocus, setMenuFocus] = useState<"first" | "last" | null>(null);
+  const menuId = useId();
   const [geometry, setGeometry] = useState<{ height: number; metrics: ToolDockMetrics } | null>(
     null,
   );
@@ -367,8 +351,9 @@ function AdaptiveToolDock({
   useLayoutEffect(() => {
     if (signature === previousSignature.current) return;
     previousSignature.current = signature;
-    if (open) {
-      setOpen(false);
+    if (menuFocus) {
+      setMenuFocus(null);
+      restoreFocus();
     } else if (
       lastFocusedId.current &&
       !(lastFocusedId.current === "more"
@@ -518,77 +503,45 @@ function AdaptiveToolDock({
         ))
       )}
       {overflowTools.length > 0 && (
-        <DropdownMenu open={open} onOpenChange={setOpen}>
-          <DropdownMenuTrigger asChild>
-            <button
-              ref={moreRef}
-              type="button"
-              aria-label="更多工具"
-              title="更多工具"
-              data-testid="tool-dock-more"
-              data-workbench-tool-menu-trigger
-              data-workbench-video-tool-command={video ? "" : undefined}
-              data-tool-dock-entry="more"
-              className={cn(TOOL_BTN_CLASS, TOOL_BTN_IDLE, TOOL_BTN_HOVER)}
-            >
-              <Icon name="more" size={17} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            side="right"
-            align="start"
-            collisionPadding={8}
-            data-workbench-tool-menu
-            data-workbench-video-tool-command={video ? "" : undefined}
+        <>
+          <button
+            ref={moreRef}
+            type="button"
             aria-label="更多工具"
-            data-testid="tool-dock-menu"
-            className="z-overlay-high w-64 data-[state=open]:animate-none data-[state=closed]:animate-none"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              restoreFocus();
+            title="更多工具"
+            aria-haspopup="menu"
+            aria-expanded={menuFocus !== null}
+            aria-controls={menuFocus ? menuId : undefined}
+            data-testid="tool-dock-more"
+            data-workbench-tool-menu-trigger
+            data-workbench-video-tool-command={video ? "" : undefined}
+            data-tool-dock-entry="more"
+            className={cn(TOOL_BTN_CLASS, TOOL_BTN_IDLE, TOOL_BTN_HOVER)}
+            onClick={() => setMenuFocus(menuFocus ? null : "first")}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                setMenuFocus(event.key === "ArrowUp" ? "last" : "first");
+              }
             }}
           >
-            <DropdownMenuRadioGroup value={activeId}>
-              {overflowTools.map((tool, index) => (
-                <Fragment key={tool.id}>
-                  {(index === 0 || overflowTools[index - 1].group !== tool.group) && (
-                    <>
-                      {index > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuLabel className="text-sm text-muted-foreground">
-                        {GROUP_LABELS[tool.group]}
-                      </DropdownMenuLabel>
-                    </>
-                  )}
-                  <DropdownMenuRadioItem
-                    value={tool.id}
-                    disabled={!!tool.disabledReason}
-                    aria-label={tool.label}
-                    aria-describedby={
-                      tool.disabledReason ? `dock-tool-reason-${tool.id}` : undefined
-                    }
-                    data-testid={`tool-overflow-item-${tool.id}`}
-                    data-workbench-video-tool-command={video ? "" : undefined}
-                    onSelect={tool.onSelect}
-                  >
-                    <Icon name={tool.icon} size={16} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block">{tool.label}</span>
-                      {tool.disabledReason && (
-                        <span
-                          id={`dock-tool-reason-${tool.id}`}
-                          className="block text-sm text-muted-foreground"
-                        >
-                          {tool.disabledReason}
-                        </span>
-                      )}
-                    </span>
-                    {tool.hotkey && <DropdownMenuShortcut>{tool.hotkey}</DropdownMenuShortcut>}
-                  </DropdownMenuRadioItem>
-                </Fragment>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <Icon name="more" size={17} />
+          </button>
+          {menuFocus && (
+            <DeferredPopup cancel={() => setMenuFocus(null)} trigger={moreRef.current}>
+              <ToolDockMenu
+                id={menuId}
+                trigger={moreRef.current}
+                initialFocus={menuFocus}
+                tools={overflowTools}
+                activeId={activeId}
+                video={video}
+                onClose={() => setMenuFocus(null)}
+              />
+            </DeferredPopup>
+          )}
+        </>
       )}
     </div>
   );
@@ -706,10 +659,12 @@ export function ToolDock({
     );
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
-        <ToggleGroup
-          type="single"
+        <SegmentedControl
           orientation="vertical"
           value={scope}
+          onValueChange={(next) => {
+            if (next !== null) onSetVideoToolScope?.(next);
+          }}
           disabled={!onSetVideoToolScope}
           aria-label="视频作用范围"
           data-testid="video-tool-scope"
@@ -717,18 +672,17 @@ export function ToolDock({
           className="mx-auto shrink-0"
         >
           {(["frame", "track"] as const).map((targetScope) => (
-            <ToggleGroupItem
+            <SegmentedControlItem
               key={targetScope}
               value={targetScope}
               aria-label={targetScope === "frame" ? "单帧范围" : "轨迹范围"}
               data-workbench-video-tool-command
-              onClick={() => onSetVideoToolScope?.(targetScope)}
               className="h-7 w-9 px-1"
             >
               {targetScope === "frame" ? "单帧" : "轨迹"}
-            </ToggleGroupItem>
+            </SegmentedControlItem>
           ))}
-        </ToggleGroup>
+        </SegmentedControl>
         <div className="min-h-0 flex-1">
           <AdaptiveToolDock tools={scopedTools} activeId={videoTool} video />
         </div>

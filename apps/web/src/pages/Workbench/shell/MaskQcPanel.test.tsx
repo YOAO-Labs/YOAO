@@ -261,7 +261,7 @@ describe("MaskQcPanel", () => {
     const view = render(<MaskQcPanel {...props()} />);
     fireEvent.click(screen.getByRole("checkbox", { name: "选择修复 小孤岛" }));
     fireEvent.click(screen.getByRole("button", { name: "预览批量修复" }));
-    expect(screen.getByTestId("mask-repair-sheet")).toHaveAttribute("data-open", "true");
+    expect(await screen.findByTestId("mask-repair-sheet")).toHaveAttribute("data-open", "true");
 
     mocks.useIssues.mockReturnValue({
       data: { pages: [{ items: [issue({ id: "issue-2" })], next_cursor: null }] },

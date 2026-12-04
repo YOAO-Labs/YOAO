@@ -17,6 +17,11 @@ export function isWorkbenchInteractionBlocked(event: Event): boolean {
       if (target.matches("[data-workbench-video-tool-command]")) {
         return (
           !(event instanceof KeyboardEvent) ||
+          (target.getAttribute("role") === "radio" &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            /^[a-z]$/i.test(event.key)) ||
           ["Enter", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(
             event.key,
           )
@@ -28,7 +33,7 @@ export function isWorkbenchInteractionBlocked(event: Event): boolean {
       );
     }) ||
     document.querySelector(
-      '[data-workbench-settings][data-state="open"], [data-workbench-guide][data-state="open"], [data-workbench-hotkeys][data-state="open"], [data-workbench-tool-menu][data-state="open"], [data-workbench-tool-menu-trigger][data-state="open"], [data-workbench-video-tool-confirm][data-state="open"], [data-workbench-discussion][data-state="open"], [data-workbench-issue-create][data-state="open"], [data-workbench-polygon-slice][data-state="open"], [data-shell-popover], [data-modal][data-state="open"]',
+      '[data-modal][data-open], [data-workbench-tool-menu][data-open], [data-workbench-tool-menu-trigger][aria-expanded="true"], [data-workbench-discussion][data-state="open"], [data-workbench-issue-create][data-state="open"], [data-workbench-polygon-slice][data-state="open"], [data-shell-popover]',
     ) !== null
   );
 }

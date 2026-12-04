@@ -61,7 +61,7 @@ it.each([
 ])("closed menu trigger handles %s without swallowing other canvas shortcuts", (key, blocked) => {
   const trigger = document.createElement("button");
   trigger.dataset.workbenchToolMenuTrigger = "";
-  trigger.dataset.state = "closed";
+  trigger.setAttribute("aria-expanded", "false");
   document.body.append(trigger);
   const check = vi.fn((event: Event) => expect(isWorkbenchInteractionBlocked(event)).toBe(blocked));
   trigger.addEventListener("keydown", check);
@@ -70,22 +70,33 @@ it.each([
 });
 
 describe.each([
-  "workbenchSettings",
-  "workbenchGuide",
-  "workbenchToolMenu",
-  "workbenchVideoToolConfirm",
-  "workbenchIssueCreate",
-  "workbenchDiscussion",
-])("workbench %s interaction boundary", (marker) => {
+  ["workbenchToolMenu", "data-open", ""],
+  ["workbenchToolMenuTrigger", "aria-expanded", "true"],
+  ["workbenchSettings", "data-modal", ""],
+  ["workbenchGuide", "data-modal", ""],
+  ["workbenchHotkeys", "data-modal", ""],
+  ["workbenchIssueCreate", "data-state", "open"],
+  ["workbenchDiscussion", "data-state", "open"],
+])("workbench %s interaction boundary", (marker, attribute, value) => {
+  function setOpen(element: Element, open: boolean) {
+    if (attribute === "data-modal") {
+      element.setAttribute(attribute, "");
+      element.toggleAttribute("data-open", open);
+    } else if (open) {
+      element.setAttribute(attribute, value);
+    } else {
+      element.removeAttribute(attribute);
+    }
+  }
   it("blocks background events only while the marker is open", () => {
     const settings = document.createElement("div");
     settings.dataset[marker] = "";
-    settings.dataset.state = "open";
+    setOpen(settings, true);
     document.body.append(settings);
     const event = new KeyboardEvent("keydown", { key: "Delete" });
 
     expect(isWorkbenchInteractionBlocked(event)).toBe(true);
-    settings.dataset.state = "closed";
+    setOpen(settings, false);
     expect(isWorkbenchInteractionBlocked(event)).toBe(false);
     settings.remove();
     expect(isWorkbenchInteractionBlocked(event)).toBe(false);
@@ -96,12 +107,12 @@ describe.each([
     (type) => {
       const settings = document.createElement("div");
       settings.dataset[marker] = "";
-      settings.dataset.state = "open";
+      setOpen(settings, true);
       const button = document.createElement("button");
       settings.append(button);
       document.body.append(settings);
       button.addEventListener(type, () => {
-        settings.dataset.state = "closed";
+        setOpen(settings, false);
         settings.remove();
       });
       const background = vi.fn((event: Event) => {
@@ -121,7 +132,7 @@ describe("decision dialog modal boundary", () => {
   it("an open decision dialog blocks canvas shortcuts through its data-modal marker", () => {
     const content = document.createElement("div");
     content.setAttribute("data-modal", "");
-    content.setAttribute("data-state", "open");
+    content.setAttribute("data-open", "");
     content.setAttribute("role", "alertdialog");
     const option = document.createElement("button");
     content.append(option);
@@ -137,7 +148,7 @@ describe("decision dialog modal boundary", () => {
       true,
     );
 
-    content.dataset.state = "closed";
+    content.removeAttribute("data-open");
     expect(isWorkbenchInteractionBlocked(new KeyboardEvent("keydown", { key: "Delete" }))).toBe(
       false,
     );
@@ -158,7 +169,7 @@ it.each([
   ["m", false],
   ["Escape", false],
 ])(
-  "video scope controls retain native %s while ordinary tool shortcuts remain available",
+  "plain video tool buttons retain native %s while ordinary tool shortcuts remain available",
   (key, blocked) => {
     const control = document.createElement("button");
     control.dataset.workbenchVideoToolCommand = "";

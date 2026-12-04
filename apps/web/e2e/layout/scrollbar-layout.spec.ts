@@ -23,6 +23,16 @@ async function toggle(page: Page, long: boolean) {
   await expect(button).toHaveAttribute("aria-pressed", String(long));
 }
 
+async function scrollAt(page: Page, x: number, y: number) {
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 300);
+  await page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    return promise;
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
@@ -56,6 +66,29 @@ test("native panels and textareas keep content width when scrolling starts and s
   }
 });
 
+test("the custom viewport scrolls by keyboard and by dragging its thumb", async ({ page }) => {
+  await page.goto(fixture);
+  await toggle(page, true);
+  const viewport = page.locator('[data-slot="scroll-area-viewport"]');
+  const scrollTop = () => viewport.evaluate((node) => node.scrollTop);
+  await viewport.press("PageDown");
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  await viewport.press("Home");
+  await expect.poll(scrollTop).toBe(0);
+  await viewport.hover();
+  const thumb = page.locator('[data-slot="scroll-area-thumb"]');
+  await expect(thumb).toBeVisible();
+  const box = await thumb.boundingBox();
+  if (!box) throw new Error("Scrollbar thumb is not visible");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+});
+
 test("horizontal and custom scrollbar surfaces keep their full width", async ({ page }) => {
   await page.goto(fixture);
   const overlay = page.locator('[data-slot="scroll-area-viewport"]');
@@ -81,7 +114,6 @@ test("standalone document width stays stable with root scrolling and modal scrol
 }) => {
   await page.goto(`${fixture}?surface=document`);
   const document = page.getByTestId("document");
-  const body = page.locator("body");
   const dialog = page.getByRole("dialog");
   await expect(document).toBeVisible();
   const before = await geometry(document);
@@ -90,7 +122,7 @@ test("standalone document width stays stable with root scrolling and modal scrol
   expect((await geometry(document)).x).toBe(before.x);
   await toggle(page, false);
   await page.getByRole("button", { name: "打开弹窗", exact: true }).click();
-  await expect(body).toHaveAttribute("data-scroll-locked", "1");
+  await expect(dialog).toBeVisible();
   expect((await geometry(document)).width).toBe(before.width);
   expect((await geometry(document)).x).toBe(before.x);
   const modalBefore = await geometry(page.getByTestId("modal-content"));
@@ -99,16 +131,19 @@ test("standalone document width stays stable with root scrolling and modal scrol
     "aria-pressed",
     "true",
   );
+  await scrollAt(page, 2, 2);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect((await geometry(page.getByTestId("modal-content"))).clientWidth).toBe(
     modalBefore.clientWidth,
   );
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(body).not.toHaveAttribute("data-scroll-locked");
+  await scrollAt(page, 2, 2);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   expect((await geometry(document)).width).toBe(before.width);
   expect((await geometry(document)).x).toBe(before.x);
   await page.getByRole("button", { name: "打开弹窗", exact: true }).click();
-  await expect(body).toHaveAttribute("data-scroll-locked", "1");
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
   expect((await geometry(document)).width).toBe(before.width);
   expect((await geometry(document)).x).toBe(before.x);
@@ -138,11 +173,19 @@ for (const surface of ["shell", "workbench"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
     if (canvasBefore) expect(await geometry(page.getByTestId("canvas"))).toEqual(canvasBefore);
     await page.getByRole("button", { name: "打开弹窗", exact: true }).click();
-    await expect(page.locator("body")).toHaveAttribute("data-scroll-locked", "1");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    const rect = await panel.boundingBox();
+    if (!rect) throw new Error("背景面板不可见");
+    const x = rect.x + rect.width - 8;
+    const y = rect.y + rect.height / 2;
+    await scrollAt(page, x, y);
+    expect(await panel.evaluate((element) => element.scrollTop)).toBe(0);
     expect((await geometry(panel)).clientWidth).toBe(before.clientWidth);
     if (canvasBefore) expect(await geometry(page.getByTestId("canvas"))).toEqual(canvasBefore);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
+    await scrollAt(page, x, y);
+    await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     await toggle(page, false);
     expect((await geometry(panel)).clientWidth).toBe(before.clientWidth);
   });

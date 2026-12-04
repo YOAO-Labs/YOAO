@@ -191,7 +191,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-32 max-w-full shrink-0 rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1000px]:hidden"
+      className="h-7 w-32 max-w-full shrink-0 rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -302,7 +302,7 @@ export function Topbar({
                 <TaskParticipantAvatars task={task} />
               </div>
             )}
-            {videoSegmentSelect}
+            <span className="contents @max-[1000px]:hidden">{videoSegmentSelect}</span>
           </div>
           <span className="shrink-0 w-px h-4 bg-border @max-[700px]:hidden" />
           <Button
@@ -332,12 +332,13 @@ export function Topbar({
               <Button
                 variant="danger"
                 size="sm"
-                onClick={onReject}
-                disabled={isRejecting || !onReject}
+                onClick={isRejecting ? undefined : onReject}
+                disabled={!onReject && !isRejecting}
+                aria-disabled={isRejecting || undefined}
                 aria-label="退回"
                 data-testid="review-reject"
                 title="退回 (R)"
-                className={TOPBAR_BTN_CLASS}
+                className={`${TOPBAR_BTN_CLASS} aria-disabled:opacity-50`}
               >
                 <Icon name="x" size={12} />
                 <span className="@max-[1000px]:hidden">退回</span>
@@ -414,14 +415,13 @@ export function Topbar({
             {smartItems.length > 0 && (
               <DropdownMenu
                 items={smartItems}
-                trigger={({ toggle, ref, open }) => (
+                trigger={(trigger) => (
                   <Button
-                    ref={ref}
+                    {...trigger}
                     variant="ghost"
                     size="sm"
-                    onClick={toggle}
                     title="智能切题 (N / U)"
-                    className={cn(TOPBAR_ICON_BTN_CLASS, open && "bg-muted")}
+                    className={cn(TOPBAR_ICON_BTN_CLASS, trigger["aria-expanded"] && "bg-muted")}
                   >
                     <Icon name="wandSparkles" size={13} />
                   </Button>
@@ -566,17 +566,14 @@ export function Topbar({
                   ? [{ id: "settings", label: "工作台设置", onSelect: onOpenWorkbenchSettings }]
                   : []),
               ]}
-              trigger={({ ref, toggle, open }) => (
+              trigger={(trigger) => (
                 <Button
-                  ref={ref}
+                  {...trigger}
                   size="sm"
                   variant="ghost"
-                  className={cn(TOPBAR_ICON_BTN_CLASS, open && "bg-muted")}
+                  className={cn(TOPBAR_ICON_BTN_CLASS, trigger["aria-expanded"] && "bg-muted")}
                   title="更多工具"
                   aria-label="更多工具"
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  onClick={toggle}
                 >
                   <Icon name="more" size={14} />
                 </Button>

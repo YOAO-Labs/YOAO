@@ -2,12 +2,13 @@ import { fireEvent, render as rtlRender, screen, within } from "@testing-library
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-function render(ui: Parameters<typeof rtlRender>[0]) {
+async function render(ui: Parameters<typeof rtlRender>[0]) {
   const result = rtlRender(ui);
   const trigger = screen.queryByTestId("interactive-settings-trigger");
   if (trigger) {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    await screen.findByTestId("interactive-toolbar");
   }
   return result;
 }
@@ -126,9 +127,9 @@ describe("InteractiveToolBar layers", () => {
     },
   );
 
-  it("hides Mask persistence options for a box-only exemplar session without changing its stored value", () => {
+  it("hides Mask persistence options for a box-only exemplar session without changing its stored value", async () => {
     const base = configuredProps();
-    render(<InteractiveToolBar {...base} exemplarOutputMode="box" />);
+    await render(<InteractiveToolBar {...base} exemplarOutputMode="box" />);
     expect(screen.queryByTestId("single-frame-output-geometry-select")).toBeNull();
     expect(base.onSetSingleFrameOutputGeometry).not.toHaveBeenCalled();
     expect(screen.getByTestId("exemplar-output-mode-select")).toHaveValue("box");
@@ -201,15 +202,16 @@ describe("InteractiveToolBar layers", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
-  it("preserves owner values when closing settings, but resets presentation for a new session", () => {
+  it("preserves owner values when closing settings, but resets presentation for a new session", async () => {
     const base = configuredProps();
-    const view = render(<InteractiveToolBar {...base} presentationKey="task:frame-1" />);
+    const view = await render(<InteractiveToolBar {...base} presentationKey="task:frame-1" />);
     fireEvent.click(screen.getByTestId("interactive-toolbar-advanced-toggle"));
     fireEvent.click(screen.getByRole("button", { name: "收起 AI 设置" }));
     fireEvent.click(screen.getByTestId("interactive-settings-trigger"));
     expect(screen.getByRole("textbox", { name: "示例叠加文本" })).toHaveValue("car");
     fireEvent.click(screen.getByTestId("interactive-settings-trigger"));
     fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    await screen.findByTestId("interactive-toolbar");
     expect(screen.getByTestId("interactive-toolbar-advanced")).toBeVisible();
     expect(screen.getByTestId("ai-variant-size")).toHaveValue("small");
     view.rerender(<InteractiveToolBar {...base} presentationKey="task:frame-2" />);
@@ -229,7 +231,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.queryByRole("button", { name: "提交为原生 Mask" })).toBeNull();
     expect(base.onSetSingleFrameOutputGeometry).not.toHaveBeenCalled();
   });
-  it("edits and resets exemplar confidence from the hover capsule without losing it in full settings", () => {
+  it("edits and resets exemplar confidence from the hover capsule without losing it in full settings", async () => {
     const base = configuredProps();
     function Controlled() {
       const [threshold, setThreshold] = useState<number | null>(null);
@@ -251,6 +253,7 @@ describe("InteractiveToolBar layers", () => {
     });
     expect(base.onSetExemplarThreshold).toHaveBeenCalledWith(0.75);
     fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    await screen.findByTestId("interactive-toolbar");
     fireEvent.click(screen.getByTestId("interactive-toolbar-advanced-toggle"));
     expect(screen.getByRole("slider", { name: "示例召回阈值" })).toHaveValue("0.75");
     const close = screen.getByRole("button", { name: "收起 AI 设置" });
@@ -262,8 +265,8 @@ describe("InteractiveToolBar layers", () => {
     expect(base.onSetExemplarThreshold).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps prompt inputs visible while configuration starts folded", () => {
-    render(<InteractiveToolBar {...configuredProps()} />);
+  it("keeps prompt inputs visible while configuration starts folded", async () => {
+    await render(<InteractiveToolBar {...configuredProps()} />);
 
     expect(screen.getByTestId("interactive-toolbar")).toHaveAttribute(
       "data-workbench-context-toolbar",
@@ -282,7 +285,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.getByTestId("exemplar-threshold")).not.toBeVisible();
   });
 
-  it("folds without remounting configuration, changing values, or calling owners", () => {
+  it("folds without remounting configuration, changing values, or calling owners", async () => {
     const base = configuredProps();
     function ControlledToolbar() {
       const [backendId, setBackendId] = useState("backend-a");
@@ -315,7 +318,7 @@ describe("InteractiveToolBar layers", () => {
         />
       );
     }
-    render(<ControlledToolbar />);
+    await render(<ControlledToolbar />);
     const advanced = screen.getByTestId("interactive-toolbar-advanced");
     const toggle = screen.getByTestId("interactive-toolbar-advanced-toggle");
     expect(toggle).toHaveAttribute("aria-controls", advanced.id);
@@ -356,7 +359,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.queryByTestId("exemplar-threshold-reset")).toBeNull();
   });
 
-  it("routes visible candidate decisions to their existing owner", () => {
+  it("routes visible candidate decisions to their existing owner", async () => {
     const base = props({
       candidateCount: 3,
       activeCandidateIndex: 1,
@@ -365,7 +368,7 @@ describe("InteractiveToolBar layers", () => {
       onAcceptCandidate: vi.fn(),
       onCancelCandidates: vi.fn(),
     });
-    const { rerender } = render(<InteractiveToolBar {...base} />);
+    const { rerender } = await render(<InteractiveToolBar {...base} />);
     expect(screen.getByTestId("interactive-candidate-count")).toHaveTextContent("候选 2 / 3");
     fireEvent.click(screen.getByRole("button", { name: "上一个候选" }));
     fireEvent.click(screen.getByRole("button", { name: "下一个候选" }));
@@ -380,7 +383,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.getByTestId("interactive-candidate-count")).toHaveTextContent("候选 3 / 4");
   });
 
-  it("disables candidate writes while the owner is processing", () => {
+  it("disables candidate writes while the owner is processing", async () => {
     const base = props({
       candidateCount: 2,
       canAcceptCandidates: true,
@@ -389,7 +392,7 @@ describe("InteractiveToolBar layers", () => {
       onAcceptCandidate: vi.fn(),
       onCancelCandidates: vi.fn(),
     });
-    render(<InteractiveToolBar {...base} />);
+    await render(<InteractiveToolBar {...base} />);
     for (const name of ["上一个候选", "下一个候选", "接受", "取消本轮"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toBeDisabled();
@@ -401,14 +404,14 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.getByTestId("interactive-inference-status")).toHaveTextContent("候选处理中");
   });
 
-  it("handles empty, single and non-writable candidate sessions", () => {
+  it("handles empty, single and non-writable candidate sessions", async () => {
     const base = props({
       onCycleCandidate: vi.fn(),
       onAcceptCandidate: vi.fn(),
       onCancelCandidates: vi.fn(),
       canAcceptCandidates: true,
     });
-    const { rerender } = render(<InteractiveToolBar {...base} />);
+    const { rerender } = await render(<InteractiveToolBar {...base} />);
     expect(screen.getByTestId("interactive-candidate-count")).toHaveTextContent("候选 0 / 0");
     expect(screen.queryByRole("button", { name: "接受" })).toBeNull();
     expect(screen.queryByRole("button", { name: "下一个候选" })).toBeNull();
@@ -425,9 +428,9 @@ describe("InteractiveToolBar layers", () => {
 
   it.each(["smart-point", "smart-scribble", "exemplar"] as const)(
     "keeps cancellation for a zero-result %s prompt session",
-    (tool) => {
+    async (tool) => {
       const cancel = vi.fn();
-      render(
+      await render(
         <InteractiveToolBar
           {...props({ tool, hasPromptSession: true, onCancelCandidates: cancel })}
         />,
@@ -439,9 +442,9 @@ describe("InteractiveToolBar layers", () => {
     },
   );
 
-  it("keeps capability loading separate from the current inference", () => {
+  it("keeps capability loading separate from the current inference", async () => {
     const base = props();
-    const { rerender } = render(<InteractiveToolBar {...base} isLoading />);
+    const { rerender } = await render(<InteractiveToolBar {...base} isLoading />);
     expect(screen.getByTestId("interactive-capability-status")).toHaveTextContent("正在加载能力");
     expect(screen.getByTestId("interactive-inference-status")).toHaveTextContent("等待提示");
 
@@ -450,7 +453,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.getByTestId("interactive-inference-status")).toHaveTextContent("本轮推理中");
   });
 
-  it("keeps both recoverable errors visible and retries their respective owners", () => {
+  it("keeps both recoverable errors visible and retries their respective owners", async () => {
     const base = props({
       isError: true,
       capabilityError: "后端连接失败",
@@ -459,7 +462,7 @@ describe("InteractiveToolBar layers", () => {
       canRetry: true,
       onRetry: vi.fn(),
     });
-    const { rerender } = render(<InteractiveToolBar {...base} />);
+    const { rerender } = await render(<InteractiveToolBar {...base} />);
     expect(screen.getByTestId("interactive-capability-error")).toHaveTextContent(
       "能力协商：后端连接失败",
     );
@@ -481,7 +484,7 @@ describe("InteractiveToolBar layers", () => {
     expect(screen.getByTestId("interactive-inference-status")).toHaveTextContent("本轮推理失败");
   });
 
-  it("blocks stale candidate decisions and another retry while inference can be cancelled", () => {
+  it("blocks stale candidate decisions and another retry while inference can be cancelled", async () => {
     const base = props({
       isRunning: true,
       canRetry: true,
@@ -492,7 +495,7 @@ describe("InteractiveToolBar layers", () => {
       onAcceptCandidate: vi.fn(),
       onCancelCandidates: vi.fn(),
     });
-    render(<InteractiveToolBar {...base} />);
+    await render(<InteractiveToolBar {...base} />);
     const retry = screen.getByRole("button", { name: "重试本轮" });
     expect(retry).toBeVisible();
     expect(retry).toBeDisabled();
@@ -507,7 +510,7 @@ describe("InteractiveToolBar layers", () => {
     expect(base.onCancelCandidates).toHaveBeenCalledTimes(1);
   });
 
-  it("supports capability recovery without showing or mutating an active tool session", () => {
+  it("supports capability recovery without showing or mutating an active tool session", async () => {
     const base = configuredProps();
     base.models = [
       {
@@ -518,7 +521,7 @@ describe("InteractiveToolBar layers", () => {
         exemplar_capabilities: { negative_box: false },
       },
     ];
-    render(
+    await render(
       <InteractiveToolBar
         {...base}
         samPolarity="negative"
@@ -552,10 +555,10 @@ describe("InteractiveToolBar layers", () => {
     expect(base.onSetSamPolarity).not.toHaveBeenCalled();
   });
 
-  it("keeps warning details and attribute repair reachable in advanced settings", () => {
+  it("keeps warning details and attribute repair reachable in advanced settings", async () => {
     const field: AttributeField = { key: "language", label: "语言", type: "text" };
     const onFillAttribute = vi.fn();
-    render(
+    await render(
       <InteractiveToolBar
         {...props()}
         capabilityWarnings={[{ key: "language", message: "缺少语言属性", fillable: field }]}

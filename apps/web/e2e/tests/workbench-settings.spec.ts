@@ -89,7 +89,7 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
   await select.click();
   await expect.poll(() => select.evaluate((element) => element.matches(":open"))).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(dialog).toHaveAttribute("data-state", "open");
+  await expect(dialog).toBeVisible();
   await expect.poll(() => select.evaluate((element) => element.matches(":open"))).toBe(false);
   await expect(select).toBeFocused();
 

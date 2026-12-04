@@ -1090,7 +1090,7 @@ function ProjectLearningContent({
           <TrainingError message={project.error.message} onRetry={() => void project.refetch()} />
         </div>
       )}
-      <Tabs value={tab} activationMode="manual" onValueChange={changeTab}>
+      <Tabs value={tab} activation="manual" onValueChange={changeTab}>
         <TabsList aria-label="项目训练功能" className="mb-5 gap-1 sm:gap-4">
           <TabsTrigger
             value="training"
@@ -1118,7 +1118,7 @@ function ProjectLearningContent({
             自动训练
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="data" forceMount className="data-[state=inactive]:hidden">
+        <TabsContent value="data" keepMounted>
           {error && !createOpen && (
             <p
               role="alert"

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Modal } from "./Modal";
 import { useRef, useState } from "react";
 import userEvent from "@testing-library/user-event";
@@ -53,7 +53,7 @@ describe("<Modal />", () => {
     expect(screen.getByText("visible")).toBeInTheDocument();
     expect(screen.getByText("测试 modal")).toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAttribute("data-state", "open");
+    expect(dialog).toHaveAccessibleName("测试 modal");
     expect(dialog).toHaveAttribute("aria-labelledby");
   });
 
@@ -81,7 +81,6 @@ describe("<Modal />", () => {
       </Modal>,
     );
     expect(screen.getByTestId("modal-overlay")).not.toHaveClass("backdrop-blur-overlay");
-    expect(screen.getByTestId("modal-overlay")).toHaveAttribute("data-state", "open");
     expect(screen.getByTestId("modal-overlay")).toHaveClass("bg-black/40");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
@@ -105,8 +104,7 @@ describe("<Modal />", () => {
         <p>x</p>
       </Modal>,
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    fireEvent.pointerDown(screen.getByTestId("modal-overlay"));
+    await userEvent.setup().click(screen.getByTestId("modal-overlay"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -133,10 +131,65 @@ describe("<Modal />", () => {
         </div>
       </>,
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
     const cancel = screen.getByRole("button", { name: "继续绘制", hidden: true });
-    fireEvent.pointerDown(cancel);
-    fireEvent.click(cancel);
+    await userEvent.setup().click(cancel);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it.each(["container", "containerRef"] as const)(
+    "mounts nested content in its %s and dismisses only the top dialog",
+    async (mount) => {
+      function Nested() {
+        const [inner, setInner] = useState(false);
+        const [outer, setOuter] = useState(false);
+        const container = useRef<HTMLDivElement>(null);
+        const opener = useRef<HTMLButtonElement>(null);
+        return (
+          <>
+            <button onClick={() => setOuter(true)}>查看详情</button>
+            {outer && (
+              <Modal open title="详情" onClose={() => setOuter(false)}>
+                <button ref={opener} onClick={() => setInner(true)}>
+                  预览
+                </button>
+                <div ref={container} data-testid="fullscreen-container" />
+                <Modal
+                  open={inner}
+                  {...(mount === "container"
+                    ? { container: container.current }
+                    : { containerRef: container })}
+                  title="预览图片"
+                  returnFocusRef={opener}
+                  onClose={() => setInner(false)}
+                  stopEscapePropagation
+                >
+                  <button>全尺寸</button>
+                </Modal>
+              </Modal>
+            )}
+          </>
+        );
+      }
+      const user = userEvent.setup();
+      render(<Nested />);
+      const outerOpener = screen.getByRole("button", { name: "查看详情" });
+      await user.click(outerOpener);
+      const opener = screen.getByRole("button", { name: "预览" });
+      await user.click(opener);
+      const host = within(screen.getByTestId("fullscreen-container"));
+      expect(host.getByRole("dialog", { name: "预览图片" })).toBeVisible();
+      await user.click(host.getByRole("button", { name: "全尺寸" }));
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(host.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("dialog", { name: "详情" })).toBeVisible();
+      expect(opener).toHaveFocus();
+      await user.click(opener);
+      await user.click(host.getByTestId("modal-overlay"));
+      await waitFor(() => expect(host.queryByRole("dialog")).toBeNull());
+      expect(opener).toHaveFocus();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(outerOpener).toHaveFocus());
+    },
+  );
 });
