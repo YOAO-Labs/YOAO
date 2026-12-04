@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { trainingRunsApi, type TrainingRunOut } from "@/api/trainingRuns";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, FlaskConical, GitCompareArrows, Trash2 } from "lucide-react";
+import { LineageOriginLink } from "../Training/LineageOriginLink";
 import { TrainingRunMonitor } from "../Training/TrainingRunMonitor";
 import { TrainingStudyPanel } from "../Training/TrainingStudyPanel";
 import { useTrainingEvents } from "../Training/useTrainingEvents";
@@ -237,6 +238,9 @@ export function ProjectTrainingPanel({
         description="选择实验查看实时进度、指标曲线与产物。每次执行和续训独立记录。"
         actions={
           <>
+            {mode === "detail" && (
+              <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+            )}
             <Button
               size="sm"
               onClick={() =>

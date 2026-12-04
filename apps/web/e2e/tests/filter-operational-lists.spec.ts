@@ -171,12 +171,19 @@ test("dataset filters preserve deep-link state and browser history", async ({
     search: projects,
     data_type: "image",
   });
-  await page.getByRole("link", { name: "返回数据集列表" }).click();
+  await page.getByRole("link", { name: "查看来源列表" }).click();
   const images = await checked(await initial);
   expect(images.items.map((item: { id: string }) => item.id)).toEqual([imageId]);
   const imageRow = page.getByRole("link", { name: imageName, exact: true });
   await expect(imageRow).toBeVisible();
   await expect(imageRow).toHaveAttribute("href", new RegExp(`^/datasets/${imageId}\\?`));
+  await expect(page.getByRole("combobox", { name: "数据类型" })).toHaveValue("image");
+  expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-test");
+  await imageRow.click();
+  await expect(page.getByRole("heading", { level: 1, name: imageName })).toBeVisible();
+  const topBar = page.getByRole("banner");
+  await topBar.getByRole("button", { name: "后退", exact: true }).click();
+  await expect(imageRow).toBeVisible();
   await expect(page.getByRole("combobox", { name: "数据类型" })).toHaveValue("image");
   expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-test");
 
@@ -191,10 +198,10 @@ test("dataset filters preserve deep-link state and browser history", async ({
   await expect(videoRow).toBeVisible();
   await expect(videoRow).toHaveAttribute("href", new RegExp(`^/datasets/${videoId}\\?`));
   await expect.poll(() => new URL(page.url()).searchParams.get("data_type")).toBe("video");
-  await page.goBack();
+  await topBar.getByRole("button", { name: "后退", exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("data_type")).toBe("image");
   await expect(imageRow).toBeVisible();
-  await page.goForward();
+  await topBar.getByRole("button", { name: "前进", exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("data_type")).toBe("video");
   await expect(videoRow).toBeVisible();
   await page.reload();

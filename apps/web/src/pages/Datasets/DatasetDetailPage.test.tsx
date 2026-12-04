@@ -514,16 +514,16 @@ describe("Dataset detail workbench", () => {
       "/datasets/dataset-one?view=grid&page=3&page_size=10&source_id=src&availability=preview_only&q=car&return=%2Fdatasets%3Fpage%3D4",
     );
     expect(await screen.findByRole("heading", { name: "车辆目录" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "查看来源列表" })).toHaveAttribute(
+      "href",
+      "/datasets?page=4",
+    );
     await waitFor(() =>
       expect(datasetsApi.listItems).toHaveBeenCalledWith(
         "dataset-one",
         { limit: 10, offset: 20, source_id: "src", availability: "preview_only", search: "car" },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
-    );
-    expect(screen.getByRole("link", { name: "返回数据集列表" })).toHaveAttribute(
-      "href",
-      "/datasets?page=4",
     );
     expect(screen.getByRole("radio", { name: "网格视图" })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: "表格视图" }));
@@ -739,7 +739,7 @@ describe("Dataset detail workbench", () => {
       "data-persist-url",
       "true",
     );
-    expect(screen.getByRole("link", { name: "返回存储位置" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "查看来源存储位置" })).toHaveAttribute(
       "href",
       "/storage?location=loc",
     );

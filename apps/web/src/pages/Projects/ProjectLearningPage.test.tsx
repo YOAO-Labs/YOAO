@@ -3,7 +3,14 @@ import { webcrypto } from "node:crypto";
 import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  type NavigateFunction,
+} from "react-router-dom";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { batchesApi } from "@/api/batches";
@@ -22,17 +29,8 @@ import { trainingDatasetDraftKey } from "../Training/trainingDatasetDraftStorage
 vi.mock("@/components/ui/decisionDialog", () => ({ confirmDialog: vi.fn() }));
 
 vi.mock("./TrainingDatasetInsights", () => ({
-  TrainingDatasetInsights: ({
-    version,
-    onClose,
-  }: {
-    version: { name: string };
-    onClose: () => void;
-  }) => (
-    <>
-      <p>冻结详情 {version.name}</p>
-      <button onClick={onClose}>收起数据详情</button>
-    </>
+  TrainingDatasetInsights: ({ version }: { version: { name: string } }) => (
+    <p>冻结详情 {version.name}</p>
   ),
 }));
 
@@ -107,9 +105,10 @@ const report = {
 };
 const clients: QueryClient[] = [];
 
+let navigate: NavigateFunction;
 function Location() {
   const location = useLocation();
-  const navigate = useNavigate();
+  navigate = useNavigate();
   return (
     <>
       <button
@@ -1113,7 +1112,8 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "新建数据版本" })).not.toBeInTheDocument(),
     );
-    await user.click(await screen.findByRole("link", { name: "返回数据版本列表" }));
+    await screen.findByRole("heading", { name: "训练数据详情" });
+    await act(async () => navigate(-1));
     await user.click(screen.getByRole("button", { name: "准备新版本" }));
     await waitFor(() =>
       expect((screen.getByLabelText("版本名称") as HTMLInputElement).value).toMatch(
@@ -1157,10 +1157,12 @@ describe("project learning data versions", () => {
   });
 
   it("restores a selected version outside the current list page without loading its heavy manifest", async () => {
+    const origin = "/projects/project-1/learning/lineage/dataset/dataset-1?relation=attempts";
     mount(
-      "/projects/project-1/learning?tab=data&dataset=dataset-1&data_view=compare&data_baseline=older",
+      `/projects/project-1/learning?tab=data&dataset=dataset-1&data_view=compare&data_baseline=older&returnTo=${encodeURIComponent(origin)}`,
     );
     expect(await screen.findByText("冻结详情 第一轮")).toBeVisible();
+    expect(screen.getByRole("link", { name: "查看溯源起点" })).toHaveAttribute("href", origin);
     expect(trainingDatasetsApi.getSummary).toHaveBeenCalledWith(
       "project-1",
       "dataset-1",
@@ -1198,7 +1200,7 @@ describe("project learning data versions", () => {
     mount("/projects/project-1/learning?tab=data&data_list_status=ready&data_list_page=1");
     await user.click(await screen.findByRole("link", { name: "查看详情：第一轮" }));
     expect(await screen.findByText("冻结详情 第一轮")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "收起数据详情" }));
+    await act(async () => navigate(-1));
     expect(await screen.findByRole("table", { name: "训练数据版本列表" })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "数据版本状态筛选" })).toHaveValue("ready");
     expect(screen.getByText(/data_list_status=ready&data_list_page=1/)).toBeVisible();

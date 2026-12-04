@@ -45,18 +45,22 @@ export const modelLineageApi = {
     ),
 };
 
-export function lineageReturn(projectId: string, value: string | null) {
+export function validatedLineageOrigin(projectId: string, value: string | null) {
   const base = `/projects/${projectId}/learning`;
-  if (!value || value.length > 3000 || value.includes("\\")) return `${base}?tab=models`;
+  if (!value || value.length > 3000 || value.includes("\\")) return null;
   try {
     const url = new URL(value, "https://lineage.invalid");
     if (
       url.origin !== "https://lineage.invalid" ||
       !(url.pathname === base || url.pathname.startsWith(`${base}/`))
     )
-      return `${base}?tab=models`;
+      return null;
     return url.pathname + url.search;
   } catch {
-    return `${base}?tab=models`;
+    return null;
   }
+}
+
+export function lineageReturn(projectId: string, value: string | null) {
+  return validatedLineageOrigin(projectId, value) ?? `/projects/${projectId}/learning?tab=models`;
 }

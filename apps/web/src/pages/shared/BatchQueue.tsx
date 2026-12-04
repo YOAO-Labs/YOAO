@@ -83,7 +83,6 @@ export function BatchQueueOpenCanvas({
 
 export function BatchQueueHeader({
   batch,
-  onBack,
   actions,
   children,
 }: {
@@ -91,22 +90,11 @@ export function BatchQueueHeader({
     MyBatchItem,
     "batch_name" | "batch_display_id" | "project_name" | "total_tasks"
   > | null;
-  onBack: () => void;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <header className="mb-4 shrink-0 space-y-2">
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        className="-ms-1.5 text-muted-foreground hover:translate-y-0 motion-reduce:transition-none"
-        onClick={onBack}
-      >
-        <Icon name="chevLeft" />
-        返回全部批次
-      </Button>
       <div className="flex flex-wrap items-end justify-between gap-3">
         {batch && (
           <div className="min-w-0 flex-[1_1_14rem]">

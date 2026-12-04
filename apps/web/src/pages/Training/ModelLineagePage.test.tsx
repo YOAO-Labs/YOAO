@@ -113,7 +113,7 @@ describe("Model lineage", () => {
     );
     expect(screen.getByText("历史摘要缺失")).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /执行尝试 1/ }));
-    expect(screen.getByRole("link", { name: "返回来源页面" }).getAttribute("href")).toContain(
+    expect(screen.getByRole("link", { name: "查看溯源起点" }).getAttribute("href")).toContain(
       "/learning/models/candidate?",
     );
     await waitFor(() =>

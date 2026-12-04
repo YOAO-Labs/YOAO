@@ -157,7 +157,7 @@ function renderUI(extras: Partial<{ summary: any }> = {}) {
   const view = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <ProjectDetailPanel projectId="p1" onBack={() => {}} summary={extras.summary} />
+        <ProjectDetailPanel projectId="p1" summary={extras.summary} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -812,22 +812,6 @@ describe("ProjectDetailPanel", () => {
       { pipelineId: "pipe-public", setDefault: true },
       expect.any(Object),
     );
-  });
-
-  it("点返回按钮触发 onBack", () => {
-    const onBack = vi.fn();
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <ProjectDetailPanel projectId="p1" onBack={onBack} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /返回项目列表/ }));
-    expect(onBack).toHaveBeenCalled();
   });
 
   describe("多阶段下游 backend 门控", () => {

@@ -1,9 +1,8 @@
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
 import {
   activeLearningApi,
   type CreateRound,
@@ -256,14 +255,7 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
   ];
   return (
     <Page>
-      <Link
-        className="inline-flex items-center gap-2 text-xs text-muted-foreground"
-        to={`/projects/${projectId}/learning/active-learning`}
-      >
-        <ArrowLeft size={14} />
-        返回选样轮次
-      </Link>
-      <h1 className="mb-2 mt-4 text-heading font-semibold">新建人工选样轮次</h1>
+      <h1 className="mb-2 text-heading font-semibold">新建人工选样轮次</h1>
       <p className="mb-5 text-sm text-muted-foreground">
         固定一个模型，从未分派图片中提出人工标注建议，并保留等量随机对照。接纳后仍须正常分派、标注与审核。
       </p>

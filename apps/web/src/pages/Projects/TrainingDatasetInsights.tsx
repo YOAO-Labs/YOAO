@@ -127,7 +127,7 @@ function Distribution({
 export function TrainingDatasetInsights(props: {
   projectId: string;
   version: TrainingDatasetSummary;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const userId = useAuthStore((state) => state.user?.id ?? "");
   const token = useAuthStore((state) => state.token ?? "");
@@ -154,7 +154,7 @@ function InsightsContent({
 }: {
   projectId: string;
   version: TrainingDatasetSummary;
-  onClose: () => void;
+  onClose?: () => void;
   owner: { userId: string; token: string; key: string };
 }) {
   const [params, setParams] = useSearchParams();
@@ -444,9 +444,11 @@ function InsightsContent({
             )}
           </p>
         </div>
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          收起数据详情
-        </Button>
+        {onClose && (
+          <Button size="sm" variant="ghost" onClick={onClose}>
+            收起数据详情
+          </Button>
+        )}
       </div>
       {data && (
         <dl aria-label="冻结版本摘要" className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">

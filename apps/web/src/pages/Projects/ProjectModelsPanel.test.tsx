@@ -340,7 +340,7 @@ describe("ProjectModelsPanel", () => {
     await user.click(screen.getByRole("link", { name: segment.name }));
     await screen.findByLabelText("模型版本详情");
     expect(trainedModelsApi.releases).toHaveBeenLastCalledWith("project-1", 0, "segment", 20);
-    await user.click(screen.getByRole("link", { name: "返回模型列表" }));
+    await act(async () => navigate(-1));
     await screen.findByRole("link", { name: segment.name });
     expect(screen.getByLabelText("模型与发布任务")).toHaveValue("all");
     expect(screen.getByRole("link", { name: model.name })).toBeInTheDocument();
@@ -898,7 +898,7 @@ it("explains and disables registration when native return is unqualified", async
   expect(trainedModelsApi.register).not.toHaveBeenCalled();
 });
 
-it("loads a deep-linked archived candidate independently of the list page and preserves return context", async () => {
+it("loads a deep-linked archived candidate independently of the list page", async () => {
   vi.mocked(trainedModelsApi.list).mockResolvedValue({ items: [], total: 100 });
   vi.mocked(trainedModelsApi.get).mockResolvedValue({
     model: { ...model, archived: true },
@@ -915,10 +915,7 @@ it("loads a deep-linked archived candidate independently of the list page and pr
     20,
   );
   expect(screen.getByRole("tab", { name: "来源与使用" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "返回模型列表" })).toHaveAttribute(
-    "href",
-    "/projects/project-1/learning?tab=models&archive=only&model_page=2",
-  );
+  expect(screen.queryByRole("link", { name: "查看溯源起点" })).not.toBeInTheDocument();
 });
 
 it("unifies row details, publication, usage records and model notes without leaving the model route", async () => {
@@ -962,10 +959,7 @@ it("unifies row details, publication, usage records and model notes without leav
   expect(trainedModelsApi.publish).not.toHaveBeenCalled();
   await user.click(screen.getByRole("tab", { name: "评估与发布" }));
   await screen.findByRole("button", { name: "下载模型" });
-  await user.click(screen.getByRole("link", { name: "返回模型列表" }));
-  expect(screen.getByTestId("location")).toHaveTextContent(
-    "/projects/project-1/learning?tab=models&archive=include&model_page=2",
-  );
+  expect(screen.getByTestId("location")).toHaveTextContent("/learning/models/model-1?");
 });
 
 it("opens an old model lineage link in the unified page and preserves its return destination", async () => {
@@ -975,7 +969,7 @@ it("opens an old model lineage link in the unified page and preserves its return
   await screen.findByRole("heading", { name: "来源记录" });
   expect(screen.getByRole("tab", { name: "来源与使用", selected: true })).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/learning/models/model-1?");
-  expect(screen.getByRole("link", { name: "返回模型列表" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "查看溯源起点" })).toHaveAttribute(
     "href",
     "/projects/project-1/learning?tab=models&archive=only&model_page=2",
   );
@@ -1125,9 +1119,9 @@ it("keeps registration in a dialog, preserves the draft and restores focus", asy
 
 it("preserves model filters and pagination through detail navigation", async () => {
   const user = userEvent.setup();
-  mount(
-    "/projects/project-1/learning?tab=models&model_q=第一&model_framework=ultralytics&model_created_from=2026-10-14&model_page=2&archive=include",
-  );
+  const list =
+    "/projects/project-1/learning?tab=models&model_q=第一&model_framework=ultralytics&model_created_from=2026-10-14&model_page=2&archive=include";
+  mount(list);
   const link = await screen.findByRole("link", { name: "第一候选" });
   expect(trainedModelsApi.list).toHaveBeenCalledWith(
     "project-1",
@@ -1147,9 +1141,8 @@ it("preserves model filters and pagination through detail navigation", async () 
   await screen.findByLabelText("模型版本详情");
   expect(screen.queryByLabelText("模型列表")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "从训练结果添加模型" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("link", { name: "返回模型列表" }));
-  expect(screen.getByTestId("location").textContent).toContain("model_q=%E7%AC%AC%E4%B8%80");
-  expect(screen.getByTestId("location").textContent).toContain("model_page=2");
+  await act(async () => navigate(-1));
+  expect(screen.getByTestId("location")).toHaveTextContent(list);
   expect(screen.getByLabelText("模型框架筛选")).toHaveValue("ultralytics");
 });
 

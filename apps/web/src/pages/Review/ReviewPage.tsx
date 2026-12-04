@@ -33,7 +33,6 @@ import { ReviewSidebar } from "./ReviewSidebar";
 import { ReviewBatchCardGrid } from "./ReviewBatchCardGrid";
 import {
   clearReviewAssignee,
-  clearReviewSelection,
   readReviewQueueParams,
   readReviewTaskId,
   reviewQueueIsUnchanged,
@@ -189,11 +188,6 @@ export function ReviewPage() {
 
   const clearAssigneeFilter = () => {
     setSearchParams(clearReviewAssignee(searchParams));
-    setCheckedIds(new Set());
-  };
-
-  const backToOverview = () => {
-    setSearchParams(clearReviewSelection(searchParams));
     setCheckedIds(new Set());
   };
 
@@ -382,19 +376,19 @@ export function ReviewPage() {
       />
       <BatchQueueLayout
         sidebar={
-          sidebarBatches.length > 0 && (
+          (sidebarBatches.length > 0 || !!selectedBatchId || !!selectedProjectId) && (
             <ReviewSidebar
               batches={sidebarBatches}
+              selectedProjectId={projectId}
               selectedBatchId={selectedBatchId}
               onSelect={handleSelectBatch}
             />
           )
         }
       >
-        {hasQueueSelection && (
+        {(selectedBatchId || assigneeFilter) && (
           <BatchQueueHeader
             batch={selectedBatch}
-            onBack={backToOverview}
             actions={
               selectedBatchId && (
                 <>

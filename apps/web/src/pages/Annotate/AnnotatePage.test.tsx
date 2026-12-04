@@ -31,6 +31,7 @@ vi.mock("@/hooks/useTasks", () => ({
 vi.mock("./AnnotateSidebar", () => ({
   AnnotateSidebar: ({ batches, onSelect }: any) => (
     <div data-testid="annotate-sidebar">
+      <button onClick={() => onSelect(null)}>全部批次</button>
       {batches.map((batch: any) => (
         <button key={batch.batch_id} onClick={() => onSelect(batch)}>
           选择 {batch.batch_id}
@@ -282,7 +283,7 @@ describe("AnnotatePage", () => {
     expect(screen.queryByText("提交质检")).not.toBeInTheDocument();
   });
 
-  it("退回入口过滤批次和任务，切批次及返回后保留状态条件", () => {
+  it("退回入口过滤批次和任务，选择和清除批次后保留状态条件", () => {
     mockUseMyBatches.mockReturnValue({
       data: [{ ...batch, rejected_tasks: 2 }, secondBatch],
       isLoading: false,
@@ -298,7 +299,7 @@ describe("AnnotatePage", () => {
       limit: 20,
     });
     expect(screen.getByText("该批次没有待重做任务")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "返回全部批次" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部批次" }));
     expect(screen.queryByRole("button", { name: "选择 b2" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "全部任务" }));
     expect(screen.getByRole("button", { name: "选择 b2" })).toBeInTheDocument();

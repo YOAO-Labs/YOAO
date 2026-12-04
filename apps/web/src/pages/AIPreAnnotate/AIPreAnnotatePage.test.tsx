@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import AIPreAnnotatePage from "./AIPreAnnotatePage";
 
 const summary = vi.hoisted(() => ({ query: vi.fn(), refetch: vi.fn() }));
@@ -9,31 +9,23 @@ vi.mock("./components/ProjectDetailPanel", () => ({
   ProjectDetailPanel: ({
     projectId,
     initialCatalogModelId,
-    onBack,
   }: {
     projectId: string;
     initialCatalogModelId?: string | null;
-    onBack: () => void;
   }) => (
     <section aria-label="项目配置">
       {projectId}
       <span data-testid="catalog-model">{initialCatalogModelId}</span>
-      <button onClick={onBack}>返回项目列表</button>
     </section>
   ),
 }));
 
-function LocationProbe() {
-  const location = useLocation();
-  return <div data-testid="location">{location.pathname + location.search}</div>;
-}
 function mount(entry = "/ai-pre") {
-  return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <AIPreAnnotatePage />
-      <LocationProbe />
-    </MemoryRouter>,
-  );
+  const router = createMemoryRouter([{ path: "/ai-pre", element: <AIPreAnnotatePage /> }], {
+    initialEntries: [entry],
+  });
+  render(<RouterProvider router={router} />);
+  return router;
 }
 
 const items = [
@@ -71,15 +63,16 @@ describe("AI preannotation project selection", () => {
     });
   });
 
-  it("searches names, display IDs and services, and retains the filter after returning from a project", () => {
-    mount();
+  it("searches names, display IDs and services, and retains the filter after returning from a project", async () => {
+    const router = mount("/ai-pre?source=directory");
     const search = screen.getByRole("searchbox", { name: "搜索预标项目" });
     fireEvent.change(search, { target: { value: " P-VIDEO " } });
     expect(screen.queryByText("图片项目")).not.toBeInTheDocument();
     expect(screen.getByText("匹配 1 / 2 个项目")).toBeInTheDocument();
     fireEvent.click(screen.getByText("视频项目"));
-    expect(screen.getByRole("region", { name: "项目配置" })).toHaveTextContent("video");
-    fireEvent.click(screen.getByRole("button", { name: "返回项目列表" }));
+    expect(await screen.findByRole("region", { name: "项目配置" })).toHaveTextContent("video");
+    expect(router.state.location.search).toBe("?source=directory&project=video");
+    await act(() => router.navigate(-1));
     expect(screen.getByRole("searchbox")).toHaveValue(" P-VIDEO ");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "DETECTOR" } });
     expect(screen.getByText("图片项目")).toBeVisible();
@@ -112,16 +105,9 @@ describe("AI preannotation project selection", () => {
     expect(summary.refetch).toHaveBeenCalledOnce();
   });
 
-  it("opens a catalog model from its URL and preserves unrelated parameters when returning", () => {
+  it("opens the catalog model supplied by a direct link", () => {
     mount("/ai-pre?project=video&catalog_model=trained-detector&source=directory");
     expect(screen.getByRole("region", { name: "项目配置" })).toHaveTextContent("video");
     expect(screen.getByTestId("catalog-model")).toHaveTextContent("trained-detector");
-    fireEvent.click(screen.getByRole("button", { name: "返回项目列表" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/ai-pre?source=directory");
-    fireEvent.click(screen.getByText("图片项目"));
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "/ai-pre?source=directory&project=image",
-    );
-    expect(screen.getByTestId("catalog-model")).toBeEmptyDOMElement();
   });
 });

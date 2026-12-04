@@ -7,6 +7,7 @@ import styles from "@/pages/shared/BatchQueueSidebar.module.css";
 
 interface Props {
   batches: ReviewingBatchItem[];
+  selectedProjectId?: string;
   selectedBatchId: string;
   onSelect: (b: ReviewingBatchItem | null) => void;
 }
@@ -18,7 +19,7 @@ interface Group {
   pending: number;
 }
 
-export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
+export function ReviewSidebar({ batches, selectedProjectId, selectedBatchId, onSelect }: Props) {
   const groups = useMemo<Group[]>(() => {
     const m = new Map<string, Group>();
     for (const b of batches) {
@@ -45,10 +46,7 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
 
   const batchesById = useMemo(() => new Map(batches.map((b) => [b.batch_id, b])), [batches]);
 
-  const selectedProjectId = useMemo(
-    () => batches.find((b) => b.batch_id === selectedBatchId)?.project_id ?? null,
-    [batches, selectedBatchId],
-  );
+  const allBatches = !selectedProjectId && !selectedBatchId;
 
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const expanded = useMemo(
@@ -63,9 +61,9 @@ export function ReviewSidebar({ batches, selectedBatchId, onSelect }: Props) {
     <div className={styles.root}>
       <button
         type="button"
-        aria-pressed={selectedBatchId === ""}
+        aria-pressed={allBatches}
         onClick={() => onSelect(null)}
-        className={`${styles.allButton} ${selectedBatchId === "" ? styles.allButtonActive : ""}`}
+        className={`${styles.allButton} ${allBatches ? styles.allButtonActive : ""}`}
       >
         <Icon name="layers" size={12} />
         <span>全部批次</span>

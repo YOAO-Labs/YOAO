@@ -8,7 +8,7 @@ import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link, Navigate, Outlet, useParams, useSearchParams, useLocation } from "react-router-dom";
-import { ArrowLeft, Database, FlaskConical, GitBranch, Layers, Settings2 } from "lucide-react";
+import { Database, FlaskConical, GitBranch, Layers, Settings2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { batchesApi } from "@/api/batches";
@@ -36,7 +36,7 @@ import { ProjectTrainingDataVersions } from "./ProjectTrainingDataVersions";
 import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
 import { TrainingError } from "../Training/TrainingFeedback";
 import { ProjectTrainingPanel } from "./ProjectTrainingPanel";
-import { lineageReturn } from "@/api/modelLineage";
+import { LineageOriginLink } from "../Training/LineageOriginLink";
 import { ProjectModelsPanel } from "./ProjectModelsPanel";
 import { ProjectLearningPolicyPanel } from "./ProjectLearningPolicyPanel";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -1049,26 +1049,11 @@ function ProjectLearningContent({
 
   return (
     <Page>
-      {params.get("returnTo") && (
-        <Link
-          className="mb-4 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-          to={lineageReturn(projectId, params.get("returnTo"))}
-        >
-          返回来源与使用记录
-        </Link>
-      )}
       <header className="mb-5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
-          <Link
-            to="/training"
-            className="inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" />
-            训练队列
-          </Link>
           <h1
             title={project.data?.name}
-            className="mt-2 line-clamp-2 break-words text-heading font-semibold tracking-tight"
+            className="line-clamp-2 break-words text-heading font-semibold tracking-tight"
           >
             {project.data?.name ?? "项目训练"}
           </h1>
@@ -1078,13 +1063,16 @@ function ProjectLearningContent({
             <span>数据、实验与模型发布</span>
           </p>
         </div>
-        <Link
-          to={`/projects/${projectId}/settings`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Settings2 aria-hidden="true" className="size-3.5" />
-          项目设置
-        </Link>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+          <Link
+            to={`/projects/${projectId}/settings`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Settings2 aria-hidden="true" className="size-3.5" />
+            项目设置
+          </Link>
+        </div>
       </header>
       {project.error && (
         <div className="mb-4">

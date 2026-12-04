@@ -1,8 +1,6 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
 
 import type { DataManagerSection } from "./dataManagerUrlState";
-import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 
 const SECTIONS: Array<{ key: DataManagerSection; label: string; hint: string }> = [
@@ -12,7 +10,6 @@ const SECTIONS: Array<{ key: DataManagerSection; label: string; hint: string }> 
 ];
 
 export function DataManagerFrame({
-  projectId,
   projectName,
   projectDisplayId,
   section,
@@ -20,7 +17,6 @@ export function DataManagerFrame({
   canViewMembers = false,
   children,
 }: {
-  projectId: string;
   projectName: string;
   projectDisplayId: string;
   section: DataManagerSection;
@@ -33,13 +29,6 @@ export function DataManagerFrame({
       <header className="shrink-0 pb-2">
         <div className="flex items-start justify-between gap-4 max-md:flex-col">
           <div className="min-w-0">
-            <Link
-              to={canViewMembers ? `/projects/${projectId}/settings` : "/dashboard"}
-              className="mb-2 inline-flex min-h-7 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <Icon name="chevLeft" size={12} />
-              {canViewMembers ? "返回项目设置" : "返回项目总览"}
-            </Link>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <h1 className="min-w-0 wrap-anywhere text-heading font-semibold">{projectName}</h1>
               <span className="wrap-anywhere font-mono text-xs text-muted-foreground">

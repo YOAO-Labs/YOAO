@@ -9,6 +9,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useLogout } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import type { IconName } from "@/components/ui/Icon";
+import { HistoryNavigation } from "./HistoryNavigation";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -122,9 +123,7 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
               v{appVersion}
             </button>
           </div>
-          {!showHamburger && (
-            <span className="whitespace-nowrap text-xs text-muted-foreground">默认工作区</span>
-          )}
+          <HistoryNavigation />
         </div>
 
         <div className={showHamburger ? "shrink-0" : "flex min-w-0 flex-1 justify-center px-3"}>

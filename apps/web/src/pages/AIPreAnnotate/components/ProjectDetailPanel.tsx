@@ -124,7 +124,6 @@ function resolveStageRunState(
 interface Props {
   initialCatalogModelId?: string | null;
   projectId: string;
-  onBack: () => void;
   summary?: {
     project_name: string;
     project_display_id?: string | null;
@@ -136,7 +135,7 @@ interface Props {
   };
 }
 
-export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogModelId }: Props) {
+export function ProjectDetailPanel({ projectId, summary, initialCatalogModelId }: Props) {
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
 
@@ -654,9 +653,6 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
     return (
       <div className={styles.root}>
         <div className={styles.header}>
-          <Button size="sm" variant="ghost" onClick={onBack}>
-            <Icon name="chevLeft" size={11} /> 返回项目列表
-          </Button>
           <h2 className={styles.title}>{headerName}</h2>
         </div>
         <Card>
@@ -669,9 +665,6 @@ export function ProjectDetailPanel({ projectId, onBack, summary, initialCatalogM
   return (
     <div className={styles.root}>
       <div className={styles.header}>
-        <Button size="sm" variant="ghost" onClick={onBack}>
-          <Icon name="chevLeft" size={11} /> 返回项目列表
-        </Button>
         <h2 className={styles.title}>{headerName}</h2>
         {summary?.project_display_id && (
           <span className={styles.displayId}>({summary.project_display_id})</span>

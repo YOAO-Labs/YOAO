@@ -2,9 +2,9 @@ import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { ListPagination } from "@/components/ui/ListPagination";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, Plus } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import { sampleEvaluationsApi, type SampleEvaluationCreate } from "@/api/sampleEvaluations";
 import { trainedModelsApi } from "@/api/trainedModels";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
@@ -210,13 +210,6 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
   const selectedDeployment = model.data?.deployments.find((item) => item.id === deploymentId);
   return (
     <Page>
-      <Link
-        to={`/projects/${projectId}/learning/evaluations`}
-        className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-3.5" />
-        评估历史
-      </Link>
       <h1 className="text-heading font-semibold">新建逐样本评估</h1>
       <p className="mb-5 mt-2 text-sm text-muted-foreground">
         在冻结验证成员上核对一个已安装候选的误检与漏检。设置和结果会保留为独立历史记录。

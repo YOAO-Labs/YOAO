@@ -399,7 +399,6 @@ export function ProjectDataManagerPage() {
   return (
     <Page layout="fill">
       <DataManagerFrame
-        projectId={id}
         projectName={project.name}
         projectDisplayId={project.display_id}
         section={section}

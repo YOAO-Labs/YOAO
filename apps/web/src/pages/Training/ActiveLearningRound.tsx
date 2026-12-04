@@ -7,7 +7,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
 import {
   activeLearningApi,
   type ActiveRound,
@@ -315,17 +314,10 @@ export function RoundContent({
   const locked = decide.isPending || !!pendingDecision;
   return (
     <Page>
-      <Link
-        className="inline-flex items-center gap-2 text-xs text-muted-foreground"
-        to={`/projects/${projectId}/learning/active-learning`}
-      >
-        <ArrowLeft size={14} />
-        返回选样轮次
-      </Link>
       {detail.isPending && <p role="status">加载轮次…</p>}
       {round && (
         <>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="min-w-0 break-words text-heading font-semibold">{round.name}</h1>
             <Badge
               variant={

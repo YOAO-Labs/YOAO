@@ -2,9 +2,9 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
-import { ArrowLeft, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { useAuthStore } from "@/stores/authStore";
 import { Page } from "@/components/layout/Page";
@@ -145,13 +145,6 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
     });
   return (
     <Page>
-      <Link
-        to={`/projects/${projectId}/learning?tab=training`}
-        className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-3.5" />
-        返回项目训练
-      </Link>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-heading font-semibold">实验比较</h1>

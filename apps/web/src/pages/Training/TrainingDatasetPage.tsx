@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { Page } from "@/components/layout/Page";
@@ -13,6 +12,7 @@ import { ProjectTrainingDataActions } from "../Projects/ProjectTrainingDataVersi
 import { TrainingError, TrainingLoading } from "./TrainingFeedback";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "./trainingViewOwner";
 import { trainingListPath } from "./TrainingListControls";
+import { LineageOriginLink } from "./LineageOriginLink";
 
 export function TrainingDatasetPage() {
   const { id = "", datasetId = "" } = useParams();
@@ -53,10 +53,6 @@ function TrainingDatasetContent({
       query.state.data && ["pending", "running"].includes(query.state.data.status) ? 2000 : false,
     retry: false,
   });
-  const returnParams = new URLSearchParams(params);
-  if (detail.data?.task === "segment" || (detail.data?.task && params.has("data_task")))
-    returnParams.set("data_task", detail.data.task);
-  const back = trainingListPath(projectId, "data", returnParams);
   const action = useMutation({
     mutationFn: async (kind: "retry" | "download" | "delete" | "cancel") => {
       session.assert();
@@ -86,7 +82,10 @@ function TrainingDatasetContent({
         session.assert();
         await trainingDatasetsApi.remove(projectId, datasetId);
         if (!session.owns()) return;
-        navigate(back);
+        const returnParams = new URLSearchParams(params);
+        if (version.task === "segment" || (version.task && params.has("data_task")))
+          returnParams.set("data_task", version.task);
+        navigate(trainingListPath(projectId, "data", returnParams));
       }
     },
     onSuccess: () => {
@@ -101,22 +100,18 @@ function TrainingDatasetContent({
   });
   return (
     <Page>
-      <Link
-        to={back}
-        className="mb-4 inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft aria-hidden="true" className="size-3.5" />
-        返回数据版本列表
-      </Link>
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-heading font-semibold">训练数据详情</h1>
-        {detail.data && (
-          <ProjectTrainingDataActions
-            version={detail.data}
-            pending={action.isPending}
-            onAction={(kind) => action.mutate(kind)}
-          />
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+          {detail.data && (
+            <ProjectTrainingDataActions
+              version={detail.data}
+              pending={action.isPending}
+              onAction={(kind) => action.mutate(kind)}
+            />
+          )}
+        </div>
       </header>
       {detail.isLoading && <TrainingLoading label="正在加载所选数据版本…" />}
       {(error || detail.error) && (
@@ -128,13 +123,7 @@ function TrainingDatasetContent({
           }}
         />
       )}
-      {detail.data && (
-        <TrainingDatasetInsights
-          projectId={projectId}
-          version={detail.data}
-          onClose={() => navigate(back)}
-        />
-      )}
+      {detail.data && <TrainingDatasetInsights projectId={projectId} version={detail.data} />}
     </Page>
   );
 }

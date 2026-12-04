@@ -3,7 +3,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
 import { Page } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
@@ -88,14 +88,7 @@ function RoundList({
   });
   return (
     <Page layout="fill">
-      <Link
-        className="inline-flex items-center gap-2 self-start text-xs text-muted-foreground"
-        to={`/projects/${projectId}/learning?tab=models`}
-      >
-        <ArrowLeft size={14} />
-        返回模型版本
-      </Link>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-heading font-semibold">主动学习人工选样</h1>
         <Link
           className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted"

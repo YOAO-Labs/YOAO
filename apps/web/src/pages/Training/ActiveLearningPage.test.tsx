@@ -30,14 +30,10 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear());
   vi.restoreAllMocks();
 });
-it("shows actionable empty state and correct model return route", async () => {
+it("offers a new round when the list is empty", async () => {
   vi.mocked(activeLearningApi.list).mockResolvedValue({ total: 0, items: [] });
   mount();
   await screen.findByText(/还没有选样轮次/);
-  expect(screen.getByRole("link", { name: "返回模型版本" })).toHaveAttribute(
-    "href",
-    "/projects/p1/learning?tab=models",
-  );
   expect(screen.getByRole("link", { name: "新建选样轮次" })).toHaveAttribute(
     "href",
     "/projects/p1/learning/active-learning/new",

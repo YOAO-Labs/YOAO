@@ -147,7 +147,9 @@ test.describe("project-scoped employee roles", () => {
           .first()
           .click();
         await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
-        await page.getByRole("button", { name: "返回全部批次" }).click();
+        const batchFilters = page.getByRole("complementary", { name: "项目与批次" });
+        await batchFilters.locator("summary").click();
+        await batchFilters.getByRole("button", { name: "全部批次" }).click();
         await expect(page.getByRole("heading", { name: "批次列表" })).toBeVisible();
       } else {
         const taskCheckbox = page.getByRole("checkbox", { name: /^选择任务 / }).first();

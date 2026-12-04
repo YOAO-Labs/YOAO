@@ -1,14 +1,7 @@
 import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { useLayoutEffect, useRef } from "react";
-import {
-  Link,
-  Navigate,
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -123,13 +116,6 @@ export function ProjectSettingsPage() {
   return (
     <Page layout="fill">
       <header className="mb-4 shrink-0">
-        <Link
-          to="/dashboard"
-          className="mb-2 inline-flex min-h-7 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <Icon name="chevLeft" size={12} />
-          返回项目列表
-        </Link>
         <div className="flex items-start justify-between gap-4 max-md:flex-col">
           <div className="min-w-0">
             <h1 className="mb-1 wrap-anywhere text-heading font-semibold">{project.name}</h1>

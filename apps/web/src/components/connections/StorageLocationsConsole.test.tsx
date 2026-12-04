@@ -23,7 +23,7 @@ it("opens migration preparation without requesting other tab data or losing URL 
   expect(api.locationPage).not.toHaveBeenCalled();
   expect(api.location).not.toHaveBeenCalled();
   expect(storage.bindings).not.toHaveBeenCalled();
-  expect(screen.getByRole("link", { name: "返回数据集工作台" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "打开数据集工作台" })).toHaveAttribute(
     "href",
     "/datasets?dataset=d",
   );
@@ -389,7 +389,9 @@ it("only exposes safe dataset return links and does not query global bindings fo
   state.role = "project_admin";
   mount("/storage?tab=bindings&returnTo=https://evil.test");
   expect(screen.getByText("全局用途映射仅超级管理员可查看。")).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: /返回数据集/ })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: /打开数据集工作台|继续导入数据集/ }),
+  ).not.toBeInTheDocument();
   expect(storage.bindings).not.toHaveBeenCalled();
 });
 it("retains old probe values on refresh errors and retires old-session detail", async () => {
@@ -506,7 +508,8 @@ it("keeps the original dataset return while removing nested return links from ne
   const datasetReturn = `/datasets/${ID}?tab=sources&source=source&scan=scan&page=3`;
   mount(`/storage?${new URLSearchParams({ location: ID, returnTo: datasetReturn })}`);
   await screen.findByTestId("summary");
-  expect(screen.getByRole("link", { name: "返回数据集工作台" })).toHaveAttribute(
+  const detail = screen.getByRole("dialog", { name: "存储位置详情" });
+  expect(within(detail).getByRole("link", { name: "打开数据集工作台" })).toHaveAttribute(
     "href",
     datasetReturn,
   );

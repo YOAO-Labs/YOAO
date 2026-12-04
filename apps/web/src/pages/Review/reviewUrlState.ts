@@ -48,14 +48,6 @@ export function clearReviewAssignee(searchParams: URLSearchParams): URLSearchPar
   return next;
 }
 
-export function clearReviewSelection(searchParams: URLSearchParams): URLSearchParams {
-  const next = new URLSearchParams(searchParams);
-  next.delete("project");
-  next.delete("batch");
-  next.delete("assignee");
-  return next;
-}
-
 export function readReviewTaskId(searchParams: URLSearchParams): string | null {
   return searchParams.get("taskId");
 }

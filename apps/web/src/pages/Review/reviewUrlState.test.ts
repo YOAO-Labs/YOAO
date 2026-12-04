@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   clearReviewAssignee,
-  clearReviewSelection,
   readReviewQueueParams,
   readReviewTaskId,
   reviewQueueIsUnchanged,
@@ -73,14 +72,6 @@ describe("reviewUrlState", () => {
     expect(next.get("project")).toBe("p1");
     expect(next.get("batch")).toBe("b1");
     expect(next.get("assignee")).toBeNull();
-  });
-
-  it("back to overview drops every queue-scope param", () => {
-    const next = clearReviewSelection(params("project=p1&batch=b1&assignee=u1&keep=yes"));
-    expect(next.get("project")).toBeNull();
-    expect(next.get("batch")).toBeNull();
-    expect(next.get("assignee")).toBeNull();
-    expect(next.get("keep")).toBe("yes");
   });
 
   it("opens and closes the task drawer without dropping queue scope", () => {

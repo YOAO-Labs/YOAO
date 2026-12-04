@@ -5,7 +5,8 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
+import { LineageOriginLink } from "./LineageOriginLink";
 import {
   lineageReturn,
   modelLineageApi,
@@ -365,15 +366,6 @@ function LineageContent({
   const Container = embedded ? "div" : Page;
   return (
     <Container>
-      {!embedded && (
-        <Link
-          to={back}
-          className="mb-4 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="size-3.5" />
-          返回来源页面
-        </Link>
-      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           {!embedded && (
@@ -389,14 +381,19 @@ function LineageContent({
             </h1>
           )}
         </div>
-        {!embedded && detailUrl && (
-          <Link
-            to={`${detailUrl}${detailUrl.includes("?") ? "&" : "?"}returnTo=${encodeURIComponent(location.pathname + location.search)}`}
-            className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-xs text-primary"
-          >
-            查看详情
-            <ExternalLink className="size-3.5" />
-          </Link>
+        {!embedded && (
+          <div className="flex flex-wrap items-center gap-3">
+            <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+            {detailUrl && (
+              <Link
+                to={`${detailUrl}${detailUrl.includes("?") ? "&" : "?"}returnTo=${encodeURIComponent(location.pathname + location.search)}`}
+                className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-xs text-primary"
+              >
+                查看详情
+                <ExternalLink className="size-3.5" />
+              </Link>
+            )}
+          </div>
         )}
       </div>
       {contentView !== "notes" && (

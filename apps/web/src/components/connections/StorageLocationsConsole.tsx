@@ -181,24 +181,24 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
     | undefined;
   const returnLink = returnTo && (
     <Link
-      className="mb-4 inline-block text-sm text-foreground underline decoration-border-strong underline-offset-2"
+      className="inline-flex items-center text-sm text-foreground underline decoration-border-strong underline-offset-2"
       to={returnTo}
     >
-      返回数据集
-      {new URL(returnTo, "https://dataset.invalid").searchParams.has("import") ? "导入" : "工作台"}
+      {new URL(returnTo, "https://dataset.invalid").searchParams.has("import")
+        ? "继续导入数据集"
+        : "打开数据集工作台"}
     </Link>
   );
   if (!allowed) return <p className="text-sm text-muted-foreground">当前账号没有存储管理权限。</p>;
   return (
     <>
-      {returnLink}
       <Tabs
         value={tab}
         onValueChange={(next) => patch({ tab: next })}
         activation="manual"
-        className="mb-4"
+        className="mb-4 flex flex-wrap items-center justify-between gap-2"
       >
-        <PageTabsList aria-label="存储管理视图">
+        <PageTabsList aria-label="存储管理视图" className={returnTo ? "mb-0 w-auto" : undefined}>
           <PageTab value="locations">存储位置</PageTab>
           <PageTab value="bindings">用途映射</PageTab>
           <PageTab value="migration">迁移准备</PageTab>
@@ -206,6 +206,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
           {role === "super_admin" && <PageTab value="usage">平台对象占用</PageTab>}
           <PageTab value="video-failures">视频资产失败</PageTab>
         </PageTabsList>
+        {returnLink}
       </Tabs>
       {tab === "agents" ? (
         <SiteAgentsPanel />

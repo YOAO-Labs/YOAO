@@ -4,6 +4,7 @@ import { MemoryRouter, useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import type * as TaskHooks from "@/hooks/useTasks";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
+import type { ReviewSidebar } from "./ReviewSidebar";
 
 const mockUseReviewerStats = vi.fn();
 const mockUseTaskList = vi.fn();
@@ -30,18 +31,14 @@ vi.mock("@/hooks/useBatches", () => ({
 }));
 
 vi.mock("./ReviewSidebar", () => ({
-  ReviewSidebar: ({ batches, selectedBatchId, onSelect }: any) => (
+  ReviewSidebar: ({ batches, onSelect }: Parameters<typeof ReviewSidebar>[0]) => (
     <div data-testid="review-sidebar">
-      {batches.map((b: any) => (
+      {batches.map((b) => (
         <button key={b.batch_id} data-testid={`batch-${b.batch_id}`} onClick={() => onSelect(b)}>
           {b.batch_name}
         </button>
       ))}
-      {selectedBatchId && (
-        <button data-testid="deselect-batch" onClick={() => onSelect(null)}>
-          取消选择
-        </button>
-      )}
+      <button onClick={() => onSelect(null)}>全部批次</button>
     </div>
   ),
 }));
@@ -172,24 +169,25 @@ describe("ReviewPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("加载中…");
   });
 
-  it.each(["project=p1", "batch=b1", "assignee=u1"])(
-    "空队列有 %s 选择时仍可返回全部批次",
-    (selection) => {
-      renderUI(`/review?${selection}`);
-      fireEvent.click(screen.getByRole("button", { name: "返回全部批次" }));
-      expect(screen.getByText("暂无待审核任务")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "返回全部批次" })).not.toBeInTheDocument();
-      expect(mockUseTaskList).toHaveBeenLastCalledWith(undefined, { status: "review", limit: 20 });
-    },
-  );
+  it.each([
+    ["project=p1", "全部批次"],
+    ["batch=b1", "全部批次"],
+    ["assignee=u1", "移除仅看指派标注员筛选"],
+  ])("空队列仍可清除 %s 筛选", (selection, clear) => {
+    renderUI(`/review?${selection}`);
+    fireEvent.click(screen.getByRole("button", { name: clear }));
+    expect(screen.getByText("暂无待审核任务")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: clear })).not.toBeInTheDocument();
+    expect(mockUseTaskList).toHaveBeenLastCalledWith(undefined, { status: "review", limit: 20 });
+  });
 
   it.each([
     { data: undefined, isLoading: true },
     { data: undefined, isError: true, error: new Error("暂时不可用"), refetch: vi.fn() },
-  ])("无选择的审核批次加载或失败状态不显示返回入口", (queryState) => {
+  ])("无筛选的审核批次加载或失败时不提供批次清除操作", (queryState) => {
     mockUseReviewerStats.mockReturnValue(queryState);
     renderUI();
-    expect(screen.queryByRole("button", { name: "返回全部批次" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "全部批次" })).not.toBeInTheDocument();
   });
 
   it("整批退回：必填原因空提交被拦下，补齐后按去空白值提交（不再依赖 window.prompt）", async () => {

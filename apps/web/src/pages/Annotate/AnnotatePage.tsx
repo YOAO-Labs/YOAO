@@ -241,7 +241,7 @@ export function AnnotatePage() {
       <PageHeader title={NAV.annotate.label} description="选择批次，查看标注任务和进度。" />
       <BatchQueueLayout
         sidebar={
-          visibleBatches.length > 0 && (
+          (visibleBatches.length > 0 || !!selectedBatchId) && (
             <AnnotateSidebar
               batches={visibleBatches}
               selectedBatchId={selectedBatchId}
@@ -253,7 +253,6 @@ export function AnnotatePage() {
         {selectedBatch && (
           <BatchQueueHeader
             batch={selectedBatch}
-            onBack={() => handleSelectBatch(null)}
             actions={
               <>
                 <BatchQueueOpenCanvas onOpen={() => openWorkbench()} />

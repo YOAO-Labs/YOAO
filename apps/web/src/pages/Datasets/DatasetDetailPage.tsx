@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { ArrowLeft, Grid2X2, List, Upload } from "lucide-react";
+import { Grid2X2, List, Upload } from "lucide-react";
 import {
   datasetsApi,
   type DatasetItemResponse,
@@ -176,31 +176,30 @@ export function DatasetDetailPage() {
 function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
   const result = useDataset(datasetId);
   const [params] = useSearchParams();
-  const back = safeDatasetsReturn(params.get("return"));
-  const backLink = (
+  const returnTo = safeDatasetsReturn(params.get("return"));
+  const originLink = returnTo !== "/datasets" && (
     <Link
-      to={back}
-      className="mb-4 inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground"
+      to={returnTo}
+      className="inline-flex items-center text-sm text-foreground underline decoration-border-strong underline-offset-2"
     >
-      <ArrowLeft className="size-3.5" />
-      {back.startsWith("/storage") ? "返回存储位置" : "返回数据集列表"}
+      {returnTo.startsWith("/storage") ? "查看来源存储位置" : "查看来源列表"}
     </Link>
   );
   if (result.data && !result.error)
-    return <DatasetDetailContent ds={result.data} backLink={backLink} />;
+    return <DatasetDetailContent ds={result.data} originLink={originLink} />;
   return (
     <Page>
-      {backLink}
       {result.isLoading && (
         <p role="status" className="p-6 text-sm text-muted-foreground">
           正在加载数据集详情…
         </p>
       )}
       {result.error && <ErrorState error={result.error} retry={() => void result.refetch()} />}
+      {originLink}
     </Page>
   );
 }
-function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink: ReactNode }) {
+function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originLink: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const state = parseDatasetDetailUrl(params);
@@ -377,7 +376,6 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
         if (tab !== null) patch({ tab });
       }}
     >
-      {backLink}
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-heading font-semibold">{ds.name}</h1>
@@ -392,6 +390,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {originLink}
           {canManageLifecycle && <DatasetLifecycleAction dataset={ds} onApplied={refresh} />}
           {canManage && (
             <div className="flex gap-2">
