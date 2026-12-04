@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 
@@ -19,37 +20,44 @@ const PROJECT_COLUMNS: readonly { label: string; className?: string; hiddenLabel
 
 export function ProjectTable({ loading, rows }: { loading: boolean; rows: ReactNode[] }) {
   return (
-    <table
-      className={cn(
-        listStyles.table,
-        "min-w-[1040px] text-start [&_tr>:first-child]:ps-4 [&_tr>:last-child]:pe-4",
-      )}
+    <ScrollArea
+      as="section"
+      aria-label="项目表格"
+      tabIndex={0}
+      className="min-w-0 overflow-x-auto overscroll-x-contain"
     >
-      <thead>
-        <tr>
-          {PROJECT_COLUMNS.map(({ label, className, hiddenLabel }) => (
-            <th
-              key={label}
-              scope="col"
-              className={cn("text-start", className)}
-              aria-label={hiddenLabel ? label : undefined}
-            >
-              {!hiddenLabel && label}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {loading || rows.length === 0 ? (
-          <tr>
-            <td colSpan={PROJECT_COLUMNS.length} className={listStyles.empty}>
-              {loading ? "加载中..." : "没有匹配的项目"}
-            </td>
-          </tr>
-        ) : (
-          rows
+      <table
+        className={cn(
+          listStyles.table,
+          "min-w-[1040px] text-start [&_tr>:first-child]:ps-4 [&_tr>:last-child]:pe-4",
         )}
-      </tbody>
-    </table>
+      >
+        <thead>
+          <tr>
+            {PROJECT_COLUMNS.map(({ label, className, hiddenLabel }) => (
+              <th
+                key={label}
+                scope="col"
+                className={cn("text-start", className)}
+                aria-label={hiddenLabel ? label : undefined}
+              >
+                {!hiddenLabel && label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {loading || rows.length === 0 ? (
+            <tr>
+              <td colSpan={PROJECT_COLUMNS.length} className={listStyles.empty}>
+                {loading ? "加载中..." : "没有匹配的项目"}
+              </td>
+            </tr>
+          ) : (
+            rows
+          )}
+        </tbody>
+      </table>
+    </ScrollArea>
   );
 }

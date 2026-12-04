@@ -51,9 +51,9 @@
 
 ## UI Layout & Surface Rules
 
-- Default to flat, cardless layouts. Prefer Linear-style restraint in application interfaces.
-- Never nest visually styled cards, even if the inner container does not use the `Card` component.
-- Use `Card` only for independent entities or interactive objects, never as a generic layout wrapper.
+- Use the default `Page` flow layout for dashboards, detail views, settings, and ordinary lists. Let the app shell own vertical scrolling. Keep horizontal overflow local to wide tables.
+- Reserve `Page layout="fill"` for workspaces that need a bounded pane, such as virtualized tables and split views. Keep the scroll container full width. Apply any centered width limit to its content, not around the scroll container.
+- Use flat sections, whitespace, and dividers in lists, detail views, and the workbench. Use single-layer cards with a subtle border and contrasting background only for distinct dashboard modules or independent entities in a grid. Do not use cards as generic layout wrappers or nest styled cards.
 - Compose layouts with CSS Grid and Flexbox before adding visual containers. Use semantic sections, whitespace, alignment, typography, and subtle dividers to establish hierarchy.
 - Use tables, lists, and compact rows for data-dense interfaces.
 - Avoid stacking borders, shadows, backgrounds, rounded corners, and padding across container levels. Preserve existing design tokens and component conventions.

@@ -1,5 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { listStyles } from "@/components/ui/listStyles";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -339,7 +337,7 @@ export function AdminProjectsDashboard() {
   };
 
   return (
-    <Page layout="fill">
+    <Page>
       <PageHeader
         title={NAV.projectsAdmin.label}
         description="管理平台全部项目、负责人、批次分派与导出入口"
@@ -366,142 +364,137 @@ export function AdminProjectsDashboard() {
           </>
         }
       />
-      <section aria-label="项目列表" className={listStyles.pane}>
-        <ScrollArea className={listStyles.viewport}>
-          <StatStrip>
-            <StatCard
-              icon="layers"
-              label="任务总量"
-              value={(stats?.total_data ?? 0).toLocaleString()}
-              trend={statTrendFromSeries(stats?.total_data_series)}
-              sparkValues={statSparkValues(stats?.total_data_series)}
-              sparkColor="var(--sc-chart-1)"
-              hint={statSeriesHint(stats?.total_data_series)}
+      <StatStrip>
+        <StatCard
+          icon="layers"
+          label="任务总量"
+          value={(stats?.total_data ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.total_data_series)}
+          sparkValues={statSparkValues(stats?.total_data_series)}
+          sparkColor="var(--sc-chart-1)"
+          hint={statSeriesHint(stats?.total_data_series)}
+        />
+        <StatCard
+          icon="check"
+          label="已完成任务"
+          value={(stats?.completed ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.completed_series)}
+          sparkValues={statSparkValues(stats?.completed_series)}
+          sparkColor="var(--sc-chart-2)"
+          hint={statSeriesHint(stats?.completed_series)}
+        />
+        <StatCard
+          icon="sparkles"
+          label="AI 派生标注率"
+          value={`${stats?.ai_rate ?? 0}%`}
+          trend={statTrendFromSeries(stats?.ai_rate_series)}
+          sparkValues={statSparkValues(stats?.ai_rate_series)}
+          sparkColor="var(--sc-chart-4)"
+          hint={statSeriesHint(stats?.ai_rate_series)}
+        />
+        <StatCard
+          icon="flag"
+          label="待审核任务"
+          value={(stats?.pending_review ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.pending_review_series)}
+          sparkValues={statSparkValues(stats?.pending_review_series)}
+          sparkColor="var(--sc-caution)"
+          hint={statSeriesHint(stats?.pending_review_series)}
+        />
+      </StatStrip>
+      <section aria-label="项目列表">
+        <div className={projectListLayout.toolbar}>
+          <SegmentedControl
+            aria-label="状态"
+            value={filter}
+            onValueChange={(next) => {
+              if (next !== null) updateFilterTab(next);
+            }}
+            className="flex-wrap"
+          >
+            {FILTERS.map((option) => (
+              <SegmentedControlItem key={option} value={option}>
+                {option}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <div className={projectListLayout.toolbarActions}>
+            <SearchInput
+              placeholder="搜索项目..."
+              value={query}
+              onChange={updateQuery}
+              width={220}
             />
-            <StatCard
-              icon="check"
-              label="已完成任务"
-              value={(stats?.completed ?? 0).toLocaleString()}
-              trend={statTrendFromSeries(stats?.completed_series)}
-              sparkValues={statSparkValues(stats?.completed_series)}
-              sparkColor="var(--sc-chart-2)"
-              hint={statSeriesHint(stats?.completed_series)}
+            <ProjectFilterControl
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              initial={advanced}
+              onApply={applyFilters}
+              count={advancedActiveCount}
             />
-            <StatCard
-              icon="sparkles"
-              label="AI 派生标注率"
-              value={`${stats?.ai_rate ?? 0}%`}
-              trend={statTrendFromSeries(stats?.ai_rate_series)}
-              sparkValues={statSparkValues(stats?.ai_rate_series)}
-              sparkColor="var(--sc-chart-4)"
-              hint={statSeriesHint(stats?.ai_rate_series)}
-            />
-            <StatCard
-              icon="flag"
-              label="待审核任务"
-              value={(stats?.pending_review ?? 0).toLocaleString()}
-              trend={statTrendFromSeries(stats?.pending_review_series)}
-              sparkValues={statSparkValues(stats?.pending_review_series)}
-              sparkColor="var(--sc-caution)"
-              hint={statSeriesHint(stats?.pending_review_series)}
-            />
-          </StatStrip>
-
-          <div className={projectListLayout.toolbar}>
-            <SegmentedControl
-              aria-label="状态"
-              value={filter}
-              onValueChange={(next) => {
-                if (next !== null) updateFilterTab(next);
-              }}
-              className="flex-wrap"
+            <Button
+              onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
+              title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
+              className={viewMode === "grid" ? "bg-muted" : undefined}
             >
-              {FILTERS.map((option) => (
-                <SegmentedControlItem key={option} value={option}>
-                  {option}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            <div className={projectListLayout.toolbarActions}>
-              <SearchInput
-                placeholder="搜索项目..."
-                value={query}
-                onChange={updateQuery}
-                width={220}
-              />
-              <ProjectFilterControl
-                open={filterOpen}
-                onOpenChange={setFilterOpen}
-                initial={advanced}
-                onApply={applyFilters}
-                count={advancedActiveCount}
-              />
-              <Button
-                onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
-                title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
-                className={viewMode === "grid" ? "bg-muted" : undefined}
-              >
-                <Icon name={viewMode === "grid" ? "list" : "grid"} size={13} />
-              </Button>
-            </div>
+              <Icon name={viewMode === "grid" ? "list" : "grid"} size={13} />
+            </Button>
           </div>
-          <ProjectFilterSummary
-            filters={advanced}
-            onChange={applyFilters}
-            onEdit={() => setFilterOpen(true)}
+        </div>
+        <ProjectFilterSummary
+          filters={advanced}
+          onChange={applyFilters}
+          onEdit={() => setFilterOpen(true)}
+        />
+        {isError && projectPage && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
+          >
+            刷新失败，当前显示上次成功加载的项目
+            <Button size="xs" onClick={() => void refetch()}>
+              重新加载
+            </Button>
+          </div>
+        )}
+        {isError && !projectPage ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
+          >
+            项目列表暂时无法加载
+            <Button size="xs" onClick={() => void refetch()}>
+              重新加载
+            </Button>
+          </div>
+        ) : viewMode === "grid" ? (
+          isLoading ? (
+            <div className="p-10 text-center text-muted-foreground">加载中...</div>
+          ) : (
+            <ProjectGrid
+              projects={projects}
+              onOpen={onOpenProject}
+              canManage={() => true}
+              onSettings={onSettings}
+            />
+          )
+        ) : (
+          <ProjectTable
+            loading={isLoading}
+            rows={
+              isLoading
+                ? []
+                : projects.map((p) => (
+                    <AdminProjectRow
+                      key={p.id}
+                      p={p}
+                      onOpen={onOpenProject}
+                      onSettings={onSettings}
+                    />
+                  ))
+            }
           />
-          {isError && projectPage && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
-            >
-              刷新失败，当前显示上次成功加载的项目
-              <Button size="xs" onClick={() => void refetch()}>
-                重新加载
-              </Button>
-            </div>
-          )}
-          <ScrollArea className={listStyles.scroll}>
-            {isError && !projectPage ? (
-              <div
-                role="alert"
-                className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
-              >
-                项目列表暂时无法加载
-                <Button size="xs" onClick={() => void refetch()}>
-                  重新加载
-                </Button>
-              </div>
-            ) : viewMode === "grid" ? (
-              isLoading ? (
-                <div className="p-10 text-center text-muted-foreground">加载中...</div>
-              ) : (
-                <ProjectGrid
-                  projects={projects}
-                  onOpen={onOpenProject}
-                  canManage={() => true}
-                  onSettings={onSettings}
-                />
-              )
-            ) : (
-              <ProjectTable
-                loading={isLoading}
-                rows={
-                  isLoading
-                    ? []
-                    : projects.map((p) => (
-                        <AdminProjectRow
-                          key={p.id}
-                          p={p}
-                          onOpen={onOpenProject}
-                          onSettings={onSettings}
-                        />
-                      ))
-                }
-              />
-            )}
-          </ScrollArea>
-        </ScrollArea>
+        )}
         {(!isError || projectPage) && (
           <ProjectPagination
             page={currentUrl.page}

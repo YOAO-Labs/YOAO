@@ -1,13 +1,10 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { listStyles } from "@/components/ui/listStyles";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
@@ -356,249 +353,249 @@ export function DashboardPage() {
   const recentActivity = audit?.items ?? [];
 
   return (
-    <>
-      <Page layout="fill">
-        <PageHeader
-          title={NAV.projects.label}
-          description="管理你的标注项目,跟踪进度与 AI 辅助效率"
-          actions={
-            <>
-              <Can permission="dataset.create">
-                <Button onClick={() => setImportOpen(true)}>
-                  <Icon name="upload" size={13} />
-                  导入数据集
-                </Button>
-                <ImportDatasetWizard
-                  open={importOpen}
-                  onClose={() => setImportOpen(false)}
-                  onUploaded={() => navigate("/datasets")}
-                />
-              </Can>
-              <Can permission="project.create">
-                <Button variant="primary" onClick={openWizard}>
-                  <Icon name="plus" size={13} />
-                  新建项目
-                </Button>
-                <CreateProjectWizard
-                  open={wizardOpen}
-                  onClose={closeWizard}
-                  sourceProjectId={wizardSourceProjectId}
-                />
-              </Can>
-            </>
-          }
+    <Page>
+      <PageHeader
+        title={NAV.projects.label}
+        description="管理你的标注项目,跟踪进度与 AI 辅助效率"
+        actions={
+          <>
+            <Can permission="dataset.create">
+              <Button onClick={() => setImportOpen(true)}>
+                <Icon name="upload" size={13} />
+                导入数据集
+              </Button>
+              <ImportDatasetWizard
+                open={importOpen}
+                onClose={() => setImportOpen(false)}
+                onUploaded={() => navigate("/datasets")}
+              />
+            </Can>
+            <Can permission="project.create">
+              <Button variant="primary" onClick={openWizard}>
+                <Icon name="plus" size={13} />
+                新建项目
+              </Button>
+              <CreateProjectWizard
+                open={wizardOpen}
+                onClose={closeWizard}
+                sourceProjectId={wizardSourceProjectId}
+              />
+            </Can>
+          </>
+        }
+      />
+      <StatStrip>
+        <StatCard
+          icon="layers"
+          label="任务总量"
+          value={(stats?.total_data ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.total_data_series)}
+          sparkValues={statSparkValues(stats?.total_data_series)}
+          sparkColor="var(--sc-chart-1)"
+          hint={statSeriesHint(stats?.total_data_series)}
         />
-        <section aria-labelledby="my-projects-title" className={listStyles.pane}>
-          <ScrollArea className={listStyles.viewport}>
-            <StatStrip>
-              <StatCard
-                icon="layers"
-                label="任务总量"
-                value={(stats?.total_data ?? 0).toLocaleString()}
-                trend={statTrendFromSeries(stats?.total_data_series)}
-                sparkValues={statSparkValues(stats?.total_data_series)}
-                sparkColor="var(--sc-chart-1)"
-                hint={statSeriesHint(stats?.total_data_series)}
-              />
-              <StatCard
-                icon="check"
-                label="已完成任务"
-                value={(stats?.completed ?? 0).toLocaleString()}
-                trend={statTrendFromSeries(stats?.completed_series)}
-                sparkValues={statSparkValues(stats?.completed_series)}
-                sparkColor="var(--sc-chart-2)"
-                hint={statSeriesHint(stats?.completed_series)}
-              />
-              <StatCard
-                icon="sparkles"
-                label="AI 派生标注率"
-                value={`${stats?.ai_rate ?? 0}%`}
-                trend={statTrendFromSeries(stats?.ai_rate_series)}
-                sparkValues={statSparkValues(stats?.ai_rate_series)}
-                sparkColor="var(--sc-chart-4)"
-                hint={statSeriesHint(stats?.ai_rate_series)}
-              />
-              <StatCard
-                icon="flag"
-                label="待审核任务"
-                value={(stats?.pending_review ?? 0).toLocaleString()}
-                trend={statTrendFromSeries(stats?.pending_review_series)}
-                sparkValues={statSparkValues(stats?.pending_review_series)}
-                sparkColor="var(--sc-caution)"
-                hint={statSeriesHint(stats?.pending_review_series)}
-              />
-            </StatStrip>
+        <StatCard
+          icon="check"
+          label="已完成任务"
+          value={(stats?.completed ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.completed_series)}
+          sparkValues={statSparkValues(stats?.completed_series)}
+          sparkColor="var(--sc-chart-2)"
+          hint={statSeriesHint(stats?.completed_series)}
+        />
+        <StatCard
+          icon="sparkles"
+          label="AI 派生标注率"
+          value={`${stats?.ai_rate ?? 0}%`}
+          trend={statTrendFromSeries(stats?.ai_rate_series)}
+          sparkValues={statSparkValues(stats?.ai_rate_series)}
+          sparkColor="var(--sc-chart-4)"
+          hint={statSeriesHint(stats?.ai_rate_series)}
+        />
+        <StatCard
+          icon="flag"
+          label="待审核任务"
+          value={(stats?.pending_review ?? 0).toLocaleString()}
+          trend={statTrendFromSeries(stats?.pending_review_series)}
+          sparkValues={statSparkValues(stats?.pending_review_series)}
+          sparkColor="var(--sc-caution)"
+          hint={statSeriesHint(stats?.pending_review_series)}
+        />
+      </StatStrip>
+      <section aria-labelledby="my-projects-title">
+        <div className={projectListLayout.toolbar}>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h2 id="my-projects-title" className="text-sm font-semibold">
+              我的项目
+            </h2>
+            <SegmentedControl
+              aria-label="状态"
+              value={filter}
+              onValueChange={(next) => {
+                if (next !== null) updateFilterTab(next);
+              }}
+              className="flex-wrap"
+            >
+              {FILTERS.map((option) => (
+                <SegmentedControlItem key={option} value={option}>
+                  {option}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </div>
+          <div className={projectListLayout.toolbarActions}>
+            <SearchInput
+              placeholder="搜索项目..."
+              value={query}
+              onChange={updateQuery}
+              width={220}
+            />
+            <ProjectFilterControl
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              initial={advanced}
+              onApply={applyFilters}
+              count={advancedActiveCount}
+            />
+            <Button
+              onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
+              title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
+              className={viewMode === "grid" ? "bg-muted" : undefined}
+            >
+              <Icon name={viewMode === "grid" ? "list" : "grid"} size={13} />
+            </Button>
+          </div>
+        </div>
+        <ProjectFilterSummary
+          filters={advanced}
+          onChange={applyFilters}
+          onEdit={() => setFilterOpen(true)}
+        />
+        {isError && projectPage && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
+          >
+            刷新失败，当前显示上次成功加载的项目
+            <Button size="xs" onClick={() => void refetch()}>
+              重新加载
+            </Button>
+          </div>
+        )}
+        {isError && !projectPage ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
+          >
+            项目列表暂时无法加载
+            <Button size="xs" onClick={() => void refetch()}>
+              重新加载
+            </Button>
+          </div>
+        ) : viewMode === "grid" ? (
+          isLoading ? (
+            <div className="p-10 text-center text-muted-foreground">加载中...</div>
+          ) : (
+            <ProjectGrid
+              projects={projects}
+              onOpen={onOpenProject}
+              canManage={canManageProject}
+              onSettings={onSettings}
+            />
+          )
+        ) : (
+          <ProjectTable
+            loading={isLoading}
+            rows={
+              isLoading
+                ? []
+                : projects.map((p) => (
+                    <ProjectRow
+                      key={p.id}
+                      p={p}
+                      onOpen={onOpenProject}
+                      canManage={canManageProject(p)}
+                      onSettings={onSettings}
+                    />
+                  ))
+            }
+          />
+        )}
+        {(!isError || projectPage) && (
+          <ProjectPagination
+            page={currentUrl.page}
+            pageSize={currentUrl.page_size}
+            total={projectPage?.total ?? 0}
+            loading={isLoading || query.trim() !== currentUrl.query}
+            onPageChange={(page) => patchUrl({ page }, { replace: false })}
+            onPageSizeChange={(page_size) => patchUrl({ page_size, page: 1 }, { replace: false })}
+          />
+        )}
+      </section>
+      <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <section
+          aria-labelledby="dashboard-ai-title"
+          className="min-w-0 rounded-lg border border-border bg-card p-4"
+        >
+          <h2 id="dashboard-ai-title" className="flex items-center gap-2 text-sm font-semibold">
+            <Icon name="sparkles" size={16} stroke={3} className="text-muted-foreground" />
+            AI 预标注
+          </h2>
+          <p className="mt-2 text-sm text-body">在主导航的「AI 预标注」中运行批量预标。</p>
+          <p className="mt-1 text-xs text-muted-foreground">在「完整历史」中查看任务进度和结果。</p>
+        </section>
 
-            <div className={projectListLayout.toolbar}>
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <h3 id="my-projects-title" className="text-sm font-semibold">
-                  我的项目
-                </h3>
-                <SegmentedControl
-                  aria-label="状态"
-                  value={filter}
-                  onValueChange={(next) => {
-                    if (next !== null) updateFilterTab(next);
-                  }}
-                  className="flex-wrap"
+        <section
+          aria-labelledby="dashboard-activity-title"
+          className="min-w-0 rounded-lg border border-border bg-card"
+        >
+          <h2
+            id="dashboard-activity-title"
+            className="flex items-center gap-2 px-4 pt-4 text-sm font-semibold"
+          >
+            <Icon name="activity" size={16} stroke={3} className="text-muted-foreground" />
+            近期活动
+          </h2>
+          {recentActivity.length === 0 ? (
+            <p className="px-4 pt-2 pb-4 text-sm text-muted-foreground">暂无业务事件</p>
+          ) : (
+            <ul className="m-0 mt-2 list-none divide-y divide-border p-0">
+              {recentActivity.map((it) => (
+                <li
+                  key={it.id}
+                  className="flex flex-wrap items-start gap-x-2.5 gap-y-1 px-4 py-2.5 text-sm"
                 >
-                  {FILTERS.map((option) => (
-                    <SegmentedControlItem key={option} value={option}>
-                      {option}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
-              </div>
-              <div className={projectListLayout.toolbarActions}>
-                <SearchInput
-                  placeholder="搜索项目..."
-                  value={query}
-                  onChange={updateQuery}
-                  width={220}
-                />
-                <ProjectFilterControl
-                  open={filterOpen}
-                  onOpenChange={setFilterOpen}
-                  initial={advanced}
-                  onApply={applyFilters}
-                  count={advancedActiveCount}
-                />
-                <Button
-                  onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
-                  title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
-                  className={viewMode === "grid" ? "bg-muted" : undefined}
-                >
-                  <Icon name={viewMode === "grid" ? "list" : "grid"} size={13} />
-                </Button>
-              </div>
-            </div>
-            <ProjectFilterSummary
-              filters={advanced}
-              onChange={applyFilters}
-              onEdit={() => setFilterOpen(true)}
-            />
-            {isError && projectPage && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
-              >
-                刷新失败，当前显示上次成功加载的项目
-                <Button size="xs" onClick={() => void refetch()}>
-                  重新加载
-                </Button>
-              </div>
-            )}
-            <ScrollArea className={listStyles.scroll}>
-              {isError && !projectPage ? (
-                <div
-                  role="alert"
-                  className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
-                >
-                  项目列表暂时无法加载
-                  <Button size="xs" onClick={() => void refetch()}>
-                    重新加载
-                  </Button>
-                </div>
-              ) : viewMode === "grid" ? (
-                isLoading ? (
-                  <div className="p-10 text-center text-muted-foreground">加载中...</div>
-                ) : (
-                  <ProjectGrid
-                    projects={projects}
-                    onOpen={onOpenProject}
-                    canManage={canManageProject}
-                    onSettings={onSettings}
-                  />
-                )
-              ) : (
-                <ProjectTable
-                  loading={isLoading}
-                  rows={
-                    isLoading
-                      ? []
-                      : projects.map((p) => (
-                          <ProjectRow
-                            key={p.id}
-                            p={p}
-                            onOpen={onOpenProject}
-                            canManage={canManageProject(p)}
-                            onSettings={onSettings}
-                          />
-                        ))
-                  }
-                />
-              )}
-            </ScrollArea>
-          </ScrollArea>
-          {(!isError || projectPage) && (
-            <ProjectPagination
-              page={currentUrl.page}
-              pageSize={currentUrl.page_size}
-              total={projectPage?.total ?? 0}
-              loading={isLoading || query.trim() !== currentUrl.query}
-              onPageChange={(page) => patchUrl({ page }, { replace: false })}
-              onPageSizeChange={(page_size) => patchUrl({ page_size, page: 1 }, { replace: false })}
-            />
+                  <Avatar initial={(it.actor_email ?? "?").slice(0, 1).toUpperCase()} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="min-w-0 break-all font-medium">
+                        {it.actor_email ?? "匿名"}
+                      </span>
+                      <Badge>{auditActionLabel(it.action)}</Badge>
+                      {it.target_type && (
+                        <span className="text-xs text-muted-foreground">
+                          {it.target_type}
+                          {it.target_id && (
+                            <CopyValueButton
+                              value={it.target_id}
+                              kind="id"
+                              label={`复制${it.target_type} ID`}
+                            />
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="whitespace-nowrap text-xs text-muted-foreground">
+                    {relativeTime(it.created_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
-        <div className="mt-4 shrink-0 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3 max-[900px]:grid-cols-1">
-          <Card>
-            <div className="flex items-center justify-between px-4 pt-3.5">
-              <h3 className="text-sm font-semibold">AI 预标注</h3>
-            </div>
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-              <Icon name="sparkles" size={28} className="mb-2 opacity-25" />
-              <div>在主导航的「AI 预标注」中运行批量预标</div>
-              <div className="mt-1 text-xs">在「完整历史」中查看预标任务进度和结果</div>
-            </div>
-          </Card>
-
-          <Card>
-            <div className="flex items-center justify-between px-4 pt-3.5">
-              <h3 className="text-sm font-semibold">近期活动</h3>
-            </div>
-            {recentActivity.length === 0 ? (
-              <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-                <Icon name="activity" size={26} className="mb-2 opacity-25" />
-                <div>暂无业务事件</div>
-              </div>
-            ) : (
-              <ul className="m-0 list-none p-0">
-                {recentActivity.map((it) => (
-                  <li
-                    key={it.id}
-                    className="flex items-center gap-2.5 border-b border-border px-4 py-2.5 text-sm"
-                  >
-                    <Avatar initial={(it.actor_email ?? "?").slice(0, 1).toUpperCase()} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-medium">{it.actor_email ?? "匿名"}</span>
-                        <Badge>{auditActionLabel(it.action)}</Badge>
-                        {it.target_type && (
-                          <span className="text-xs text-muted-foreground">
-                            {it.target_type}
-                            {it.target_id && (
-                              <CopyValueButton
-                                value={it.target_id}
-                                kind="id"
-                                label={`复制${it.target_type} ID`}
-                              />
-                            )}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span className="whitespace-nowrap text-xs text-muted-foreground">
-                      {relativeTime(it.created_at)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </div>
-      </Page>
-    </>
+      </div>
+    </Page>
   );
 }
 

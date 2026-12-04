@@ -214,8 +214,14 @@ for (const surface of ["shell", "workbench"] as const) {
 }
 
 for (const role of ["super_admin", "project_admin"] as const) {
-  test(`dashboard ${role} aligns controls to the list outer edges`, async ({ page }, testInfo) => {
+  test(`dashboard ${role} scrolls at the viewport edge without shifting the list`, async ({
+    page,
+  }, testInfo) => {
+    if (testInfo.project.name !== "mobile") {
+      await page.setViewportSize({ width: 1920, height: 900 });
+    }
     await page.goto(`/e2e/fixtures/dashboard-list-layout.html?role=${role}`);
+    const main = page.getByRole("main");
     const leading =
       role === "super_admin"
         ? page.getByLabel("状态", { exact: true })
@@ -224,10 +230,9 @@ for (const role of ["super_admin", "project_admin"] as const) {
     const table = page.getByRole("table");
     const checkEdges = async () => {
       await expect(table.getByRole("row").nth(1)).toBeVisible();
-      const { left, right, headerText, rowContent, gutter, overflow, horizontal, pageWidth } =
+      const { left, right, headerText, rowContent, vertical, horizontal, pageWidth } =
         await table.evaluate((element: HTMLTableElement) => {
           const scroller = element.parentElement!;
-          const viewport = scroller.parentElement!;
           const { left } = scroller.getBoundingClientRect();
           const header = element.tHead!.rows[0].cells[0];
           const text = document.createRange();
@@ -238,8 +243,7 @@ for (const role of ["super_admin", "project_admin"] as const) {
             headerText: text.getBoundingClientRect().left,
             rowContent:
               element.tBodies[0].rows[0].cells[0].firstElementChild!.getBoundingClientRect().left,
-            gutter: viewport.offsetWidth - viewport.clientWidth,
-            overflow: viewport.scrollHeight - viewport.clientHeight,
+            vertical: scroller.scrollHeight - scroller.clientHeight,
             horizontal: scroller.scrollWidth - scroller.clientWidth,
             pageWidth: document.documentElement.scrollWidth,
           };
@@ -257,8 +261,11 @@ for (const role of ["super_admin", "project_admin"] as const) {
       expect(headerText).toBeGreaterThan(left);
       expect(rowContent).toBeCloseTo(headerText, 1);
       expect(pageWidth).toBe(page.viewportSize()!.width);
-      expect(gutter).toBe(0);
-      return { left, right, overflow, horizontal };
+      expect(vertical).toBe(0);
+      const shell = await geometry(main);
+      expect(shell.x + shell.width).toBeCloseTo(page.viewportSize()!.width, 1);
+      expect(shell.lane).toBe(0);
+      return { left, right, overflow: shell.scrollHeight - shell.clientHeight, horizontal };
     };
 
     const short = await checkEdges();
@@ -269,17 +276,28 @@ for (const role of ["super_admin", "project_admin"] as const) {
     expect(long.overflow).toBeGreaterThan(short.overflow);
     expect([long.left, long.right]).toEqual([short.left, short.right]);
 
+    await table.getByRole("columnheader", { name: "项目", exact: true }).hover();
+    const bar = main.locator(":scope > .os-scrollbar-vertical");
+    await expect(bar).toBeVisible();
+    const barBox = (await bar.boundingBox())!;
+    expect(barBox.x + barBox.width).toBeCloseTo(page.viewportSize()!.width, 1);
+    const beforeWheel = await main.evaluate((element) => element.scrollTop);
+    await page.mouse.wheel(0, 300);
+    await expect
+      .poll(() => main.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(beforeWheel);
+
     if (testInfo.project.name === "mobile") {
       expect(long.horizontal).toBeGreaterThan(0);
       await page.setViewportSize({ width: 320, height: 844 });
       expect((await checkEdges()).horizontal).toBeGreaterThan(0);
+      const tableRegion = page.getByRole("region", { name: "项目表格" });
+      await tableRegion.focus();
       const before = await trailing.boundingBox();
-      const scrollLeft = await table.evaluate((element) => {
-        const scroller = element.parentElement!;
-        scroller.scrollLeft = scroller.scrollWidth;
-        return scroller.scrollLeft;
-      });
-      expect(scrollLeft).toBeGreaterThan(0);
+      await tableRegion.press("ArrowRight");
+      await expect
+        .poll(() => tableRegion.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
       expect(await trailing.boundingBox()).toEqual(before);
     }
   });

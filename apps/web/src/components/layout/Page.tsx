@@ -11,8 +11,8 @@ export function Page({ layout = "flow", className, ...rest }: PageProps) {
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-[1480px] px-7 pb-10 pt-5 text-foreground max-[900px]:px-4 max-[900px]:pb-6 max-[900px]:pt-4",
-        layout === "fill" && "flex h-full min-w-0 flex-col",
+        "w-full min-w-0 px-7 pb-10 pt-5 text-foreground max-[900px]:px-4 max-[900px]:pb-6 max-[900px]:pt-4",
+        layout === "fill" ? "flex h-full flex-col" : "mx-auto max-w-[1480px]",
         className,
       )}
       {...rest}

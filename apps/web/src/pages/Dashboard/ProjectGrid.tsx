@@ -27,7 +27,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
   }
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3 p-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
       {projects.map((p) => {
         const total = p.total_tasks || 1;
         const pct = Math.round((p.completed_tasks / total) * 100);
@@ -41,8 +41,12 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
           <Card key={p.id} onClick={() => onOpen(p)}>
             <div className="flex min-h-full cursor-pointer flex-col gap-2.5 p-3.5">
               <div className="flex items-start gap-2.5">
-                <div className="flex h-8 w-8 flex-[0_0_32px] items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
-                  <Icon name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"} size={15} />
+                <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
+                  <Icon
+                    name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"}
+                    size={16}
+                    stroke={3}
+                  />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold">
