@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Icon } from "./Icon";
 import { cn } from "@/lib/utils";
 import { useElementStyle } from "./useElementStyle";
@@ -6,7 +7,7 @@ interface SearchInputProps {
   placeholder?: string;
   value?: string;
   onChange?: (value: string) => void;
-  width?: number;
+  width?: CSSProperties["width"];
   kbd?: string;
   onClick?: () => void;
   readOnly?: boolean;

@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Database, FolderInput, Plus } from "lucide-react";
@@ -47,7 +47,6 @@ function DatasetsList() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = parseDatasetsUrl(params);
-  const stateHint = useId();
   const capture = useSessionGuard();
   const currentOwner = capture();
   const { role } = usePermissions();
@@ -137,14 +136,14 @@ function DatasetsList() {
         </div>
       )}
       <Card className={listStyles.pane}>
-        <ScrollArea className={listStyles.viewport}>
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3">
-            <FilterGroup label="数据集筛选" hideLabel className="items-start gap-3">
-              <label className="grid gap-1 text-sm">
-                数据集状态
+        <ScrollArea className={`${listStyles.viewport} @container`}>
+          <div className="grid grid-cols-1 items-end gap-3 p-3 @lg:grid-cols-[max-content_minmax(0,15rem)] @lg:justify-between">
+            <FilterGroup label="数据集筛选" hideLabel className="gap-3">
+              <label className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
+                状态
                 <FilterSelect
                   aria-label="数据集状态"
-                  aria-describedby={stateHint}
+                  className="h-9"
                   value={state.state}
                   onChange={(event) =>
                     patch({ state: event.target.value as typeof state.state, page: 0 })
@@ -154,14 +153,12 @@ function DatasetsList() {
                   <option value="archived">已归档</option>
                   <option value="all">全部</option>
                 </FilterSelect>
-                <span id={stateHint} className="text-xs leading-relaxed text-muted-foreground">
-                  归档保留内容，可在详情中恢复。
-                </span>
               </label>
-              <label className="grid gap-1 text-sm">
-                数据类型
+              <label className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
+                类型
                 <FilterSelect
                   aria-label="数据类型"
+                  className="h-9"
                   value={state.data_type ?? ""}
                   onChange={(e) =>
                     patch({
@@ -188,7 +185,7 @@ function DatasetsList() {
                 setQuery(value);
                 patch({ query: value, page: 0 });
               }}
-              width={240}
+              width="100%"
             />
           </div>
           {result.error && (

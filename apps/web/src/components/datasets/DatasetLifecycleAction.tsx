@@ -197,7 +197,7 @@ function LifecycleOwner({ dataset, onApplied }: Props) {
             <div className="rounded-md border border-border bg-muted p-3 text-xs leading-relaxed">
               {operation === "archive" ? (
                 <p>
-                  归档后停止新接入、数据集修改、项目关联和新训练冻结。保留样本、来源历史、已有任务、标注和冻结内容；已有任务继续按当前项目权限使用。不会删除或改写源文件。
+                  归档后停止新接入、数据集修改、项目关联和新训练冻结。保留样本、来源历史、已有任务、标注和冻结内容；已有任务继续按当前项目权限使用。不会删除或改写源文件。可在详情页恢复数据集。
                 </p>
               ) : (
                 <p>
