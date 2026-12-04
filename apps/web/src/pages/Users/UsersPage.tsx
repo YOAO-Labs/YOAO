@@ -4,7 +4,6 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
-import { cn } from "@/lib/utils";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -568,13 +567,10 @@ function UsersPageContent() {
           <TabsPanel value="members" className={listStyles.pane}>
             <div className={listStyles.selectionHost}>
               <ScrollArea
-                className={cn(
-                  listStyles.viewport,
-                  selectedUserIds.length > 0 && listStyles.selectionViewportPadding,
-                )}
+                className={`${listStyles.viewport} ${listStyles.selectionViewportPadding}`}
               >
                 <table className={`${listStyles.table} min-w-[1040px]`}>
-                  <thead>
+                  <thead className={listStyles.stickyHeader}>
                     <tr>
                       <th className={TH_CLASS}>
                         <SelectionCheckbox
@@ -609,7 +605,11 @@ function UsersPageContent() {
                         "加入时间",
                         "",
                       ].map((h, i) => (
-                        <th key={i} className={`${TH_CLASS} ${i === 0 ? "pl-4" : ""}`}>
+                        <th
+                          key={i}
+                          className={`${TH_CLASS} ${i === 0 ? "pl-4" : ""} ${i >= 4 ? listStyles.numericCell : ""}`}
+                          aria-label={h ? undefined : "操作"}
+                        >
                           {h}
                         </th>
                       ))}
@@ -750,16 +750,18 @@ function UsersPageContent() {
                               </div>
                             )}
                           </td>
-                          <td className={TD_CLASS}>
+                          <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
                             <span className="text-xs text-muted-foreground">—</span>
                           </td>
-                          <td className={TD_CLASS}>
+                          <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
                             <span className="text-xs text-muted-foreground">—</span>
                           </td>
-                          <td className={`${TD_CLASS} text-xs text-muted-foreground`}>
+                          <td
+                            className={`${TD_CLASS} ${listStyles.numericCell} text-xs text-muted-foreground`}
+                          >
                             {formatDate(u.created_at)}
                           </td>
-                          <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
+                          <td className={`${TD_CLASS} whitespace-nowrap text-end`}>
                             <div className="inline-flex gap-0.5 whitespace-nowrap">
                               {canViewAudit && (
                                 <Button

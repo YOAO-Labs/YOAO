@@ -46,6 +46,7 @@ vi.mock("./ProjectFilterControl", () => ({ ProjectFilterControl: () => null }));
 vi.mock("./ProjectFilterSummary", () => ({ ProjectFilterSummary: () => null }));
 
 vi.mock("./ProjectGrid", () => ({
+  projectGridClass: "",
   ProjectGrid: () => <div data-testid="project-grid" />,
 }));
 
@@ -117,15 +118,31 @@ describe("DashboardPage", () => {
     vi.useRealTimers();
   });
 
-  it("isLoading=true → 显示加载中", () => {
+  it("announces that projects are loading and keeps the table available", () => {
     mockUseProjectPage.mockReturnValue({ data: pageResult([]), isLoading: true });
     renderUI();
-    expect(screen.getAllByText("加载中...").length).toBeGreaterThan(0);
+    expect(screen.getByText("正在加载项目")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toHaveAttribute("aria-busy", "true");
   });
 
-  it("空项目列表 → 显示「没有匹配的项目」", () => {
+  it("offers project creation when the list is empty without filters", () => {
     renderUI();
+    expect(screen.getByText("暂无项目")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新建项目" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("clears search and filters without resetting page size or grid mode", () => {
+    renderUI("/dashboard?q=ship&status=completed&layout=grid&page_size=50&keep=1");
     expect(screen.getByText("没有匹配的项目")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
+    expect(screen.getByPlaceholderText("搜索项目...")).toHaveValue("");
+    const params = new URLSearchParams(screen.getByTestId("location-search").textContent ?? "");
+    expect(params.has("q")).toBe(false);
+    expect(params.has("status")).toBe(false);
+    expect(params.get("page_size")).toBe("50");
+    expect(params.get("layout")).toBe("grid");
+    expect(params.get("keep")).toBe("1");
   });
 
   it("有项目 → 渲染项目行", () => {
@@ -269,7 +286,12 @@ describe("DashboardPage", () => {
   });
 
   it("点击视图切换按钮 → URL 追加 layout=grid 并渲染 ProjectGrid", () => {
-    mockUseProjectPage.mockReturnValue({ data: pageResult([]), isLoading: false });
+    mockUseProjectPage.mockReturnValue({
+      data: pageResult([
+        { id: "p1", name: "样例项目", total_tasks: 10, completed_tasks: 0, review_tasks: 0 },
+      ]),
+      isLoading: false,
+    });
     renderUI();
     const toggleBtn = screen.getByTitle(/切换到网格视图/);
     fireEvent.click(toggleBtn);

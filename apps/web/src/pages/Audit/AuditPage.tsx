@@ -2,6 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { listStyles } from "@/components/ui/listStyles";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -550,7 +551,10 @@ export function AuditPage() {
 
         <div className={styles.tableHeader}>
           {["", "时间", "操作人", "动作", "对象", "IP", "状态", ""].map((h, i) => (
-            <div key={i} className={styles.headerCell}>
+            <div
+              key={i}
+              className={`${styles.headerCell} ${h === "时间" ? listStyles.numericCell : ""}`}
+            >
               {h}
             </div>
           ))}
@@ -589,7 +593,7 @@ export function AuditPage() {
                       </button>
                     ) : null}
                   </div>
-                  <div className={styles.timeCell}>
+                  <div className={`${styles.timeCell} ${listStyles.numericCell}`}>
                     {new Date(it.created_at).toLocaleString("zh-CN", { hour12: false })}
                   </div>
                   <div className={styles.cell}>

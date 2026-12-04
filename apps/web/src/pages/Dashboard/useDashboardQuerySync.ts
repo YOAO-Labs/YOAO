@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import type { UseUrlFilterStateResult } from "@/hooks/useUrlFilterState";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import type { DashboardUrlState } from "./dashboardUrlState";
+import { EMPTY_FILTERS, type DashboardUrlState } from "./dashboardUrlState";
 
 export interface DashboardQuerySync {
   currentUrl: DashboardUrlState;
   query: string;
   setQuery: (next: string) => void;
+  clearFilters: () => void;
   patchUrl: (update: Partial<DashboardUrlState>, options?: { replace?: boolean }) => void;
   writeSearchParams: (next: URLSearchParams, options?: { replace?: boolean }) => void;
 }
@@ -60,5 +61,9 @@ export function useDashboardQuerySync(
     syncingQuery.current = false;
     setQueryValue(next);
   }, []);
-  return { currentUrl, query, setQuery, patchUrl, writeSearchParams };
+  const clearFilters = () => {
+    setQuery("");
+    patchUrl({ ...EMPTY_FILTERS, query: "", page: 1 }, { replace: false });
+  };
+  return { currentUrl, query, setQuery, clearFilters, patchUrl, writeSearchParams };
 }

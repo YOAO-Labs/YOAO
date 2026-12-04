@@ -25,10 +25,12 @@ export function ProjectActionsMenu({
   project,
   canManage,
   onSettings,
+  compact = false,
 }: {
   project: ProjectResponse;
   canManage: boolean;
   onSettings?: () => void;
+  compact?: boolean;
 }) {
   const navigate = useNavigate();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -74,7 +76,7 @@ export function ProjectActionsMenu({
 
   return (
     <>
-      {!settingsAction && (
+      {!settingsAction && !compact && (
         <Button
           size="sm"
           variant="ghost"
@@ -133,7 +135,7 @@ export function ProjectActionsMenu({
             canManage={canManage}
             canImportAnnotations={formatRegistryState === "available"}
             onSettings={settingsAction}
-            onDataManager={openDataManager}
+            onDataManager={settingsAction || compact ? openDataManager : undefined}
             onExport={() => setExportOpen(true)}
             onImport={setImportTarget}
             onPurge={() => setPurgeOpen(true)}

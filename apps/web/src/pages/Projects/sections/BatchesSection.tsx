@@ -229,7 +229,6 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     selectableBatches.length > 0 && selectableBatches.some((b) => selectedIds.has(b.id));
   const allSelected =
     selectableBatches.length > 0 && selectableBatches.every((b) => selectedIds.has(b.id));
-  const showSelectionBar = isOwner && view === "list" && selectedCount > 0;
 
   const toggleOne = (id: string) => {
     setSelectedIds((prev) => {
@@ -559,7 +558,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           <ScrollArea
             className={cn(
               listStyles.viewport,
-              showSelectionBar && listStyles.selectionViewportPadding,
+              isOwner && view === "list" && listStyles.selectionViewportPadding,
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5">

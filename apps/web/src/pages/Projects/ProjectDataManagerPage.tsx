@@ -45,7 +45,7 @@ import {
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { usePageTableHeader } from "./data-manager/usePageTableHeader";
+import { usePageTableHeader } from "@/hooks/usePageTableHeader";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { formatFilterDraft, parseFilterValue } from "@/lib/filters/filterValues";
 import { filterOperatorLabel } from "@/lib/filters/types";
@@ -1217,11 +1217,7 @@ function TaskDataManagerPage({
           <ScrollArea
             ref={scrollContainerRef}
             data-dm-scroll-owner="data"
-            className={cn(
-              listStyles.viewport,
-              "space-y-2",
-              effectiveSelectedTaskIds.length > 0 && listStyles.selectionViewportPadding,
-            )}
+            className={cn(listStyles.viewport, "space-y-2", listStyles.selectionViewportPadding)}
           >
             <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
               <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap">

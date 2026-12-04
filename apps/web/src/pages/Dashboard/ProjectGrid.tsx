@@ -21,13 +21,12 @@ interface Props {
   onSettings: (p: ProjectResponse, section?: string) => void;
 }
 
-export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) {
-  if (projects.length === 0) {
-    return <div className="px-4 py-10 text-center text-muted-foreground">没有匹配的项目</div>;
-  }
+export const projectGridClass =
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3";
 
+export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
+    <div className={projectGridClass}>
       {projects.map((p) => {
         const total = p.total_tasks || 1;
         const pct = Math.round((p.completed_tasks / total) * 100);
@@ -49,9 +48,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold">
-                    {p.name}
-                  </div>
+                  <div className="text-sm font-semibold [overflow-wrap:anywhere]">{p.name}</div>
                   <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
                     <span className="mono break-all text-xs leading-[15px] text-muted-foreground">
                       {p.display_id}
@@ -79,7 +76,7 @@ export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) 
               </div>
 
               <div>
-                <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
+                <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} neutral />
                 <div className="mt-1 flex justify-between text-xs text-muted-foreground">
                   <span className="mono">
                     {p.completed_tasks.toLocaleString()} / {p.total_tasks.toLocaleString()}

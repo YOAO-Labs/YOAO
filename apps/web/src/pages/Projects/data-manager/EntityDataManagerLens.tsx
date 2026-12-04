@@ -58,7 +58,7 @@ import {
 } from "@/hooks/useTaskViews";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { usePageTableHeader } from "./usePageTableHeader";
+import { usePageTableHeader } from "@/hooks/usePageTableHeader";
 import { filterOperatorLabel } from "@/lib/filters/types";
 import {
   combineKeyword,
@@ -1154,6 +1154,9 @@ export function EntityDataManagerLens({
                 {activeQ.isError && (
                   <div className="flex h-64 items-center justify-center text-sm text-destructive">
                     无法加载当前视图
+                    <Button size="xs" className="ms-2" onClick={() => void activeQ.refetch()}>
+                      重新加载
+                    </Button>
                   </div>
                 )}
                 {!activeQ.isLoading && !activeQ.isError && !rows.length && (
@@ -1192,8 +1195,8 @@ export function EntityDataManagerLens({
                           aria-selected={entitySelected}
                           className={cn(
                             styles.virtualRow,
-                            "absolute left-0 grid h-[46px] min-w-max cursor-pointer border-b border-border text-left text-xs hover:bg-muted",
-                            entitySelected && "bg-muted/50",
+                            "absolute left-0 grid h-[46px] min-w-max cursor-pointer border-b border-border text-left text-xs",
+                            entitySelected ? "bg-selected" : "hover:bg-muted",
                           )}
                           // eslint-disable-next-line no-restricted-syntax -- virtualizer provides each row offset at runtime.
                           style={

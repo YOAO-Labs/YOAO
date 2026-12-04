@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
+import { listStyles } from "@/components/ui/listStyles";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
@@ -28,9 +29,8 @@ import {
   EMPTY_DASHBOARD_URL_STATE,
   type DashboardStatus,
 } from "./dashboardUrlState";
-import { ProjectGrid } from "./ProjectGrid";
 import { ProjectPagination } from "./ProjectPagination";
-import { ProjectTable, projectListLayout } from "./ProjectTable";
+import { ProjectResults, projectListLayout } from "./ProjectTable";
 import { ProjectActionsMenu } from "./ProjectActionsMenu";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { projectDisplayType } from "@/utils/projectDisplay";
@@ -71,18 +71,18 @@ function ProjectRow({
   const updated = p.updated_at ? new Date(p.updated_at).toLocaleDateString("zh-CN") : "—";
 
   return (
-    <tr>
+    <tr className="h-16">
       <td>
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+          <div className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
             <Icon name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"} size={14} />
           </div>
           <div className="min-w-0">
-            <div className="max-w-[220px] truncate text-sm font-medium">{p.name}</div>
-            <div className="mt-0.5 flex min-w-0 items-baseline gap-2">
+            <div className="font-medium [overflow-wrap:anywhere]">{p.name}</div>
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span className="mono text-xs leading-4 text-muted-foreground">{p.display_id}</span>
               <span className="leading-4 text-muted-foreground">·</span>
-              <span className="truncate text-xs leading-4 text-muted-foreground">
+              <span className="text-xs leading-4 text-muted-foreground">
                 {projectDisplayType(p)}
               </span>
             </div>
@@ -92,8 +92,8 @@ function ProjectRow({
       <td>
         <div className="flex items-center gap-2">
           <UserAvatar size="sm" user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }} />
-          <div>
-            <div className="whitespace-nowrap text-sm">{p.owner_name ?? "—"}</div>
+          <div className="min-w-0">
+            <div className="text-sm [overflow-wrap:anywhere]">{p.owner_name ?? "—"}</div>
             <div className="text-xs text-muted-foreground">
               {(p.member_count ?? 0) > 0 ? `${p.member_count} 名成员` : "暂无成员"}
             </div>
@@ -101,9 +101,9 @@ function ProjectRow({
         </div>
       </td>
       <td>
-        <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
-        <div className="mt-1 flex justify-between text-xs text-muted-foreground">
-          <span className="mono">
+        <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} neutral />
+        <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-1 text-xs text-muted-foreground tabular-nums">
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             {p.completed_tasks.toLocaleString()} / {p.total_tasks.toLocaleString()}
             {(p.in_progress_tasks ?? 0) + p.review_tasks > 0 && (
               <span className="text-xs text-muted-foreground">
@@ -114,7 +114,7 @@ function ProjectRow({
               </span>
             )}
           </span>
-          <span className="font-medium text-foreground">{pct}%</span>
+          <span className={listStyles.numericCell}>{pct}%</span>
         </div>
         {canManage && (
           <>
@@ -125,8 +125,7 @@ function ProjectRow({
                 {(p.batch_summary?.in_review ?? 0) > 0 && (
                   <>
                     {" "}
-                    ·{" "}
-                    <span className="text-status-caution">{p.batch_summary?.in_review} 审核中</span>
+                    · <span>{p.batch_summary?.in_review} 审核中</span>
                   </>
                 )}
               </div>
@@ -145,17 +144,10 @@ function ProjectRow({
           </>
         )}
       </td>
-      <td>
-        {p.ai_enabled ? (
-          <Badge variant="ai">
-            <Icon name="sparkles" size={10} />
-            {p.ml_backend_id ? "已接入模型" : "未接入模型"}
-          </Badge>
-        ) : (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">未启用</span>
-        )}
+      <td className="text-xs text-muted-foreground">
+        {p.ai_enabled ? (p.ml_backend_id ? "已接入模型" : "未接入模型") : "未启用"}
       </td>
-      <td>
+      <td className="whitespace-nowrap">
         {p.status === "in_progress" && (
           <Badge variant="accent" dot>
             进行中
@@ -172,22 +164,21 @@ function ProjectRow({
           </Badge>
         )}
       </td>
-      <td>
-        <div className="whitespace-nowrap text-xs">{due}</div>
-        <div className="text-xs text-muted-foreground">更新 {updated}</div>
+      <td className={`${listStyles.numericCell} text-xs`}>
+        <div>{due}</div>
+        <div className="text-muted-foreground">更新 {updated}</div>
       </td>
       <td className="whitespace-nowrap text-end" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-end gap-1">
-          {canManage && (
-            <Button size="sm" variant="ghost" onClick={() => onSettings(p)}>
-              <Icon name="settings" size={12} />
-              设置
-            </Button>
-          )}
           <Button size="sm" onClick={() => onOpen(p)}>
             打开 <Icon name="chevRight" size={11} />
           </Button>
-          <ProjectActionsMenu project={p} canManage={canManage} />
+          <ProjectActionsMenu
+            project={p}
+            canManage={canManage}
+            onSettings={canManage ? () => onSettings(p) : undefined}
+            compact
+          />
         </div>
       </td>
     </tr>
@@ -217,6 +208,7 @@ export function DashboardPage() {
     currentUrl,
     query,
     setQuery: updateQuery,
+    clearFilters,
     patchUrl,
     writeSearchParams,
   } = useDashboardQuerySync(urlState);
@@ -351,6 +343,14 @@ export function DashboardPage() {
   const { data: stats } = useProjectStats();
   const { data: audit } = useAuditLogs({ page: 1, page_size: 8, business_only: true });
   const recentActivity = audit?.items ?? [];
+  const filtered = Boolean(currentUrl.query || advanced.status || advancedActiveCount);
+  const createProject = (
+    <Button variant="primary" onClick={openWizard}>
+      <Icon name="plus" size={13} />
+      新建项目
+    </Button>
+  );
+  const showEmptyCreate = !isError && !isLoading && !filtered && projects.length === 0;
 
   return (
     <Page>
@@ -371,10 +371,7 @@ export function DashboardPage() {
               />
             </Can>
             <Can permission="project.create">
-              <Button variant="primary" onClick={openWizard}>
-                <Icon name="plus" size={13} />
-                新建项目
-              </Button>
+              {!showEmptyCreate && createProject}
               <CreateProjectWizard
                 open={wizardOpen}
                 onClose={closeWizard}
@@ -492,33 +489,26 @@ export function DashboardPage() {
               重新加载
             </Button>
           </div>
-        ) : viewMode === "grid" ? (
-          isLoading ? (
-            <div className="p-10 text-center text-muted-foreground">加载中...</div>
-          ) : (
-            <ProjectGrid
-              projects={projects}
-              onOpen={onOpenProject}
-              canManage={canManageProject}
-              onSettings={onSettings}
-            />
-          )
         ) : (
-          <ProjectTable
+          <ProjectResults
+            view={viewMode}
             loading={isLoading}
-            rows={
-              isLoading
-                ? []
-                : projects.map((p) => (
-                    <ProjectRow
-                      key={p.id}
-                      p={p}
-                      onOpen={onOpenProject}
-                      canManage={canManageProject(p)}
-                      onSettings={onSettings}
-                    />
-                  ))
-            }
+            projects={projects}
+            filtered={filtered}
+            onClearFilters={clearFilters}
+            createAction={<Can permission="project.create">{createProject}</Can>}
+            onOpen={onOpenProject}
+            canManage={canManageProject}
+            onSettings={onSettings}
+            renderRow={(p) => (
+              <ProjectRow
+                key={p.id}
+                p={p}
+                onOpen={onOpenProject}
+                canManage={canManageProject(p)}
+                onSettings={onSettings}
+              />
+            )}
           />
         )}
         {(!isError || projectPage) && (

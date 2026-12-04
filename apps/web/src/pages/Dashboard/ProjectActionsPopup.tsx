@@ -60,7 +60,7 @@ export default function ProjectActionsPopup({
   canManage: boolean;
   canImportAnnotations: boolean;
   onSettings?: () => void;
-  onDataManager: () => void;
+  onDataManager?: () => void;
   onExport: () => void;
   onImport: (target: ImportTarget) => void;
   onPurge: () => void;
@@ -98,19 +98,19 @@ export default function ProjectActionsPopup({
         sideOffset={4}
         collisionPadding={8}
         finalFocus={request.anchor}
-        className="z-popover max-h-[var(--available-height)] min-w-[180px] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md outline-none"
+        className="z-popover max-h-[var(--available-height)] min-w-[180px] overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 shadow-md outline-none"
       >
         {onSettings && (
-          <>
-            <Action icon="settings" onSelect={onSettings}>
-              项目设置
-            </Action>
-            <Action icon="dataManager" onSelect={onDataManager}>
-              数据管理
-            </Action>
-            <MenuSeparator className="my-1 h-px bg-border" />
-          </>
+          <Action icon="settings" onSelect={onSettings}>
+            项目设置
+          </Action>
         )}
+        {onDataManager && (
+          <Action icon="dataManager" onSelect={onDataManager}>
+            数据管理
+          </Action>
+        )}
+        {(onSettings || onDataManager) && <MenuSeparator className="my-1 h-px bg-border" />}
         <Action icon="download" onSelect={onExport}>
           导出标注数据
         </Action>

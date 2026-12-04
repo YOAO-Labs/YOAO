@@ -218,7 +218,7 @@ for (const role of ["super_admin", "project_admin"] as const) {
     page,
   }, testInfo) => {
     if (testInfo.project.name !== "mobile") {
-      await page.setViewportSize({ width: 1920, height: 900 });
+      await page.setViewportSize({ width: 1280, height: 900 });
     }
     await page.goto(`/e2e/fixtures/dashboard-list-layout.html?role=${role}`);
     const main = page.getByRole("main");
@@ -274,6 +274,10 @@ for (const role of ["super_admin", "project_admin"] as const) {
     await expect(table.getByRole("row")).toHaveCount(21);
     const long = await checkEdges();
     expect(long.overflow).toBeGreaterThan(short.overflow);
+    if (testInfo.project.name !== "mobile") {
+      expect(long.horizontal, "laptop width keeps the action column visible").toBe(0);
+      await expect(page.getByRole("button", { name: "样例项目 1的更多操作" })).toBeInViewport();
+    }
     expect([long.left, long.right]).toEqual([short.left, short.right]);
 
     await table.getByRole("columnheader", { name: "项目", exact: true }).hover();
@@ -282,10 +286,19 @@ for (const role of ["super_admin", "project_admin"] as const) {
     const barBox = (await bar.boundingBox())!;
     expect(barBox.x + barBox.width).toBeCloseTo(page.viewportSize()!.width, 1);
     const beforeWheel = await main.evaluate((element) => element.scrollTop);
-    await page.mouse.wheel(0, 300);
+    await page.mouse.wheel(0, 620);
     await expect
       .poll(() => main.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(beforeWheel);
+    await expect
+      .poll(async () => {
+        const head = await table
+          .getByRole("columnheader", { name: "项目", exact: true })
+          .boundingBox();
+        const shell = await main.boundingBox();
+        return Math.abs(head!.y - shell!.y);
+      })
+      .toBeLessThan(2);
 
     if (testInfo.project.name === "mobile") {
       expect(long.horizontal).toBeGreaterThan(0);

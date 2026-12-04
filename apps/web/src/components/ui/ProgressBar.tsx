@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 interface ProgressBarProps {
   value: number;
   color?: string;
+  neutral?: boolean;
   aiValue?: number;
   inProgressValue?: number;
   style?: React.CSSProperties;
@@ -44,6 +45,7 @@ function serializeStyleValue(
 export function ProgressBar({
   value,
   color = "var(--sc-chart-1)",
+  neutral = false,
   aiValue,
   inProgressValue,
   style,
@@ -81,7 +83,11 @@ export function ProgressBar({
           ref={(element) => {
             if (element) element.style.width = clampPct(inProgressValue);
           }}
-          className={cn(segBase, "left-0 bg-foreground/10 transition-[width] duration-300")}
+          className={cn(
+            segBase,
+            "left-0 bg-foreground/10",
+            !neutral && "motion-safe:transition-[width] motion-safe:duration-300",
+          )}
         />
       )}
       {aiValue !== undefined && aiValue > 0 && (
@@ -89,7 +95,7 @@ export function ProgressBar({
           ref={(element) => {
             if (element) element.style.width = clampPct(aiValue);
           }}
-          className={cn(segBase, "left-0 bg-violet-500")}
+          className={cn(segBase, "left-0", neutral ? "bg-foreground/40" : "bg-violet-500")}
         />
       )}
       <i
@@ -97,9 +103,12 @@ export function ProgressBar({
           if (!element) return;
           element.style.left = normalizedAiValue ? clampPct(normalizedAiValue) : "0%";
           element.style.width = clampPct(value - normalizedAiValue);
-          element.style.background = color;
+          element.style.background = neutral ? "var(--sc-muted-foreground)" : color;
         }}
-        className={cn(segBase, "transition-[width] duration-300")}
+        className={cn(
+          segBase,
+          !neutral && "motion-safe:transition-[width] motion-safe:duration-300",
+        )}
       />
     </div>
   );

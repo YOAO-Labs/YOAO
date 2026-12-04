@@ -10,14 +10,14 @@ export function pageTableHeaderOffset(
 }
 
 export function usePageTableHeader<Header extends HTMLElement = HTMLDivElement>(
-  pageRef: RefObject<HTMLDivElement | null>,
-  tableRef: RefObject<HTMLDivElement | null>,
+  pageRef: RefObject<HTMLElement | null> | undefined,
+  tableRef: RefObject<HTMLElement | null>,
 ) {
   const headerRef = useRef<Header | null>(null);
   useLayoutEffect(() => {
     const header = headerRef.current;
-    const page = pageRef.current;
     const table = tableRef.current;
+    const page = pageRef ? pageRef.current : table?.closest("main");
     if (!page || !table || !header) return;
     const originalTransform = header.style.transform;
     let frame: number | null = null;
