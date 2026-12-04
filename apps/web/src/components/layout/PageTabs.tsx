@@ -1,6 +1,8 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { ComponentProps, ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +35,12 @@ export interface PageNavTabItem {
 
 export function PageNavTabs({ label, items }: { label: string; items: PageNavTabItem[] }) {
   return (
-    <nav data-page-tabs="true" aria-label={label} className={cn("tab-list", PAGE_TABS_LAYOUT)}>
+    <ScrollArea
+      as="nav"
+      data-page-tabs="true"
+      aria-label={label}
+      className={cn("tab-list", PAGE_TABS_LAYOUT)}
+    >
       {items.map((item) => (
         <Link
           key={item.to}
@@ -45,6 +52,6 @@ export function PageNavTabs({ label, items }: { label: string; items: PageNavTab
           {item.label}
         </Link>
       ))}
-    </nav>
+    </ScrollArea>
   );
 }

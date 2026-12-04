@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { createContext, useContext, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import type { MyBatchItem } from "@/api/dashboard";
@@ -38,7 +39,8 @@ export function BatchQueueLayout({
         )}
       >
         {sidebar && (
-          <aside
+          <ScrollArea
+            as="aside"
             aria-label="项目与批次"
             className="min-w-0 border-b border-border pb-2 @min-[48rem]/queue:overflow-auto @min-[48rem]/queue:overscroll-contain @min-[48rem]/queue:border-b-0 @min-[48rem]/queue:border-e @min-[48rem]/queue:pe-3"
           >
@@ -49,13 +51,14 @@ export function BatchQueueLayout({
               </summary>
               {sidebar}
             </details>
-          </aside>
+          </ScrollArea>
         )}
-        <section
+        <ScrollArea
+          as="section"
           className={cn(listStyles.pane, "@container/tasks @min-[48rem]/queue:overflow-auto")}
         >
           <NarrowQueueContext.Provider value={compact}>{children}</NarrowQueueContext.Provider>
-        </section>
+        </ScrollArea>
       </div>
     </div>
   );

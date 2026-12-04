@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
@@ -500,7 +501,7 @@ export function JobsBell() {
               </button>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-1">
+          <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-1">
             {jobsQuery.isError && (
               <div role="alert" className="space-y-2 px-3 py-2 text-xs text-status-danger">
                 <p className="m-0">
@@ -554,7 +555,7 @@ export function JobsBell() {
                 {jobsQuery.isFetchingNextPage ? "正在加载…" : "加载更早任务"}
               </button>
             )}
-          </div>
+          </ScrollArea>
         </ShellPopover>
       )}
       {selectedJob &&

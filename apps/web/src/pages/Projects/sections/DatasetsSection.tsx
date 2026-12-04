@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -44,7 +45,7 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
   return (
     <>
       <Card className={listStyles.pane}>
-        <div className={listStyles.viewport}>
+        <ScrollArea className={listStyles.viewport}>
           <div className="flex items-center justify-between gap-3 px-4 py-3.5">
             <h3 className="text-sm font-semibold">关联数据集</h3>
             <Button
@@ -68,7 +69,7 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
           )}
 
           {!isLoading && linked.length > 0 && (
-            <div className="w-full overflow-x-auto">
+            <ScrollArea className="w-full overflow-x-auto">
               <table className={cn(listStyles.table, "min-w-[840px]")}>
                 <thead>
                   <tr className="border-b border-border">
@@ -112,9 +113,9 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
-        </div>
+        </ScrollArea>
         <ListPagination
           label="关联数据集"
           page={pagination.page}
@@ -193,7 +194,7 @@ function LinkDatasetModal({
         </div>
       )}
       {candidates.length > 0 && (
-        <div className="max-h-80 overflow-y-auto rounded-md border border-border bg-muted p-1.5">
+        <ScrollArea className="max-h-80 overflow-y-auto rounded-md border border-border bg-muted p-1.5">
           {candidates.map((d) => {
             const checked = selected === d.id;
             return (
@@ -228,7 +229,7 @@ function LinkDatasetModal({
               </button>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
       {linkJobId && (
         <LinkJobProgress

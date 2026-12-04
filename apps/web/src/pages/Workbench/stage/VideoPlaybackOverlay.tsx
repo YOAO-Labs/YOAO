@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useElementSize } from "./shared/useViewportTransform";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -711,7 +712,7 @@ export function VideoPlaybackOverlay({
         {trackerReview.jobPending}
       </span>
       {trackerReview.remainingIntervals.length > 0 && (
-        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto">
+        <ScrollArea className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto">
           <span className="shrink-0 text-muted-foreground">剩余</span>
           {trackerReview.remainingIntervals.map(({ fromFrame, toFrame }) => (
             <Button
@@ -728,7 +729,7 @@ export function VideoPlaybackOverlay({
               F{fromFrame}–F{toFrame}
             </Button>
           ))}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

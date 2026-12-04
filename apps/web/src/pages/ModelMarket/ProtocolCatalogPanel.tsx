@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useProtocolCapabilities, type ProtocolTask } from "@/api/mlCapabilities";
@@ -56,7 +57,7 @@ export function ProtocolCatalogPanel() {
   }
   return (
     <section aria-label="协议能力目录" className={listStyles.pane}>
-      <div className={`${listStyles.viewport} space-y-3`}>
+      <ScrollArea className={`${listStyles.viewport} space-y-3`}>
         <p className="text-sm text-muted-foreground">
           先按任务了解输入与输出，再到模型目录选择具体型号。协议支持范围不代表已有可运行的模型。
         </p>
@@ -188,7 +189,7 @@ export function ProtocolCatalogPanel() {
             </div>
           </>
         )}
-      </div>
+      </ScrollArea>
       <ListPagination
         label="协议能力"
         {...pagination}
@@ -214,7 +215,7 @@ export function ProtocolCatalogPanel() {
               <SheetTitle>{detail.label} · 协议详情</SheetTitle>
               <SheetDescription>{detail.summary}</SheetDescription>
             </SheetHeader>
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
+            <ScrollArea className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
               <dl className="grid grid-cols-2 gap-4">
                 <div>
                   <dt className="mb-2 text-muted-foreground">适用输入</dt>
@@ -264,7 +265,7 @@ export function ProtocolCatalogPanel() {
                   </ul>
                 </section>
               )}
-            </div>
+            </ScrollArea>
             <div className="shrink-0 border-t border-border p-4 text-xs">
               <Link
                 className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"

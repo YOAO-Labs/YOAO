@@ -40,14 +40,12 @@
 .bounded {
   max-height: 240px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .fill {
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .entry {

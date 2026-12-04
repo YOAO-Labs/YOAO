@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   lazy,
   Suspense,
@@ -637,7 +638,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
           </div>
         </div>
 
-        <div className={styles.content}>
+        <ScrollArea className={styles.content}>
           {state.view === "list" && (
             <div>
               <button
@@ -1045,7 +1046,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
               </div>
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DrawerContent>
     </Drawer>
   );

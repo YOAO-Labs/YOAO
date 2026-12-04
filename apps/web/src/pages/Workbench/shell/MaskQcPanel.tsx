@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
@@ -384,7 +385,7 @@ export function MaskQcPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
+    <ScrollArea className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0 text-xs text-muted-foreground">
           {summary.isLoading ? (
@@ -922,6 +923,6 @@ export function MaskQcPanel({
           onFinished={finishRepair}
         />
       </AfterFirstOpen>
-    </div>
+    </ScrollArea>
   );
 }

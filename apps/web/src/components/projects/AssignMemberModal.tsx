@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { useQuery } from "@tanstack/react-query";
@@ -145,7 +146,7 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
           placeholder="按姓名、邮箱、分组搜索"
           className={styles.searchInput}
         />
-        <div className={styles.list} aria-busy={submitting}>
+        <ScrollArea className={styles.list} aria-busy={submitting}>
           {isLoading && <div className={styles.emptyState}>加载中...</div>}
           {!isLoading && candidates.length === 0 && (
             <div className={styles.emptyState}>没有可添加的{ROLE_LABEL[role]}</div>
@@ -203,7 +204,7 @@ export function AssignMemberModal({ open, projectId, existing, onClose }: Props)
               })}
             </Listbox>
           )}
-        </div>
+        </ScrollArea>
         <div
           className={styles.selectionSummary}
           aria-live="polite"

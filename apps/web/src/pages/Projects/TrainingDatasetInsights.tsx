@@ -1,4 +1,6 @@
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -98,7 +100,7 @@ function Distribution({
   rows: { key: string; label: string; train: number; val: number }[];
 }) {
   return (
-    <section className="min-w-0 overflow-x-auto">
+    <ScrollArea as="section" className="min-w-0 overflow-x-auto">
       <h3 className="mb-2 text-xs font-semibold">{title}</h3>
       <table className={listStyles.table}>
         <thead className="text-muted-foreground">
@@ -118,7 +120,7 @@ function Distribution({
           ))}
         </tbody>
       </table>
-    </section>
+    </ScrollArea>
   );
 }
 
@@ -614,7 +616,7 @@ function InsightsContent({
               )}
               <details className="mt-3 text-xs">
                 <summary className="cursor-pointer text-muted-foreground">完整类别明细</summary>
-                <div className={`${listStyles.scroll} mt-2`}>
+                <ScrollArea className={`${listStyles.scroll} mt-2`}>
                   <table className={listStyles.table}>
                     <thead className="text-muted-foreground">
                       <tr>
@@ -676,7 +678,7 @@ function InsightsContent({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
               </details>
               {classes.data?.items.length === 0 && (
                 <p className="py-4 text-xs text-muted-foreground">没有匹配的冻结类别。</p>
@@ -1077,7 +1079,7 @@ function InsightsContent({
             </p>
           )}
           <div className={listStyles.surface}>
-            <div className={listStyles.scroll}>
+            <ScrollArea className={listStyles.scroll}>
               <table className={listStyles.table}>
                 <thead className="text-muted-foreground">
                   <tr>
@@ -1163,7 +1165,7 @@ function InsightsContent({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           </div>
           {samples.data?.items.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
@@ -1200,9 +1202,12 @@ function InsightsContent({
           </p>
         )}
         {raw.data && (
-          <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
+          <ScrollArea
+            as="pre"
+            className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-all font-mono text-xs"
+          >
             {JSON.stringify(raw.data.manifest, null, 2)}
-          </pre>
+          </ScrollArea>
         )}
       </details>
       {preview && preview.scope === sampleScope && view === "samples" && (

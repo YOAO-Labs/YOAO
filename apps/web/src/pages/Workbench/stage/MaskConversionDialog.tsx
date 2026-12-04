@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangleIcon, ArrowRightIcon, InfoIcon } from "lucide-react";
@@ -206,7 +207,11 @@ export function MaskConversionDialog({
           onOpenChange(nextOpen);
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" showCloseButton={!busy}>
+        <DialogContent
+          render={<ScrollArea />}
+          className="max-h-[85vh] overflow-y-auto"
+          showCloseButton={!busy}
+        >
           <DialogHeader>
             <DialogTitle className="text-md">标注转换中心</DialogTitle>
             <DialogDescription>
@@ -327,7 +332,7 @@ export function MaskConversionDialog({
                   </div>
                 ))}
               </div>
-              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+              <ScrollArea className="max-h-56 space-y-2 overflow-y-auto pr-1">
                 {preview.items.map((item) => (
                   <div
                     key={item.source_annotation_id}
@@ -370,7 +375,7 @@ export function MaskConversionDialog({
                     ) : null}
                   </div>
                 ))}
-              </div>
+              </ScrollArea>
               <p className="m-0 text-xs text-muted-foreground">
                 计划有效至 {new Date(preview.expires_at).toLocaleTimeString()}
                 ；执行前会重新检查版本、锁和内容摘要。

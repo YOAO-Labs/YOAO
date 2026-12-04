@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import {
   Combobox,
@@ -106,7 +107,7 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
               aria-label="搜索类别名称"
               placeholder="输入类名快速勾选，如 person"
             />
-            <ComboboxContent className={styles.choicePopup} sideOffset={4}>
+            <ComboboxContent render={<ScrollArea />} className={styles.choicePopup} sideOffset={4}>
               <ComboboxList>
                 {suggestions.map((c) => (
                   <ComboboxItem
@@ -138,7 +139,7 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
           添加
         </button>
       </div>
-      <div className={styles.aliasList} role="group" aria-label="类别白名单">
+      <ScrollArea className={styles.aliasList} role="group" aria-label="类别白名单">
         {classes.map((c) => {
           const active = selected.has(c.index);
           return (
@@ -168,7 +169,7 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
             清空
           </button>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

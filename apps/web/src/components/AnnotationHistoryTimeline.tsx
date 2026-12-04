@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Badge } from "@/components/ui/Badge";
@@ -118,7 +119,10 @@ export function AnnotationHistoryTimeline({
   }
 
   return (
-    <div className={`${styles.root} ${styles[presentation]}`} data-presentation={presentation}>
+    <ScrollArea
+      className={`${styles.root} ${styles[presentation]}`}
+      data-presentation={presentation}
+    >
       {scopeLabel && <div className={styles.scope}>{scopeLabel}</div>}
       {entries.map((e, i) => {
         const meta = e.action ? ACTION_LABEL[e.action] : undefined;
@@ -168,6 +172,6 @@ export function AnnotationHistoryTimeline({
           </div>
         );
       })}
-    </div>
+    </ScrollArea>
   );
 }

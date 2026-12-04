@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { randomId } from "@/utils/id";
@@ -327,7 +328,7 @@ function SamplePreviewContent({
               个实例
             </span>
           </div>
-          <div className={`${listStyles.scroll} mt-2`}>
+          <ScrollArea className={`${listStyles.scroll} mt-2`}>
             <table className={listStyles.table}>
               <thead className="text-muted-foreground">
                 <tr>
@@ -376,7 +377,7 @@ function SamplePreviewContent({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         </>
       )}
       <ListPagination

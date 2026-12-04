@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import {
   lazy,
@@ -280,7 +281,7 @@ export function DiscussionPanel({
             <Icon name={collapsed ? "chevRight" : "chevDown"} size={13} />
           </button>
         )}
-        <div className="tab-list flex-1 gap-1" role="tablist" aria-label="讨论面板">
+        <ScrollArea className="tab-list flex-1 gap-1" role="tablist" aria-label="讨论面板">
           {availableTabs.map((t) => (
             <button
               key={t.key}
@@ -331,7 +332,7 @@ export function DiscussionPanel({
               )}
             </button>
           ))}
-        </div>
+        </ScrollArea>
         {onDetach && (
           <button
             type="button"
@@ -381,7 +382,7 @@ export function DiscussionPanel({
           </div>
         )}
       {!collapsed && (
-        <div
+        <ScrollArea
           className={`flex min-h-0 flex-1 flex-col ${tab === "mask_qc" ? "overflow-y-auto" : "overflow-hidden"}`}
           role="tabpanel"
           id={`${id}-panel-${tab}`}
@@ -437,7 +438,7 @@ export function DiscussionPanel({
               forceTab="comments"
             />
           )}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

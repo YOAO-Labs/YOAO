@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { ReactNode } from "react";
@@ -130,7 +131,7 @@ export function ProjectTrainingDataVersions({
           <TrainingError message={error} onRetry={onRetry} />
         </div>
       )}
-      <div className="overflow-x-auto border-t border-border">
+      <ScrollArea className="overflow-x-auto border-t border-border">
         <table aria-label="训练数据版本列表" className={listStyles.table}>
           <thead className="bg-muted/40 text-2xs text-muted-foreground">
             <tr>
@@ -230,7 +231,7 @@ export function ProjectTrainingDataVersions({
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       {data?.items.length === 0 && !loading && !error && (
         <div className="flex items-center gap-3 border-t border-border p-6 text-xs">
           <Database aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />

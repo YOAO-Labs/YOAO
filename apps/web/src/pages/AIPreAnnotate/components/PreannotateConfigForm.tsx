@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CatalogModelSelect } from "./CatalogModelSelect";
@@ -153,7 +154,7 @@ export function PreannotateConfigForm({
                 提示词
               </span>
               {cfg.aliases.length > 0 && (
-                <div className={styles.aliasList}>
+                <ScrollArea className={styles.aliasList}>
                   {cfg.aliases.map((a) => {
                     const isActive = cfg.promptTokenSet.has(a.alias.toLowerCase());
                     return (
@@ -181,7 +182,7 @@ export function PreannotateConfigForm({
                   >
                     重填
                   </button>
-                </div>
+                </ScrollArea>
               )}
               <textarea
                 id={promptId}

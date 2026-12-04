@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
@@ -223,7 +224,7 @@ export function DistributionPreview({
   const label = (id: string | null) => (id ? (names.get(id) ?? id.slice(0, 8)) : "未分派");
   const visibleItems = showAll ? preview.items : preview.items.slice(0, 80);
   return (
-    <div className="flex max-h-72 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-muted/30 p-3 text-xs">
+    <ScrollArea className="flex max-h-72 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-muted/30 p-3 text-xs">
       <div className="flex flex-wrap gap-2 text-muted-foreground">
         <span>候选批次 {preview.candidate_batches}</span>
         <span>将变更 {preview.changed_batches}</span>
@@ -266,7 +267,7 @@ export function DistributionPreview({
           {showAll ? "收起批次明细" : `查看全部 ${preview.items.length} 个批次`}
         </button>
       )}
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -291,7 +292,7 @@ function Column({
   roleColor: "accent" | "warning";
 }) {
   return (
-    <div className={styles.column}>
+    <ScrollArea className={styles.column}>
       <div className={styles.columnHeader}>
         <Badge variant={roleColor} dot>
           {title}
@@ -339,6 +340,6 @@ function Column({
           })}
         </Listbox>
       )}
-    </div>
+    </ScrollArea>
   );
 }

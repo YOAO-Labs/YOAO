@@ -6,6 +6,7 @@ import { initializeErrorReporting } from "./utils/errorReporting";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initThemeFromStorage } from "./hooks/useTheme";
+import { mountOverlayScrollbars } from "./lib/overlayScrollbars";
 import { bindAuthQueryCache } from "./stores/authQueryCache";
 import { bindAuthStorage } from "./stores/authStore";
 import { bindSettingsHistoryGuard } from "./pages/Settings/useUnsavedSettingsGuard";
@@ -14,6 +15,7 @@ import "@fontsource-variable/geist-mono";
 import "./styles/shadcn.css";
 
 initThemeFromStorage();
+const destroyDocumentScrollbars = mountOverlayScrollbars(document.body);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,6 +30,7 @@ const unbindAuthStorage = bindAuthStorage();
 const unbindSettingsHistoryGuard = bindSettingsHistoryGuard();
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
+    destroyDocumentScrollbars?.();
     unbindAuthQueryCache();
     unbindAuthStorage();
     unbindSettingsHistoryGuard();

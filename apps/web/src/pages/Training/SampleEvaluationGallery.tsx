@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -328,7 +329,7 @@ function SampleEvidence({
           <h4 className="font-medium">
             {task === "segment" ? "冻结真值掩码（蓝色）" : "冻结真值（实线）"}
           </h4>
-          <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
+          <ScrollArea as="ul" className="mt-2 max-h-64 space-y-2 overflow-auto">
             {sample.truth.map((box) => (
               <li key={box.index}>
                 <span className="font-medium">
@@ -342,7 +343,7 @@ function SampleEvidence({
                 </code>
               </li>
             ))}
-          </ul>
+          </ScrollArea>
           {sample.truth.length === 0 && (
             <p className="mt-2 text-muted-foreground">冻结真值为空，预测会计为 FP。</p>
           )}
@@ -351,7 +352,7 @@ function SampleEvidence({
           <h4 className="font-medium">
             {task === "segment" ? "预测掩码（橙色）" : "预测（虚线）"}
           </h4>
-          <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
+          <ScrollArea as="ul" className="mt-2 max-h-64 space-y-2 overflow-auto">
             {(sample.predictions ?? []).map((box) => {
               const match = matching.matches.find((item) => item.prediction_index === box.index);
               const diagnostic = matching.diagnostics.find(
@@ -383,7 +384,7 @@ function SampleEvidence({
                 </li>
               );
             })}
-          </ul>
+          </ScrollArea>
           {!sample.predictions?.length && (
             <p className="mt-2 text-muted-foreground">
               {task === "segment" ? "没有预测实例掩码。" : "没有预测框。"}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
@@ -590,7 +591,7 @@ function MyFeedbackSection() {
 
   return (
     <Card>
-      <div className="max-w-full overflow-x-auto">
+      <ScrollArea className="max-w-full overflow-x-auto">
         <table className="w-full min-w-[680px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-border">
@@ -628,7 +629,7 @@ function MyFeedbackSection() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
     </Card>
   );
 }

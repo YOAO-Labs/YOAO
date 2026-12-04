@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import { useFrameNeighbors } from "@/hooks/useFrameNeighbors";
@@ -119,7 +120,7 @@ export default function FramePickerContent({
           当前 第 {frameIndex ?? "?"} / {sceneTotalFrames ?? "?"} 帧
         </div>
         {thumbs.some((t) => t.imageUrl) && (
-          <div className={FILMSTRIP}>
+          <ScrollArea className={FILMSTRIP}>
             {thumbs.map((t) => (
               <button
                 key={t.frameIndex}
@@ -142,7 +143,7 @@ export default function FramePickerContent({
                 <span className={THUMB_NUM}>{t.frameIndex}</span>
               </button>
             ))}
-          </div>
+          </ScrollArea>
         )}
         <div className={STEPS}>
           <button

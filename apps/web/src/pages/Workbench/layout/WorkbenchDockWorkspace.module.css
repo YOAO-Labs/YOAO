@@ -11,6 +11,8 @@
   --dv-activegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
   --dv-inactivegroup-visiblepanel-tab-color: var(--sc-foreground);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
+  --dv-scrollbar-background-color: var(--sc-muted-foreground);
+  --dv-tabs-container-scrollbar-color: var(--sc-muted-foreground);
   --dv-tab-divider-color: transparent;
   --dv-separator-border: var(--sc-border);
   --dv-active-sash-color: var(--sc-primary);

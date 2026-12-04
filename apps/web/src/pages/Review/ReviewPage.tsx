@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
@@ -541,7 +542,7 @@ export function ReviewPage() {
                 批量退回 ({checkedIds.size})
               </Button>
             </SelectionBar>
-            <div className={listStyles.viewport}>
+            <ScrollArea className={listStyles.viewport}>
               {tasks.map((task) => (
                 <BatchQueueTaskRow
                   key={task.id}
@@ -559,7 +560,7 @@ export function ReviewPage() {
                   onOpen={() => openTask(task.id)}
                 />
               ))}
-            </div>
+            </ScrollArea>
             <ListPagination
               label="任务"
               page={pagination.page}

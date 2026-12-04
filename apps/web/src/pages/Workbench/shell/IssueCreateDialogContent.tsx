@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import {
@@ -204,6 +205,7 @@ export default function IssueCreateDialogContent({
     >
       <DialogBackdrop className="fixed inset-0 z-workbench-modal bg-black/40" />
       <DialogContent
+        render={<ScrollArea />}
         aria-label="标记问题"
         data-workbench-issue-create
         data-state="open"

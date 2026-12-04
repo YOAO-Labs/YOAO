@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Layers } from "lucide-react";
@@ -105,7 +106,7 @@ export function ProjectModelList({
       ) : loading ? (
         <TrainingLoading label="正在加载模型列表…" />
       ) : models && models.items.length > 0 ? (
-        <div className="overflow-x-auto border-t border-border">
+        <ScrollArea className="overflow-x-auto border-t border-border">
           <table className={listStyles.table}>
             <thead className="bg-muted/40 text-2xs text-muted-foreground">
               <tr>
@@ -203,7 +204,7 @@ export function ProjectModelList({
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       ) : (
         models && (
           <div className="px-5 py-10 text-center">

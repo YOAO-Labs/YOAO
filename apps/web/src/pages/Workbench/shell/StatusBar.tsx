@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
@@ -112,7 +113,7 @@ export function StatusBar({
   const inlineItem = "inline-flex items-center gap-1";
   const countValue = "mono font-semibold text-foreground";
   return (
-    <div
+    <ScrollArea
       data-testid="workbench-status-bar"
       className="flex min-w-0 shrink-0 items-center justify-between gap-4 overflow-x-auto whitespace-nowrap border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground [&_button]:text-xs"
     >
@@ -307,6 +308,6 @@ export function StatusBar({
           {preannotationConn === "failed" && "实时进度暂停"}
         </span>
       </div>
-    </div>
+    </ScrollArea>
   );
 }

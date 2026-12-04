@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -287,7 +288,7 @@ function EvaluationContent({
       )}
       {!evaluationId && !state.error && (
         <>
-          <div className={listStyles.viewport}>
+          <ScrollArea className={listStyles.viewport}>
             {list.isPending && (
               <p role="status" className="text-sm text-muted-foreground">
                 正在加载评估历史…
@@ -324,7 +325,7 @@ function EvaluationContent({
                 )}
               </div>
             )}
-          </div>
+          </ScrollArea>
           <PickerPage
             page={state.page}
             total={list.data?.total ?? 0}
@@ -770,7 +771,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
           <p className="mt-2 text-xs text-muted-foreground">
             Mask IoU、Dice 均值仅统计已匹配实例，漏检另计 FN；固定阈值像素指标不是 AP/mAP。
           </p>
-          <div className="overflow-auto">
+          <ScrollArea className="overflow-auto">
             <table className="mt-3 w-full text-xs" aria-label="按原图掩码像素面积统计">
               <caption className="mb-2 text-left text-muted-foreground">
                 按原图前景像素面积分组：小 &lt; 1,024；中 1,024–9,215；大 ≥ 9,216。TP/FN
@@ -801,12 +802,12 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         </div>
       )}
       <details className="mt-4 text-xs">
         <summary className="cursor-pointer text-muted-foreground">按类别统计与诊断</summary>
-        <div className="mt-3 overflow-auto">
+        <ScrollArea className="mt-3 overflow-auto">
           <table className={listStyles.table}>
             <thead>
               <tr className="text-muted-foreground">
@@ -831,7 +832,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
         <PickerPage
           label="评估类别"
           page={classes.page}
@@ -884,7 +885,7 @@ function ComparisonResults({
           无法比较：{data.reasons.join("；")}。各候选仍独立保留。
         </p>
       )}
-      <div className="overflow-auto">
+      <ScrollArea className="overflow-auto">
         <table className={listStyles.table}>
           <thead>
             <tr className="text-muted-foreground">
@@ -925,7 +926,7 @@ function ComparisonResults({
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       {data.compatible && pair && second && (
         <Link
           className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
@@ -582,7 +583,7 @@ export function VideoTrackerPropagateDialog({
             </p>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
             <section
               data-testid="tracker-scope-summary"
               className={cn(AI_PANEL_SECTION_CLASS, "flex items-start gap-2.5 bg-muted/40")}
@@ -1023,7 +1024,7 @@ export function VideoTrackerPropagateDialog({
                 )}
               </div>
             )}
-          </div>
+          </ScrollArea>
 
           <footer className="flex flex-col gap-2 bg-card px-3.5 py-2.5 @min-[320px]/tracker-panel:flex-row @min-[320px]/tracker-panel:items-center @min-[320px]/tracker-panel:justify-between">
             <span className="text-xs text-muted-foreground">Shift + 时间轴拖选范围</span>

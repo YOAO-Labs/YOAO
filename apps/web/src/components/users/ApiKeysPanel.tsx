@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -333,7 +334,7 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
         ) : null}
       </Modal>
 
-      <div className={listStyles.viewport}>
+      <ScrollArea className={listStyles.viewport}>
         <table className={`${styles.table} ${listStyles.table}`}>
           <thead>
             <tr>
@@ -443,7 +444,7 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <ListPagination
         label="API 密钥"
         page={pagination.page}

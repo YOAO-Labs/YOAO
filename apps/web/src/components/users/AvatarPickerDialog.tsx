@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { byCell, createGridFocus, definePrimitive, selects, type GridCell } from "@ui-sdk/core";
 import { createParts } from "@ui-sdk/react/primitive";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -122,6 +123,7 @@ export function AvatarPickerDialog({
 
         {presets.data && (
           <AvatarGridRoot
+            render={<ScrollArea />}
             aria-label="内置头像列表"
             rows={rows}
             cols={cols}

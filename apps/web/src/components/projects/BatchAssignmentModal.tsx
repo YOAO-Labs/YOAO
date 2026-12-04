@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
@@ -199,7 +200,7 @@ function Column({
   roleColor: "accent" | "warning";
 }) {
   return (
-    <div className={styles.column}>
+    <ScrollArea className={styles.column}>
       <div className={styles.columnHeader}>
         <Badge variant={roleColor} dot>
           {title}
@@ -249,6 +250,6 @@ function Column({
           })}
         </Listbox>
       )}
-    </div>
+    </ScrollArea>
   );
 }

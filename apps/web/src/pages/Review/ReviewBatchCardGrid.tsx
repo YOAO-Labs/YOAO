@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -83,7 +84,7 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
   const visibleIds = new Set(pagination.items.map((batch) => batch.batch_id));
   return (
     <section aria-label="审核批次列表" className={listStyles.pane}>
-      <div className={`${styles.root} ${listStyles.viewport} p-4`}>
+      <ScrollArea className={`${styles.root} ${listStyles.viewport} p-4`}>
         {groups
           .filter((group) => group.items.some((batch) => visibleIds.has(batch.batch_id)))
           .map((g) => (
@@ -148,7 +149,7 @@ export function ReviewBatchCardGrid({ batches, onSelect }: Props) {
               </div>
             </div>
           ))}
-      </div>
+      </ScrollArea>
       <ListPagination
         label="批次"
         page={pagination.page}

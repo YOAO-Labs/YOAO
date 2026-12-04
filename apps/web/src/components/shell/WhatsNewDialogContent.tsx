@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { PartyPopperIcon } from "lucide-react";
 import { Button } from "@/components/shadcn/ui/button";
 import {
@@ -35,7 +36,7 @@ export default function WhatsNewDialogContent({
           </DialogDescription>
         </DialogHeader>
         {notes && notes.groups.length > 0 ? (
-          <div className="max-h-[55vh] space-y-5 overflow-y-auto pr-1">
+          <ScrollArea className="max-h-[55vh] space-y-5 overflow-y-auto pr-1">
             {notes.groups.map((group) => (
               <section key={group.key}>
                 <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
@@ -50,7 +51,7 @@ export default function WhatsNewDialogContent({
                 </ul>
               </section>
             ))}
-          </div>
+          </ScrollArea>
         ) : (
           <p className="text-sm text-muted-foreground">
             本次更新内容整理中,可稍后在文档站查看完整更新日志。

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPageState } from "@/hooks/useListPageState";
@@ -74,11 +75,11 @@ export function BatchAuditLogDrawer({
           <div className="p-6 text-center text-sm text-muted-foreground">暂无操作记录</div>
         )}
         {!isLoading && logs.length > 0 && (
-          <div className="max-h-[60vh] overflow-y-auto pr-1">
+          <ScrollArea className="max-h-[60vh] overflow-y-auto pr-1">
             {items.map((log) => (
               <Entry key={log.id} log={log} />
             ))}
-          </div>
+          </ScrollArea>
         )}
         <ListPagination
           label="操作记录"
@@ -142,9 +143,12 @@ function Entry({ log }: { log: BatchAuditLogEntry }) {
         </div>
       )}
       {open && (
-        <pre className="mono mt-1.5 overflow-x-auto rounded-sm bg-muted p-2 text-xs text-muted-foreground">
+        <ScrollArea
+          as="pre"
+          className="mono mt-1.5 overflow-x-auto rounded-sm bg-muted p-2 text-xs text-muted-foreground"
+        >
           {JSON.stringify(detail, null, 2)}
-        </pre>
+        </ScrollArea>
       )}
     </div>
   );

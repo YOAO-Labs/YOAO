@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ActionBar } from "./selectionCard/ActionBar";
@@ -35,7 +36,7 @@ export function ImageBatchCardContent({
   onConvert,
 }: ImageBatchCardContentProps) {
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <div className={SUMMARY_CLASS}>
         已选 <b className={COUNT_CLASS}>{count}</b> 个标注
         <span className={HINT_CLASS}>操作将应用到全部选中</span>
@@ -109,6 +110,6 @@ export function ImageBatchCardContent({
           <Icon name="x" size={14} />
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

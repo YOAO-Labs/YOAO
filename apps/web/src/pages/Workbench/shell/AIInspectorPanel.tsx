@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
 import { FilterGroup } from "@/components/filters/FilterControls";
@@ -375,7 +376,7 @@ export function AIInspectorPanel({
             </span>
           </button>
           {!attrCollapsed && (
-            <div className="overflow-y-auto pb-1">
+            <ScrollArea className="overflow-y-auto pb-1">
               <AttributeForm
                 schema={attributeSchema}
                 className={selectedAnnotation.class_name}
@@ -393,7 +394,7 @@ export function AIInspectorPanel({
                 hideHeading
                 shortcutRegion={!isVideoTask}
               />
-            </div>
+            </ScrollArea>
           )}
         </div>
       )}
@@ -423,7 +424,7 @@ export function AIInspectorPanel({
             </span>
           </button>
           {!attrCollapsed && (
-            <div className="overflow-y-auto pb-1">
+            <ScrollArea className="overflow-y-auto pb-1">
               <AttributeForm
                 key={selectedAiBox.id}
                 schema={attributeSchema}
@@ -439,7 +440,7 @@ export function AIInspectorPanel({
                   改动将随采纳一并落库。
                 </div>
               )}
-            </div>
+            </ScrollArea>
           )}
         </div>
       )}
@@ -664,7 +665,7 @@ export function AIPredictionPopover({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
         <section
           className={AI_PANEL_SECTION_CLASS}
           data-testid="ai-prediction-phase"
@@ -1030,13 +1031,16 @@ export function AIPredictionPopover({
               <p className="my-1 break-all text-xs text-muted-foreground">
                 项目 {summary.projectId} · 任务 {summary.taskId}
               </p>
-              <pre className="m-0 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-card p-2 font-mono text-xs text-muted-foreground">
+              <ScrollArea
+                as="pre"
+                className="m-0 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-card p-2 font-mono text-xs text-muted-foreground"
+              >
                 {JSON.stringify(summary.input, null, 2)}
-              </pre>
+              </ScrollArea>
             </details>
           )}
         </div>
-      </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -1362,7 +1366,7 @@ function BoxesList({
   return (
     <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
       <InspectorDockHostContext.Provider value={dockSlot}>
-        <div
+        <ScrollArea
           ref={parentRef}
           className={cn("flex-1 overflow-y-auto py-1", hasSelectionBar && "pb-16")}
         >
@@ -1513,7 +1517,7 @@ function BoxesList({
               )}
             </div>
           )}
-        </div>
+        </ScrollArea>
       </InspectorDockHostContext.Provider>
       <div
         ref={setDockSlot}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -58,7 +59,7 @@ export function ImageSelectionCardContent({
   const confidence = source === "manual" ? null : annotation.confidence;
 
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <IdentityHeader className={annotation.class_name} source={source} confidence={confidence} />
 
       <MetricGrid metrics={metrics} />
@@ -235,6 +236,6 @@ export function ImageSelectionCardContent({
           <Icon name="trash" size={12} />
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

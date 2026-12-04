@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -152,7 +153,7 @@ function StatisticsResult({
         <p className="py-4 text-sm text-muted-foreground">当前范围暂无已保存的标签标注。</p>
       ) : (
         <>
-          <div className={listStyles.scroll}>
+          <ScrollArea className={listStyles.scroll}>
             <table className={listStyles.table} aria-label="项目标签数量">
               <thead>
                 <tr>
@@ -184,7 +185,7 @@ function StatisticsResult({
                   ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           {labels.length > 20 && (
             <ListPagination
               label="项目标签"

@@ -1,7 +1,3 @@
-:global(html):has(.appShell, .fullScreenWorkbench) {
-  scrollbar-gutter: auto;
-}
-
 .appShell {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -22,7 +18,6 @@
 
 .main {
   overflow: auto;
-  scrollbar-gutter: stable;
   background: transparent;
 }
 

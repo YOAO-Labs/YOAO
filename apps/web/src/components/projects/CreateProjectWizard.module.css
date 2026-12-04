@@ -10,7 +10,6 @@
   margin-inline: -4px;
   padding-inline: 4px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .classesContent,
@@ -358,7 +357,6 @@
 .datasetList,
 .memberList {
   overflow-y: auto;
-  scrollbar-gutter: stable;
   padding: 6px;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);

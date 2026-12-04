@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { storageAccessDenied } from "./storageQueryState";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -245,7 +246,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                     {verifiedContentError(bindings.error)}
                   </p>
                 )}
-                <div className="overflow-x-auto">
+                <ScrollArea className="overflow-x-auto">
                   <table aria-label="平台用途映射" className={`${listStyles.table} min-w-max`}>
                     <thead>
                       <tr className="border-b border-border text-muted-foreground">
@@ -355,7 +356,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                       })}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
                 {!!bindingData?.length &&
                   bindingData.every((row) => row.change_policy === "legacy_mapping_locked") && (
                     <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
@@ -425,7 +426,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                   {verifiedContentError(locations.error)}
                 </p>
               )}
-              <div className={listStyles.scroll}>
+              <ScrollArea className={listStyles.scroll}>
                 <table className={`${listStyles.table} block sm:table`} aria-label="存储位置列表">
                   <thead className="sr-only sm:not-sr-only">
                     <tr>
@@ -507,7 +508,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                     )}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
               <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                 健康仅说明节点当时的探测结果。源规模按本位置可见的已采纳记录去重，不能与平台对象字节相加。
                 刷新只读取已有记录；站点和物理容量未提供，平台对象快照在“平台对象占用”单独展示。

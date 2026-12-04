@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -139,7 +140,7 @@ function Column({
   };
 
   return (
-    <div className="max-h-[300px] overflow-y-auto rounded-md border border-border bg-muted p-2">
+    <ScrollArea className="max-h-[300px] overflow-y-auto rounded-md border border-border bg-muted p-2">
       <div className="px-1.5 pb-2 pt-1">
         <Badge variant={roleColor} dot>
           {title}
@@ -169,6 +170,6 @@ function Column({
           />,
         ),
       )}
-    </div>
+    </ScrollArea>
   );
 }

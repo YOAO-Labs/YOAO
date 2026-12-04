@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
@@ -232,7 +233,7 @@ export function BulkInviteModal({ open, onClose }: Props) {
                 确认后只创建预览中可邀请的条目。邮件可在生成链接后单独发送。
               </p>
             )}
-            <div className="max-h-72 overflow-y-auto rounded-md border border-border">
+            <ScrollArea className="max-h-72 overflow-y-auto rounded-md border border-border">
               {rows.items.map((item) => (
                 <div
                   key={item.index}
@@ -260,7 +261,7 @@ export function BulkInviteModal({ open, onClose }: Props) {
                   </div>
                 </div>
               ))}
-            </div>
+            </ScrollArea>
             <div className="flex justify-end gap-2">
               {!result && (
                 <>

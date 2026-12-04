@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { StorageUsagePanel } from "./StorageUsagePanel";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -125,7 +126,7 @@ function VideoAssetFailuresPanel() {
           )
         ) : (
           <div>
-            <div className="overflow-x-auto">
+            <ScrollArea className="overflow-x-auto">
               <table className={listStyles.table}>
                 <thead>
                   <tr className="border-b border-border">
@@ -181,7 +182,7 @@ function VideoAssetFailuresPanel() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           </div>
         )}
         {data && (

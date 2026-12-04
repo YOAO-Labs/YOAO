@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import type { AttributeSchema } from "@/api/projects";
@@ -74,7 +75,7 @@ export function VideoFrameBoxCardContent({
     ) : undefined;
 
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <IdentityHeader
         className={annotation.class_name}
         source={annotationSourceKind(annotation)}
@@ -163,6 +164,6 @@ export function VideoFrameBoxCardContent({
           <Icon name="trash" size={14} />
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

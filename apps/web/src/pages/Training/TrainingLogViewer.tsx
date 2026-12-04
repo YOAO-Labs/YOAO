@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -208,7 +209,8 @@ export function TrainingLogViewer({
           此执行暂无可用的实时日志；历史产物可在“产物与记录”下载脱敏副本。
         </p>
       ) : (
-        <pre
+        <ScrollArea
+          as="pre"
           ref={box}
           role="region"
           tabIndex={0}
@@ -225,7 +227,7 @@ export function TrainingLogViewer({
               {item.text}
             </span>
           ))}
-        </pre>
+        </ScrollArea>
       )}
       <p className="text-2xs text-muted-foreground">
         仅保留近期最多 512

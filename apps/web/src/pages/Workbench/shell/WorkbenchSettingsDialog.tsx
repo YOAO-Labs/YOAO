@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Search, X } from "lucide-react";
@@ -299,7 +300,7 @@ export function WorkbenchSettingsDialog({
                 <X />
               </Button>
             </header>
-            <div
+            <ScrollArea
               ref={scrollRef}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 md:px-8 md:py-4"
             >
@@ -385,7 +386,7 @@ export function WorkbenchSettingsDialog({
                   ) : null}
                 </>
               )}
-            </div>
+            </ScrollArea>
             <footer className="flex shrink-0 justify-between border-t border-border px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-muted-foreground md:hidden">
               <span>更改自动保存</span>
               <Link className="text-sm" to="/settings" onClick={close}>

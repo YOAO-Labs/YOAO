@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState } from "react";
 
 import { Bot, Check, RefreshCw, ShieldAlert, X } from "lucide-react";
@@ -322,7 +323,7 @@ export function VideoTrackerReviewBar({
               </div>
             </div>
 
-            <div className="flex max-h-16 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto text-xs text-muted-foreground">
+            <ScrollArea className="flex max-h-16 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto text-xs text-muted-foreground">
               <span>剩余区间</span>
               {review.remainingIntervals.map(({ fromFrame, toFrame }) => (
                 <Button
@@ -340,7 +341,7 @@ export function VideoTrackerReviewBar({
               ))}
               {review.remainingIntervals.length === 0 && <span>暂无剩余候选</span>}
               {selectedPending === 0 && jobPending > 0 && <span>当前范围暂无待审候选</span>}
-            </div>
+            </ScrollArea>
 
             {manualCount > 0 ? (
               <div

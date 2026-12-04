@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { DirectoryMoveConfirmation } from "./DirectoryMoveConfirmation";
@@ -110,7 +111,7 @@ export function DirectorySourceChanges({
               {verifiedContentError(error)}
             </p>
           ) : null}
-          <div className="mt-2 overflow-x-auto">
+          <ScrollArea className="mt-2 overflow-x-auto">
             <table className={listStyles.table}>
               <thead>
                 <tr className="text-muted-foreground">
@@ -157,7 +158,7 @@ export function DirectorySourceChanges({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Button
               size="sm"

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterSelect } from "@/components/filters/FilterControls";
@@ -368,7 +369,7 @@ export function InvitationListPanel() {
           />
         </label>
       )}
-      <div className={`${styles.tableScroller} ${listStyles.viewport}`}>
+      <ScrollArea className={`${styles.tableScroller} ${listStyles.viewport}`}>
         <table className={`${styles.table} ${listStyles.table}`}>
           <thead>
             <tr>
@@ -478,7 +479,7 @@ export function InvitationListPanel() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <ListPagination
         label="邀请"
         page={page - 1}

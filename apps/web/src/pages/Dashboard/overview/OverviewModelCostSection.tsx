@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { PageSection } from "@/components/layout/PageSection";
@@ -104,7 +105,7 @@ export function OverviewModelCostSection({
           </StatStrip>
 
           {!isLoading && topBackends.length > 0 && (
-            <div className="mt-4 overflow-x-auto border-b border-border">
+            <ScrollArea className="mt-4 overflow-x-auto border-b border-border">
               <table className={listStyles.table}>
                 <thead>
                   <tr>
@@ -146,7 +147,7 @@ export function OverviewModelCostSection({
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
         </>
       )}

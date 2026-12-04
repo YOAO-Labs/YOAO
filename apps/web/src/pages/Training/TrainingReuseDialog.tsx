@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { ReusableSnapshot, TrainingReuseCandidate } from "@/api/trainingRecipes";
@@ -110,7 +111,7 @@ export function TrainingReuseDialog({
             ? `完整生效参数差异：${changes.length} 项`
             : "当前尚无完整配置；以下为来源的全部生效参数。"}
         </p>
-        <div className="max-h-72 overflow-auto rounded-md border border-border">
+        <ScrollArea className="max-h-72 overflow-auto rounded-md border border-border">
           <table className={listStyles.table}>
             <thead>
               <tr className="border-b border-border">
@@ -139,7 +140,7 @@ export function TrainingReuseDialog({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
         <div className="flex justify-end gap-2">
           <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
             取消复用

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { CopyableError } from "@/components/ui/CopyableError";
 import React from "react";
@@ -79,7 +80,11 @@ function DefaultFallback({ error, onReset }: { error: Error; onReset: () => void
           </CopyButton>
         </div>
 
-        {showStack && <pre className={styles.stack}>{error.stack || error.message}</pre>}
+        {showStack && (
+          <ScrollArea as="pre" className={styles.stack}>
+            {error.stack || error.message}
+          </ScrollArea>
+        )}
       </div>
     </div>
   );

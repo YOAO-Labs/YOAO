@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -215,7 +216,7 @@ export function AnalyticsPage() {
             <div className={EMPTY_CLASS}>所选范围内暂无工时数据</div>
           )}
           {!heatmapQ.isError && heatmap.max > 0 && (
-            <div className="flex flex-col gap-1 overflow-x-auto">
+            <ScrollArea className="flex flex-col gap-1 overflow-x-auto">
               {WEEKDAY_LABELS.map((label, weekday) => (
                 <div
                   key={weekday}
@@ -243,7 +244,7 @@ export function AnalyticsPage() {
                   </span>
                 ))}
               </div>
-            </div>
+            </ScrollArea>
           )}
         </div>
       </div>

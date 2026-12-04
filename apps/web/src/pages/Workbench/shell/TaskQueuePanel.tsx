@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { WorkbenchSwitch } from "../components/WorkbenchSwitch";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
@@ -420,7 +421,7 @@ export function TaskQueuePanel({
             </div>
           </div>
 
-          <div ref={parentRef} className="flex-1 overflow-y-auto pb-2.5">
+          <ScrollArea ref={parentRef} className="flex-1 overflow-y-auto pb-2.5">
             <VirtualInner height={virtualizer.getTotalSize()}>
               {virtualizer.getVirtualItems().map((vItem) => {
                 const t = sortedTasks[vItem.index];
@@ -443,12 +444,12 @@ export function TaskQueuePanel({
                 </VirtualRow>
               )}
             </VirtualInner>
-          </div>
+          </ScrollArea>
         </>
       )}
 
       {showPalette && (
-        <div
+        <ScrollArea
           className={cn(
             "relative overflow-y-auto py-4 pt-4 pb-2.5 border-border",
             continuousCreation ? "px-2 @min-[200px]:px-3.5" : "px-3.5",
@@ -565,7 +566,7 @@ export function TaskQueuePanel({
               />
             </>
           )}
-        </div>
+        </ScrollArea>
       )}
 
       {!floating && (

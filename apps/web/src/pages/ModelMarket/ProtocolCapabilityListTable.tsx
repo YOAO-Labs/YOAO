@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -44,7 +45,7 @@ export function ProtocolCapabilityListTable({
   };
 
   return (
-    <div className="max-w-full overflow-x-auto">
+    <ScrollArea className="max-w-full overflow-x-auto">
       <table className={TABLE_CLASS}>
         <thead>
           <tr>
@@ -194,6 +195,6 @@ export function ProtocolCapabilityListTable({
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }

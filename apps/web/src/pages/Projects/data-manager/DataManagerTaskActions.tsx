@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -856,7 +857,10 @@ export function DataManagerTaskActionModals({
                   不可用 {controller.assignmentPreview.failed_count}
                 </Badge>
               </div>
-              <ul className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted p-2 text-xs">
+              <ScrollArea
+                as="ul"
+                className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted p-2 text-xs"
+              >
                 {controller.assignmentPreview.items.map((item, index) => {
                   const changes = assignmentChanges(item, controller.memberById);
                   return (
@@ -885,7 +889,7 @@ export function DataManagerTaskActionModals({
                     </li>
                   );
                 })}
-              </ul>
+              </ScrollArea>
               <div className="flex justify-end gap-2">
                 <Button
                   onClick={controller.clearAssignmentPreview}

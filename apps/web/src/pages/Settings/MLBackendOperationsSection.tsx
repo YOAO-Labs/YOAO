@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -432,7 +433,11 @@ function JobDetails({ job }: { job: MLBackendOperationJob }) {
         </p>
       )}
       {job.events.length > 0 && (
-        <ol aria-label="维护阶段日志" className="max-h-48 space-y-1 overflow-y-auto text-xs">
+        <ScrollArea
+          as="ol"
+          aria-label="维护阶段日志"
+          className="max-h-48 space-y-1 overflow-y-auto text-xs"
+        >
           {job.events.map((event, index) => (
             <li
               key={`${event.at}:${index}`}
@@ -444,7 +449,7 @@ function JobDetails({ job }: { job: MLBackendOperationJob }) {
               {event.message}
             </li>
           ))}
-        </ol>
+        </ScrollArea>
       )}
     </div>
   );

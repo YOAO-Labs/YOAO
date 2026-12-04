@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { useNavigate } from "react-router-dom";
@@ -437,7 +438,7 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
           </div>
         )}
 
-        <div className={clsx(styles.stepContent, step === 2 && styles.classesContent)}>
+        <ScrollArea className={clsx(styles.stepContent, step === 2 && styles.classesContent)}>
           {step === 1 && (
             <Step1DataTypeAndTools
               form={form}
@@ -500,7 +501,7 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
               onDone={onClose}
             />
           )}
-        </div>
+        </ScrollArea>
 
         {(step === 1 || step === 2 || step === 3 || step === 4) && (
           <Footer

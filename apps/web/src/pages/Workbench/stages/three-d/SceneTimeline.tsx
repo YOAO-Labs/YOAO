@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { originalOwnerKey } from "@/api/originals";
 import { pointCloudManifestQueryKey } from "@/api/pointCloudOriginals";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
@@ -1001,7 +1002,7 @@ export function SceneTimeline({
               )}
               {showQuality && <div className="flex h-6 items-center px-2">质检问题</div>}
             </div>
-            <div
+            <ScrollArea
               ref={scrollRef}
               className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
               aria-label="Scene 帧列表"
@@ -1039,7 +1040,7 @@ export function SceneTimeline({
                   />
                 ))}
               </TimelineSizer>
-            </div>
+            </ScrollArea>
           </div>
         )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 @[720px]:flex-nowrap">

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { PageSection } from "@/components/layout/PageSection";
 import { Badge } from "@/components/ui/Badge";
@@ -226,7 +227,7 @@ export function OverviewProjectsSection({
           </div>
         )}
         {!isLoading && !isError && projects.length > 0 && (
-          <div className={listStyles.scroll}>
+          <ScrollArea className={listStyles.scroll}>
             <table className={listStyles.table}>
               <thead>
                 <tr>
@@ -345,7 +346,7 @@ export function OverviewProjectsSection({
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
     </PageSection>

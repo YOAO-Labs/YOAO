@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 import { metricLabel } from "./trainingPresentation";
@@ -48,7 +49,7 @@ export function TrainingComparisonMetricTable({
           : "读取所选执行最近上报的轮次指标，不代表最佳权重的最终评估。"}
         同口径下每行最优值高亮，并列最优同时标记；绿色差值表示落后最优值的百分点。
       </p>
-      <div
+      <ScrollArea
         role="region"
         aria-label={`${label} 指标表`}
         tabIndex={0}
@@ -128,7 +129,7 @@ export function TrainingComparisonMetricTable({
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
     </section>
   );
 }

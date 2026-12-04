@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useRef, useState } from "react";
 
@@ -224,7 +225,7 @@ export function MaskRepairSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
+        <ScrollArea className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
           {dryRun.isPending && (
             <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
               <Spinner data-icon="inline-start" /> 正在计算精确变更…
@@ -338,7 +339,7 @@ export function MaskRepairSheet({
               </AlertDescription>
             </Alert>
           )}
-        </div>
+        </ScrollArea>
 
         <SheetFooter className="border-t border-border">
           {!currentBatch && (

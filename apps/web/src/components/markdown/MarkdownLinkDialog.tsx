@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   activeEditor$,
   cancelLinkEdit$,
@@ -81,7 +82,7 @@ function LinkForm({ state }: { state: EditLinkDialog }) {
             onClick={() => setOpen(true)}
           />
           <AutocompleteContent className="z-popover" sideOffset={4}>
-            <AutocompleteList className={styles.linkSuggestions}>
+            <AutocompleteList render={<ScrollArea />} className={styles.linkSuggestions}>
               {matches.map((value) => (
                 <AutocompleteItem key={value} value={value}>
                   {value}

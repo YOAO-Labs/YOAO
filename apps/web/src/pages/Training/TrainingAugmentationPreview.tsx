@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -544,7 +545,10 @@ function PreviewContent({
               </p>
               <details className="text-xs">
                 <summary className="cursor-pointer font-medium">实际参数与原生步骤</summary>
-                <pre className="mt-2 max-h-64 overflow-auto rounded bg-muted p-3 text-xs">
+                <ScrollArea
+                  as="pre"
+                  className="mt-2 max-h-64 overflow-auto rounded bg-muted p-3 text-xs"
+                >
                   {JSON.stringify(
                     {
                       native_parameters: report.native_parameters,
@@ -555,7 +559,7 @@ function PreviewContent({
                     null,
                     2,
                   )}
-                </pre>
+                </ScrollArea>
               </details>
             </div>
           )}

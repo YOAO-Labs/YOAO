@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Autocomplete,
   AutocompleteContent,
@@ -197,6 +198,7 @@ export function InviteUserModal({ open, onClose }: Props) {
               />
               {groups.length > 0 && (
                 <AutocompleteContent
+                  render={<ScrollArea />}
                   sideOffset={4}
                   className="z-popover max-h-48 w-[var(--anchor-width)] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md"
                 >
@@ -247,6 +249,7 @@ export function InviteUserModal({ open, onClose }: Props) {
                 )}
               </div>
               <ComboboxContent
+                render={<ScrollArea />}
                 sideOffset={4}
                 className="z-popover max-h-56 w-[var(--anchor-width)] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md"
               >

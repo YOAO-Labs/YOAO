@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -219,7 +220,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
 
   return (
     <section aria-label="视频任务历史" className={listStyles.pane}>
-      <div className={listStyles.viewport}>
+      <ScrollArea className={listStyles.viewport}>
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
             <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
@@ -320,7 +321,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
             <EmptyState />
           ) : (
             <div className={listStyles.surface}>
-              <div className={listStyles.scroll}>
+              <ScrollArea className={listStyles.scroll}>
                 <table className={listStyles.table}>
                   <thead>
                     <tr>
@@ -352,11 +353,11 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             </div>
           )}
         </div>
-      </div>
+      </ScrollArea>
       <ListPagination
         label="视频追踪任务"
         page={previousCursors.length}

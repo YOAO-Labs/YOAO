@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { ReactNode } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -71,7 +72,7 @@ export function TrainingQueuePanel({
   const hasFilter = state !== "all" || Boolean(framework);
   return (
     <div className={listStyles.pane}>
-      <section aria-label="训练实验" className={listStyles.viewport}>
+      <ScrollArea as="section" aria-label="训练实验" className={listStyles.viewport}>
         <dl aria-label="训练概况" className="grid grid-cols-2 gap-x-4 gap-y-2 lg:grid-cols-4">
           {(
             [
@@ -321,7 +322,7 @@ export function TrainingQueuePanel({
             </div>
           </div>
         )}
-      </section>
+      </ScrollArea>
       {pagination}
     </div>
   );

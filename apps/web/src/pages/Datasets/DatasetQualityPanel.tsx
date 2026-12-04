@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -401,7 +402,7 @@ export function DatasetQualityPanel({
               : "复核决定只作用于本轮证据，不删除样本。"}
           </p>
           <div className={listStyles.surface}>
-            <div className={listStyles.scroll}>
+            <ScrollArea className={listStyles.scroll}>
               <table className={`${listStyles.table} min-w-3xl`}>
                 <thead>
                   <tr>
@@ -511,7 +512,7 @@ export function DatasetQualityPanel({
                   )}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
             <ListPagination
               label="质量结果"
               page={page}
@@ -531,7 +532,7 @@ export function DatasetQualityPanel({
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
             检测历史 · {history.data.total} 轮
           </summary>
-          <div className={listStyles.scroll}>
+          <ScrollArea className={listStyles.scroll}>
             <table className={listStyles.table}>
               <thead>
                 <tr>
@@ -569,7 +570,7 @@ export function DatasetQualityPanel({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <ListPagination
             label="检测历史"
             page={historyPage}

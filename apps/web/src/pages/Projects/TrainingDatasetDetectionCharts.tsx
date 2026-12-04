@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId, useState, type KeyboardEvent } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
@@ -221,7 +222,7 @@ function Heatmap({
       </p>
       <details className="mt-3 text-2xs text-muted-foreground">
         <summary className="cursor-pointer">查看坐标区间与计数表</summary>
-        <div className="mt-2 max-h-64 overflow-auto">
+        <ScrollArea className="mt-2 max-h-64 overflow-auto">
           <table className="w-full text-right tabular-nums">
             <caption className="sr-only">
               {title}计数表；行是{yLabel}，列是{xLabel}
@@ -253,7 +254,7 @@ function Heatmap({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       </details>
     </figure>
   );

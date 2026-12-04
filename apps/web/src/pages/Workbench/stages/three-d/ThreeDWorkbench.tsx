@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cancelPointCloudFramePrefetch } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
@@ -3020,7 +3021,8 @@ export function ThreeDWorkbench({
         </div>
 
         {measuring && (
-          <aside
+          <ScrollArea
+            as="aside"
             className={MEASUREMENT_PANEL}
             aria-label="点云测量"
             data-testid="measurement-panel"
@@ -3129,7 +3131,7 @@ export function ThreeDWorkbench({
                 </div>
               );
             })}
-          </aside>
+          </ScrollArea>
         )}
 
         {selectedBox &&

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -303,7 +304,7 @@ export function CrossFrameJobCenter({
                 暂无跨帧任务
               </p>
             ) : (
-              <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+              <ScrollArea className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
                 {jobs.map((job) => {
                   const active = job.status === "pending" || job.status === "running";
                   return (
@@ -353,7 +354,7 @@ export function CrossFrameJobCenter({
                     </article>
                   );
                 })}
-              </div>
+              </ScrollArea>
             )}
           </section>
         </div>

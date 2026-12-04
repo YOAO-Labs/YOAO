@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
@@ -126,14 +127,17 @@ export function TrainingPreviewImage(props: Props) {
       </div>
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-muted-foreground">完整框坐标</summary>
-        <pre className="mt-2 max-h-40 overflow-auto border-t border-border py-2 text-xs">
+        <ScrollArea
+          as="pre"
+          className="mt-2 max-h-40 overflow-auto border-t border-border py-2 text-xs"
+        >
           {boxes
             .map(
               (box) =>
                 `${classes[box.class_index]} ${box.xywh.map((value) => value.toFixed(6)).join(" ")}`,
             )
             .join("\n") || "无目标框"}
-        </pre>
+        </ScrollArea>
       </details>
     </figure>
   );

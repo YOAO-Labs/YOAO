@@ -306,7 +306,7 @@ export function SensorCalibrationSheet({
           </div>
         </SheetHeader>
 
-        <ScrollArea className="min-h-0 flex-1 px-4">
+        <ScrollArea tabIndex={0} className="overflow-auto min-h-0 flex-1 px-4">
           <div className="flex flex-col gap-5 pb-6">
             {!canManage && (
               <Alert>

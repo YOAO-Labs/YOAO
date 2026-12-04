@@ -1,30 +1,47 @@
-@utility overflow-auto {
-  scrollbar-gutter: stable;
-}
+@layer components {
+  :where([data-overlayscrollbars-viewport][data-overlayscrollbars]:not(html)) {
+    overflow: visible;
+  }
 
-@utility overflow-y-auto {
-  scrollbar-gutter: stable;
-}
+  .os-theme-yoao {
+    --os-size: 10px;
+    --os-padding-axis: 2px;
+    --os-padding-perpendicular: 2px;
+    --os-handle-interactive-area-offset: 4px;
+    --os-handle-border-radius: var(--radius-pill);
+    --os-handle-bg: var(--sc-muted-foreground);
+    --os-handle-bg-hover: var(--sc-body);
+    --os-handle-bg-active: var(--sc-foreground);
+    z-index: var(--sc-z-local-1);
+  }
 
-@utility overflow-scroll {
-  scrollbar-gutter: stable;
-}
+  body > .os-theme-yoao {
+    z-index: var(--sc-z-base);
+  }
 
-@utility overflow-y-scroll {
-  scrollbar-gutter: stable;
+  @media (forced-colors: active) {
+    .os-theme-yoao {
+      --os-handle-bg: ButtonText;
+      --os-handle-bg-hover: Highlight;
+      --os-handle-bg-active: Highlight;
+      forced-color-adjust: none;
+    }
+  }
 }
 
 @layer base {
-  html,
-  textarea,
-  .dv-tabs-overflow-container {
+  :where(
+    textarea,
+    [contenteditable="true"],
+    .cm-scroller,
+    .mdxeditor-root-contenteditable,
+    .mdxeditor-source-editor,
+    .dv-tabs-overflow-container,
+    [data-sonner-toast] [data-title],
+    [data-sonner-toast] [data-description]
+  ) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sc-muted-foreground) transparent;
     scrollbar-gutter: stable;
-  }
-
-  @supports (scrollbar-gutter: stable) {
-    body[data-scroll-locked] {
-      margin-right: 0 !important;
-      --removed-body-scroll-bar-size: 0px !important;
-    }
   }
 }

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Menu,
   MenuContent,
@@ -28,7 +29,14 @@ export function DropdownMenuContent({
   sideOffset = 4,
   ...props
 }: StyleProps<ComponentProps<typeof MenuContent>>) {
-  return <MenuContent className={cn(PANEL, className)} sideOffset={sideOffset} {...props} />;
+  return (
+    <MenuContent
+      render={<ScrollArea />}
+      className={cn(PANEL, className)}
+      sideOffset={sideOffset}
+      {...props}
+    />
+  );
 }
 
 export function DropdownMenuItem({
@@ -69,7 +77,7 @@ export function DropdownMenuSubTrigger({
 }
 
 export function DropdownMenuSubContent(props: ComponentProps<typeof MenuSubContent>) {
-  return <MenuSubContent className={PANEL} {...props} />;
+  return <MenuSubContent render={<ScrollArea />} className={PANEL} {...props} />;
 }
 
 export {

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -410,7 +411,7 @@ export function DirectoryRegistrationProgress({
               </label>
               <span>{entries.isPending ? "正在加载结果…" : `${entries.data?.total ?? 0} 条`}</span>
             </div>
-            <div className="mt-2 overflow-x-auto">
+            <ScrollArea className="mt-2 overflow-x-auto">
               <table className={listStyles.table}>
                 <thead>
                   <tr className="text-muted-foreground">
@@ -453,7 +454,7 @@ export function DirectoryRegistrationProgress({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
             <div className="mt-2 flex items-center gap-2">
               <Button
                 size="sm"

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useRef, useState } from "react";
 import {
   Menu,
@@ -391,6 +392,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
               )}
             />
             <MenuContent
+              render={<ScrollArea />}
               aria-label="属性 JSON 导入导出"
               align="end"
               sideOffset={4}

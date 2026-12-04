@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { CopyableError } from "@/components/ui/CopyableError";
 
@@ -497,7 +498,7 @@ function PreviewBox({
       </div>
 
       {preview.errors.length > 0 && (
-        <div className={styles.errors}>
+        <ScrollArea className={styles.errors}>
           {preview.errors.slice(0, 50).map((err, idx) => (
             <div key={idx} className={styles.errorRow}>
               <CopyableError
@@ -511,7 +512,7 @@ function PreviewBox({
               ... 还有 {preview.errors.length - 50} 条错误未展示
             </div>
           )}
-        </div>
+        </ScrollArea>
       )}
 
       {fileResults.length > 1 && (

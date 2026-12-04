@@ -96,7 +96,7 @@ export function EntityDetailSheet({
               : "查看来源、属性、质量与定位信息"}
           </SheetDescription>
         </SheetHeader>
-        <ScrollArea className="min-h-0 flex-1 px-4">
+        <ScrollArea tabIndex={0} className="overflow-auto min-h-0 flex-1 px-4">
           {isLoading && (
             <div className="flex flex-col gap-3 py-2">
               <Skeleton className="h-24 w-full" />

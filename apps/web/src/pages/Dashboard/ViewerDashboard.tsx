@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -103,7 +104,7 @@ export function ViewerDashboard() {
           </div>
           <SearchInput placeholder="搜索项目..." value={query} onChange={setQuery} width={220} />
         </div>
-        <div className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
+        <ScrollArea className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
           <table className={`${listStyles.table} min-w-[760px]`}>
             <thead>
               <tr>
@@ -179,7 +180,7 @@ export function ViewerDashboard() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
         <ListPagination
           label="项目"
           page={pagination.page}

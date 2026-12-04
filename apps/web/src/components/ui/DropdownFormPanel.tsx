@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { PopoverClose } from "@ui-sdk/react/popover";
 import { useRef, type ReactNode } from "react";
 import { Popover, PopoverContent } from "@/components/shadcn/ui/popover";
@@ -60,6 +61,7 @@ export default function DropdownFormPanel({
       }}
     >
       <PopoverContent
+        render={<ScrollArea />}
         ref={panel}
         id={id}
         anchor={anchor}

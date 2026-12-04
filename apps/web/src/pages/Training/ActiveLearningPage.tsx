@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -122,7 +123,7 @@ function RoundList({
           <option value="segment">图片实例分割</option>
         </select>
       </label>
-      <div className={`${listStyles.viewport} divide-y divide-border`}>
+      <ScrollArea className={`${listStyles.viewport} divide-y divide-border`}>
         {list.isPending && <p role="status">加载选样轮次…</p>}
         {list.error && (
           <div role="alert" className="text-sm text-status-danger">
@@ -168,7 +169,7 @@ function RoundList({
               </Badge>
             </Link>
           ))}
-      </div>
+      </ScrollArea>
       <PickerPage
         page={page}
         pageSize={pageSize}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -218,7 +219,7 @@ export function HistoryTable({ items, isLoading }: Props) {
         ) : (
           <>
             <div className={listStyles.surface}>
-              <div className={listStyles.scroll}>
+              <ScrollArea className={listStyles.scroll}>
                 <table className={listStyles.table}>
                   <thead>
                     <tr className={styles.headerRow}>
@@ -364,7 +365,7 @@ export function HistoryTable({ items, isLoading }: Props) {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             </div>
           </>
         )}

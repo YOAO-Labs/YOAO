@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
@@ -83,7 +84,7 @@ export function ModelDirectoryPanel() {
 
   return (
     <section aria-label="模型目录" className={listStyles.pane}>
-      <div className={`${listStyles.viewport} space-y-3`}>
+      <ScrollArea className={`${listStyles.viewport} space-y-3`}>
         <p className="text-sm text-muted-foreground">
           同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
         </p>
@@ -178,7 +179,7 @@ export function ModelDirectoryPanel() {
               <span>各规格信息不同时，请在详情中查看</span>
             </div>
             <div className={listStyles.surface}>
-              <div className={listStyles.scroll}>
+              <ScrollArea className={listStyles.scroll}>
                 <table className={listStyles.table}>
                   <thead>
                     <tr>
@@ -261,7 +262,7 @@ export function ModelDirectoryPanel() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
               {!groups.length && (
                 <p className="px-4 py-10 text-center text-sm text-muted-foreground">
                   没有匹配的模型。可调整筛选，或在项目的模型管理中注册训练结果。
@@ -270,7 +271,7 @@ export function ModelDirectoryPanel() {
             </div>
           </>
         )}
-      </div>
+      </ScrollArea>
       <ListPagination
         label="模型目录"
         page={page - 1}
@@ -301,7 +302,7 @@ export function ModelDirectoryPanel() {
                   .join(" · ")}
               </SheetDescription>
             </SheetHeader>
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
+            <ScrollArea className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
               <section aria-label="型号规格">
                 <h3 className="mb-2 font-medium">
                   型号规格{detailGroup.entries.length > 1 && `（${detailGroup.entries.length}）`}
@@ -372,7 +373,7 @@ export function ModelDirectoryPanel() {
                   {detail.class_metadata.artifact_sha256 ?? "尚无已核验权重身份"}
                 </dd>
               </dl>
-            </div>
+            </ScrollArea>
             <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-border p-4 text-xs">
               <ModelActions entry={detail} projectId={projectId} />
               {!detail.project && !projectId && (

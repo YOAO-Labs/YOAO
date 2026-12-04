@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Select as SdkSelect,
   SelectContent,
@@ -50,6 +51,7 @@ export function Select<T extends string>({
         <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-50" />
       </SelectTrigger>
       <SelectContent
+        render={<ScrollArea />}
         alignItemWithTrigger
         className="z-dropdown max-h-(--available-height) min-w-[max(8rem,var(--anchor-width))] origin-(--transform-origin) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-95 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0"
       >

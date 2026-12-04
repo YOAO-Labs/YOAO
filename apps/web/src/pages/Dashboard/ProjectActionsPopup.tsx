@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -90,6 +91,7 @@ export default function ProjectActionsPopup({
       }}
     >
       <MenuContent
+        render={<ScrollArea />}
         id={menuId}
         aria-labelledby={request.anchor.id}
         align="end"

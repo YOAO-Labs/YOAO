@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useState } from "react";
 
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
@@ -169,7 +170,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
             onChange={(event) => setMemberQuery(event.target.value)}
             className="h-8"
           />
-          <div className="max-h-36 overflow-y-auto rounded-md border border-border">
+          <ScrollArea className="max-h-36 overflow-y-auto rounded-md border border-border">
             {usersQuery.isError ? (
               <div
                 role="alert"
@@ -212,7 +213,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                 {query ? "没有匹配成员" : "暂无成员"}
               </div>
             )}
-          </div>
+          </ScrollArea>
         </FilterSection>
         <FilterSection title="创建时间">
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">

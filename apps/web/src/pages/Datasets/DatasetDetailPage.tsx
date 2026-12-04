@@ -1,7 +1,9 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { ArrowLeft, Grid2X2, List, Upload } from "lucide-react";
 import {
@@ -446,7 +448,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
       )}
       <TabsPanel value="data" className={state.tab === "data" ? listStyles.pane : undefined}>
         <section aria-label="数据浏览" className={listStyles.pane}>
-          <div className={listStyles.viewport}>
+          <ScrollArea className={listStyles.viewport}>
             {!archived && freezeFilter && freezeFilter.signature === location.key && (
               <Modal
                 open
@@ -627,7 +629,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
             )}
             {files.error && <ErrorState error={files.error} retry={() => void files.refetch()} />}
             {state.view === "table" ? (
-              <div className="overflow-x-auto rounded-lg border border-border bg-card">
+              <ScrollArea className="overflow-x-auto rounded-lg border border-border bg-card">
                 <table className={`${listStyles.table} min-w-full`}>
                   <thead>
                     <tr>
@@ -683,7 +685,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                       ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             ) : (
               <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 xl:grid-cols-5">
                 {!state.restoreSavedView &&
@@ -715,7 +717,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
                     : "暂无已登记样本；扫描中时请等待来源任务完成"}
                 </p>
               )}
-          </div>
+          </ScrollArea>
           <ListPagination
             label="数据集文件"
             page={state.page}
@@ -889,7 +891,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
         className={state.tab === "versions" ? listStyles.pane : undefined}
       >
         <section aria-label="关联训练版本" className={listStyles.pane}>
-          <div className={listStyles.viewport}>
+          <ScrollArea className={listStyles.viewport}>
             <div className="p-3">
               <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -942,7 +944,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
             {!versions.isLoading && !versions.error && !versions.data?.items.length && (
               <p className="p-6 text-xs text-muted-foreground">暂无可见的关联训练版本</p>
             )}
-          </div>
+          </ScrollArea>
           <ListPagination
             label="关联版本"
             page={state.versionPage}

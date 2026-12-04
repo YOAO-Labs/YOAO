@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Link } from "react-router-dom";
 import type { TrainingRunOut } from "@/api/trainingRuns";
 import { Badge } from "@/components/ui/Badge";
@@ -36,7 +37,7 @@ export function TrainingRunTable({
   return (
     <>
       {loading && <TrainingLoading label="正在加载训练实验…" rows={2} />}
-      <div className="overflow-x-auto border-t border-border">
+      <ScrollArea className="overflow-x-auto border-t border-border">
         <table aria-label="训练实验列表" className={listStyles.table}>
           <thead className="bg-muted/40 text-2xs text-muted-foreground">
             <tr>
@@ -110,7 +111,7 @@ export function TrainingRunTable({
             没有符合条件的实验，请调整筛选或新建实验。
           </p>
         )}
-      </div>
+      </ScrollArea>
       <TrainingListPagination
         kind="实验"
         page={page}

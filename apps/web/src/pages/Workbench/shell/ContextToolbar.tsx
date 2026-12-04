@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   lazy,
   useCallback,
@@ -183,7 +184,7 @@ export function ContextToolbar({
             className={cn(styles.quickDisclosure, quickOpen && styles.quickDisclosureOpen)}
           >
             <div className="min-h-0 overflow-hidden">
-              <div
+              <ScrollArea
                 className={cn(
                   "flex max-h-[min(24rem,60vh)] flex-col gap-2 overflow-y-auto px-2 pb-2 pt-1",
                   styles.quickContent,
@@ -240,7 +241,7 @@ export function ContextToolbar({
                   <Ellipsis className="size-4" />
                   <span>更多设置</span>
                 </button>
-              </div>
+              </ScrollArea>
             </div>
           </div>
         </div>

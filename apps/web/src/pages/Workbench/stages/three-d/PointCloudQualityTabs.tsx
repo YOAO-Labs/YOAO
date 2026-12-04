@@ -1,4 +1,5 @@
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 
 export interface PointCloudQualityTabsProps {
   tab: "issues" | "governance";

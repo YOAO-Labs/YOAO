@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import {
@@ -646,7 +647,7 @@ export function MaskToolbar({
             <span className="text-xs text-muted-foreground">{instancePreviewDetail}</span>
           )}
           {instancePreviewRows.length > 0 && (
-            <div
+            <ScrollArea
               className="flex max-h-20 basis-full flex-wrap gap-x-3 gap-y-1 overflow-y-auto border-t border-border pt-1"
               aria-label="受影响 Mask 对象"
             >
@@ -663,7 +664,7 @@ export function MaskToolbar({
                         : "来源"}
                 </span>
               ))}
-            </div>
+            </ScrollArea>
           )}
           <span className="text-xs text-status-caution">待原子提交</span>
         </div>

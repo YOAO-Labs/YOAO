@@ -1,6 +1,7 @@
-@layer ui-sdk;
+@layer ui-sdk, theme, base, scrollbars, components, utilities;
 
 @import "tailwindcss";
+@import "overlayscrollbars/overlayscrollbars.css" layer(scrollbars);
 @import "tw-animate-css";
 @import "./scrollbars.css";
 

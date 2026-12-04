@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
@@ -336,9 +337,9 @@ export function ProjectDataManagerPage() {
 
   const content =
     section === "members" ? (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
         <ProjectMembersPerformance key={`${id}:${user?.id}`} projectId={id} />
-      </div>
+      </ScrollArea>
     ) : section === "overview" ? (
       <DataManagerProjectOverview
         projectId={id}
@@ -1213,7 +1214,7 @@ function TaskDataManagerPage({
         }}
       >
         <div className={listStyles.selectionHost}>
-          <div
+          <ScrollArea
             ref={scrollContainerRef}
             data-dm-scroll-owner="data"
             className={cn(
@@ -1279,7 +1280,8 @@ function TaskDataManagerPage({
             )}
 
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-              <aside
+              <ScrollArea
+                as="aside"
                 className={cn(
                   "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
                   !viewsRailOpen && "w-12",
@@ -1364,7 +1366,7 @@ function TaskDataManagerPage({
                   <Icon name="trash" size={12} />
                   {viewsRailOpen && "删除"}
                 </Button>
-              </aside>
+              </ScrollArea>
 
               <div className="flex min-w-0 flex-col gap-2">
                 <section className="flex shrink-0 flex-col gap-2 p-2.5">
@@ -1467,7 +1469,7 @@ function TaskDataManagerPage({
                       <PopoverTrigger render={<Button>列设置</Button>} />
                       <PopoverContent align="end" aria-label="列设置" className="w-72">
                         <div className="mb-2 text-sm font-medium">显示列</div>
-                        <div className="max-h-80 overflow-y-auto">
+                        <ScrollArea className="max-h-80 overflow-y-auto">
                           {columnOptions.map((column) => (
                             <label
                               key={column.key}
@@ -1488,7 +1490,7 @@ function TaskDataManagerPage({
                               <span>{column.label}</span>
                             </label>
                           ))}
-                        </div>
+                        </ScrollArea>
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -1524,7 +1526,7 @@ function TaskDataManagerPage({
                   )}
                 </section>
 
-                <div
+                <ScrollArea
                   ref={resultsStartRef}
                   className={cn(
                     "min-h-[280px] w-full min-w-0 max-w-full overflow-x-auto",
@@ -1804,10 +1806,10 @@ function TaskDataManagerPage({
                       </tbody>
                     </table>
                   )}
-                </div>
+                </ScrollArea>
               </div>
             </div>
-          </div>
+          </ScrollArea>
           <SelectionBar
             placement="dock"
             role="group"

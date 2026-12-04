@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   Command,
@@ -99,6 +100,7 @@ export function FilterBar({
             }
           />
           <PopoverContent
+            render={<ScrollArea />}
             align="start"
             sideOffset={8}
             collisionPadding={12}
@@ -142,7 +144,7 @@ export function FilterBar({
             aria-label="搜索筛选字段"
             className="my-2 h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground placeholder:text-muted-foreground"
           />
-          <CommandList className="max-h-80 overflow-y-auto">
+          <CommandList render={<ScrollArea />} className="max-h-80 overflow-y-auto">
             {groupedFields.map(([group, items]) => (
               <CommandGroup key={group} className="mb-2 last:mb-0">
                 <CommandGroupLabel className="px-2 py-1 text-2xs font-medium text-muted-foreground">

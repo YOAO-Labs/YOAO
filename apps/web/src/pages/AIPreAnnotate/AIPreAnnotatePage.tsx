@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -116,7 +117,7 @@ export default function AIPreAnnotatePage() {
             : `共 ${items.length} 个项目`}
         </p>
       )}
-      <div className={listStyles.viewport}>
+      <ScrollArea className={listStyles.viewport}>
         {items.length > 0 && filteredItems.length === 0 ? (
           <div className="space-y-2 p-8 text-center">
             <p className="text-sm font-medium">没有匹配的项目</p>
@@ -136,7 +137,7 @@ export default function AIPreAnnotatePage() {
             />
           )
         )}
-      </div>
+      </ScrollArea>
       <ListPagination
         label="预标项目"
         {...pagination}

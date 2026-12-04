@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { Modal } from "@/components/ui/Modal";
@@ -30,7 +31,7 @@ export function UnbatchedTasksModal({
         {!query.isLoading && !pagination.items.length && (
           <div className={listStyles.empty}>没有未归类任务。</div>
         )}
-        <div className="max-h-[60vh] overflow-y-auto">
+        <ScrollArea className="max-h-[60vh] overflow-y-auto">
           {pagination.items.map((task) => (
             <div key={task.id} className={`${listStyles.row} flex items-center gap-2.5`}>
               <Thumbnail
@@ -48,7 +49,7 @@ export function UnbatchedTasksModal({
               </div>
             </div>
           ))}
-        </div>
+        </ScrollArea>
         <ListPagination
           label="未归类任务"
           page={pagination.page}

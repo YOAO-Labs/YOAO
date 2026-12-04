@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Slider,
   SliderControl,
@@ -391,7 +392,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
           </div>
         )}
         {!isLoading && !isError && enabledItems.length > 0 && (
-          <div className="w-full overflow-x-auto">
+          <ScrollArea className="w-full overflow-x-auto">
             <table className={cn(listStyles.table, "min-w-[920px]")}>
               <thead>
                 <tr>
@@ -486,7 +487,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
 

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -51,7 +52,7 @@ export function VideoTrackBatchCardContent({
 }: VideoTrackBatchCardContentProps) {
   const [joinOpen, setJoinOpen] = useState(false);
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <div className={SUMMARY_CLASS}>
         <span>
           已选 <b className={COUNT_CLASS}>{count}</b> 条轨迹
@@ -158,6 +159,6 @@ export function VideoTrackBatchCardContent({
           onJoin(gapMode);
         }}
       />
-    </div>
+    </ScrollArea>
   );
 }

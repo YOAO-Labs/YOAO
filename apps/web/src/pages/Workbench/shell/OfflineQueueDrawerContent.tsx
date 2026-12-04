@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FilterGroup } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -314,7 +315,7 @@ export default function OfflineQueueDrawerContent({
           </FilterGroup>
         )}
 
-        <div className="flex-1 overflow-y-auto px-0 py-2">
+        <ScrollArea className="flex-1 overflow-y-auto px-0 py-2">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-muted-foreground">
               <Icon name="check" size={18} className="mb-2 text-status-positive" />
@@ -422,7 +423,7 @@ export default function OfflineQueueDrawerContent({
               );
             })
           )}
-        </div>
+        </ScrollArea>
 
         <footer className="flex justify-between gap-2 border-t border-border px-4 py-3">
           <button

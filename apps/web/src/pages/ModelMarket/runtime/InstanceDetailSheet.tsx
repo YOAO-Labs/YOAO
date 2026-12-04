@@ -82,7 +82,7 @@ export function InstanceDetailSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <ScrollArea className="flex-1">
+        <ScrollArea tabIndex={0} className="overflow-auto flex-1">
           <div className="flex flex-col gap-4 p-4">
             <section className="flex flex-col gap-2">
               <SectionTitle>生命周期操作</SectionTitle>
@@ -459,8 +459,11 @@ function RawFieldsBlock({
   }, [residency, identityResourceId, backend]);
 
   return (
-    <pre className="mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-2xs text-muted-foreground">
+    <ScrollArea
+      as="pre"
+      className="mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-2xs text-muted-foreground"
+    >
       {JSON.stringify(raw, null, 2)}
-    </pre>
+    </ScrollArea>
   );
 }

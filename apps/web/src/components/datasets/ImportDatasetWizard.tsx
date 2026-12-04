@@ -1,6 +1,8 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -965,7 +967,7 @@ function Step2({
           </FileInput>
 
           {source.files.length > 0 && (
-            <div className={styles.filePanel}>
+            <ScrollArea className={styles.filePanel}>
               <div className={styles.filePanelHeader}>
                 <span>已选 {source.files.length} 个文件</span>
                 <span>{formatBytes(totalSize)}</span>
@@ -985,7 +987,7 @@ function Step2({
                   </button>
                 </div>
               ))}
-            </div>
+            </ScrollArea>
           )}
         </>
       )}
@@ -1189,7 +1191,7 @@ function Step3({
         </span>
       </div>
 
-      <div className={styles.progressPanel}>
+      <ScrollArea className={styles.progressPanel}>
         {arr.map(({ file, item }, i) => {
           const isFailed = item?.status === "error" || item?.status === "cancelled";
           return (
@@ -1231,7 +1233,7 @@ function Step3({
             </div>
           );
         })}
-      </div>
+      </ScrollArea>
 
       <div className={styles.actions}>
         <Button onClick={onClose}>关闭</Button>
@@ -1344,7 +1346,7 @@ function Step3Zip({
               <summary className={styles.errorSummary}>
                 查看 {result.errors.length} 条失败明细
               </summary>
-              <div className={styles.errorList}>
+              <ScrollArea className={styles.errorList}>
                 {result.errors.slice(0, 50).map((e, i) => (
                   <div key={i} className={styles.errorRow}>
                     <CopyableError message={`${e.name} — ${e.error}`} />
@@ -1355,7 +1357,7 @@ function Step3Zip({
                     …其余 {result.errors.length - 50} 条已省略
                   </div>
                 )}
-              </div>
+              </ScrollArea>
             </details>
           )}
         </div>
@@ -1491,13 +1493,13 @@ function Step3Connection({
               <summary className={styles.errorSummary}>
                 查看 {result.errors.length} 条失败明细
               </summary>
-              <div className={styles.errorList}>
+              <ScrollArea className={styles.errorList}>
                 {result.errors.slice(0, 50).map((entry, index) => (
                   <div key={index} className={styles.errorRow}>
                     <CopyableError message={formatJobError(entry)} />
                   </div>
                 ))}
-              </div>
+              </ScrollArea>
             </details>
           )}
         </div>

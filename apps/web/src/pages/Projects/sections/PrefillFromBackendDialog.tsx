@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
@@ -231,7 +232,7 @@ export function PrefillFromBackendDialog({
                 </button>
               </div>
             </div>
-            <div className="flex max-h-44 flex-wrap content-start gap-1.5 overflow-y-auto rounded-md border border-border bg-card p-2">
+            <ScrollArea className="flex max-h-44 flex-wrap content-start gap-1.5 overflow-y-auto rounded-md border border-border bg-card p-2">
               {selected.classes.map((name) => {
                 const checked = checkedClasses.has(name);
                 const exists = existingClasses.has(name);
@@ -256,7 +257,7 @@ export function PrefillFromBackendDialog({
                   </label>
                 );
               })}
-            </div>
+            </ScrollArea>
           </div>
         )}
 

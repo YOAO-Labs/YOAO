@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { Popover, PopoverContent } from "@/components/shadcn/ui/popover";
 import { cn } from "@/lib/utils";
@@ -76,6 +77,7 @@ export default function ContextToolbarPanel({
       }}
     >
       <PopoverContent
+        render={<ScrollArea />}
         id={`${id}-settings-panel`}
         ref={panelRef}
         anchor={anchor}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -318,7 +319,7 @@ export function VideoTrackCardContent({
   );
 
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <IdentityHeader
         className={selectedTrack.class_name}
         source={selectedTrack.source === "prediction_based" ? "accepted" : "manual"}
@@ -521,7 +522,7 @@ export function VideoTrackCardContent({
           nextFrame={nextKf}
           onSeekFrame={onSeekFrame}
         />
-        <div className={KF_TABLE_CLASS}>
+        <ScrollArea className={KF_TABLE_CLASS}>
           <div className={KF_HEADER_CLASS}>
             <span>帧</span>
             <span>状态</span>
@@ -643,7 +644,7 @@ export function VideoTrackCardContent({
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       </div>
 
       {hasAttributes && (
@@ -738,6 +739,6 @@ export function VideoTrackCardContent({
           });
         }}
       />
-    </div>
+    </ScrollArea>
   );
 }

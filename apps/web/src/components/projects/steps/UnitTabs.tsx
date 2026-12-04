@@ -1,4 +1,5 @@
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { Icon } from "@/components/ui/Icon";
 import { TOOL_UNIT_GROUPS, type ToolUnitId } from "@/constants/toolUnits";
 import type { FormState } from "../CreateProjectWizard";

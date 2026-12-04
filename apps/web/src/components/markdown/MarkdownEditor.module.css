@@ -125,7 +125,6 @@
   min-height: 240px;
   max-height: 560px;
   overflow: auto;
-  scrollbar-gutter: stable;
   background: var(--mdx-editor-background);
 }
 
@@ -257,7 +256,6 @@
   min-height: 240px;
   max-height: 560px;
   overflow: auto;
-  scrollbar-gutter: stable;
   background: var(--mdx-editor-background);
 }
 

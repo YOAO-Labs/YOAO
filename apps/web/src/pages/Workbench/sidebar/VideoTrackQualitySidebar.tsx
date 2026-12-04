@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -152,20 +153,22 @@ export function VideoTrackQualitySidebar({
           {runsQuery.data?.length ?? 0} boundaries
         </span>
       </div>
-      <SegmentedControl
-        aria-label="质量分析记录"
-        value={selectedRunId}
-        onValueChange={(next) => {
-          if (next !== null) setRunId(next);
-        }}
-        className="overflow-x-auto"
-      >
-        {(runsQuery.data ?? []).map((item, index) => (
-          <SegmentedControlItem key={item.id} value={item.id} className="h-10 px-2">
-            B{index + 1} · {item.status}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      <ScrollArea className="min-w-0 overflow-x-auto">
+        <SegmentedControl
+          aria-label="质量分析记录"
+          value={selectedRunId}
+          onValueChange={(next) => {
+            if (next !== null) setRunId(next);
+          }}
+          className="w-max max-w-none"
+        >
+          {(runsQuery.data ?? []).map((item, index) => (
+            <SegmentedControlItem key={item.id} value={item.id} className="h-10 px-2">
+              B{index + 1} · {item.status}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </ScrollArea>
       {run && (
         <>
           <div className="grid grid-cols-4 gap-px overflow-hidden rounded bg-border">
@@ -278,7 +281,7 @@ export function VideoTrackQualitySidebar({
               </Button>
             </div>
           )}
-          <div className="max-h-40 overflow-auto">
+          <ScrollArea className="max-h-40 overflow-auto">
             {run.issues.map((issue) => (
               <button
                 key={issue.id}
@@ -298,7 +301,7 @@ export function VideoTrackQualitySidebar({
                 </span>
               </button>
             ))}
-          </div>
+          </ScrollArea>
           {(["tracks", "segments", "chapters"] as const).map((scope) => {
             const rows = aggregates[scope] ?? [];
             if (rows.length === 0) return null;

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { lazy, Suspense, useRef, type RefObject } from "react";
 import {
   Dialog,
@@ -82,7 +83,7 @@ export default function GuideDialog({
             <Icon name="x" size={16} />
           </DialogClose>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-8 md:py-7">
+        <ScrollArea className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-8 md:py-7">
           <div className="mx-auto w-full max-w-3xl">
             <Suspense
               fallback={
@@ -99,7 +100,7 @@ export default function GuideDialog({
               />
             </Suspense>
           </div>
-        </div>
+        </ScrollArea>
 
         <footer
           data-testid="wb-guide-footer"

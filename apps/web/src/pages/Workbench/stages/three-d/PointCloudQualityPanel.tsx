@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Crosshair, MessageSquareText, RefreshCw, X } from "lucide-react";
@@ -268,7 +269,7 @@ export function PointCloudQualityPanel({
           canGovern={canGovern}
         />
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-2">
           {issuesQuery.isLoading && <p className="p-3 text-sm text-muted-foreground">正在加载…</p>}
           {issuesQuery.isError && (
             <div className="p-3 text-sm text-status-danger">
@@ -440,7 +441,7 @@ export function PointCloudQualityPanel({
               </article>
             ))}
           </div>
-        </div>
+        </ScrollArea>
       )}
     </aside>
   );

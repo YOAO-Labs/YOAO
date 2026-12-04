@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Combobox,
   ComboboxChip,
@@ -77,7 +78,12 @@ export default function ChipMultiSelectControl({
         </ComboboxTrigger>
         <ComboboxClear className={styles.refillButton}>清空</ComboboxClear>
       </div>
-      <ComboboxContent className={styles.choicePopup} anchor={field ?? undefined} sideOffset={4}>
+      <ComboboxContent
+        render={<ScrollArea />}
+        className={styles.choicePopup}
+        anchor={field ?? undefined}
+        sideOffset={4}
+      >
         <ComboboxList>
           {Array.from(labels, ([value, text]) => (
             <ComboboxItem

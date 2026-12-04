@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -651,7 +652,7 @@ function NotificationsPanel({
         </SegmentedControl>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
         {notificationsQ.isPending ? (
           <div className="flex h-full items-center justify-center px-3.5 py-6 text-center text-sm text-muted-foreground">
             正在加载通知…
@@ -695,7 +696,7 @@ function NotificationsPanel({
             );
           })
         )}
-      </div>
+      </ScrollArea>
       {notificationsQ.hasNextPage && (
         <div className="shrink-0 border-t border-border px-3.5 py-2.5">
           <button

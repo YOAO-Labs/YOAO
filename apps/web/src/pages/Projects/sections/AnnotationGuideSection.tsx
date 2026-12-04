@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -637,7 +638,8 @@ function AnnotationGuideProjectBody({
         {assets.length > 0 && (
           <>
             <p className={DESCRIPTION_CLASS}>已上传图片资源</p>
-            <ul
+            <ScrollArea
+              as="ul"
               className="m-0 max-h-[200px] list-none overflow-auto rounded-md border border-border p-0"
               data-testid="guide-asset-list"
             >
@@ -657,7 +659,7 @@ function AnnotationGuideProjectBody({
                   </button>
                 </li>
               ))}
-            </ul>
+            </ScrollArea>
           </>
         )}
 

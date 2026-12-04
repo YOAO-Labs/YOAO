@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { storageLocationLink } from "./storageNavigation";
@@ -816,7 +817,7 @@ function DirectoryReferencePanelOwner({
               {entries.data?.total ?? 0} 项 · 逐条登记与缓存预览
             </span>
           </summary>
-          <div className="mt-4 overflow-x-auto">
+          <ScrollArea className="mt-4 overflow-x-auto">
             <table className={listStyles.table}>
               <thead>
                 <tr className="text-muted-foreground">
@@ -914,7 +915,7 @@ function DirectoryReferencePanelOwner({
                 下一页条目
               </Button>
             </div>
-          </div>
+          </ScrollArea>
         </details>
       )}
       {source && (

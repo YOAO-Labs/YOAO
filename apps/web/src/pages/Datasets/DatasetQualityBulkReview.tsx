@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -263,7 +264,7 @@ export function DatasetQualityBulkReview({
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
             批量复核历史 · {history.data.total} 条
           </summary>
-          <div className={listStyles.scroll}>
+          <ScrollArea className={listStyles.scroll}>
             <table className={listStyles.table}>
               <thead>
                 <tr>
@@ -298,7 +299,7 @@ export function DatasetQualityBulkReview({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <ListPagination
             label="批量复核历史"
             page={historyPage}
@@ -463,7 +464,7 @@ export function DatasetQualityBulkReview({
                     正在加载固定成员…
                   </p>
                 )}
-                <div className={listStyles.scroll}>
+                <ScrollArea className={listStyles.scroll}>
                   <table className={listStyles.table}>
                     <thead>
                       <tr>
@@ -486,7 +487,7 @@ export function DatasetQualityBulkReview({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
                 <ListPagination
                   label="预览固定成员"
                   page={previewPage}
@@ -595,7 +596,7 @@ export function DatasetQualityBulkReview({
                 </p>
               )}
               <div className={listStyles.surface}>
-                <div className={listStyles.scroll}>
+                <ScrollArea className={listStyles.scroll}>
                   <table className={`${listStyles.table} min-w-xl`}>
                     <thead>
                       <tr>
@@ -624,7 +625,7 @@ export function DatasetQualityBulkReview({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
                 <ListPagination
                   label="固定复核成员"
                   page={memberPage}

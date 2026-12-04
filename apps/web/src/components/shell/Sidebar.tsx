@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useRef } from "react";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import {
@@ -91,11 +92,11 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
           </button>
         </div>
       )}
-      <div
+      <ScrollArea
         id={drawer ? undefined : "sidebar-navigation"}
         className={clsx(
-          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1 [scrollbar-gutter:auto]",
-          collapsed && "[scrollbar-width:none]",
+          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1",
+          collapsed && "[&>.os-scrollbar]:hidden",
         )}
       >
         {visibleSections.map((sec, index) => (
@@ -164,7 +165,7 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
             ))}
           </div>
         ))}
-      </div>
+      </ScrollArea>
       {!drawer && !collapsed && (
         <div
           role="separator"

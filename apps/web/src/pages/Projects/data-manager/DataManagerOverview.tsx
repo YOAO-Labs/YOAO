@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { CSSProperties, ReactNode } from "react";
 
 import type { DataManagerFilterField, DataManagerSummary } from "@/api/taskViews";
@@ -112,7 +113,8 @@ export function DataManagerSummaryStrip({
 }) {
   const items = overviewItems(summary);
   return (
-    <section
+    <ScrollArea
+      as="section"
       aria-label="数据概览"
       className="grid shrink-0 grid-cols-5 gap-2 max-md:flex max-md:overflow-x-auto max-md:rounded-md max-md:border max-md:border-border"
     >
@@ -150,7 +152,7 @@ export function DataManagerSummaryStrip({
           </div>
         );
       })}
-    </section>
+    </ScrollArea>
   );
 }
 
@@ -330,7 +332,7 @@ export function DataManagerProjectOverview({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto pb-4">
+    <ScrollArea className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto pb-4">
       <section aria-labelledby="data-manager-overview-title">
         <div className="mb-3 flex items-end justify-between gap-3">
           <div>
@@ -490,6 +492,6 @@ export function DataManagerProjectOverview({
         </div>
       )}
       {children}
-    </div>
+    </ScrollArea>
   );
 }

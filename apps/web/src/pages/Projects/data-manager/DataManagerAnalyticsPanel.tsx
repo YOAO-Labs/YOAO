@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type {
   DataManagerEntityFacets,
   DataManagerEntityScope,
@@ -23,7 +24,8 @@ export function DataManagerAnalyticsPanel({
   onSelect?: (field: string, value: string) => void;
 }) {
   return (
-    <section
+    <ScrollArea
+      as="section"
       aria-label="当前视图统计"
       className="max-h-[42vh] shrink-0 overflow-auto rounded-md border border-border bg-card p-3"
     >
@@ -42,6 +44,6 @@ export function DataManagerAnalyticsPanel({
           onSelect={onSelect}
         />
       )}
-    </section>
+    </ScrollArea>
   );
 }

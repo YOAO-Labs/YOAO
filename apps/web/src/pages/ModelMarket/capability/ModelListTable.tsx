@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Badge } from "@/components/ui/Badge";
 import type { FlatModel } from "./types";
 import {
@@ -33,7 +34,7 @@ const TRUNCATE_CLASS = "block max-w-full overflow-hidden text-ellipsis whitespac
 export function ModelListTable({ items }: { items: FlatModel[] }) {
   const rows = buildListRows(items);
   return (
-    <div className="max-w-full overflow-x-auto">
+    <ScrollArea className="max-w-full overflow-x-auto">
       <table className={TABLE_CLASS}>
         <colgroup>
           {COLUMN_CLASSES.map((className, index) => (
@@ -132,7 +133,7 @@ export function ModelListTable({ items }: { items: FlatModel[] }) {
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 

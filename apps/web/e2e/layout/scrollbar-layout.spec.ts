@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const fixture = "/e2e/fixtures/scrollbar-layout.html";
-const nativePanels = ["utility-y", "utility-both", "module-history", "module-command", "textarea"];
+const panels = ["utility-y", "utility-both", "module-history", "module-command", "textarea"];
 
 async function geometry(target: Locator) {
   return target.evaluate((element) => {
@@ -40,15 +40,18 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("native panels and textareas keep content width when scrolling starts and stops", async ({
+test("overlay panels and native textareas keep their content width as overflow changes", async ({
   page,
 }) => {
   await page.goto(fixture);
   await expect(page.getByTestId("utility-y")).toBeVisible();
-  const initial = await Promise.all(nativePanels.map((id) => geometry(page.getByTestId(id))));
-  expect(initial[0].lane).toBeGreaterThan(0);
+  const initial = await Promise.all(panels.map((id) => geometry(page.getByTestId(id))));
+  for (const [i, id] of panels.entries()) {
+    if (id === "textarea") expect(initial[i].lane, id).toBeGreaterThan(0);
+    else expect(initial[i].lane, id).toBe(0);
+  }
   await toggle(page, true);
-  for (const [index, id] of nativePanels.entries()) {
+  for (const [index, id] of panels.entries()) {
     const long = await geometry(page.getByTestId(id));
     expect(long.clientWidth, id).toBe(initial[index].clientWidth);
     expect(long.scrollHeight, id).toBeGreaterThan(long.clientHeight);
@@ -61,7 +64,7 @@ test("native panels and textareas keep content width when scrolling starts and s
     ).toBeGreaterThan(0);
   }
   await toggle(page, false);
-  for (const [index, id] of nativePanels.entries()) {
+  for (const [index, id] of panels.entries()) {
     expect((await geometry(page.getByTestId(id))).clientWidth, id).toBe(initial[index].clientWidth);
   }
 });
@@ -69,14 +72,14 @@ test("native panels and textareas keep content width when scrolling starts and s
 test("the custom viewport scrolls by keyboard and by dragging its thumb", async ({ page }) => {
   await page.goto(fixture);
   await toggle(page, true);
-  const viewport = page.locator('[data-slot="scroll-area-viewport"]');
+  const viewport = page.getByTestId("custom-scroll");
   const scrollTop = () => viewport.evaluate((node) => node.scrollTop);
   await viewport.press("PageDown");
   await expect.poll(scrollTop).toBeGreaterThan(0);
   await viewport.press("Home");
   await expect.poll(scrollTop).toBe(0);
   await viewport.hover();
-  const thumb = page.locator('[data-slot="scroll-area-thumb"]');
+  const thumb = viewport.locator(".os-scrollbar-vertical .os-scrollbar-handle");
   await expect(thumb).toBeVisible();
   const box = await thumb.boundingBox();
   if (!box) throw new Error("Scrollbar thumb is not visible");
@@ -91,33 +94,52 @@ test("the custom viewport scrolls by keyboard and by dragging its thumb", async 
 
 test("horizontal and custom scrollbar surfaces keep their full width", async ({ page }) => {
   await page.goto(fixture);
-  const overlay = page.locator('[data-slot="scroll-area-viewport"]');
+  const overlay = page.getByTestId("custom-scroll");
   await expect(overlay).toBeVisible();
   const before = await geometry(overlay);
   expect(before.lane).toBe(0);
   expect((await geometry(page.getByTestId("hidden-scroll"))).lane).toBe(0);
-  expect((await geometry(page.getByTestId("horizontal"))).lane).toBe(0);
+  const horizontal = page.getByTestId("horizontal");
+  const beforeHorizontal = await geometry(horizontal);
+  expect(beforeHorizontal.lane).toBe(0);
   await toggle(page, true);
   expect((await geometry(overlay)).clientWidth).toBe(before.clientWidth);
   expect((await geometry(overlay)).lane).toBe(0);
   expect((await geometry(page.getByTestId("hidden-scroll"))).lane).toBe(0);
-  expect(
-    await page.getByTestId("horizontal").evaluate((element) => {
-      element.scrollLeft = 80;
-      return element.scrollLeft;
-    }),
-  ).toBeGreaterThan(0);
+  expect((await geometry(horizontal)).clientHeight).toBe(beforeHorizontal.clientHeight);
+  expect((await horizontal.boundingBox())!.height).toBe(beforeHorizontal.clientHeight);
+  await horizontal.hover();
+  const track = horizontal.locator(".os-scrollbar-horizontal .os-scrollbar-track");
+  await track.click({ position: { x: (await track.boundingBox())!.width - 6, y: 2 } });
+  await expect.poll(() => horizontal.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await toggle(page, false);
+  expect(await geometry(horizontal)).toEqual(beforeHorizontal);
 });
 
-test("standalone document width stays stable with root scrolling and modal scroll lock", async ({
+test("document scrolling and modal scroll lock keep their width under the deployed style policy", async ({
   page,
 }) => {
-  await page.goto(`${fixture}?surface=document`);
+  const path = `${fixture}?surface=document`;
+  await page.route(`**${path}`, async (route) => {
+    const response = await route.fetch();
+    const nonce = "bGF5b3V0";
+    await route.fulfill({
+      response,
+      headers: {
+        ...response.headers(),
+        "Content-Security-Policy": `style-src 'self' 'nonce-${nonce}'`,
+      },
+      body: (await response.text()).replaceAll("__CSP_NONCE__", nonce),
+    });
+  });
+  await page.goto(path);
   const document = page.getByTestId("document");
   const dialog = page.getByRole("dialog");
   await expect(document).toBeVisible();
   const before = await geometry(document);
   await toggle(page, true);
+  await expect(page.locator("body > .os-scrollbar-vertical .os-scrollbar-handle")).toBeVisible();
+  expect(await page.locator("html").evaluate((el) => innerWidth - el.clientWidth)).toBe(0);
   expect((await geometry(document)).width).toBe(before.width);
   expect((await geometry(document)).x).toBe(before.x);
   await toggle(page, false);
@@ -235,7 +257,7 @@ for (const role of ["super_admin", "project_admin"] as const) {
       expect(headerText).toBeGreaterThan(left);
       expect(rowContent).toBeCloseTo(headerText, 1);
       expect(pageWidth).toBe(page.viewportSize()!.width);
-      expect(gutter).toBeGreaterThan(0);
+      expect(gutter).toBe(0);
       return { left, right, overflow, horizontal };
     };
 

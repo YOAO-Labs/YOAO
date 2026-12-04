@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
@@ -5,7 +6,8 @@ import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import {
   Slider,
@@ -554,7 +556,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     <>
       <section className={listStyles.pane}>
         <div className={listStyles.selectionHost}>
-          <div
+          <ScrollArea
             className={cn(
               listStyles.viewport,
               showSelectionBar && listStyles.selectionViewportPadding,
@@ -714,7 +716,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             )}
 
             {!isLoading && batches.length > 0 && view === "list" && (
-              <div className="w-full overflow-x-auto rounded-lg border border-border bg-card">
+              <ScrollArea className="w-full overflow-x-auto rounded-lg border border-border bg-card">
                 <table
                   className={cn(
                     listStyles.table,
@@ -974,9 +976,9 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
-          </div>
+          </ScrollArea>
           <SelectionBar
             placement="dock"
             count={isOwner && view === "list" ? selectedCount : 0}

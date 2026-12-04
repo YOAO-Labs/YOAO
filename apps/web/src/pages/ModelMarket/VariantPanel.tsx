@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/Badge";
@@ -191,7 +192,7 @@ export function VariantPanel({
                 {pool ? "暂无已加载的变体" : "暂无图像池观测，无法确认模型是否已加载。"}
               </div>
             ) : genericImageMode ? (
-              <div className="max-w-full overflow-x-auto">
+              <ScrollArea className="max-w-full overflow-x-auto">
                 <table className={TABLE_CLASS}>
                   <thead>
                     <tr>
@@ -219,9 +220,9 @@ export function VariantPanel({
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             ) : (
-              <div className="max-w-full overflow-x-auto">
+              <ScrollArea className="max-w-full overflow-x-auto">
                 <table className={TABLE_CLASS}>
                   <thead>
                     <tr>
@@ -261,7 +262,7 @@ export function VariantPanel({
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </div>
 
@@ -370,7 +371,7 @@ export function VariantPanel({
                 (videoLoaded.length === 0 ? (
                   <div className={NOTE_CLASS}>视频池暂无已加载的变体</div>
                 ) : (
-                  <div className="max-w-full overflow-x-auto">
+                  <ScrollArea className="max-w-full overflow-x-auto">
                     <table className={TABLE_CLASS}>
                       <thead>
                         <tr>
@@ -390,7 +391,7 @@ export function VariantPanel({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollArea>
                 ))}
               <div className={WARM_ROW_CLASS}>
                 {!videoSingleModel && (

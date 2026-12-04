@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
@@ -43,7 +44,7 @@ function CelerySections({
       <PageSection title="Celery 队列" description="按队列查看等待执行的任务。">
         {queues.total > 0 ? (
           <>
-            <div className={listStyles.scroll}>
+            <ScrollArea className={listStyles.scroll}>
               <table className={TABLE} aria-label="队列积压">
                 <thead>
                   <tr>
@@ -64,7 +65,7 @@ function CelerySections({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
             <ListPagination
               label="队列"
               page={queues.page}
@@ -86,7 +87,7 @@ function CelerySections({
       >
         {workers.total > 0 ? (
           <>
-            <div className={listStyles.scroll}>
+            <ScrollArea className={listStyles.scroll}>
               <table className={TABLE} aria-label="Worker 心跳">
                 <thead>
                   <tr>
@@ -113,7 +114,7 @@ function CelerySections({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
             <ListPagination
               label="Worker"
               page={workers.page}
@@ -202,7 +203,7 @@ export function ServicesView({ owner }: { owner: string }) {
             刷新失败。下方保留上次成功探测的结果。
           </p>
         )}
-        <div className={listStyles.scroll}>
+        <ScrollArea className={listStyles.scroll}>
           <table className={TABLE} aria-label="基础服务探测">
             <thead>
               <tr>
@@ -225,7 +226,7 @@ export function ServicesView({ owner }: { owner: string }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       </PageSection>
       <CelerySections celery={data.celery} probeFailed={celeryProbeFailed} />
     </div>

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -281,7 +282,7 @@ export function ReviewWorkbench({
         </div>
       </div>
       {commentsOpen && selectedAnnotation && (
-        <aside className="w-80 overflow-y-auto border-l border-border bg-card">
+        <ScrollArea as="aside" className="w-80 overflow-y-auto border-l border-border bg-card">
           <CommentsPanel
             annotationId={selectedAnnotation.id}
             annotationTaskId={selectedAnnotation.task_id}
@@ -294,7 +295,7 @@ export function ReviewWorkbench({
             annotationClassById={annotationClassById}
             onSelectAnnotation={setSelectedId}
           />
-        </aside>
+        </ScrollArea>
       )}
     </div>
   );

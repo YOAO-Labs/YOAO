@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
@@ -506,7 +507,9 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
                       ].map(([label, value]) => (
                         <div key={label}>
                           <dt>{label}</dt>
-                          <dd className="mt-1 max-h-24 overflow-y-auto break-all">{value}</dd>
+                          <ScrollArea as="dd" className="mt-1 max-h-24 overflow-y-auto break-all">
+                            {value}
+                          </ScrollArea>
                         </div>
                       ))}
                     </dl>
@@ -647,9 +650,9 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
             <dl className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0">
                 <dt className={hint}>准确 VersionId</dt>
-                <dd className="mt-1 max-h-24 overflow-y-auto break-all">
+                <ScrollArea as="dd" className="mt-1 max-h-24 overflow-y-auto break-all">
                   {review.receipt.version_id ?? "未取得可信准确版本"}
-                </dd>
+                </ScrollArea>
               </div>
               <div>
                 <dt className={hint}>单个版本大小</dt>

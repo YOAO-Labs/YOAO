@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import {
   Combobox,
@@ -222,7 +223,7 @@ export function AsyncPaginatedCombobox({
           <ComboboxStatus className="px-2 py-1 text-2xs text-muted-foreground">
             {loading ? "正在加载选项…" : loadingMore ? "正在加载更多…" : null}
           </ComboboxStatus>
-          <ComboboxList className="min-h-0 flex-1 overflow-y-auto">
+          <ComboboxList render={<ScrollArea />} className="min-h-0 flex-1 overflow-y-auto">
             {mergedOptions.map((opt) => (
               <ComboboxItem
                 key={opt.value}

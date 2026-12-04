@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { TopBar } from "@/components/shell/TopBar";
@@ -95,11 +96,11 @@ export function AppShell() {
       ) : (
         <Sidebar reviewCount={0} />
       )}
-      <main className={styles.main}>
+      <ScrollArea as="main" className={styles.main}>
         <Suspense fallback={<PageLoader />}>
           <Outlet />
         </Suspense>
-      </main>
+      </ScrollArea>
       <Toaster />
       <DecisionDialogHost />
       <BugReportFAB onClick={() => openBugDrawer()} />

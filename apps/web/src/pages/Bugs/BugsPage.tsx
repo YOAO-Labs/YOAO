@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useListPagination } from "@/hooks/useListPagination";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -281,7 +282,7 @@ export function BugsPage() {
         <div className={listStyles.pane}>
           {loading && <div className={styles.emptyState}>加载中...</div>}
           {!loading && items.length === 0 && <div className={styles.emptyState}>暂无反馈</div>}
-          <div className={listStyles.viewport}>
+          <ScrollArea className={listStyles.viewport}>
             <table className={`${listStyles.table} min-w-[540px]`}>
               <thead>
                 <tr className={styles.headerRow}>
@@ -334,7 +335,7 @@ export function BugsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <ListPagination
             label="问题反馈"
             page={pagination.page}
@@ -347,7 +348,7 @@ export function BugsPage() {
         </div>
 
         {detailId && detail && (
-          <div className={styles.detailPanel}>
+          <ScrollArea className={styles.detailPanel}>
             <div className={styles.detailHeader}>
               <h2 className={styles.detailTitle}>
                 {detail.display_id}: {detail.title}
@@ -488,7 +489,7 @@ export function BugsPage() {
                 发送
               </button>
             </div>
-          </div>
+          </ScrollArea>
         )}
       </div>
     </Page>

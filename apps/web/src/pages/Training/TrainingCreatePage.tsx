@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -322,9 +323,12 @@ function TrainingDraftGate({
               <p role="alert" className="text-sm text-status-danger">
                 当前草稿无法读取或归属不匹配；请在替换前复制原始记录。
               </p>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">
+              <ScrollArea
+                as="pre"
+                className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs"
+              >
                 {result.records.target}
-              </pre>
+              </ScrollArea>
               <CopyValueButton value={result.records.target} label="复制损坏的当前草稿" />
             </div>
           )}
@@ -335,9 +339,12 @@ function TrainingDraftGate({
             return (
               <div key={choice} className="mt-4">
                 <p className="text-sm font-medium">{choice === "legacy" ? "旧草稿" : "当前草稿"}</p>
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">
+                <ScrollArea
+                  as="pre"
+                  className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs"
+                >
                   {JSON.stringify(draft, null, 2)}
-                </pre>
+                </ScrollArea>
                 {choice === "target" && (
                   <CopyValueButton value={result.records.target} label="复制当前草稿" />
                 )}

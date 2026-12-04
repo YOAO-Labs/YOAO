@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   readDatasetTrainingFilter,
   datasetTrainingFilterSummary,
@@ -1722,7 +1723,7 @@ function ProjectLearningContent({
                         <CopyableError message={taskList.error.message} />
                       </p>
                     )}
-                    <div className="max-h-64 overflow-auto rounded-md border border-border">
+                    <ScrollArea className="max-h-64 overflow-auto rounded-md border border-border">
                       {taskList.data?.items.map((task) => (
                         <div
                           key={task.id}
@@ -1757,7 +1758,7 @@ function ProjectLearningContent({
                           </label>
                         </div>
                       ))}
-                    </div>
+                    </ScrollArea>
                     <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
                       <span>已选择 {selected.length} 个任务</span>
                       <Button

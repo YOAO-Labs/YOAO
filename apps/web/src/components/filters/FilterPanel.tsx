@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId, type ReactElement, type ReactNode } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
@@ -76,7 +77,9 @@ export function FilterPanel({
   );
   const body = (
     <>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3">{children}</div>
+      <ScrollArea className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
+        {children}
+      </ScrollArea>
       {footer && (
         <div className="shrink-0 border-t border-border bg-muted/20 px-4 py-3">{footer}</div>
       )}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -189,7 +190,7 @@ export function ClassPickerPopover({
   }, [onCancel]);
 
   const content = (
-    <div
+    <ScrollArea
       ref={ref}
       data-testid="class-picker-popover"
       className={`${POPOVER_CLASS} ${isFixed ? "fixed z-overlay-high" : "absolute z-popover"}`}
@@ -232,7 +233,7 @@ export function ClassPickerPopover({
           />
         </div>
       )}
-    </div>
+    </ScrollArea>
   );
   return isFixed ? createPortal(content, document.body) : content;
 }

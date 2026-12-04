@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { DiscussionIssueBadges } from "./DiscussionIssueBadges";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
@@ -272,7 +273,7 @@ export function DiscussionIssuesTab({
           onRequestProjectScope={allowProjectScope ? () => setScope("project") : undefined}
         />
       ) : (
-        <div
+        <ScrollArea
           ref={listScrollRef}
           className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5"
           data-testid="discussion-issue-list-scroll"
@@ -556,7 +557,7 @@ export function DiscussionIssuesTab({
               {query.isFetchingNextPage ? "加载中…" : "加载更多问题"}
             </Button>
           )}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

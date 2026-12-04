@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/Button";
 
@@ -96,7 +97,7 @@ export function ModelClassBindings({
           <span>原生输出类别</span>
           <span>项目类别</span>
         </div>
-        <div
+        <ScrollArea
           role="group"
           aria-label="类别绑定列表"
           tabIndex={0}
@@ -153,7 +154,7 @@ export function ModelClassBindings({
                 : "没有匹配的类别，可调整搜索或取消筛选"}
             </p>
           )}
-        </div>
+        </ScrollArea>
       </div>
       {rows.length > PAGE_SIZE && (
         <div className="flex items-center justify-between gap-2 text-xs">

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useFocusedListPagination } from "./useFocusedListPagination";
@@ -878,6 +879,7 @@ function PoolActionsMenu({
           )}
         />
         <MenuContent
+          render={<ScrollArea />}
           align="end"
           sideOffset={4}
           collisionPadding={8}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useRef, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/shadcn/ui/dialog";
 import { Icon } from "@/components/ui/Icon";
@@ -86,7 +87,9 @@ export function Modal({
         ) : (
           <DialogTitle className="sr-only">对话框</DialogTitle>
         )}
-        <div className="min-h-0 overflow-y-auto px-4 py-4">{children}</div>
+        <ScrollArea className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4">
+          {children}
+        </ScrollArea>
         {footer != null && (
           <div className="shrink-0 border-t border-border px-4 py-3">{footer}</div>
         )}

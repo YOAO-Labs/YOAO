@@ -1,3 +1,5 @@
+import { getCspNonce } from "./cspNonce";
+
 declare global {
   interface Window {
     turnstile?: {
@@ -24,12 +26,6 @@ let _scriptPromise: Promise<void> | null = null;
 export function getTurnstileSiteKey(): string | null {
   const key = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   return typeof key === "string" && key.length > 0 ? key : null;
-}
-
-function getCspNonce(): string {
-  if (typeof document === "undefined") return "";
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]');
-  return meta?.content ?? "";
 }
 
 export function loadTurnstileScript(): Promise<void> {

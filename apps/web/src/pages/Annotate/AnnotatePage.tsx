@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
@@ -405,11 +406,11 @@ export function AnnotatePage() {
             <div className={`${listStyles.header} flex min-h-10 items-center`}>
               <span className="tabular-nums">共 {total} 个任务</span>
             </div>
-            <div className={listStyles.viewport}>
+            <ScrollArea className={listStyles.viewport}>
               {tasks.map((t) => (
                 <TaskRow key={t.id} task={t} onOpen={() => openWorkbench(t.id)} />
               ))}
-            </div>
+            </ScrollArea>
             <ListPagination
               label="任务"
               page={pagination.page}

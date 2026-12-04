@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -566,7 +567,7 @@ function UsersPageContent() {
         {tab === "members" && (
           <TabsPanel value="members" className={listStyles.pane}>
             <div className={listStyles.selectionHost}>
-              <div
+              <ScrollArea
                 className={cn(
                   listStyles.viewport,
                   selectedUserIds.length > 0 && listStyles.selectionViewportPadding,
@@ -872,7 +873,7 @@ function UsersPageContent() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
               <SelectionBar
                 placement="dock"
                 count={selectedUserIds.length}
@@ -950,7 +951,7 @@ function UsersPageContent() {
 
         {tab === "groups" && (
           <TabsPanel value="groups" className={listStyles.pane}>
-            <div className={`${listStyles.viewport} px-4`}>
+            <ScrollArea className={`${listStyles.viewport} px-4`}>
               {groupsData.length === 0 && (
                 <div className="p-7.5 text-center text-sm text-muted-foreground">
                   暂无数据组。
@@ -991,7 +992,7 @@ function UsersPageContent() {
                   </div>
                 );
               })}
-            </div>
+            </ScrollArea>
             <ListPagination
               label="数据组"
               page={groupPagination.page}

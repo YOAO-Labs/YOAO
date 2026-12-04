@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw, Search, X } from "lucide-react";
 
@@ -840,7 +841,7 @@ export function HotkeyCheatSheet({
                 {modKey} = 平台主修饰键
               </span>
             </header>
-            <div
+            <ScrollArea
               ref={scrollRef}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 md:px-8 md:py-4"
             >
@@ -911,7 +912,7 @@ export function HotkeyCheatSheet({
                   {projectSection(category)}
                 </>
               )}
-            </div>
+            </ScrollArea>
             <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-muted-foreground md:px-8">
               <span
                 className={

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -476,7 +477,7 @@ export function TrainingRunMonitor({
                 <summary className="cursor-pointer font-medium">
                   逐轮指标表 · {points.length} 轮
                 </summary>
-                <div className="mt-2 overflow-x-auto">
+                <ScrollArea className="mt-2 overflow-x-auto">
                   <table className={listStyles.table}>
                     <thead>
                       <tr className="border-b border-border">
@@ -504,7 +505,7 @@ export function TrainingRunMonitor({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
                 <ListPagination
                   label="训练轮次"
                   page={epochPage.page}
@@ -682,9 +683,12 @@ export function TrainingRunMonitor({
             </dl>
             <details className="mt-4 text-xs">
               <summary className="cursor-pointer font-medium">完整冻结配置</summary>
-              <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono">
+              <ScrollArea
+                as="pre"
+                className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono"
+              >
                 {JSON.stringify(run.config, null, 2)}
-              </pre>
+              </ScrollArea>
               <p className="mt-2 flex items-center gap-1 text-muted-foreground">
                 配置摘要：
                 <CopyValueButton value={run.config_digest} label="复制训练配置摘要" />

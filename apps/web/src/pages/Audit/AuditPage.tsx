@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -555,7 +556,7 @@ export function AuditPage() {
           ))}
         </div>
 
-        <div ref={tableContainerRef} className={styles.tableViewport}>
+        <ScrollArea ref={tableContainerRef} className={styles.tableViewport}>
           {(isLoading || isFetching) && flatRows.length === 0 && (
             <div className={styles.emptyState}>加载中...</div>
           )}
@@ -660,7 +661,7 @@ export function AuditPage() {
               );
             })}
           </VirtualSizer>
-        </div>
+        </ScrollArea>
 
         <ListPagination
           label="审计日志"
@@ -736,11 +737,11 @@ export function AuditPage() {
             <KV label="IP" value={detail.ip ?? "-"} mono />
             <div>
               <div className={styles.detailJsonLabel}>detail_json</div>
-              <pre className={styles.detailJson}>
+              <ScrollArea as="pre" className={styles.detailJson}>
                 {detail.detail_json
                   ? JSON.stringify(detail.detail_json, null, 2)
                   : "(空 — 中间件元数据行)"}
-              </pre>
+              </ScrollArea>
             </div>
           </div>
         )}

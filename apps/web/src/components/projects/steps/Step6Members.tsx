@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -92,7 +93,7 @@ export function Step6Members({
       )}
 
       {!isLoading && users.length > 0 && (
-        <div className={styles.memberList}>
+        <ScrollArea className={styles.memberList}>
           {users.map((u) => {
             const selected = form.members.find((m) => m.userId === u.id);
             const checked = !!selected;
@@ -129,7 +130,7 @@ export function Step6Members({
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
 
       <div className={styles.stepActions}>

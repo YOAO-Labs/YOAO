@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Accordion,
   AccordionHeader,
@@ -312,7 +313,7 @@ export function AdminPeoplePage() {
         </div>
       </FilterGroup>
 
-      <div className={listStyles.viewport}>
+      <ScrollArea className={listStyles.viewport}>
         {isLoading ? (
           <div className="p-15 text-center text-muted-foreground">加载中...</div>
         ) : items.length === 0 ? (
@@ -328,7 +329,7 @@ export function AdminPeoplePage() {
             ))}
           </div>
         )}
-      </div>
+      </ScrollArea>
 
       <ListPagination
         label="成员绩效"
@@ -539,7 +540,7 @@ function PersonDrawer({
           </DrawerClose>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-4">
           {isLoading || !data ? (
             <div className="p-8 text-center text-muted-foreground">加载中...</div>
           ) : (
@@ -740,7 +741,7 @@ function PersonDrawer({
               {data.timeline.length > 0 && (
                 <Card>
                   <div className={SECTION_TITLE_CLASS}>最近 timeline ({data.timeline.length})</div>
-                  <div className="max-h-80 overflow-y-auto">
+                  <ScrollArea className="max-h-80 overflow-y-auto">
                     {data.timeline.map((t, i) => (
                       <div
                         key={i}
@@ -755,12 +756,12 @@ function PersonDrawer({
                         </span>
                       </div>
                     ))}
-                  </div>
+                  </ScrollArea>
                 </Card>
               )}
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DrawerContent>
     </Drawer>
   );

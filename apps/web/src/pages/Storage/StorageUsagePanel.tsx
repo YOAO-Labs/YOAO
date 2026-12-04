@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { useStorageBuckets, useStartStorageInventory } from "@/hooks/useStorage";
@@ -217,7 +218,7 @@ function StorageUsageOwner() {
                     </Button>
                   </div>
                 )}
-              <div
+              <ScrollArea
                 className="overflow-x-auto"
                 role="region"
                 aria-label="各桶占用明细，可横向滚动"
@@ -292,7 +293,7 @@ function StorageUsageOwner() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollArea>
             </details>
           </>
         )}

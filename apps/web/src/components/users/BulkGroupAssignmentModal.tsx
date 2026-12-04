@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
@@ -213,7 +214,7 @@ function PreviewBody({
         <Badge variant={preview.blocked ? "warning" : "outline"}>已阻止 {preview.blocked}</Badge>
         <span className="text-muted-foreground">目标：{targetGroupName}</span>
       </div>
-      <div className="max-h-72 overflow-y-auto rounded-md border border-border">
+      <ScrollArea className="max-h-72 overflow-y-auto rounded-md border border-border">
         {preview.items.map((item) => (
           <div
             key={item.user_id}
@@ -233,7 +234,7 @@ function PreviewBody({
             )}
           </div>
         ))}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -257,7 +258,7 @@ function ResultBody({
       <div className="text-xs text-muted-foreground">
         成功 {result.succeeded} 条 · 失败 {result.failed} 条
       </div>
-      <div className="max-h-64 overflow-y-auto rounded-md border border-border">
+      <ScrollArea className="max-h-64 overflow-y-auto rounded-md border border-border">
         {result.items.map((item) => (
           <div
             key={item.user_id}
@@ -272,7 +273,7 @@ function ResultBody({
             )}
           </div>
         ))}
-      </div>
+      </ScrollArea>
       <div className="flex justify-end gap-2">
         {canRetry && (
           <Button onClick={onRetry} disabled={pending}>

@@ -60,7 +60,7 @@ export function TaskMatchesSheet({
             {task?.file_name ?? ""} · {matchesQ.data?.total ?? 0} 个匹配对象或候选
           </SheetDescription>
         </SheetHeader>
-        <ScrollArea className="min-h-0 flex-1 px-4">
+        <ScrollArea tabIndex={0} className="overflow-auto min-h-0 flex-1 px-4">
           <div className="flex flex-col gap-3 pb-4">
             {task && (
               <Suspense fallback={<Skeleton className="h-[320px] w-full" />}>

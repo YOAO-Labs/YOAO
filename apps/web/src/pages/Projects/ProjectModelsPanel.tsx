@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -111,7 +112,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
           <summary className="cursor-pointer rounded-sm">
             分类别结果（仅列出验证集中出现的类别）
           </summary>
-          <div className="mt-2 overflow-x-auto">
+          <ScrollArea className="mt-2 overflow-x-auto">
             <table className={listStyles.table}>
               <thead>
                 <tr>
@@ -136,7 +137,7 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <ListPagination
             label="模型类别"
             page={classPage.page}
@@ -883,7 +884,7 @@ function ModelsContent({
                       逐实例掩码保留孔洞与多部件；当前仅支持整图预标注。人工修正与审核后，可选择原生实例掩码训练桥接，冻结时仍须通过训练资格预检。
                     </p>
                   )}
-                  <div className="mt-3 max-h-52 space-y-2 overflow-y-auto">
+                  <ScrollArea className="mt-3 max-h-52 space-y-2 overflow-y-auto">
                     {pendingTasks.data?.items.map((task) => (
                       <label key={task.id} className="flex items-center gap-2 text-xs">
                         <input
@@ -907,7 +908,7 @@ function ModelsContent({
                         </span>
                       </label>
                     ))}
-                  </div>
+                  </ScrollArea>
                   {pendingTasks.data?.items.length === 0 && (
                     <p className="mt-2 text-xs text-muted-foreground">暂无待标图片。</p>
                   )}
@@ -1175,7 +1176,7 @@ function ModelsContent({
                   </div>
                   {comparison &&
                     (comparable ? (
-                      <div className="mt-3 overflow-x-auto">
+                      <ScrollArea className="mt-3 overflow-x-auto">
                         <table className={listStyles.table}>
                           <thead>
                             <tr>
@@ -1203,7 +1204,7 @@ function ModelsContent({
                             ))}
                           </tbody>
                         </table>
-                      </div>
+                      </ScrollArea>
                     ) : (
                       <p className="mt-3 text-xs text-muted-foreground">
                         验证基准、类别绑定或评估配置不同，不计算新旧提升。请分别查看各自报告。

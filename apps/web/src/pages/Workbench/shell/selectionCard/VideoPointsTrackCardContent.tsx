@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import type { AnnotationResponse, Geometry } from "@/types";
@@ -126,7 +127,7 @@ export function VideoPointsTrackCardContent({
   );
 
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <IdentityHeader
         className={annotation.class_name}
         source={annotationSourceKind(annotation)}
@@ -312,6 +313,6 @@ export function VideoPointsTrackCardContent({
           <Icon name="trash" size={14} />
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

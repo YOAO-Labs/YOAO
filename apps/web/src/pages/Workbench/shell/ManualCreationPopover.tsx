@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -182,7 +183,7 @@ export function ManualCreationPopover({
   }
 
   return createPortal(
-    <div
+    <ScrollArea
       ref={panelRef}
       role="dialog"
       aria-labelledby={titleId}
@@ -228,7 +229,7 @@ export function ManualCreationPopover({
           {saving ? "保存中" : phase === "error" ? "重试" : "保存"}
         </Button>
       </div>
-    </div>,
+    </ScrollArea>,
     document.body,
   );
 }

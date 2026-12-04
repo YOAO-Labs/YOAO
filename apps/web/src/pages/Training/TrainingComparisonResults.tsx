@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -129,7 +130,8 @@ export function TrainingComparisonResults({
                       <summary className="cursor-pointer text-muted-foreground">
                         报告与评估身份
                       </summary>
-                      <pre
+                      <ScrollArea
+                        as="pre"
                         tabIndex={0}
                         aria-label={`${name(e)}报告身份原文`}
                         className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all border-t border-border py-2"
@@ -139,7 +141,7 @@ export function TrainingComparisonResults({
                           null,
                           2,
                         )}
-                      </pre>
+                      </ScrollArea>
                     </details>
                   </>
                 )}
@@ -213,7 +215,7 @@ export function TrainingComparisonResults({
                 ) : !e.report.per_class_total ? (
                   <p className="text-xs text-muted-foreground">没有实际参与评估的类别。</p>
                 ) : (
-                  <div
+                  <ScrollArea
                     role="region"
                     aria-label={`${name(e)}分类别指标表`}
                     tabIndex={0}
@@ -247,7 +249,7 @@ export function TrainingComparisonResults({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollArea>
                 )}
               </article>
             ))}
@@ -279,7 +281,7 @@ export function TrainingComparisonResults({
         <p className="text-xs text-muted-foreground">
           读取创建实验时冻结的生效值和来源，历史配置不会按当前参数定义重新计算。
         </p>
-        <div
+        <ScrollArea
           role="region"
           aria-label="冻结输入差异表"
           tabIndex={0}
@@ -305,12 +307,13 @@ export function TrainingComparisonResults({
                   </th>
                   {row.values.map((value, index) => (
                     <td key={experiments[index].selection.runId} className="min-w-48 max-w-sm">
-                      <p
+                      <ScrollArea
+                        as="p"
                         tabIndex={value.length > 160 ? 0 : undefined}
                         className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono"
                       >
                         {value}
-                      </p>
+                      </ScrollArea>
                       {row.origins[index] && (
                         <p className="mt-1 text-2xs text-muted-foreground">
                           来源：{row.origins[index]}
@@ -329,7 +332,7 @@ export function TrainingComparisonResults({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       </TabsContent>
       <TabsContent value="curves" className="mt-4">
         <ComparisonCurves
@@ -457,7 +460,7 @@ function ComparisonCurves({
           />
         </p>
       )}
-      <div
+      <ScrollArea
         role="region"
         aria-label="原始轮次指标表"
         tabIndex={0}
@@ -495,7 +498,7 @@ function ComparisonCurves({
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <ListPagination
         label="轮次"
         page={currentPage}

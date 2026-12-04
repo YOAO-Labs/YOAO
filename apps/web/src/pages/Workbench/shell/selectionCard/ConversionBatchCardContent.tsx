@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Button } from "@/components/ui/Button";
 import { ActionBar } from "./ActionBar";
 
@@ -19,7 +20,7 @@ export function ConversionBatchCardContent({
   onClear,
 }: ConversionBatchCardContentProps) {
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <div className="text-sm text-foreground">
         已选 <b className="text-foreground tabular-nums">{count}</b> 个同类型标注
         <div className="mt-1 text-xs text-muted-foreground">来源类型：{sourceType}</div>
@@ -32,6 +33,6 @@ export function ConversionBatchCardContent({
           取消选中
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

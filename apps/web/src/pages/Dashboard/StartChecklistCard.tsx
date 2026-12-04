@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -272,13 +273,13 @@ export function StartChecklistCard({
               收起
             </Button>
           </div>
-          <div className="max-h-[32rem] overflow-auto py-2">
+          <ScrollArea className="max-h-[32rem] overflow-auto py-2">
             <GuideMarkdownView
               content={project.annotation_guide!.trim()}
               resolveImage={resolveImage}
               imageScope={imageScope}
             />
-          </div>
+          </ScrollArea>
           <Button
             size="sm"
             className="mt-3"

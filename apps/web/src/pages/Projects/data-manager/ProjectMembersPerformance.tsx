@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { ReactNode } from "react";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -531,7 +532,7 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
       )}
 
       <Sheet open={Boolean(selectedMemberId)} onOpenChange={(open) => !open && selectMember(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetContent render={<ScrollArea />} className="w-full overflow-y-auto sm:max-w-xl">
           {selectedMemberId && (
             <MemberDetail
               member={selectedMember}
@@ -891,7 +892,7 @@ function MembersTable({
           点击姓名查看趋势、原因和依据 · 没有活动的成员仍保留
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <ScrollArea className="overflow-x-auto">
         <table className={cn(listStyles.table, "min-w-[980px]")}>
           <caption className="sr-only">项目成员绩效表</caption>
           <thead className="bg-muted text-xs text-muted-foreground">
@@ -978,7 +979,7 @@ function MembersTable({
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
     </div>
   );
 }

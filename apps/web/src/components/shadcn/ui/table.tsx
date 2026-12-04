@@ -1,5 +1,6 @@
 "use client";
 
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
@@ -12,13 +13,13 @@ function Table({
 }: React.ComponentProps<"table"> & { containerClassName?: string }) {
   return (
     <div className={cn("w-full", containerClassName)}>
-      <div data-slot="table-container" className="relative w-full overflow-x-auto">
+      <ScrollArea data-slot="table-container" className="relative w-full overflow-x-auto">
         <table
           data-slot="table"
           className={cn(listStyles.table, "caption-bottom", className)}
           {...props}
         />
-      </div>
+      </ScrollArea>
     </div>
   );
 }

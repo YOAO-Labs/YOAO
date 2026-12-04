@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useEffect, useMemo, useState } from "react";
@@ -153,7 +154,7 @@ function TaskSummary({ project }: { project: OffboardingProjectPreview }) {
   }
   const statuses = ["pending", "in_progress", "review", "rejected", "locked"];
   return (
-    <div className="overflow-x-auto">
+    <ScrollArea className="overflow-x-auto">
       <table className="w-full min-w-[520px] text-xs">
         <thead className="bg-muted text-left text-muted-foreground">
           <tr>
@@ -180,7 +181,7 @@ function TaskSummary({ project }: { project: OffboardingProjectPreview }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 

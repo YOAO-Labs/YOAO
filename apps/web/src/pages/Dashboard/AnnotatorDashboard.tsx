@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -223,7 +224,7 @@ export function AnnotatorDashboard() {
               <div className="mt-1 text-xs">请联系项目管理员将你加入项目成员</div>
             </div>
           ) : (
-            <div className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
+            <ScrollArea className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
               <table className={`${listStyles.table} ${TABLE_CLASS}`}>
                 <thead>
                   <tr>
@@ -280,7 +281,7 @@ export function AnnotatorDashboard() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
           <ListPagination
             label="我的项目"

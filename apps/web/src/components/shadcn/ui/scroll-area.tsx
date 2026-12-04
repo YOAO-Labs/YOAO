@@ -1,23 +1,44 @@
-import type { ComponentProps } from "react";
-import {
-  ScrollArea as ScrollRoot,
-  ScrollAreaContent,
-  ScrollAreaScrollbar,
-  ScrollAreaThumb,
-  ScrollAreaViewport,
-} from "@ui-sdk/react/scroll-area";
+import { createElement, useCallback, useLayoutEffect, useRef } from "react";
+import type { HTMLAttributes, Ref } from "react";
+import { mountOverlayScrollbars } from "@/lib/overlayScrollbars";
 
-import { cn } from "@/lib/utils";
+type ViewportTag =
+  | "div"
+  | "main"
+  | "section"
+  | "aside"
+  | "nav"
+  | "ol"
+  | "ul"
+  | "pre"
+  | "p"
+  | "dd"
+  | "span";
+type ScrollAreaProps<T extends ViewportTag> = HTMLAttributes<HTMLElementTagNameMap[T]> & {
+  as?: T;
+  ref?: Ref<HTMLElementTagNameMap[T]>;
+};
 
-export function ScrollArea({ className, children, ...props }: ComponentProps<"div">) {
-  return (
-    <ScrollRoot type="hover" className={cn("relative", className)} {...props}>
-      <ScrollAreaViewport className="size-full rounded-[inherit] outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]">
-        <ScrollAreaContent>{children}</ScrollAreaContent>
-      </ScrollAreaViewport>
-      <ScrollAreaScrollbar className="h-full w-2.5 touch-none p-px opacity-0 transition-opacity select-none data-visible:opacity-100">
-        <ScrollAreaThumb className="block w-full rounded-full bg-border" />
-      </ScrollAreaScrollbar>
-    </ScrollRoot>
+export function ScrollArea<T extends ViewportTag = "div">({
+  as,
+  ref,
+  children,
+  ...props
+}: ScrollAreaProps<T>) {
+  const viewport = useRef<HTMLElementTagNameMap[T]>(null);
+  const attach = useCallback(
+    (node: HTMLElementTagNameMap[T] | null) => {
+      viewport.current = node;
+      if (typeof ref === "function") return ref(node);
+      if (ref) ref.current = node;
+    },
+    [ref],
+  );
+  useLayoutEffect(() => mountOverlayScrollbars(viewport.current!), [as]);
+
+  return createElement(
+    as ?? "div",
+    { ...props, ref: attach, "data-overlayscrollbars-initialize": "" },
+    <>{children}</>,
   );
 }

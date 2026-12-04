@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPageState } from "@/hooks/useListPageState";
@@ -842,7 +843,7 @@ export function EntityDataManagerLens({
           else onScopeChange(nextScope);
         }}
       >
-        <div
+        <ScrollArea
           ref={scrollContainerRef}
           data-dm-scroll-owner="data"
           className={`${listStyles.viewport} space-y-2`}
@@ -886,7 +887,8 @@ export function EntityDataManagerLens({
           )}
 
           <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-            <aside
+            <ScrollArea
+              as="aside"
               className={cn(
                 "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
                 !viewsRailOpen && "w-12",
@@ -961,7 +963,7 @@ export function EntityDataManagerLens({
                 <Icon name="trash" size={12} />
                 {viewsRailOpen && "删除视图"}
               </Button>
-            </aside>
+            </ScrollArea>
 
             <div className="flex min-w-0 flex-col gap-2">
               <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border bg-card p-2.5">
@@ -1088,7 +1090,7 @@ export function EntityDataManagerLens({
                 )}
               </section>
 
-              <div
+              <ScrollArea
                 ref={resultsStartRef}
                 role="table"
                 aria-rowcount={total}
@@ -1246,10 +1248,10 @@ export function EntityDataManagerLens({
                     正在加载更多
                   </div>
                 )}
-              </div>
+              </ScrollArea>
             </div>
           </div>
-        </div>
+        </ScrollArea>
         <ListPagination
           label={scope === "objects" ? "对象" : "轨迹"}
           page={pagination.page}

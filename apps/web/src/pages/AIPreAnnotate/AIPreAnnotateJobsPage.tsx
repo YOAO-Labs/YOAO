@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
@@ -5,7 +6,8 @@ import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -263,14 +265,14 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           />
         </FilterGroup>
       </div>
-      <div className={`${listStyles.viewport} px-4`}>
+      <ScrollArea className={`${listStyles.viewport} px-4`}>
         {jobsQ.isLoading ? (
           <div className={styles.message}>加载中…</div>
         ) : items.length === 0 ? (
           <EmptyState />
         ) : (
           <div className={listStyles.surface}>
-            <div className={listStyles.scroll}>
+            <ScrollArea className={listStyles.scroll}>
               <table className={listStyles.table}>
                 <thead>
                   <tr className={styles.headerRow}>
@@ -305,10 +307,10 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           </div>
         )}
-      </div>
+      </ScrollArea>
 
       <ListPagination
         label="图片预标任务"

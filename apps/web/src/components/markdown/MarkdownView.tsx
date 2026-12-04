@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   createContext,
   useCallback,
@@ -239,7 +240,9 @@ function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
         <span className={styles.codeLanguage}>{language ?? "代码"}</span>
         <CopyCodeButton code={code} />
       </div>
-      <pre className={styles.pre}>{children}</pre>
+      <ScrollArea as="pre" className={styles.pre}>
+        {children}
+      </ScrollArea>
     </div>
   );
 }
@@ -618,11 +621,11 @@ export function MarkdownView({
       ),
       pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
       table: ({ children, node: _node, ...props }) => (
-        <div className={styles.tableWrap}>
+        <ScrollArea className={styles.tableWrap}>
           <table className={styles.table} {...props}>
             {children}
           </table>
-        </div>
+        </ScrollArea>
       ),
       th: ({ children, node: _node, ...props }) => (
         <th className={styles.tableHeader} {...props}>

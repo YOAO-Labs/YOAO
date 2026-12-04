@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import type { AttributeSchema } from "@/api/projects";
@@ -59,7 +60,7 @@ export function AIPredictionCardContent({
   const showAttrPreview = schemaFields.length > 0 && hasPreviewableAttrs(box);
 
   return (
-    <div className={BODY_CLASS}>
+    <ScrollArea className={BODY_CLASS}>
       <IdentityHeader className={box.cls} source="ai" />
 
       <ConfidenceBar value={box.conf} />
@@ -162,6 +163,6 @@ export function AIPredictionCardContent({
           忽略
         </Button>
       </ActionBar>
-    </div>
+    </ScrollArea>
   );
 }

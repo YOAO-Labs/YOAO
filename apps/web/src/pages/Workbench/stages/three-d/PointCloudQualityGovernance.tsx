@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, FlaskConical } from "lucide-react";
 
@@ -160,7 +161,7 @@ export function PointCloudQualityGovernance({
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="quality-governance">
+    <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="quality-governance">
       <div>
         <div className="flex items-center gap-2 font-medium text-foreground">
           <FlaskConical className="size-4 text-foreground" />
@@ -307,6 +308,6 @@ export function PointCloudQualityGovernance({
           </p>
         )}
       </div>
-    </div>
+    </ScrollArea>
   );
 }

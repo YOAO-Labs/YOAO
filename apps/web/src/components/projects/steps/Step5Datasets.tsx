@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
@@ -136,6 +137,7 @@ export function Step5Datasets({
 
       {!isLoading && datasets.length > 0 && (
         <Listbox
+          render={<ScrollArea />}
           multiple
           aria-label="选择要关联的数据集"
           value={form.datasetIds}

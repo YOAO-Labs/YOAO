@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -161,7 +162,7 @@ export function ClassEditor({
       )}
 
       {value.length > 0 && (
-        <div className="flex min-h-0 max-h-[1150px] flex-col overflow-y-auto pr-0.5">
+        <ScrollArea className="flex min-h-0 max-h-[1150px] flex-col overflow-y-auto pr-0.5">
           {value.map((r, i) => {
             const linked = !!r.aliasTo;
             const linkedVisual = linked && resolveLinked ? resolveLinked(r.aliasTo!) : undefined;
@@ -317,7 +318,7 @@ export function ClassEditor({
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
 
       <div className="mt-1 flex shrink-0 gap-1.5">

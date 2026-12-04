@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useRef, useState } from "react";
 import {
   Command,
@@ -108,7 +109,7 @@ export function CommandPalette({ opener, onClose }: Props) {
             )
           }
         </CommandStatus>
-        <CommandList aria-label="搜索结果" className={styles.results}>
+        <CommandList render={<ScrollArea />} aria-label="搜索结果" className={styles.results}>
           {groups.map(({ label, rows, avatar }) =>
             rows.length > 0 ? (
               <CommandGroup key={label}>

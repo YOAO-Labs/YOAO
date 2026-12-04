@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -185,7 +186,7 @@ export function ProjectTemplatesPage() {
           />
         </div>
 
-        <div className={listStyles.viewport}>
+        <ScrollArea className={listStyles.viewport}>
           {list.isLoading ? (
             <div className={styles.empty}>加载中…</div>
           ) : templates.length === 0 ? (
@@ -208,7 +209,7 @@ export function ProjectTemplatesPage() {
               ))}
             </div>
           )}
-        </div>
+        </ScrollArea>
 
         <ListPagination
           label="项目模板"

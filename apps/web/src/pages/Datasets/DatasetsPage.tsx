@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -136,7 +137,7 @@ function DatasetsList() {
         </div>
       )}
       <Card className={listStyles.pane}>
-        <div className={listStyles.viewport}>
+        <ScrollArea className={listStyles.viewport}>
           <div className="flex flex-wrap items-center justify-between gap-3 p-3">
             <FilterGroup label="数据集筛选" hideLabel className="items-start gap-3">
               <label className="grid gap-1 text-sm">
@@ -201,7 +202,7 @@ function DatasetsList() {
               </Button>
             </div>
           )}
-          <div className="overflow-x-auto">
+          <ScrollArea className="overflow-x-auto">
             <table className={`${listStyles.table} min-w-full`}>
               <thead>
                 <tr>
@@ -274,8 +275,8 @@ function DatasetsList() {
                 )}
               </tbody>
             </table>
-          </div>
-        </div>
+          </ScrollArea>
+        </ScrollArea>
         <ListPagination
           label="数据集"
           page={state.page}

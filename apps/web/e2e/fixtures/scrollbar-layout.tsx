@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { mountOverlayScrollbars } from "@/lib/overlayScrollbars";
 import shell from "@/App.module.css";
 import history from "@/components/AnnotationHistoryTimeline.module.css";
 import command from "@/components/CommandPalette.module.css";
@@ -12,6 +13,7 @@ const surface = new URLSearchParams(location.search).get("surface") ?? "panels";
 document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches
   ? "dark"
   : "light";
+mountOverlayScrollbars(document.body);
 
 function Rows({ long }: { long: boolean }) {
   return (
@@ -42,13 +44,13 @@ function Fixture() {
         <div className={shell.appShell}>
           {controls}
           <aside className="w-16 border-r border-border">导航</aside>
-          <main data-testid="shell-main" className={shell.main}>
+          <ScrollArea as="main" data-testid="shell-main" className={shell.main}>
             <Rows long={long} />
             <SegmentedControl aria-label="统计时间范围" defaultValue="30d">
               <SegmentedControlItem value="7d">近 7 天</SegmentedControlItem>
               <SegmentedControlItem value="30d">近 30 天</SegmentedControlItem>
             </SegmentedControl>
-          </main>
+          </ScrollArea>
         </div>
       ) : surface === "workbench" ? (
         <div className={shell.fullScreenWorkbench}>
@@ -57,9 +59,13 @@ function Fixture() {
             <div data-testid="canvas" className="overflow-hidden bg-muted">
               <canvas className="h-full w-full" />
             </div>
-            <aside data-testid="workbench-panel" className="overflow-y-auto bg-card">
+            <ScrollArea
+              as="aside"
+              data-testid="workbench-panel"
+              className="overflow-y-auto bg-card"
+            >
               <Rows long={long} />
-            </aside>
+            </ScrollArea>
           </div>
         </div>
       ) : surface === "document" ? (
@@ -79,9 +85,9 @@ function Fixture() {
             ].map(([id, className]) => (
               <section key={id}>
                 <h2>{id}</h2>
-                <div data-testid={id} className={className}>
+                <ScrollArea data-testid={id} className={className}>
                   <Rows long={long} />
-                </div>
+                </ScrollArea>
               </section>
             ))}
             <section>
@@ -96,15 +102,20 @@ function Fixture() {
             </section>
             <section>
               <h2>overlay scroll area</h2>
-              <ScrollArea data-testid="custom-scroll" className="h-40">
-                <Rows long={long} />
+              <ScrollArea
+                as="pre"
+                data-testid="custom-scroll"
+                tabIndex={0}
+                className="h-40 overflow-auto"
+              >
+                {long ? "日志条目\n".repeat(80) : "日志条目"}
               </ScrollArea>
             </section>
             <section>
               <h2>horizontal table</h2>
-              <div data-testid="horizontal" className="overflow-x-auto">
-                <div className="h-8 w-[1600px]">宽表格</div>
-              </div>
+              <ScrollArea data-testid="horizontal" className="overflow-x-auto">
+                <div className={long ? "h-8 w-[1600px]" : "h-8"}>宽表格</div>
+              </ScrollArea>
             </section>
             <section>
               <h2>hidden native scrollbar</h2>

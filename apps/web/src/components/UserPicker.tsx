@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { clsx } from "clsx";
@@ -113,7 +114,7 @@ export function UserPicker({ anchor, options, query, onPick, onClose }: UserPick
   }, [filtered, active, onPick, onClose]);
 
   return createPortal(
-    <div ref={popoverRef} role="listbox" aria-label="选择用户" className={styles.popover}>
+    <ScrollArea ref={popoverRef} role="listbox" aria-label="选择用户" className={styles.popover}>
       {filtered.length === 0 ? (
         <div className={styles.empty}>{query ? `无匹配 "${query}"` : "无项目成员"}</div>
       ) : (
@@ -137,7 +138,7 @@ export function UserPicker({ anchor, options, query, onPick, onClose }: UserPick
           </div>
         ))
       )}
-    </div>,
+    </ScrollArea>,
     document.body,
   );
 }

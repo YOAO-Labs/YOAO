@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -43,7 +44,7 @@ export function MembersSection({ project }: { project: ProjectResponse }) {
   return (
     <>
       <Card className={listStyles.pane}>
-        <div className={listStyles.viewport}>
+        <ScrollArea className={listStyles.viewport}>
           <div className="flex items-center justify-between gap-3 px-4 py-3.5">
             <h3 className="text-sm font-semibold">项目成员</h3>
             <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -59,7 +60,7 @@ export function MembersSection({ project }: { project: ProjectResponse }) {
             <div className={PLACEHOLDER_CLASS}>暂无成员，点击右上角按钮添加标注员或审核员</div>
           )}
           {!isLoading && members.length > 0 && (
-            <div className="w-full overflow-x-auto">
+            <ScrollArea className="w-full overflow-x-auto">
               <table className={cn(listStyles.table, "min-w-[620px]")}>
                 <thead>
                   <tr>
@@ -137,9 +138,9 @@ export function MembersSection({ project }: { project: ProjectResponse }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
-        </div>
+        </ScrollArea>
         <ListPagination
           label="成员"
           page={pagination.page}

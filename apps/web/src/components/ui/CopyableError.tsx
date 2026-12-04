@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./CopyButton";
 
@@ -33,14 +34,15 @@ export function CopyableError({
       )}
     >
       {!iconOnly && (
-        <span
+        <ScrollArea
+          as="span"
           className={cn(
             "min-w-0",
             truncate ? "truncate" : "max-h-40 overflow-y-auto whitespace-pre-wrap break-words",
           )}
         >
           {preview ?? message}
-        </span>
+        </ScrollArea>
       )}
     </CopyButton>
   );

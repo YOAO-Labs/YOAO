@@ -616,6 +616,7 @@ function InstanceActionsMenu({
           )}
         />
         <MenuContent
+          render={<ScrollArea />}
           align="end"
           sideOffset={4}
           collisionPadding={8}
@@ -812,7 +813,7 @@ function DetailBody({
   const gpuConfig = backend.gpu_config;
   const member = poolInfo?.member ?? null;
   return (
-    <ScrollArea className="h-[calc(100vh-8rem)]">
+    <ScrollArea tabIndex={0} className="overflow-auto h-[calc(100vh-8rem)]">
       <div className="flex flex-col gap-4 px-4 pb-8 text-sm">
         <DetailSection title="基本">
           <DetailRow label="实例 ID">

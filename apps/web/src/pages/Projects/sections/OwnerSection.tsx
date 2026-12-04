@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
@@ -78,7 +79,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
           <div className="text-xs text-muted-foreground">
             选择新的项目负责人（仅 project_admin 可作为目标）
           </div>
-          <div className="max-h-80 overflow-y-auto rounded-md border border-border">
+          <ScrollArea className="max-h-80 overflow-y-auto rounded-md border border-border">
             {candidates.length === 0 ? (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 暂无可选 project_admin
@@ -112,7 +113,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
                 })}
               </RadioGroup>
             )}
-          </div>
+          </ScrollArea>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setModalOpen(false)}>
               取消

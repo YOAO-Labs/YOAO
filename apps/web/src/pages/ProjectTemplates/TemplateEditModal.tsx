@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type RefObject } from "react";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
+import { TabsList } from "@/components/shadcn/ui/tabs";
 
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";

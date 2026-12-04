@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
@@ -366,7 +367,7 @@ export function AdminProjectsDashboard() {
         }
       />
       <section aria-label="项目列表" className={listStyles.pane}>
-        <div className={listStyles.viewport}>
+        <ScrollArea className={listStyles.viewport}>
           <StatStrip>
             <StatCard
               icon="layers"
@@ -460,7 +461,7 @@ export function AdminProjectsDashboard() {
               </Button>
             </div>
           )}
-          <div className={listStyles.scroll}>
+          <ScrollArea className={listStyles.scroll}>
             {isError && !projectPage ? (
               <div
                 role="alert"
@@ -499,8 +500,8 @@ export function AdminProjectsDashboard() {
                 }
               />
             )}
-          </div>
-        </div>
+          </ScrollArea>
+        </ScrollArea>
         {(!isError || projectPage) && (
           <ProjectPagination
             page={currentUrl.page}

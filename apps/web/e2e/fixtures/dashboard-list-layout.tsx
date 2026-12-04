@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { AdminProjectsDashboard } from "@/pages/Dashboard/AdminProjectsDashboard";
 import { DashboardPage } from "@/pages/Dashboard/DashboardPage";
 import shell from "@/App.module.css";
@@ -56,9 +57,9 @@ function Fixture() {
             </button>
           </header>
           <aside className="w-56 max-[900px]:w-0" />
-          <main className={shell.main}>
+          <ScrollArea as="main" className={shell.main}>
             <Dashboard />
-          </main>
+          </ScrollArea>
         </div>
       </MemoryRouter>
     </QueryClientProvider>

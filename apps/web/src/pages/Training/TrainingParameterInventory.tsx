@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -100,7 +101,7 @@ export function TrainingParameterInventory({
       <p role="status" className="text-xs text-muted-foreground">
         显示 {fields.length} / {definition.fields.length} 项
       </p>
-      <div className="grid max-h-96 gap-x-4 overflow-y-auto sm:grid-cols-2">
+      <ScrollArea className="grid max-h-96 gap-x-4 overflow-y-auto sm:grid-cols-2">
         {fields.map((field) => (
           <article key={field.key} className="min-w-0 px-1 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -130,7 +131,7 @@ export function TrainingParameterInventory({
             )}
           </article>
         ))}
-      </div>
+      </ScrollArea>
       {!fields.length && <p className="py-3 text-xs text-muted-foreground">没有匹配的参数。</p>}
       <details className="text-xs text-muted-foreground">
         <summary className="cursor-pointer">定义与原生来源</summary>

@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
-import { Tabs as TabsRoot, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Tabs as TabsRoot, TabsList as List, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { ScrollArea } from "./scroll-area";
 
 import { cn } from "@/lib/utils";
 
@@ -21,6 +22,10 @@ function Tabs<T extends string>({
       {...props}
     />
   );
+}
+
+function TabsList(props: ComponentProps<typeof List>) {
+  return <List render={<ScrollArea />} {...props} />;
 }
 
 function TabsTrigger({ className, ...props }: StyledProps<ComponentProps<typeof TabsTab>>) {

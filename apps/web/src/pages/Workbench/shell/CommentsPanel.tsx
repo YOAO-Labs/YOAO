@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import {
@@ -906,7 +907,7 @@ export function CommentsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border px-3 py-2.5">
       {!hideTabs && (
-        <div className="tab-list gap-1" role="tablist" aria-label="讨论内容">
+        <ScrollArea className="tab-list gap-1" role="tablist" aria-label="讨论内容">
           <button
             type="button"
             role="tab"
@@ -929,7 +930,7 @@ export function CommentsPanel({
           >
             历史
           </button>
-        </div>
+        </ScrollArea>
       )}
 
       {tab === "comments" && taskContext && (
@@ -970,7 +971,7 @@ export function CommentsPanel({
         </div>
       )}
 
-      <div
+      <ScrollArea
         ref={contentRef}
         id={contentPanelId}
         role={hideTabs ? "region" : "tabpanel"}
@@ -1308,7 +1309,7 @@ export function CommentsPanel({
             )}
           </div>
         )}
-      </div>
+      </ScrollArea>
 
       {tab === "comments" && (taskContext || annotationId) && (
         <div className="flex shrink-0 flex-col gap-1.5 border-t border-border pt-2">

@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -569,7 +570,7 @@ export function RoundContent({
                         <summary className="cursor-pointer">
                           {task === "segment" ? "查看逐实例掩码证据" : "查看原生检测框"}
                         </summary>
-                        <ul className="max-h-64 overflow-auto pl-4">
+                        <ScrollArea as="ul" className="max-h-64 overflow-auto pl-4">
                           {focus.evidence?.predictions.map((prediction, index) => (
                             <li key={index} className="mt-2 break-words">
                               类别 {prediction.class_index} · 置信度 {prediction.score.toFixed(3)} ·{" "}
@@ -587,7 +588,7 @@ export function RoundContent({
                               )}
                             </li>
                           ))}
-                        </ul>
+                        </ScrollArea>
                       </details>
                     </div>
                   </div>
@@ -772,7 +773,7 @@ export function RoundContent({
                     <p className="text-muted-foreground">
                       观察于 {new Date(item.snapshot.observed_at).toLocaleString()}
                     </p>
-                    <div className="overflow-x-auto">
+                    <ScrollArea className="overflow-x-auto">
                       <table className={listStyles.table}>
                         <thead>
                           <tr>
@@ -802,7 +803,7 @@ export function RoundContent({
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </ScrollArea>
                     <p className="text-muted-foreground">
                       {item.snapshot.evaluations.reasons.join("；") ||
                         "两份评估满足比较条件，变化不代表主动选样的因果收益"}

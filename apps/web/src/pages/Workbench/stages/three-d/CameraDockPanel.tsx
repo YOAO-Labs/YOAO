@@ -1,3 +1,4 @@
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useRef } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -74,7 +75,7 @@ export function CameraDockPanel({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background" data-camera-dock-panel>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2">
+      <ScrollArea ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2">
         {loading || error || !cameras.length ? (
           <p className="m-0 px-2 py-6 text-center text-sm text-muted-foreground" role="status">
             {loading ? "加载当前帧相机…" : error || "当前帧没有相机图像"}
@@ -121,7 +122,7 @@ export function CameraDockPanel({
             ))}
           </div>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
