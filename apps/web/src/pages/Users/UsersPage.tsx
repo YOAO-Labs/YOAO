@@ -318,7 +318,7 @@ function UsersPageContent() {
 
   return (
     <Tabs
-      render={<Page layout={tab === "roles" ? "flow" : "fill"} />}
+      render={<Page layout="fill" />}
       value={tab}
       activation="manual"
       onValueChange={(next) => {
@@ -381,7 +381,7 @@ function UsersPageContent() {
         />
       </StatStrip>
 
-      <div className={tab === "roles" ? "min-w-0" : listStyles.pane}>
+      <div className={tab === "roles" ? "min-w-0 shrink-0" : listStyles.pane}>
         {(tab === "members" || tab === "groups") && (
           <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2.5">
             {tab === "members" && (

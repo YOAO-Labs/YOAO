@@ -1,7 +1,14 @@
 import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { useLayoutEffect, useRef } from "react";
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -79,7 +86,13 @@ export function ProjectSettingsPage() {
   }, [narrow, isOwner]);
 
   if (isLoading) {
-    return <div className="p-15 text-center text-muted-foreground">加载中...</div>;
+    return (
+      <Page layout="fill">
+        <p role="status" className="text-center text-muted-foreground">
+          正在加载项目…
+        </p>
+      </Page>
+    );
   }
   if (error || !project) {
     return <Navigate to="/unauthorized" replace />;
@@ -108,20 +121,19 @@ export function ProjectSettingsPage() {
   const listSection = section === "batches" || section === "members" || section === "datasets";
 
   return (
-    <Page layout={listSection ? "fill" : "flow"}>
-      <div className="mb-4">
-        <button
-          type="button"
-          onClick={() => navigate("/dashboard")}
-          className="mb-2 inline-flex cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground"
+    <Page layout="fill">
+      <header className="mb-4 shrink-0">
+        <Link
+          to="/dashboard"
+          className="mb-2 inline-flex min-h-7 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <Icon name="chevLeft" size={12} />
-          返回 Dashboard
-        </button>
-        <div className="flex items-center justify-between gap-4 max-md:flex-col max-md:items-start">
-          <div>
-            <h1 className="mb-1 text-heading font-semibold">{project.name}</h1>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          返回项目列表
+        </Link>
+        <div className="flex items-start justify-between gap-4 max-md:flex-col">
+          <div className="min-w-0">
+            <h1 className="mb-1 wrap-anywhere text-heading font-semibold">{project.name}</h1>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span className="mono">{project.display_id}</span>
               <span>·</span>
               <span>{project.type_label}</span>
@@ -143,7 +155,7 @@ export function ProjectSettingsPage() {
               </Badge>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {role === "super_admin" && (
               <Button
                 onClick={() => navigate(`/audit?target_type=project&target_id=${project.id}`)}
@@ -173,7 +185,7 @@ export function ProjectSettingsPage() {
             )}
           </div>
         </div>
-      </div>
+      </header>
 
       <Tabs
         value={section}
@@ -187,14 +199,18 @@ export function ProjectSettingsPage() {
         }}
         className={cn(
           "grid grid-cols-[200px_minmax(0,1fr)] gap-5 max-md:grid-cols-1",
-          listSection &&
-            "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]",
+          listSection
+            ? "min-h-0 flex-1 grid-rows-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
+            : "shrink-0",
         )}
       >
         <TabsList
           ref={tablist}
           aria-label="项目设置分区"
-          className={cn("self-start md:gap-0.5", listSection && "md:max-h-full md:overflow-y-auto")}
+          className={cn(
+            "min-w-0 self-start md:gap-0.5",
+            listSection && "md:max-h-full md:overflow-y-auto",
+          )}
         >
           {visibleSections.map(({ key, label, icon }) => (
             <TabsTab

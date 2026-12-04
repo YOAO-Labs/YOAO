@@ -241,7 +241,7 @@ function EvaluationContent({
     },
   });
   return (
-    <Page layout={!evaluationId && !state.error ? "fill" : "flow"}>
+    <Page layout="fill">
       {params.get("returnTo") && (
         <Link
           className="mb-3 inline-flex items-center gap-2 self-start text-xs text-muted-foreground hover:text-foreground"
@@ -338,7 +338,7 @@ function EvaluationContent({
         </>
       )}
       {evaluationId && (
-        <>
+        <div className="min-w-0 shrink-0">
           {detail.isPending && (
             <p role="status" className="text-sm text-muted-foreground">
               正在读取评估与执行历史…
@@ -718,7 +718,7 @@ function EvaluationContent({
               <CopyableError message={secondDetail.error.message} />
             </p>
           )}
-        </>
+        </div>
       )}
     </Page>
   );

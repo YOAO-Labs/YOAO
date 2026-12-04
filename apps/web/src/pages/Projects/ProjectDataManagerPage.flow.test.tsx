@@ -460,10 +460,11 @@ describe("ProjectDataManagerPage failure and asynchronous state", () => {
     expect(await screen.findByText("T-1")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "保存视图" }));
-    const nameInput = screen.getByRole("textbox");
+    const dialog = await screen.findByRole("dialog", { name: "保存任务视图" });
+    const nameInput = within(dialog).getByRole("textbox", { name: "视图名称" });
     await user.clear(nameInput);
     await user.type(nameInput, "异步视图");
-    await user.click(screen.getByRole("button", { name: "保存" }));
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(captured.createdViewPayloads).toHaveLength(1));
 
     fireEvent.click(screen.getByTestId("external-view"));

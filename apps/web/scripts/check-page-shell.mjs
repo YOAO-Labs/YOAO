@@ -1,44 +1,34 @@
-import { dirname, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-export const managedPages = [
-  "pages/Datasets/DatasetsPage.tsx",
-  "pages/Dashboard/AdminDashboard.tsx",
-  "pages/Dashboard/AdminProjectsDashboard.tsx",
-  "pages/Dashboard/DashboardPage.tsx",
-  "pages/Dashboard/ViewerDashboard.tsx",
-  "pages/Users/UsersPage.tsx",
-  "pages/ModelMarket/ModelMarketPage.tsx",
-  "pages/Training/TrainingPage.tsx",
-  "pages/Storage/StoragePage.tsx",
-  "pages/AIPreAnnotate/AIPreAnnotateLayout.tsx",
-  "pages/Admin/AdminPeoplePage.tsx",
-  "pages/Settings/SettingsPage.tsx",
-  "pages/ProjectTemplates/ProjectTemplatesPage.tsx",
-  "pages/Bugs/BugsPage.tsx",
-  "pages/Audit/AuditPage.tsx",
-  "pages/Me/MyPerformancePage.tsx",
-  "pages/Admin/AnalyticsPage.tsx",
-  "pages/Admin/SystemHealthPage.tsx",
-  "pages/Annotate/AnnotatePage.tsx",
-  "pages/Review/ReviewPage.tsx",
-  "pages/Dashboard/EmployeeDashboard.tsx",
-];
-
-export const forbidRawH1Only = [
+const standaloneDirectories = new Set(["Login", "Register", "Unauthorized", "Workbench"]);
+const embeddedPages = new Set([
+  "pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx",
+  "pages/AIPreAnnotate/AIPreAnnotatePage.tsx",
+  "pages/AIPreAnnotate/GlobalPipelineLibraryPage.tsx",
   "pages/Dashboard/AnnotatorDashboard.tsx",
   "pages/Dashboard/ReviewerDashboard.tsx",
-];
+  "pages/ModelMarket/VideoTrackerJobsPage.tsx",
+  "pages/Training/TrainingCreatePage.tsx",
+]);
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
-const pageModule = resolve(src, "components/layout/Page.tsx");
+const pageFiles = ts.sys
+  .readDirectory(src, [".tsx"], undefined, ["pages/**/*Page.tsx", "pages/Dashboard/*Dashboard.tsx"])
+  .map((file) => relative(src, file).split(sep).join("/"))
+  .filter((path) => !standaloneDirectories.has(path.split("/")[1]));
+const files = new Set([
+  ...pageFiles,
+  "pages/AIPreAnnotate/AIPreAnnotateLayout.tsx",
+  ...embeddedPages,
+]);
 const pageModuleBase = resolve(src, "components/layout/Page");
 const navModule = resolve(src, "components/shell/navigation.ts");
 const navModuleBase = resolve(src, "components/shell/navigation");
 
 const program = ts.createProgram(
-  [...managedPages, ...forbidRawH1Only].map((path) => resolve(src, path)),
+  [...files].map((path) => resolve(src, path)),
   { jsx: ts.JsxEmit.Preserve, noResolve: true, noLib: true, types: [] },
 );
 const checker = program.getTypeChecker();
@@ -93,7 +83,19 @@ function isNavLabelAccess(expr) {
   return target === navModuleBase || target === navModule;
 }
 
-function inspectFile(source) {
+function inspectFile(source, embedded) {
+  const navigationPage = source.statements.some((statement) => {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) return false;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) return false;
+    const target = resolveImportTarget(statement);
+    return (
+      (target === navModuleBase || target === navModule) &&
+      bindings.elements.some(
+        (binding) => !binding.isTypeOnly && (binding.propertyName ?? binding.name).text === "NAV",
+      )
+    );
+  });
   const errors = [];
   let hasPage = false;
   let hasPageHeader = false;
@@ -102,19 +104,36 @@ function inspectFile(source) {
 
   function visit(node) {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      if (ts.isIdentifier(node.tagName) && node.tagName.text === "h1") {
-        errors.push(`line ${lineOf(node)}: raw <h1> is forbidden; render title via PageHeader`);
+      if (
+        (embedded || navigationPage) &&
+        ts.isIdentifier(node.tagName) &&
+        node.tagName.text === "h1"
+      ) {
+        const rule = embedded ? "in an embedded view" : "on navigation pages; use PageHeader";
+        errors.push(`line ${lineOf(node)}: raw <h1> is forbidden ${rule}`);
       }
 
       const exported = getImportedSymbol(node.tagName, pageModuleBase);
       if (exported === "Page") {
         hasPage = true;
+        if (embedded) errors.push(`line ${lineOf(node)}: embedded views must not render <Page>`);
         for (const attr of node.attributes.properties) {
-          if (ts.isJsxAttribute(attr) && attr.name.text === "className") {
-            errors.push(`line ${lineOf(attr)}: <Page> must not pass className; use layout prop`);
+          if (ts.isJsxSpreadAttribute(attr)) {
+            errors.push(`line ${lineOf(attr)}: pass <Page> props explicitly`);
+          } else if (attr.name.text === "className") {
+            errors.push(
+              `line ${lineOf(attr)}: <Page> must not pass className; use layout or width`,
+            );
+          } else if (
+            (attr.name.text === "layout" || attr.name.text === "width") &&
+            (!attr.initializer || !ts.isStringLiteral(attr.initializer))
+          ) {
+            errors.push(
+              `line ${lineOf(attr)}: <Page> ${attr.name.text} must be a fixed string literal`,
+            );
           }
         }
-      } else if (exported === "PageHeader") {
+      } else if (exported === "PageHeader" && navigationPage) {
         hasPageHeader = true;
         const titleAttr = node.attributes.properties.find(
           (attr) => ts.isJsxAttribute(attr) && attr.name.text === "title",
@@ -134,46 +153,21 @@ function inspectFile(source) {
 
   visit(source);
 
-  if (!hasPage) errors.push("must import and render <Page> from @/components/layout/Page");
-  if (!hasPageHeader)
-    errors.push("must import and render <PageHeader> from @/components/layout/Page");
+  if (!embedded && !hasPage)
+    errors.push("must import and render <Page> from @/components/layout/Page");
+  if (!embedded && navigationPage && !hasPageHeader)
+    errors.push("must import and render <PageHeader> for the NAV title");
   return errors;
 }
 
-for (const path of managedPages) {
+for (const path of files) {
   const source = program.getSourceFile(resolve(src, path));
   if (!source) {
     console.error(`${path}: file not found`);
     process.exitCode = 1;
     continue;
   }
-  const errors = inspectFile(source);
-  for (const err of errors) {
-    console.error(`${path}: ${err}`);
-    process.exitCode = 1;
-  }
-}
-
-for (const path of forbidRawH1Only) {
-  const source = program.getSourceFile(resolve(src, path));
-  if (!source) {
-    console.error(`${path}: file not found`);
-    process.exitCode = 1;
-    continue;
-  }
-  const errors = [];
-  const lineOf = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  function visit(node) {
-    if (
-      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
-      node.tagName.text === "h1"
-    ) {
-      errors.push(`line ${lineOf(node)}: raw <h1> is forbidden in embedded view`);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
+  const errors = inspectFile(source, embeddedPages.has(path));
   for (const err of errors) {
     console.error(`${path}: ${err}`);
     process.exitCode = 1;
@@ -182,6 +176,6 @@ for (const path of forbidRawH1Only) {
 
 if (!process.exitCode) {
   console.log(
-    `Verified page shell structure on ${managedPages.length} page(s) and ${forbidRawH1Only.length} subview(s).`,
+    `Verified page shell structure on ${files.size - embeddedPages.size} page(s) and ${embeddedPages.size} embedded view(s).`,
   );
 }

@@ -42,7 +42,7 @@ export default function AIPreAnnotateLayout() {
     active.path === "/ai-pre/jobs" ||
     (active.path === "/ai-pre" && !new URLSearchParams(search).get("project"));
   return (
-    <Page layout={listView ? "fill" : "flow"}>
+    <Page layout="fill">
       <PageHeader
         title={NAV.aiPre.label}
         description="选择项目与批次，配置模型或编排，批量生成待审候选。"
@@ -56,7 +56,7 @@ export default function AIPreAnnotateLayout() {
           active: active.path === view.path,
         }))}
       />
-      <div className={listView ? listStyles.pane : "min-w-0"}>
+      <div className={listView ? listStyles.pane : "min-w-0 shrink-0"}>
         <Outlet />
       </div>
     </Page>

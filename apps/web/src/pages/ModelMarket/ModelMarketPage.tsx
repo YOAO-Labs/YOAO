@@ -69,7 +69,7 @@ export function ModelMarketPage() {
   }, [rawTab, activeTab, patch]);
 
   return (
-    <Page layout={listTab ? "fill" : "flow"}>
+    <Page layout="fill">
       <PageHeader
         title={NAV.modelMarket.label}
         description="查找模型、了解协议能力，或管理模型服务与运行状态。"
@@ -81,7 +81,7 @@ export function ModelMarketPage() {
         </p>
       )}
       <Tabs
-        className={listTab ? listStyles.pane : undefined}
+        className={listTab ? listStyles.pane : "min-w-0 shrink-0"}
         value={activeTab}
         activation="manual"
         onValueChange={(value) => {

@@ -86,7 +86,7 @@ export function TrainingPage() {
     }
   }, [projects.data, projectPage, projectPageSize]);
   return (
-    <Page layout={tab === "queue" ? "fill" : "flow"}>
+    <Page layout="fill">
       <PageHeader
         title={NAV.training.label}
         description="选择项目开始实验，跟进共享 GPU 上的训练。"
@@ -120,7 +120,7 @@ export function TrainingPage() {
         }
       />
       <Tabs
-        className={tab === "queue" ? listStyles.pane : undefined}
+        className={tab === "queue" ? listStyles.pane : "min-w-0 shrink-0"}
         value={tab}
         activation="manual"
         onValueChange={(value) => {

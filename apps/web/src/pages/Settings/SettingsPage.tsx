@@ -2,7 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useSearchParams } from "react-router-dom";
-import { Tabs } from "@ui-sdk/react/tabs";
+import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -90,11 +90,11 @@ export function SettingsPage() {
     sections.find((item) => item.key === searchParams.get("section"))?.key ?? "profile";
 
   return (
-    <Page layout={section === "apikeys" ? "fill" : "flow"}>
+    <Page layout="fill">
       <PageHeader title={NAV.settings.label} description="管理你的账号信息与平台配置" />
 
       <Tabs
-        className={clsx(section === "apikeys" && listStyles.pane)}
+        className={section === "apikeys" ? listStyles.pane : "min-w-0 shrink-0"}
         activation="manual"
         value={section}
         onValueChange={(next) => {
@@ -111,7 +111,11 @@ export function SettingsPage() {
             </PageTab>
           ))}
         </PageTabsList>
-        <div className={clsx("min-w-0", section === "apikeys" && listStyles.pane)}>
+        <TabsPanel
+          key={section}
+          value={section}
+          className={section === "apikeys" ? listStyles.pane : "min-w-0"}
+        >
           {section === "profile" && <ProfileSection />}
           {section === "workbench" && <WorkbenchPreferencesSection />}
           {section === "apikeys" && <ApiKeysSection />}
@@ -124,7 +128,7 @@ export function SettingsPage() {
               <ConnectorAllowlistSettings />
             </div>
           )}
-        </div>
+        </TabsPanel>
       </Tabs>
     </Page>
   );

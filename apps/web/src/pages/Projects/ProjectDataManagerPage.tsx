@@ -1,4 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { Page } from "@/components/layout/Page";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
@@ -295,7 +296,13 @@ export function ProjectDataManagerPage() {
   }, [id, user?.id]);
 
   if (isLoading || schemaQ.isLoading) {
-    return <div className="p-15 text-center text-muted-foreground">加载中...</div>;
+    return (
+      <Page layout="fill">
+        <p role="status" className="text-center text-muted-foreground">
+          正在加载项目数据…
+        </p>
+      </Page>
+    );
   }
   if (error || !project) return <Navigate to="/unauthorized" replace />;
 
@@ -390,48 +397,50 @@ export function ProjectDataManagerPage() {
     );
 
   return (
-    <DataManagerFrame
-      projectId={id}
-      projectName={project.name}
-      projectDisplayId={project.display_id}
-      section={section}
-      onSectionChange={changeSection}
-      canViewMembers={canViewMembers}
-    >
-      {content}
-      <AlertDialog
-        open={Boolean(pendingSection)}
-        onOpenChange={(open) => !open && setPendingSection(null)}
+    <Page layout="fill">
+      <DataManagerFrame
+        projectId={id}
+        projectName={project.name}
+        projectDisplayId={project.display_id}
+        section={section}
+        onSectionChange={changeSection}
+        canViewMembers={canViewMembers}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>离开数据浏览？</AlertDialogTitle>
-            <AlertDialogDescription>
-              当前修改尚未保存到视图。已应用的条件会保留在链接中，未完成的输入和任务选择将被清除。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>继续编辑</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (!pendingSection) return;
-                const next = updateDataManagerUrl(searchParams, {
-                  ...urlState,
-                  section: pendingSection,
-                  selected: null,
-                  selectedTasks: null,
-                });
-                setPendingSection(null);
-                setDataDirty(false);
-                setSearchParams(next);
-              }}
-            >
-              继续切换
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </DataManagerFrame>
+        {content}
+        <AlertDialog
+          open={Boolean(pendingSection)}
+          onOpenChange={(open) => !open && setPendingSection(null)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>离开数据浏览？</AlertDialogTitle>
+              <AlertDialogDescription>
+                当前修改尚未保存到视图。已应用的条件会保留在链接中，未完成的输入和任务选择将被清除。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>继续编辑</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  if (!pendingSection) return;
+                  const next = updateDataManagerUrl(searchParams, {
+                    ...urlState,
+                    section: pendingSection,
+                    selected: null,
+                    selectedTasks: null,
+                  });
+                  setPendingSection(null);
+                  setDataDirty(false);
+                  setSearchParams(next);
+                }}
+              >
+                继续切换
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </DataManagerFrame>
+    </Page>
   );
 }
 

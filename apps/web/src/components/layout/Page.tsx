@@ -3,16 +3,24 @@ import { cn } from "@/lib/utils";
 
 export type PageLayout = "flow" | "fill";
 
+const PAGE_WIDTHS = {
+  standard: "max-w-[1480px]",
+  wide: "max-w-[1800px]",
+  full: "max-w-none",
+} as const;
+
 export interface PageProps extends ComponentProps<"div"> {
   layout?: PageLayout;
+  width?: keyof typeof PAGE_WIDTHS;
 }
 
-export function Page({ layout = "flow", className, ...rest }: PageProps) {
+export function Page({ layout = "flow", width = "standard", className, ...rest }: PageProps) {
   return (
     <div
       className={cn(
-        "w-full min-w-0 px-7 pb-10 pt-5 text-foreground max-[900px]:px-4 max-[900px]:pb-6 max-[900px]:pt-4",
-        layout === "fill" ? "flex h-full flex-col" : "mx-auto max-w-[1480px]",
+        "mx-auto w-full min-w-0 px-7 pb-10 pt-5 text-foreground max-[900px]:px-4 max-[900px]:pb-6 max-[900px]:pt-4",
+        PAGE_WIDTHS[width],
+        layout === "fill" && "flex h-full min-h-0 flex-col",
         className,
       )}
       {...rest}
@@ -32,7 +40,7 @@ export function PageHeader({ title, description, meta, actions, notice }: PageHe
   return (
     <header
       data-slot="page-header"
-      className="mb-5 flex flex-wrap items-end justify-between gap-3 max-[900px]:flex-col max-[900px]:items-start"
+      className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-3 max-[900px]:flex-col max-[900px]:items-start"
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
