@@ -301,7 +301,7 @@ function CopyOwner({
         <section aria-label="复制批次">
           <div className="flex flex-wrap items-center justify-between gap-2 p-4">
             <div>
-              <h2 className="text-md font-semibold">复制批次</h2>
+              <h2 className="text-sm font-semibold">复制批次</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 从封存清单准备初次计划，或沿原批次准备后续清单；审阅后再开始复制。仅复制合格子集，不执行切换或退役。
               </p>
@@ -547,7 +547,7 @@ function CopyReview({
   return (
     <div className="space-y-4 text-sm">
       <section className="rounded-md border border-border p-3">
-        <h3 className="text-md font-semibold">{item.target_name ?? "已登记目标"}</h3>
+        <h3 className="text-sm font-semibold">{item.target_name ?? "已登记目标"}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           第 {generation} 批{frozen ? " · 批次只读" : ""}
         </p>

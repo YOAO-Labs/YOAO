@@ -71,13 +71,13 @@ export function InstanceDetailSheet({
       <SheetContent className="w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-2xl">
         <SheetHeader className="border-b border-border">
           <div className="flex items-center gap-2">
-            <SheetTitle className="text-base">{member.name}</SheetTitle>
+            <SheetTitle className="text-sm">{member.name}</SheetTitle>
             <Badge variant="outline" className="mono">
               {member.traffic_state}
             </Badge>
             <CopyValueButton value={member.registry_id} kind="id" label="复制实例 ID" />
           </div>
-          <SheetDescription className="mono break-all text-2xs">
+          <SheetDescription className="mono break-all text-xs">
             {backend?.url ?? observe?.url ?? "—"}
           </SheetDescription>
         </SheetHeader>
@@ -94,7 +94,7 @@ export function InstanceDetailSheet({
                 compact={false}
               />
               {!projectId && (
-                <div className="text-2xs text-muted-foreground">
+                <div className="text-xs text-muted-foreground">
                   尚未启用到项目；全局健康检查和卸载可用，预热需先建立项目启用关系。
                 </div>
               )}
@@ -260,7 +260,7 @@ function GpuClaimBlock({ backend }: { backend: GlobalBackendItem }): ReactNode {
         )}
       </div>
       {(config.diagnostics?.length ?? 0) > 0 && (
-        <div className="flex flex-col gap-1 text-2xs text-muted-foreground">
+        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {config.diagnostics!.map((d, i) => (
             <span key={`${d.code}-${i}`}>
               <CopyableError message={d.message} />
@@ -378,26 +378,26 @@ function ResidencyDetail({
           {gpuLoaded === true ? "GPU 仍驻留" : gpuLoaded === false ? "GPU 空" : "GPU 驻留未知"}
         </Badge>
         {unmanaged && <Badge variant="warning">unmanaged</Badge>}
-        <span className="text-2xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {trusted ? "缓存 health（新鲜）" : "缓存 health（过期或未知）"}
         </span>
       </div>
       {!trusted && (
-        <div className="text-2xs text-status-caution">
+        <div className="text-xs text-status-caution">
           residency 证据已过期或来源未知，仅展示原始状态，不据此判断 GPU 空闲。
         </div>
       )}
       {residency.malformed && (
-        <div className="text-2xs text-status-caution">
+        <div className="text-xs text-status-caution">
           residency 含畸形字段，已安全归一化且不参与 GPU 空闲判断。
         </div>
       )}
       {trusted && residency.gpuLoaded === false && gpuLoaded !== false && !residency.malformed && (
-        <div className="text-2xs text-status-caution">
+        <div className="text-xs text-status-caution">
           gpu_loaded=false 缺少全 pool、builder 或 borrower 空闲证据，按未知处理。
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-3 text-2xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span>active {residency.activeRequests ?? "—"}</span>
         <span>builders {residency.builders ?? "—"}</span>
         <span>borrowers {residency.borrowers ?? "—"}</span>
@@ -410,7 +410,7 @@ function ResidencyDetail({
         )}
       </div>
       {residency.pools.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {residency.pools.map((p) => (
             <span key={p.id} className="mono">
               {p.id}:{" "}
@@ -461,7 +461,7 @@ function RawFieldsBlock({
   return (
     <ScrollArea
       as="pre"
-      className="mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-2xs text-muted-foreground"
+      className="mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground"
     >
       {JSON.stringify(raw, null, 2)}
     </ScrollArea>

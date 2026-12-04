@@ -32,7 +32,7 @@ export function TrainingDatasetSplitChart({
     >
       <figcaption>
         <h3 className="text-sm font-semibold">训练 / 验证划分</h3>
-        <p className="mt-1 text-2xs text-muted-foreground">按训练包图片项计数 · 点击分区查看样本</p>
+        <p className="mt-1 text-xs text-muted-foreground">按训练包图片项计数 · 点击分区查看样本</p>
       </figcaption>
       {total > 0 ? (
         <div className="mt-5 flex flex-wrap items-center justify-center gap-4">
@@ -69,7 +69,7 @@ export function TrainingDatasetSplitChart({
               y="54"
               textAnchor="middle"
               fill="var(--sc-foreground)"
-              className="text-xl font-semibold tabular-nums"
+              className="text-heading font-semibold tabular-nums"
             >
               {active ? splits[active].images : total}
             </text>
@@ -78,7 +78,7 @@ export function TrainingDatasetSplitChart({
               y="70"
               textAnchor="middle"
               fill="var(--sc-muted-foreground)"
-              className="text-micro"
+              className="text-xs"
             >
               {active === "train" ? "训练图片" : active === "val" ? "验证图片" : "冻结图片"}
             </text>
@@ -106,7 +106,7 @@ export function TrainingDatasetSplitChart({
                     {splits[split].images} 张 ·{" "}
                     {total ? ((splits[split].images / total) * 100).toFixed(1) : "0.0"}%
                   </span>
-                  <span className="mt-1 block text-2xs text-muted-foreground">
+                  <span className="mt-1 block text-xs text-muted-foreground">
                     {splits[split].instances ?? "未知"} 个实例
                   </span>
                 </span>
@@ -124,7 +124,7 @@ export function TrainingDatasetSplitChart({
         <p className="my-6 text-xs text-muted-foreground">没有入包图片。</p>
       )}
       {unknown > 0 && (
-        <p className="mt-3 text-2xs text-muted-foreground">
+        <p className="mt-3 text-xs text-muted-foreground">
           划分未知 {unknown} 张 · {((unknown / total) * 100).toFixed(1)}%；比例以全部 {total}{" "}
           张入包图片项为分母。
         </p>
@@ -155,7 +155,7 @@ export function TrainingDatasetClassChart({
   return (
     <figure aria-label="冻结类别数量图">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-2xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
+        <p className="text-xs text-muted-foreground">当前页前 10 类 · 按数量排序</p>
         <div className="flex flex-wrap gap-2">
           <SegmentedControl
             aria-label="类别图计数单位"
@@ -188,7 +188,7 @@ export function TrainingDatasetClassChart({
           </select>
         </div>
       </figcaption>
-      <div className="mt-3 flex gap-3 text-2xs text-muted-foreground">
+      <div className="mt-3 flex gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           <i className="size-2 rounded-sm bg-chart-1" />
           训练
@@ -239,7 +239,7 @@ export function TrainingDatasetClassChart({
       {!shown.length && (
         <p className="mt-4 text-xs text-muted-foreground">没有可展示的冻结类别。</p>
       )}
-      <p role="status" className="mt-3 min-h-8 text-2xs leading-relaxed text-muted-foreground">
+      <p role="status" className="mt-3 min-h-8 text-xs leading-relaxed text-muted-foreground">
         {hovered
           ? `${hovered.name}：训练 ${hovered[`train_${unit}`]} ${label} · 验证 ${hovered[`val_${unit}`]} ${label}。点击查看对应冻结图片。`
           : "悬停或聚焦查看分区数量，点击类别柱查看冻结样本；完整类别可继续翻页。"}

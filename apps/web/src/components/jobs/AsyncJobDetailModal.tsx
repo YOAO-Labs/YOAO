@@ -249,7 +249,7 @@ export function AsyncJobDetailModal({
           {renderContext?.(job)}
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="m-0 text-base font-semibold">
+              <h2 className="m-0 text-sm font-semibold">
                 {JOB_KIND_LABEL[job.kind] ?? "后台任务"}
               </h2>
               <p className="mb-0 mt-1 text-xs text-muted-foreground">

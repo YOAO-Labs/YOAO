@@ -37,7 +37,7 @@ export function EmployeeDashboard() {
         <PageHeader title={NAV.projects.label} description="查看分配的标注与质检任务" />
         <div className="rounded-lg border border-border bg-card px-6 py-15 text-center">
           <Icon name="folder" size={36} className="mx-auto mb-3 opacity-25" />
-          <h2 className="text-lg font-semibold">等待分配项目</h2>
+          <h2 className="text-heading font-semibold">等待分配项目</h2>
           <p className="mt-2 text-sm text-muted-foreground">
             你还没有加入任何项目，请联系项目负责人将你添加为标注员或质检员。
           </p>

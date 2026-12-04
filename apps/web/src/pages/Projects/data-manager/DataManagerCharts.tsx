@@ -110,7 +110,7 @@ export function DataManagerCharts({
     }),
     [],
   );
-  const tick = useMemo(() => ({ fontSize: 11, fill: muted }), [muted]);
+  const tick = useMemo(() => ({ fontSize: "var(--sc-text-xs)", fill: muted }), [muted]);
   const specs = useMemo<ChartSpec[]>(() => {
     if (scope === "tasks" && summary) {
       const base: ChartSpec[] = [
@@ -268,7 +268,7 @@ export function DataManagerCharts({
                           dataKey="value"
                           position="right"
                           fill={muted}
-                          fontSize={11}
+                          fontSize="var(--sc-text-xs)"
                           formatter={(value) => Number(value).toLocaleString()}
                         />
                       </Bar>

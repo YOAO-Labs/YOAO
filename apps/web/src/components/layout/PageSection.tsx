@@ -24,7 +24,7 @@ export function PageSection({
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id={headingId} className="text-md font-semibold">
+            <h2 id={headingId} className="text-sm font-semibold">
               {title}
             </h2>
             {badge}

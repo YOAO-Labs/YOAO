@@ -289,7 +289,7 @@ function InstanceToolbar({
           <button
             type="button"
             onClick={() => patchUrl({ instanceHealth: "all", instancePool: "" })}
-            className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           >
             清除条件
           </button>
@@ -353,7 +353,7 @@ function InstanceRow({
             </Badge>
           </div>
           <span
-            className="mono max-w-full truncate text-2xs text-muted-foreground"
+            className="mono max-w-full truncate text-xs text-muted-foreground"
             title={backend.url}
           >
             {backend.url}
@@ -389,13 +389,13 @@ function InstanceRow({
           {isSuperAdmin &&
             (claim ? (
               <span
-                className="mono text-2xs text-muted-foreground"
+                className="mono text-xs text-muted-foreground"
                 title={`${claim.gpu_resource_id} · ${claim.vram_budget_mb} MiB`}
               >
                 GPU {claim.gpu_resource_id}
               </span>
             ) : (
-              <span className="text-2xs text-muted-foreground">无 GPU 声明</span>
+              <span className="text-xs text-muted-foreground">无 GPU 声明</span>
             ))}
         </div>
       </TableCell>
@@ -962,7 +962,7 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
 function DetailRow({ label, children }: { label: string; children: ReactNode }): ReactNode {
   return (
     <div className="flex items-start justify-between gap-3">
-      <span className="w-24 flex-shrink-0 text-2xs text-muted-foreground">{label}</span>
+      <span className="w-24 flex-shrink-0 text-xs text-muted-foreground">{label}</span>
       <div className="min-w-0 flex-1 text-right">{children}</div>
     </div>
   );

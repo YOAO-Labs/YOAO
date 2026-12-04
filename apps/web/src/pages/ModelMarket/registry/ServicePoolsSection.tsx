@@ -253,7 +253,7 @@ export function ServicePoolsSection({
         <button
           type="button"
           onClick={() => patchUrl({ poolHealth: "all" })}
-          className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >
           清除条件
         </button>
@@ -514,7 +514,7 @@ function PoolRow({
             </div>
             <div className="flex items-center gap-2">
               {isSuperAdmin && (
-                <span className="text-2xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   策略 · {policyLabel(pool.routing_policy)}
                 </span>
               )}
@@ -611,13 +611,13 @@ function PoolStatusCell({
         <RuntimeStatusBadge axis="health" value={pool.status} prefix="健康" />
         <RuntimeStatusBadge axis="routing" value={effectiveRouting} prefix="路由" />
       </div>
-      <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
         <Badge variant="outline">mode · {routerMode}</Badge>
         {routerFreshness && <FreshnessIndicator source={routerFreshness} />}
         {topologyFreshness && <FreshnessIndicator source={topologyFreshness} />}
       </div>
       {pool.status_reason_codes.length > 0 && (
-        <div className="text-2xs text-muted-foreground">
+        <div className="text-xs text-muted-foreground">
           {statusToken.label} · {pool.status_reason_codes.join(", ")}
         </div>
       )}
@@ -674,7 +674,7 @@ function PoolMembersSubRows({
                   权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
                 </span>
                 {m.gpu_resource_id && scope.isSuperAdmin && (
-                  <span className="mono text-2xs text-muted-foreground" title={m.gpu_resource_id}>
+                  <span className="mono text-xs text-muted-foreground" title={m.gpu_resource_id}>
                     GPU · {m.gpu_resource_id}
                   </span>
                 )}

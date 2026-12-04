@@ -303,7 +303,7 @@ function DirectoryReferencePanelOwner({
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-md font-semibold">目录来源</h2>
+            <h2 className="text-sm font-semibold">目录来源</h2>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
               先扫描目录，再预检差异，核对后登记图片。
             </p>

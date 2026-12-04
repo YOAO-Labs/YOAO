@@ -44,13 +44,11 @@ export function RadialProgress({
       <div
         className={cn(
           "absolute inset-0 flex flex-col items-center justify-center font-semibold tabular-nums",
-          size > 80 ? "text-base" : "text-xs",
+          size > 80 ? "text-sm" : "text-xs",
         )}
       >
         <span>{Math.round(value)}</span>
-        {label && (
-          <span className="mt-px text-micro font-normal text-muted-foreground">{label}</span>
-        )}
+        {label && <span className="mt-px text-xs font-normal text-muted-foreground">{label}</span>}
       </div>
     </div>
   );

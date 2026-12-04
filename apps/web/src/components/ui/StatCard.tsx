@@ -34,7 +34,7 @@ export function StatCard({
         )}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-1.5">
-        <span className="break-words text-xl font-semibold tabular-nums sm:text-2xl">
+        <span className="break-words text-heading font-semibold tabular-nums">
           {typeof value === "number" ? value.toLocaleString() : value}
         </span>
         {trend !== undefined && (

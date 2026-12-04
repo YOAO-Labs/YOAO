@@ -79,7 +79,7 @@ function GroupEditor({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-muted-foreground">组合条件</span>
-        <span className="text-2xs text-muted-foreground">{nodeLabel(group, fields)}</span>
+        <span className="text-xs text-muted-foreground">{nodeLabel(group, fields)}</span>
         <FilterSelect
           className={cn(FIELD_CLASS, "w-36")}
           value={group.op}
@@ -163,7 +163,7 @@ function GroupEditor({
             className="grid gap-2 pt-2 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
           >
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-2xs text-muted-foreground">字段</span>
+              <span className="text-xs text-muted-foreground">字段</span>
               <FilterSelect
                 className={FIELD_CLASS}
                 value={node.field}
@@ -190,7 +190,7 @@ function GroupEditor({
               </FilterSelect>
             </div>
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-2xs text-muted-foreground">操作符</span>
+              <span className="text-xs text-muted-foreground">操作符</span>
               <FilterSelect
                 className={FIELD_CLASS}
                 value={node.op}
@@ -212,7 +212,7 @@ function GroupEditor({
               </FilterSelect>
             </div>
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-2xs text-muted-foreground">值</span>
+              <span className="text-xs text-muted-foreground">值</span>
               {field ? (
                 <FilterValueEditor
                   field={field}

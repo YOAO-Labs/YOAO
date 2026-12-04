@@ -13,7 +13,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-md font-medium tabular-nums">{children}</dd>
+      <dd className="mt-1 text-sm font-medium tabular-nums">{children}</dd>
     </div>
   );
 }

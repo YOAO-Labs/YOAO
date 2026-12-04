@@ -430,7 +430,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             </div>
             {resourcesQ.isLoading && <div className={HELP_CLASS}>正在读取 GPU 资源配置…</div>}
             {resourcesQ.isError && (
-              <div className="mt-1 text-2xs text-status-danger">
+              <div className="mt-1 text-xs text-status-danger">
                 GPU 资源配置加载失败：
                 <CopyableError message={(resourcesQ.error as Error).message} />
               </div>
@@ -483,13 +483,13 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
             </div>
           )}
           {projectedOversubscribed && (
-            <div className="text-2xs text-status-caution">
+            <div className="text-xs text-status-caution">
               保存后该卡静态预算合计预计为 {projectedClaimedBudget}{" "}
               MiB，超过可分配容量；这是允许驱逐的弹性超售告警，不会阻止保存。
             </div>
           )}
           {gpuDiagnostics.length > 0 && (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-2xs text-status-danger">
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-status-danger">
               {gpuDiagnostics.map((diagnostic, index) => (
                 <li key={`${diagnostic.code}-${diagnostic.field ?? ""}-${index}`}>
                   <CopyableError

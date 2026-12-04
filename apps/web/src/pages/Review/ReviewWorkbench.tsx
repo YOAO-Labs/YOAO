@@ -159,7 +159,7 @@ export function ReviewWorkbench({
             <span className="text-xs text-muted-foreground">{task?.file_name}</span>
             {task?.skip_reason && (
               <span
-                className="ml-1 rounded-sm border border-violet-500/30 bg-status-info-soft px-1.5 py-px text-2xs font-semibold uppercase tracking-[0.4px] text-status-info"
+                className="ml-1 rounded-sm border border-violet-500/30 bg-status-info-soft px-1.5 py-px text-xs font-semibold uppercase tracking-[0.4px] text-status-info"
                 data-testid="reviewer-skip-badge"
               >
                 SKIP

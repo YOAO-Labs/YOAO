@@ -123,7 +123,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
       className="mb-5 rounded-lg border border-border bg-card p-4 text-sm"
     >
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-md font-semibold">来源诊断</h2>
+        <h2 className="text-sm font-semibold">来源诊断</h2>
         {locationId && (
           <Button
             ref={refreshRef}

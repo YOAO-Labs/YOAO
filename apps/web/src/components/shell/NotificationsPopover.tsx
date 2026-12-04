@@ -602,7 +602,7 @@ function NotificationsPanel({
       <div className={`${SHELL_POPOVER_HEADER_CLASS} justify-between`}>
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-semibold">通知{unread > 0 ? ` · ${unread} 未读` : ""}</span>
-          <span className="truncate text-2xs workbench:text-xs font-normal text-muted-foreground">
+          <span className="truncate text-xs workbench:text-xs font-normal text-muted-foreground">
             仅显示已加载通知
           </span>
         </div>
@@ -680,7 +680,7 @@ function NotificationsPanel({
             if (groupItems.length === 0) return null;
             return (
               <section key={groupKey} className="border-b border-border last:border-b-0">
-                <div className="sticky top-0 z-local-1 border-b border-border bg-popover px-3.5 py-1.5 text-2xs workbench:text-sm font-semibold text-muted-foreground">
+                <div className="sticky top-0 z-local-1 border-b border-border bg-popover px-3.5 py-1.5 text-xs workbench:text-sm font-semibold text-muted-foreground">
                   {GROUP_LABELS[groupKey]}
                 </div>
                 {groupItems.map((item) => (

@@ -79,7 +79,7 @@ function AlertDialogTitle({
   return (
     <Title
       className={cn(
-        "text-lg font-semibold workbench:text-md sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
+        "text-heading font-semibold sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
         className,
       )}
       {...props}

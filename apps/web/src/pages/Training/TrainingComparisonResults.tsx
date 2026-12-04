@@ -150,7 +150,7 @@ export function TrainingComparisonResults({
           })}
         </div>
         <section aria-label="本次执行进度与耗时">
-          <h2 className="mb-3 text-md font-semibold">本次执行进度与耗时</h2>
+          <h2 className="mb-3 text-sm font-semibold">本次执行进度与耗时</h2>
           <div className={`grid gap-3 ${columns}`}>
             {experiments.map((e) => {
               const points = comparisonPoints(e),
@@ -200,7 +200,7 @@ export function TrainingComparisonResults({
           </p>
         </section>
         <section aria-label="分类别最终评估">
-          <h2 className="mb-3 text-md font-semibold">分类别最终评估</h2>
+          <h2 className="mb-3 text-sm font-semibold">分类别最终评估</h2>
           <div className="grid items-start gap-3 lg:grid-cols-2">
             {experiments.map((e) => (
               <article
@@ -268,7 +268,7 @@ export function TrainingComparisonResults({
       </TabsContent>
       <TabsContent value="inputs" className="mt-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-md font-semibold">冻结输入差异</h2>
+          <h2 className="text-sm font-semibold">冻结输入差异</h2>
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
@@ -315,7 +315,7 @@ export function TrainingComparisonResults({
                         {value}
                       </ScrollArea>
                       {row.origins[index] && (
-                        <p className="mt-1 text-2xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-muted-foreground">
                           来源：{row.origins[index]}
                         </p>
                       )}

@@ -87,13 +87,13 @@ export function TrainingQueuePanel({
                 <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", color)} />
                 {label}
               </dt>
-              <dd className="mt-2 font-sans text-stat font-semibold tabular-nums tracking-tight">
+              <dd className="mt-2 font-sans text-heading font-semibold tabular-nums tracking-tight">
                 {count ?? "—"}
               </dd>
             </div>
           ))}
         </dl>
-        <p className="my-3 flex items-start gap-1.5 text-2xs leading-relaxed text-muted-foreground">
+        <p className="my-3 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
           <Server aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
           统计覆盖当前管理范围，并随训练器筛选更新；失联与停止中的实验仍可能占用资源。
         </p>
@@ -106,7 +106,7 @@ export function TrainingQueuePanel({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden text-2xs text-muted-foreground sm:block">每 3 秒自动更新</span>
+            <span className="hidden text-xs text-muted-foreground sm:block">每 3 秒自动更新</span>
             <Button
               size="xs"
               variant="ghost"
@@ -161,7 +161,7 @@ export function TrainingQueuePanel({
             <div
               aria-hidden="true"
               className={cn(
-                "hidden items-center gap-5 border-b border-border bg-muted/30 px-5 py-2.5 text-2xs text-muted-foreground lg:grid",
+                "hidden items-center gap-5 border-b border-border bg-muted/30 px-5 py-2.5 text-xs text-muted-foreground lg:grid",
                 columns,
               )}
             >
@@ -204,7 +204,7 @@ export function TrainingQueuePanel({
                           {project_display_id && `${project_display_id} · `}
                           {project_name}
                         </p>
-                        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+                        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                           <span className="font-medium text-foreground/80">{runFramework}</span>
                           <span aria-hidden="true">/</span>
                           <span>{trainingTaskLabel(run.task ?? trainingTaskOf(run.config))}</span>
@@ -222,7 +222,7 @@ export function TrainingQueuePanel({
                             : (trainingStatusLabels[run.status] ?? run.status)}
                         </Badge>
                         {run.status === "lost" && (
-                          <p className="mt-1 text-2xs text-muted-foreground">等待恢复</p>
+                          <p className="mt-1 text-xs text-muted-foreground">等待恢复</p>
                         )}
                       </div>
                       <div className="order-4 col-span-2 min-w-0 sm:order-3 sm:col-span-1 lg:order-none">
@@ -235,7 +235,7 @@ export function TrainingQueuePanel({
                             aria-valuenow={Math.min(progress.total, Math.max(0, progress.epoch))}
                             aria-valuetext={`${progress.epoch} / ${progress.total} 轮`}
                           >
-                            <div className="mb-2 flex items-center justify-between gap-2 text-2xs">
+                            <div className="mb-2 flex items-center justify-between gap-2 text-xs">
                               <span className="font-mono tabular-nums">
                                 {progress.epoch}{" "}
                                 <span className="text-muted-foreground">/ {progress.total} 轮</span>
@@ -268,7 +268,7 @@ export function TrainingQueuePanel({
                             ? new Date(run.created_at).toLocaleString("zh-CN")
                             : undefined
                         }
-                        className="order-3 justify-self-end text-2xs tabular-nums text-muted-foreground sm:order-4 sm:justify-self-start lg:order-none"
+                        className="order-3 justify-self-end text-xs tabular-nums text-muted-foreground sm:order-4 sm:justify-self-start lg:order-none"
                       >
                         <span className="mr-1 lg:hidden">创建于</span>
                         {createdLabel(run.created_at)}

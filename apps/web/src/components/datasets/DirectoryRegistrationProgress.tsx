@@ -168,7 +168,7 @@ export function DirectoryRegistrationProgress({
       className="rounded-lg border border-border bg-card p-4 text-sm"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-md font-semibold">预检与登记</h2>
+        <h2 className="text-sm font-semibold">预检与登记</h2>
         {!run && !registration.isPending && !registration.error && (
           <Button
             size="sm"

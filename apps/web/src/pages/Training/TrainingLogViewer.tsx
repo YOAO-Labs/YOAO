@@ -220,7 +220,7 @@ export function TrainingLogViewer({
             if (element.scrollHeight - element.scrollTop - element.clientHeight > 32)
               setFollowing(false);
           }}
-          className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-muted p-3 font-mono text-2xs leading-relaxed"
+          className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-muted p-3 font-mono text-xs leading-relaxed"
         >
           {window?.items.map((item) => (
             <span key={item.sequence} data-sequence={item.sequence}>
@@ -229,7 +229,7 @@ export function TrainingLogViewer({
           ))}
         </ScrollArea>
       )}
-      <p className="text-2xs text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         仅保留近期最多 512
         个日志块。URL、凭据和主机路径在保存前脱敏，超长行会整体省略。关闭跟随可阅读较早内容。
       </p>

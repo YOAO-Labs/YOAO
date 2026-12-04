@@ -20,14 +20,14 @@
 
 .title {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: var(--sc-text-heading);
   font-weight: 600;
   color: var(--sc-foreground);
 }
 
 .description {
   margin: 0 0 16px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   line-height: 1.6;
   color: var(--sc-muted-foreground);
 }

@@ -23,7 +23,7 @@
 }
 .health-services th {
   padding: 0.5rem 0.75rem;
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
   font-weight: 500;
   text-align: start;
 }
@@ -86,7 +86,7 @@
 }
 .health-facts dt {
   color: var(--sc-muted-foreground);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 .health-facts dd {
   overflow-wrap: anywhere;
@@ -113,7 +113,7 @@
 }
 @container health-stage (max-width: 34rem) {
   .health-host-select {
-    font-size: 1rem;
+    font-size: var(--sc-text-sm);
   }
   .health-name-column {
     width: 34%;

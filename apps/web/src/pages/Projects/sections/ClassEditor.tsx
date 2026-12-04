@@ -252,7 +252,7 @@ export function ClassEditor({
                 )}
                 {linked ? (
                   <span
-                    className="inline-flex h-6 w-[60px] items-center justify-center rounded-[3px] border border-dashed border-border text-2xs text-muted-foreground"
+                    className="inline-flex h-6 w-[60px] items-center justify-center rounded-[3px] border border-dashed border-border text-xs text-muted-foreground"
                     title="颜色继承自链接的工具单位类"
                   >
                     继承

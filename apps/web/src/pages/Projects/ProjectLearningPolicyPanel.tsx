@@ -640,10 +640,10 @@ function ProjectLearningPolicyContent({
                 ["冷却时间", currentConfig?.cooldown_minutes, "分钟"],
               ].map(([label, value, unit]) => (
                 <div key={String(label)}>
-                  <dt className="text-2xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 font-sans text-md font-semibold tabular-nums">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-1 font-sans text-sm font-semibold tabular-nums">
                     {value ?? "—"}
-                    <span className="ml-1 text-2xs font-normal text-muted-foreground">{unit}</span>
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">{unit}</span>
                   </dd>
                 </div>
               ))}

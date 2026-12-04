@@ -10,7 +10,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-md font-medium tabular-nums">{value}</dd>
+      <dd className="mt-1 text-sm font-medium tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -54,7 +54,7 @@ export function ResourceMachines({ frames }: { frames: readonly Frame[] }) {
             <section key={m.id ?? ""} aria-label={m.id ?? "宿主机未确认"}>
               <div className="flex flex-wrap items-center gap-2">
                 <Server size={16} aria-hidden="true" />
-                <h3 className="min-w-0 break-all text-md font-semibold">
+                <h3 className="min-w-0 break-all text-sm font-semibold">
                   {m.id ?? "宿主机未确认"}
                 </h3>
                 <span className="text-xs text-muted-foreground">{m.services.length} 个服务</span>

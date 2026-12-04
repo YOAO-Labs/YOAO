@@ -380,7 +380,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
       {backLink}
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">{ds.name}</h1>
+          <h1 className="text-heading font-semibold">{ds.name}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {ds.description || "管理样本、来源与项目使用"}
           </p>
@@ -417,7 +417,7 @@ function DatasetDetailContent({ ds, backLink }: { ds: DatasetResponse; backLink:
           aria-label="数据集归档状态"
           className="mb-4 rounded-lg border border-border bg-muted p-4 text-sm"
         >
-          <h2 className="text-md font-semibold">数据集已归档</h2>
+          <h2 className="text-sm font-semibold">数据集已归档</h2>
           <p className="mt-2 leading-relaxed">
             样本、来源历史、已有项目任务、标注和冻结版本均保留。数据集的新接入、修改、关联和新训练冻结已停止；已有任务继续按当前项目权限使用。
           </p>

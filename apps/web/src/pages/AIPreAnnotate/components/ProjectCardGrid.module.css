@@ -1,7 +1,7 @@
 .loadingState {
   padding: 24px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   text-align: center;
 }
 
@@ -53,7 +53,7 @@
 
 .projectName {
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -62,7 +62,7 @@
 .projectMeta {
   margin-top: 2px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .backendRow {
@@ -81,7 +81,7 @@
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--sc-muted);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 
 .backendReady {
@@ -110,7 +110,7 @@
 .concurrencyText,
 .lastJobText {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .lastJobText {
@@ -120,7 +120,7 @@
 .statsRow {
   display: flex;
   gap: 14px;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .stat {
@@ -150,11 +150,11 @@
 
 .emptyTitle {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .emptyHint {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 @media (max-width: 640px) {

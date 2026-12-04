@@ -44,7 +44,7 @@ export function Trend<T>({
     <figure className="min-w-0" aria-label={`${label}趋势`}>
       <figcaption>
         <span className="block text-xs text-muted-foreground">{label}</span>
-        <span className="mt-1 block text-md font-semibold tabular-nums">
+        <span className="mt-1 block text-sm font-semibold tabular-nums">
           {latest == null
             ? "未上报"
             : capacity && ceiling != null

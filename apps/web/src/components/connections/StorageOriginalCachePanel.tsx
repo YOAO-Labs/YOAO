@@ -79,7 +79,7 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
   const usage = denied ? undefined : query.data;
   return (
     <section aria-label="完整原图缓存" className="my-4 rounded-lg border border-border bg-card p-4">
-      <h3 className="mb-3 text-md font-semibold">完整原图缓存</h3>
+      <h3 className="mb-3 text-sm font-semibold">完整原图缓存</h3>
       {!denied && (
         <>
           <StorageCacheFields

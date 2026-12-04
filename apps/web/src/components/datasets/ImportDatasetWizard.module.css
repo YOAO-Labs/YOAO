@@ -22,7 +22,7 @@
   width: 24px;
   height: 24px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 600;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
@@ -42,7 +42,7 @@
 .stepLabel {
   margin-left: 8px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 500;
 }
 
@@ -84,7 +84,7 @@
   display: block;
   margin-bottom: 6px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 500;
 }
 
@@ -94,7 +94,7 @@
   flex-direction: column;
   gap: 4px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .fieldWide {
@@ -108,7 +108,7 @@
   padding: 8px 11px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   background: var(--sc-muted);
   border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
@@ -151,7 +151,7 @@
 .dropTitle {
   margin-bottom: 4px;
   color: var(--sc-foreground);
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
 }
 
 .dropHint,
@@ -161,7 +161,7 @@
 }
 
 .dropHint {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .hiddenInput {
@@ -186,7 +186,7 @@
   gap: 6px;
   min-height: 33px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .inlineCreateHeader {
@@ -212,7 +212,7 @@
   justify-content: space-between;
   padding: 8px 12px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   border-bottom: 1px solid var(--sc-border);
 }
 
@@ -226,7 +226,7 @@
 
 .fileRow {
   padding: 6px 12px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .fileRow:not(:last-child),
@@ -242,11 +242,11 @@
 }
 
 .mutedSmall {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .mutedMedium {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .iconButton {
@@ -260,7 +260,7 @@
 .summaryPanel,
 .zipSummary {
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
@@ -273,7 +273,7 @@
 .summaryPanel {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   background: var(--sc-muted);
 }
 
@@ -288,7 +288,7 @@
 
 .progressItem {
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .successIcon {
@@ -327,7 +327,7 @@
 .errorMessage {
   margin-top: 3px;
   color: var(--sc-destructive);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .actions,
@@ -351,7 +351,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .zipProgressLabel {
@@ -359,7 +359,7 @@
   justify-content: space-between;
   margin-bottom: 4px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .errorDetails {
@@ -368,7 +368,7 @@
 
 .errorSummary {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
 }
 
@@ -376,7 +376,7 @@
   max-height: 160px;
   margin-top: 6px;
   overflow: auto;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .errorRow {
@@ -392,7 +392,7 @@
 .zipError {
   padding: 10px 12px;
   color: var(--sc-destructive);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   background: color-mix(in srgb, var(--sc-destructive) 14%, transparent);
   border: 1px solid var(--sc-destructive);
   border-radius: var(--radius-md);
@@ -401,7 +401,7 @@
 .connectionJobHint {
   padding: 10px 12px;
   color: var(--sc-muted-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);

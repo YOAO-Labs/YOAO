@@ -284,17 +284,17 @@ function GpuResourceRow({
                 label="复制 GPU 资源 ID"
               />
             </div>
-            <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span>节点 · {resource.node_id}</span>
             </div>
-            <div className="text-2xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
               配置 · {resource.configured_mode ?? "未配置"}
             </div>
           </div>
         </TableCell>
         <TableCell>
           <div className="flex w-36 flex-col gap-1">
-            <div className="flex items-center justify-between text-2xs text-muted-foreground">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span className="mono">{claimed.toLocaleString()} MiB</span>
               <span>{staticPct != null ? `${Math.round(staticPct)}%` : "预算未知"}</span>
             </div>
@@ -305,19 +305,19 @@ function GpuResourceRow({
                 className={staticPct > 100 ? "bg-status-caution-soft" : undefined}
               />
             ) : null}
-            <span className="text-2xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {budgetKnown ? `预算 ${allocatable.toLocaleString()} MiB · ` : ""}
               {resource.claimed_backend_count} 个模型服务实例
             </span>
             {staticPct != null && staticPct > 100 && (
-              <span className="text-2xs text-status-caution">弹性超售</span>
+              <span className="text-xs text-status-caution">弹性超售</span>
             )}
           </div>
         </TableCell>
         <TableCell>
           {committed != null && runtimePct != null ? (
             <div className="flex w-36 flex-col gap-1">
-              <div className="flex items-center justify-between text-2xs text-muted-foreground">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span className="mono">{committed.toLocaleString()} MiB</span>
                 <span>{Math.round(runtimePct)}%</span>
               </div>
@@ -326,14 +326,14 @@ function GpuResourceRow({
           ) : committed != null ? (
             <div className="flex flex-col gap-0.5">
               <span className="mono text-xs">{committed.toLocaleString()} MiB</span>
-              <span className="text-2xs text-muted-foreground">预算未知，无法计算占用</span>
+              <span className="text-xs text-muted-foreground">预算未知，无法计算占用</span>
             </div>
           ) : (
             <NullCell>未上报</NullCell>
           )}
         </TableCell>
         <TableCell>
-          <div className="flex flex-col gap-0.5 text-2xs text-muted-foreground">
+          <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
             <span>GPU 资源等待队列 · {fmtQueue(resource.runtime?.card_queue_count)}</span>
             <span>实例等待队列 · {fmtQueue(resource.runtime?.backend_queue_count)}</span>
             <span>
@@ -351,7 +351,7 @@ function GpuResourceRow({
             <Badge variant="outline" className="w-fit">
               {resource.desired_mode}
             </Badge>
-            <span className="text-2xs text-muted-foreground">→ {resource.effective_mode}</span>
+            <span className="text-xs text-muted-foreground">→ {resource.effective_mode}</span>
           </div>
         </TableCell>
         <TableCell>
@@ -393,13 +393,13 @@ function AffectedInstancesSubRow({
   }
   return (
     <div className="flex flex-col gap-1 py-2">
-      <div className="text-2xs text-muted-foreground">受影响实例（{instances.length}）</div>
+      <div className="text-xs text-muted-foreground">受影响实例（{instances.length}）</div>
       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
         {instances.map((it) => (
           <li key={it.registry_id} className="flex items-center gap-2">
             <Icon name="bot" size={11} className="text-muted-foreground" />
             <span className="font-medium">{it.name}</span>
-            <span className="text-2xs text-muted-foreground">服务池 · {it.pool_name}</span>
+            <span className="text-xs text-muted-foreground">服务池 · {it.pool_name}</span>
           </li>
         ))}
       </ul>

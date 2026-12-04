@@ -34,7 +34,7 @@ export function VerifyEmailPage() {
           <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
             <Icon name="lock" size={16} />
           </div>
-          <span className="text-lg font-semibold">邮箱验证</span>
+          <span className="text-heading font-semibold">邮箱验证</span>
         </div>
 
         <div className="px-8 py-7 text-center">

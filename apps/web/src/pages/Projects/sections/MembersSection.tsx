@@ -112,7 +112,7 @@ export function MembersSection({ project }: { project: ProjectResponse }) {
                         >
                           {PROJECT_ROLE_LABELS[m.role as ProjectRole] ?? m.role}
                         </Badge>
-                        <span className="mt-1 block text-2xs text-muted-foreground">
+                        <span className="mt-1 block text-xs text-muted-foreground">
                           {ROLE_LABELS[m.platform_role as PlatformRole] ?? m.platform_role}
                         </span>
                       </td>

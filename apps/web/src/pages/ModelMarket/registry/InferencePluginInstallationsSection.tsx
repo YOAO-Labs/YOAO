@@ -977,7 +977,7 @@ function PluginInstallationDetailModal({
         )}
 
         <section className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
-          <h3 className="m-0 text-md font-semibold text-foreground">清单与身份</h3>
+          <h3 className="m-0 text-sm font-semibold text-foreground">清单与身份</h3>
           <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 text-sm max-sm:grid-cols-1">
             <DetailField
               label="插件 ID"
@@ -1066,7 +1066,7 @@ function PluginInstallationDetailModal({
         </section>
 
         <section className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
-          <h3 className="m-0 text-md font-semibold text-foreground">资源与仲裁绑定</h3>
+          <h3 className="m-0 text-sm font-semibold text-foreground">资源与仲裁绑定</h3>
           <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 text-sm max-sm:grid-cols-1">
             <DetailField label="计算设备" value={summary.device.toUpperCase()} />
             <DetailField
@@ -1103,7 +1103,7 @@ function PluginInstallationDetailModal({
         </section>
 
         <section className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
-          <h3 className="m-0 text-md font-semibold text-foreground">已批准能力与模型拓扑</h3>
+          <h3 className="m-0 text-sm font-semibold text-foreground">已批准能力与模型拓扑</h3>
           <div>
             <div className="mb-1 text-xs font-medium text-muted-foreground">已批准能力</div>
             <div className="flex flex-wrap gap-1.5">
@@ -1194,7 +1194,7 @@ function PluginInstallationDetailModal({
         <section className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="m-0 text-md font-semibold text-foreground">只读实时探活</h3>
+              <h3 className="m-0 text-sm font-semibold text-foreground">只读实时探活</h3>
               <p className="m-0 mt-0.5 text-xs text-muted-foreground">
                 只读请求端点 /health 与 /setup，绝不改写已冻结的安装清单与审批状态。
               </p>

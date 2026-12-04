@@ -263,7 +263,7 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
         <ArrowLeft size={14} />
         返回选样轮次
       </Link>
-      <h1 className="mb-2 mt-4 text-xl font-semibold">新建人工选样轮次</h1>
+      <h1 className="mb-2 mt-4 text-heading font-semibold">新建人工选样轮次</h1>
       <p className="mb-5 text-sm text-muted-foreground">
         固定一个模型，从未分派图片中提出人工标注建议，并保留等量随机对照。接纳后仍须正常分派、标注与审核。
       </p>

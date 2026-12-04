@@ -40,7 +40,7 @@ export function TrainingComparisonMetricTable({
   );
   return (
     <section aria-labelledby={`${source}-metrics-title`}>
-      <h2 id={`${source}-metrics-title`} className="text-md font-semibold">
+      <h2 id={`${source}-metrics-title`} className="text-sm font-semibold">
         {source === "best" ? "最佳权重最终评估" : "最近上报轮次指标"} · {label}
       </h2>
       <p className="mb-3 mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -65,7 +65,7 @@ export function TrainingComparisonMetricTable({
                   <span className="block">
                     {e.run?.name ?? "不可用实验"} · 执行 #{e.attempt?.ordinal ?? "?"}
                   </span>
-                  <span className="mt-1 block text-2xs font-normal text-muted-foreground">
+                  <span className="mt-1 block text-xs font-normal text-muted-foreground">
                     {source === "best"
                       ? e.report?.descriptor?.candidate.best_epoch != null
                         ? `最佳轮次 · 第 ${e.report.descriptor.candidate.best_epoch} 轮`
@@ -102,7 +102,7 @@ export function TrainingComparisonMetricTable({
                         {rank && (
                           <span
                             className={cn(
-                              "mt-1 block text-2xs",
+                              "mt-1 block text-xs",
                               rank.best ? "font-medium text-primary" : "text-status-positive",
                             )}
                           >

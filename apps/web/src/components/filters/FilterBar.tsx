@@ -147,7 +147,7 @@ export function FilterBar({
           <CommandList render={<ScrollArea />} className="max-h-80 overflow-y-auto">
             {groupedFields.map(([group, items]) => (
               <CommandGroup key={group} className="mb-2 last:mb-0">
-                <CommandGroupLabel className="px-2 py-1 text-2xs font-medium text-muted-foreground">
+                <CommandGroupLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
                   {group}
                 </CommandGroupLabel>
                 {items.map((field) => (
@@ -158,7 +158,7 @@ export function FilterBar({
                     className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-left text-sm font-normal text-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                   >
                     <span>{field.label}</span>
-                    <span className="truncate font-mono text-2xs text-muted-foreground">
+                    <span className="truncate font-mono text-xs text-muted-foreground">
                       {field.key}
                     </span>
                   </CommandItem>

@@ -1,12 +1,5 @@
 import type { CSSProperties } from "react";
 
-export const FS_XS = 11;
-export const FS_SM = 12;
-export const FS_MD = 13;
-export const FS_LG = 16;
-export const FS_XL = 20;
-export const FS_HUGE = 24;
-
 export const PAGE_PADDING_X = 28;
 export const PAGE_PADDING_Y = 20;
 export const CARD_PADDING = 16;
@@ -21,7 +14,7 @@ export const HISTORY_PAGE_SIZE = 20;
 
 export const labelStyle: CSSProperties = {
   display: "block",
-  fontSize: FS_SM,
+  fontSize: "var(--sc-text-xs)",
   fontWeight: 600,
   marginBottom: 6,
   color: "var(--sc-foreground)",
@@ -31,7 +24,7 @@ export const selectStyle: CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
   padding: "6px 10px",
-  fontSize: FS_MD,
+  fontSize: "var(--sc-text-sm)",
   background: "var(--sc-muted)",
   border: "1px solid var(--sc-border)",
   borderRadius: "var(--radius-sm)",
@@ -42,7 +35,7 @@ export const selectStyle: CSSProperties = {
 export const cardHeaderStyle: CSSProperties = {
   padding: `${CARD_HEADER_PADDING_Y}px ${CARD_HEADER_PADDING_X}px`,
   borderBottom: "1px solid var(--sc-border)",
-  fontSize: FS_MD,
+  fontSize: "var(--sc-text-sm)",
   fontWeight: 600,
   display: "flex",
   alignItems: "center",
@@ -58,13 +51,13 @@ export const cardBodyStyle: CSSProperties = {
 };
 
 export const helperTextStyle: CSSProperties = {
-  fontSize: FS_XS,
+  fontSize: "var(--sc-text-xs)",
   color: "var(--sc-muted-foreground)",
   marginTop: 4,
 };
 
 export const aliasChipStyle: CSSProperties = {
-  fontSize: FS_XS,
+  fontSize: "var(--sc-text-xs)",
   padding: "3px 9px",
   background: "color-mix(in srgb, var(--sc-chart-4) 14%, transparent)",
   border: "1px solid var(--sc-border)",

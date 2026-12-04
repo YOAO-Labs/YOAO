@@ -203,7 +203,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                   />
                   <UserAvatar user={user} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{user.name}</span>
-                  <span className="text-2xs text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role}
                   </span>
                 </label>

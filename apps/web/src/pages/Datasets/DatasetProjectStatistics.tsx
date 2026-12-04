@@ -56,7 +56,7 @@ export function DatasetProjectStatistics({
 
   return (
     <section aria-label="项目标签统计" className="rounded-lg border border-border bg-card p-4">
-      <h2 className="text-md font-medium">项目标签统计</h2>
+      <h2 className="text-sm font-medium">项目标签统计</h2>
       {(projects.length > 0 || invalidSelection) && (
         <div className="mt-3 grid max-w-md gap-2">
           <label htmlFor={selectId} className="text-sm">

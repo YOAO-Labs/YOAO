@@ -152,7 +152,7 @@ export function RuntimeObservePanel(): React.ReactElement {
         <section aria-labelledby="runtime-observe-title" className="space-y-3">
           <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 id="runtime-observe-title" className="text-md font-semibold">
+              <h2 id="runtime-observe-title" className="text-sm font-semibold">
                 运行时观测
               </h2>
               <p className="mt-0.5 max-w-2xl text-pretty text-xs text-muted-foreground">
@@ -261,7 +261,7 @@ function RuntimeSummaryBand({
           <span className="text-status-positive">{routable}</span>
           <span className="text-muted-foreground"> / {memberCount}</span>
         </span>
-        <span className="text-2xs text-muted-foreground">{poolCount} 个服务池</span>
+        <span className="text-xs text-muted-foreground">{poolCount} 个服务池</span>
       </span>
       <span className="inline-flex items-center gap-1.5">
         <span className="text-muted-foreground">需关注服务池</span>
@@ -270,7 +270,7 @@ function RuntimeSummaryBand({
         >
           {attentionPools}
         </span>
-        <span className="text-2xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {attentionPools > 0 ? "健康状态非正常" : "当前无异常"}
         </span>
       </span>
@@ -284,7 +284,7 @@ function RuntimeSummaryBand({
           <span className="font-medium">未上报</span>
         )}
         {envOnlyCount > 0 && (
-          <span className="text-2xs text-status-caution">{envOnlyCount} 个容器未纳管</span>
+          <span className="text-xs text-status-caution">{envOnlyCount} 个容器未纳管</span>
         )}
       </span>
     </div>
@@ -356,7 +356,7 @@ function DataSourceRegion({
           <ChevronRight className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
         )}
         <span className="font-medium text-foreground">数据来源</span>
-        <span className="text-2xs">更新于 {observedAt}</span>
+        <span className="text-xs">更新于 {observedAt}</span>
         <Badge variant={topology.partial ? "warning" : "success"}>
           {topology.partial ? "部分可用" : "数据完整"}
         </Badge>
@@ -389,20 +389,20 @@ function DataSourceRegion({
           )}
           <div className="flex flex-wrap gap-1.5">
             {topology.sources.length === 0 && (
-              <span className="text-2xs text-muted-foreground">无来源新鲜度信息</span>
+              <span className="text-xs text-muted-foreground">无来源新鲜度信息</span>
             )}
             {topology.sources.map((s) => (
               <FreshnessIndicator key={s.name} source={s} />
             ))}
           </div>
           {!topology.partial && snapshotError && (
-            <div className="text-2xs text-status-danger">
+            <div className="text-xs text-status-danger">
               runtime-snapshot：
               <CopyableError message={snapshotError} />
             </div>
           )}
           {!topology.partial && observeError && (
-            <div className="text-2xs text-status-danger">
+            <div className="text-xs text-status-danger">
               observe：
               <CopyableError message={observeError} />
             </div>
@@ -450,7 +450,7 @@ function EnvOnlySection({
           <ChevronDown className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
         )}
         <span>未纳管容器（{targets.length}）</span>
-        <span className="text-2xs font-normal">来自 ML_BACKEND_OBSERVE_URLS，未注册到全局表</span>
+        <span className="text-xs font-normal">来自 ML_BACKEND_OBSERVE_URLS，未注册到全局表</span>
       </button>
       {!collapsed && (
         <div className={listStyles.surface}>

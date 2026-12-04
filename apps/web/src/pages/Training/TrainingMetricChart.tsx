@@ -77,13 +77,13 @@ export function TrainingMetricChart({
                   type="number"
                   domain={["dataMin", "dataMax"]}
                   allowDecimals={false}
-                  tick={{ fill: "var(--sc-muted-foreground)", fontSize: 11 }}
+                  tick={{ fill: "var(--sc-muted-foreground)", fontSize: "var(--sc-text-xs)" }}
                   tickLine={false}
                   axisLine={false}
                 />
                 <YAxis
                   domain={domain ?? (title === "验证表现" ? [0, 1] : [0, "auto"])}
-                  tick={{ fill: "var(--sc-muted-foreground)", fontSize: 11 }}
+                  tick={{ fill: "var(--sc-muted-foreground)", fontSize: "var(--sc-text-xs)" }}
                   tickLine={false}
                   axisLine={false}
                   width={60}
@@ -122,7 +122,7 @@ export function TrainingMetricChart({
               </LineChart>
             </ResponsiveContainer>
           </div>
-          <p className="mt-1 text-center text-2xs text-muted-foreground">{xLabel}</p>
+          <p className="mt-1 text-center text-xs text-muted-foreground">{xLabel}</p>
         </>
       )}
     </section>

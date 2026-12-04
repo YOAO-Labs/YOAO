@@ -36,7 +36,7 @@ export function PageHeader({ title, description, meta, actions, notice }: PageHe
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold">{title}</h1>
+          <h1 className="text-heading font-semibold">{title}</h1>
           {meta}
         </div>
         <p data-slot="page-description" className="mt-1 text-sm text-muted-foreground">

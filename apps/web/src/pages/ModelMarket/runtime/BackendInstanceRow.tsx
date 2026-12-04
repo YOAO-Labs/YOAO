@@ -68,7 +68,7 @@ export function BackendInstanceRow({
               </h5>
               <RuntimeStatusBadge axis="routing" value={member.routing} />
               {member.weight != null && <Badge variant="outline">权重 {member.weight}</Badge>}
-              <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 并发
                 <span className="font-medium text-foreground tabular-nums">
                   {runtime?.route_inflight == null ? "—" : runtime.route_inflight}
@@ -76,13 +76,13 @@ export function BackendInstanceRow({
                 <span aria-hidden="true">/</span>
                 <span>未声明</span>
               </span>
-              <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 驻留
                 <ResidencyInline backend={backend} observe={observe} />
               </span>
               {!hasWindowMetrics && <Badge variant="outline">{NO_METRICS_LABEL}</Badge>}
             </div>
-            <div className="mt-1 truncate font-mono text-2xs text-muted-foreground" title={url}>
+            <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={url}>
               {url}
             </div>
           </div>
@@ -155,7 +155,7 @@ export function BackendInstanceRow({
           </Badge>
         )}
         {runtime?.circuit_open && <Badge variant="danger">熔断</Badge>}
-        <span className="ml-auto text-2xs text-muted-foreground">
+        <span className="ml-auto text-xs text-muted-foreground">
           最近探活 {formatShortTime(backend?.last_checked_at ?? null)}
         </span>
       </div>
@@ -254,9 +254,9 @@ function InstanceMetric({
         aria-hidden="true"
       />
       <div className="min-w-0">
-        <div className="text-2xs text-muted-foreground">{label}</div>
+        <div className="text-xs text-muted-foreground">{label}</div>
         <div className="mt-0.5 truncate text-xs font-semibold tabular-nums">{value}</div>
-        <div className="truncate text-2xs text-muted-foreground" title={detail}>
+        <div className="truncate text-xs text-muted-foreground" title={detail}>
           {detail}
         </div>
       </div>

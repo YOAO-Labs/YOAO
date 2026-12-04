@@ -93,7 +93,7 @@ export function ModelClassBindings({
         仅未绑定（{nativeClasses.length - boundCount}）
       </label>
       <div className="overflow-hidden rounded-md border border-border">
-        <div className="grid grid-cols-2 gap-2 border-b border-border bg-muted px-2 py-1.5 text-2xs text-foreground">
+        <div className="grid grid-cols-2 gap-2 border-b border-border bg-muted px-2 py-1.5 text-xs text-foreground">
           <span>原生输出类别</span>
           <span>项目类别</span>
         </div>

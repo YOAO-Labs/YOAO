@@ -127,12 +127,12 @@ export function DataManagerSummaryStrip({
               {isLoading ? (
                 <Skeleton className="h-5 w-10" />
               ) : (
-                <strong className="font-mono text-base font-semibold tabular-nums text-foreground">
+                <strong className="font-mono text-sm font-semibold tabular-nums text-foreground">
                   {metric(item.value)}
                 </strong>
               )}
             </div>
-            <div className="mt-0.5 truncate text-2xs text-muted-foreground">
+            <div className="mt-0.5 truncate text-xs text-muted-foreground">
               {isLoading ? <Skeleton className="h-3 w-full" /> : item.detail}
             </div>
           </>
@@ -269,7 +269,7 @@ function OverviewMetric({
   const content = (
     <>
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 font-sans text-2xl font-semibold tabular-nums text-foreground">
+      <div className="mt-1 font-sans text-heading font-semibold tabular-nums text-foreground">
         {value}
       </div>
       <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
@@ -336,7 +336,7 @@ export function DataManagerProjectOverview({
       <section aria-labelledby="data-manager-overview-title">
         <div className="mb-3 flex items-end justify-between gap-3">
           <div>
-            <h2 id="data-manager-overview-title" className="text-base font-semibold">
+            <h2 id="data-manager-overview-title" className="text-sm font-semibold">
               项目概览
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -469,10 +469,10 @@ export function DataManagerProjectOverview({
                 }
               >
                 <div className="text-xs text-muted-foreground">低置信 AI 候选</div>
-                <div className="mt-1 font-sans text-xl font-semibold tabular-nums">
+                <div className="mt-1 font-sans text-heading font-semibold tabular-nums">
                   {(summary.ai_review.low_confidence_prediction_shapes ?? 0).toLocaleString()}
                 </div>
-                <div className="mt-1 text-2xs text-muted-foreground">点击查看对应任务</div>
+                <div className="mt-1 text-xs text-muted-foreground">点击查看对应任务</div>
               </button>
               <button
                 type="button"
@@ -482,10 +482,10 @@ export function DataManagerProjectOverview({
                 }
               >
                 <div className="text-xs text-muted-foreground">问题积压</div>
-                <div className="mt-1 font-sans text-xl font-semibold tabular-nums">
+                <div className="mt-1 font-sans text-heading font-semibold tabular-nums">
                   {feedback.toLocaleString()}
                 </div>
-                <div className="mt-1 text-2xs text-muted-foreground">按任务查看未解决问题</div>
+                <div className="mt-1 text-xs text-muted-foreground">按任务查看未解决问题</div>
               </button>
             </div>
           </section>

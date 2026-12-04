@@ -8,7 +8,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 11px;
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   background: var(--sc-muted);
   border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
@@ -26,7 +26,7 @@
   padding: 24px;
   text-align: center;
   color: var(--sc-muted-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .userButton {
@@ -55,7 +55,7 @@
 
 .otherRoleHint {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
   white-space: nowrap;
 }
@@ -83,18 +83,18 @@
 }
 
 .userName {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 500;
 }
 
 .userMeta {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 
 .selectionSummary {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   text-align: right;
 }
 

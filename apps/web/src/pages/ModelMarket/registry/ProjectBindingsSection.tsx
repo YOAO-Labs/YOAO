@@ -274,7 +274,7 @@ function BindingToolbar({
             className="h-8 w-56 pl-7 text-xs"
           />
         </div>
-        <span className="text-2xs text-muted-foreground">视图</span>
+        <span className="text-xs text-muted-foreground">视图</span>
         <SegmentedControl
           aria-label="关联视图"
           value={isByProject ? "by-project" : "by-pool"}
@@ -286,7 +286,7 @@ function BindingToolbar({
           <SegmentedControlItem value="by-pool">按服务池</SegmentedControlItem>
         </SegmentedControl>
         <span
-          className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground"
+          className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground"
           title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
         >
           <Icon name="info" size={11} />

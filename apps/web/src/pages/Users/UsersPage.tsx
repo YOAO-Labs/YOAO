@@ -739,7 +739,7 @@ function UsersPageContent() {
                               {statusLabel}
                             </Badge>
                             {!isActive && disabledKindLabel && (
-                              <div className="mt-1 max-w-[180px] text-2xs text-muted-foreground">
+                              <div className="mt-1 max-w-[180px] text-xs text-muted-foreground">
                                 <div className="truncate">{disabledKindLabel}</div>
                                 <div className="truncate">
                                   时间：{formatDateTime(u.disabled_at)}
@@ -923,7 +923,7 @@ function UsersPageContent() {
                       if (granted.length === 0 && denied.length === 0) return null;
                       return (
                         <div key={group.key}>
-                          <div className="mb-1 text-2xs font-semibold uppercase tracking-[0.5px] text-muted-foreground">
+                          <div className="mb-1 text-xs font-semibold uppercase tracking-[0.5px] text-muted-foreground">
                             {group.title}
                           </div>
                           <div className="flex flex-wrap gap-1">

@@ -125,7 +125,7 @@ export function FilterToolbar(p: FilterToolbarProps) {
       </FilterGroup>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-2xs text-muted-foreground" data-testid="catalog-result-count">
+        <span className="text-xs text-muted-foreground" data-testid="catalog-result-count">
           {p.categoryCount != null && <span>{p.categoryCount} 类协议能力 · </span>}
           匹配 {p.matchedCount} / 总计 {p.totalCount} 个模型条目
         </span>

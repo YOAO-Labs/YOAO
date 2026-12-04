@@ -265,13 +265,13 @@ export function TrainingStudyCreate({
                 <p className="break-words">
                   {trial.ordinal}. {JSON.stringify(trial.values)}
                 </p>
-                <p className="mt-1 flex items-center gap-1 text-2xs text-muted-foreground">
+                <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                   配置摘要 <CopyValueButton value={trial.config_digest} label="复制试验配置摘要" />
                 </p>
               </li>
             ))}
           </ol>
-          <p className="mt-2 flex items-center gap-1 text-2xs text-muted-foreground">
+          <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
             计划摘要 <CopyValueButton value={reviewed.preview_digest} label="复制搜索计划摘要" />
           </p>
         </div>

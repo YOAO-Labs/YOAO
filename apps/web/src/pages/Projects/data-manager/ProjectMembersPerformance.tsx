@@ -454,7 +454,7 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
     <section aria-label="成员绩效" className="flex min-w-0 flex-col gap-3 p-3 md:p-4">
       <header className="flex flex-wrap items-start gap-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-foreground">成员绩效</h2>
+          <h2 className="text-sm font-semibold text-foreground">成员绩效</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             对比当前项目的成员贡献与瓶颈；每个指标显示自己的单位和数据范围。
           </p>
@@ -853,11 +853,11 @@ function MembersSummary({
             {loading ? (
               <Skeleton className="mt-1 h-6 w-16" />
             ) : (
-              <strong className="mt-1 block truncate font-sans text-lg font-semibold tabular-nums text-foreground">
+              <strong className="mt-1 block truncate font-sans text-sm font-semibold tabular-nums text-foreground">
                 {label === "首审通过率" ? rateText(metric) : metricText(metric, unit)}
               </strong>
             )}
-            <div className="mt-1 text-2xs text-muted-foreground">
+            <div className="mt-1 text-xs text-muted-foreground">
               {label === "当前待办" || label === "当前待审"
                 ? "当前快照"
                 : label === "已标注图片" || label === "保留标注"
@@ -1084,7 +1084,7 @@ function MetricCell({
         {rate ? rateText(metric) : metricText(metric, unit)}
       </span>
       {availability === "partial" && (
-        <span className="block text-2xs text-status-caution">覆盖不完整</span>
+        <span className="block text-xs text-status-caution">覆盖不完整</span>
       )}
     </td>
   );
@@ -1254,13 +1254,13 @@ function MemberDetail({
                       <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                       <XAxis
                         dataKey="date"
-                        tick={{ fontSize: 10, fill: "var(--sc-muted-foreground)" }}
+                        tick={{ fontSize: "var(--sc-text-xs)", fill: "var(--sc-muted-foreground)" }}
                         axisLine={{ stroke: gridColor }}
                         tickLine={{ stroke: gridColor }}
                       />
                       <YAxis
                         allowDecimals={false}
-                        tick={{ fontSize: 10, fill: "var(--sc-muted-foreground)" }}
+                        tick={{ fontSize: "var(--sc-text-xs)", fill: "var(--sc-muted-foreground)" }}
                         axisLine={{ stroke: gridColor }}
                         tickLine={{ stroke: gridColor }}
                       />
@@ -1357,7 +1357,7 @@ function DetailMetrics({
     <div className="grid grid-cols-2 gap-2">
       {items.map(([label, value]) => (
         <div key={label} className="px-2.5 py-2">
-          <div className="text-2xs text-muted-foreground">{label}</div>
+          <div className="text-xs text-muted-foreground">{label}</div>
           <strong className="mt-1 block font-mono text-sm text-foreground">{value}</strong>
         </div>
       ))}
@@ -1425,7 +1425,7 @@ function ComparisonCard({
           <strong className={`font-mono text-sm ${tone}`}>{value}</strong>
         )}
       </div>
-      <div className="mt-1 text-2xs text-muted-foreground">
+      <div className="mt-1 text-xs text-muted-foreground">
         {currentScope && previousScope
           ? `${boundaryLabel(previousScope.from, previousScope.timezone)} — ${boundaryLabel(previousScope.to, previousScope.timezone)} → ${boundaryLabel(currentScope.from, currentScope.timezone)} — ${boundaryLabel(currentScope.to, currentScope.timezone)}`
           : "等待当前范围确认后加载上期"}
@@ -1455,19 +1455,19 @@ function RetainedContent({
         </div>
         <div className="flex gap-3 text-right">
           <div>
-            <div className="text-2xs text-muted-foreground">已标注图片</div>
+            <div className="text-xs text-muted-foreground">已标注图片</div>
             <strong className="font-mono text-sm text-foreground">
               {metricText(member.metrics.annotated_images, "张")}
             </strong>
           </div>
           <div>
-            <div className="text-2xs text-muted-foreground">贡献任务</div>
+            <div className="text-xs text-muted-foreground">贡献任务</div>
             <strong className="font-mono text-sm text-foreground">
               {metricText(member.metrics.contributed_tasks, "个")}
             </strong>
           </div>
           <div>
-            <div className="text-2xs text-muted-foreground">保留标注记录</div>
+            <div className="text-xs text-muted-foreground">保留标注记录</div>
             <strong className="font-mono text-sm text-foreground">
               {metricText(member.metrics.retained_objects, "条")}
             </strong>
@@ -1552,7 +1552,7 @@ function BreakdownCard({
                 type="category"
                 dataKey="name"
                 width={72}
-                tick={{ fontSize: 10, fill: "var(--sc-muted-foreground)" }}
+                tick={{ fontSize: "var(--sc-text-xs)", fill: "var(--sc-muted-foreground)" }}
                 axisLine={false}
                 tickLine={false}
               />
@@ -1779,19 +1779,19 @@ export function ProjectPerformanceSummary({
       <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
         <div>
           <div className="text-muted-foreground">提交任务</div>
-          <strong className="mt-1 block font-mono text-base">
+          <strong className="mt-1 block font-mono text-sm">
             {metricText(totals?.submitted_tasks, "个")}
           </strong>
         </div>
         <div>
           <div className="text-muted-foreground">审核通过</div>
-          <strong className="mt-1 block font-mono text-base">
+          <strong className="mt-1 block font-mono text-sm">
             {metricText(totals?.approved_task_outcomes, "个")}
           </strong>
         </div>
         <div>
           <div className="text-muted-foreground">当前待办</div>
-          <strong className="mt-1 block font-mono text-base">
+          <strong className="mt-1 block font-mono text-sm">
             {metricText(totals?.current_backlog, "个")}
           </strong>
         </div>

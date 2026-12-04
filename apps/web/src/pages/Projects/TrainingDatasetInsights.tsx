@@ -401,8 +401,8 @@ function InsightsContent({
     <section className="min-w-0" aria-label="数据版本详情">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="break-words text-lg font-semibold tracking-tight">{version.name}</h2>
-          <p className="mt-1 text-2xs text-muted-foreground">
+          <h2 className="break-words text-sm font-semibold tracking-tight">{version.name}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
             {version.version_ordinal != null
               ? `任务版本 #${version.version_ordinal}`
               : "历史版本 · 待关联任务序号"}
@@ -413,7 +413,7 @@ function InsightsContent({
             {trainingTaskLabel(version.task)} · 冻结时刻的数据、标注与划分 ·
             后续任务编辑不改变这里的统计
           </p>
-          <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+          <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <time dateTime={version.created_at}>
               {new Date(version.created_at).toLocaleString("zh-CN")}
             </time>
@@ -465,14 +465,16 @@ function InsightsContent({
           ].map(([label, value]) => (
             <div key={label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
+              <dd className="mt-2 text-heading font-semibold tracking-tight tabular-nums">
+                {value}
+              </dd>
             </div>
           ))}
         </dl>
       )}
       {ready && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="flex items-center gap-1 text-2xs text-muted-foreground">
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
             冻结版本
             <CopyValueButton value={version.id} kind="id" label="复制冻结数据版本 ID" />·
             后续项目编辑不改变此版本
@@ -485,7 +487,7 @@ function InsightsContent({
               使用此版本新建实验
             </Link>
           ) : (
-            <span className="text-2xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               训练入口不可用：{datasetParentReason(version, version.task ?? "detect")}
             </span>
           )}
@@ -755,7 +757,7 @@ function InsightsContent({
                 rows={data.box_area_bins}
               />
             </div>
-            <p className="mt-3 text-2xs text-muted-foreground">
+            <p className="mt-3 text-xs text-muted-foreground">
               尺寸和面积仅用于描述分布，不构成通用质量评分。已知尺寸{" "}
               {data.dimensions.min_width ?? "未知"}–{data.dimensions.max_width ?? "未知"} px 宽、
               {data.dimensions.min_height ?? "未知"}–{data.dimensions.max_height ?? "未知"} px 高。
@@ -903,14 +905,14 @@ function InsightsContent({
                             ? "已知内容移除（待核实）"
                             : label}
                       </span>
-                      <strong className="mt-1 block text-stat font-semibold tabular-nums">
+                      <strong className="mt-1 block text-heading font-semibold tabular-nums">
                         {compared.data!.counts[key] ?? 0}
                       </strong>
                     </button>
                   ))}
               </div>
               <section aria-label="冻结来源比较" className="rounded-lg border border-border p-4">
-                <h3 className="text-md font-semibold">冻结来源</h3>
+                <h3 className="text-sm font-semibold">冻结来源</h3>
                 <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
                   {compared.data.source_comparison_status === "complete"
                     ? "共同内容的来源证据完整。"

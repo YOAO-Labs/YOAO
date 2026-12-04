@@ -51,7 +51,7 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
           <>
             <span
               aria-hidden="true"
-              className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-secondary px-1 text-2xs tabular-nums text-secondary-foreground"
+              className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-secondary px-1 text-xs tabular-nums text-secondary-foreground"
             >
               {count}
             </span>

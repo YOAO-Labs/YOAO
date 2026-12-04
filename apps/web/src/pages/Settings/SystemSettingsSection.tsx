@@ -1002,7 +1002,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
       <header>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div>
-            <h2 className="m-0 text-base font-semibold">系统设置</h2>
+            <h2 className="m-0 text-sm font-semibold">系统设置</h2>
             <p className="m-0 mt-1 text-xs text-muted-foreground">
               仅 super_admin 可修改；保存后由服务器读回实际生效值。部署默认来自当前环境，不会写回
               .env。
@@ -1162,7 +1162,7 @@ function SettingRow({
             {formatDate(metadata.updated_at)}
           </div>
           <div>生效说明：{metadata.effect || definition.fallbackEffect}</div>
-          <div className="font-mono text-[0.7rem]">{definition.key}</div>
+          <div className="font-mono text-xs">{definition.key}</div>
         </div>
       </div>
     </div>

@@ -147,7 +147,7 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
             {!showHamburger && (
               <>
                 <span className="flex-1 truncate text-left">搜索项目、任务、数据集、成员…</span>
-                <kbd className="rounded border border-border bg-muted px-1.5 font-mono text-2xs">
+                <kbd className="rounded border border-border bg-muted px-1.5 font-mono text-xs">
                   Ctrl/⌘ K
                 </kbd>
               </>
@@ -202,7 +202,7 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
               )}
             >
               <span className="text-xs font-medium">{user?.name ?? "—"}</span>
-              <span className="text-2xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {user ? (ROLE_LABELS[user.role as UserRole] ?? user.role) : "—"}
               </span>
             </div>

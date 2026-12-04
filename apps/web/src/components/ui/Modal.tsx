@@ -73,13 +73,13 @@ export function Modal({
         className="flex max-h-[calc(100vh-48px)] max-w-[calc(100%-48px)] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 sm:max-w-[calc(100%-48px)]"
       >
         {title !== undefined ? (
-          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3.5">
-            <DialogTitle className="text-sm font-semibold text-foreground workbench:text-md">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+            <DialogTitle className="min-w-0 break-words text-foreground workbench:leading-[var(--sc-leading-md)]">
               {title}
             </DialogTitle>
             <DialogClose
               aria-label="关闭"
-              className="inline-flex appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex shrink-0 appearance-none items-center rounded border-0 bg-transparent p-1 text-muted-foreground transition-colors hover:text-foreground"
             >
               <Icon name="x" size={16} />
             </DialogClose>

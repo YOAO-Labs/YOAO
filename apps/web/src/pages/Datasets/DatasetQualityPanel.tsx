@@ -220,7 +220,7 @@ export function DatasetQualityPanel({
     <section aria-label="图片质量管理" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-md font-semibold">图片质量</h2>
+          <h2 className="text-sm font-semibold">图片质量</h2>
           <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
             检查原图解码、尺寸范围与精确重复。每轮固定整份数据集的成员，结果保留检测时的内容身份。
           </p>

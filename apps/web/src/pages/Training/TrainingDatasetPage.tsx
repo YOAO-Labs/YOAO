@@ -109,7 +109,7 @@ function TrainingDatasetContent({
         返回数据版本列表
       </Link>
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">训练数据详情</h1>
+        <h1 className="text-heading font-semibold">训练数据详情</h1>
         {detail.data && (
           <ProjectTrainingDataActions
             version={detail.data}

@@ -420,7 +420,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                 导入属性配置 (JSON)
               </MenuItem>
               <MenuSeparator className="my-1 h-px bg-border" />
-              <div className="px-2.5 py-1.5 text-2xs leading-snug text-muted-foreground">
+              <div className="px-2.5 py-1.5 text-xs leading-snug text-muted-foreground">
                 导出当前工具单位的属性编辑内容；导入会替换该单位的全部属性，保存后生效。类别不包含在内。
               </div>
             </MenuContent>

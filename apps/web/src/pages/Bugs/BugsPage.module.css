@@ -21,12 +21,12 @@
   border-radius: var(--radius-md);
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .totalText {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .layout,
@@ -48,7 +48,7 @@
 .emptyState {
   padding: 20px;
   color: var(--sc-muted-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   text-align: center;
 }
 
@@ -67,7 +67,7 @@
 
 .idCell {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   white-space: nowrap;
 }
 
@@ -78,7 +78,7 @@
 
 .dateCell {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   white-space: nowrap;
 }
 
@@ -114,12 +114,12 @@
 .reopenPill {
   margin-left: 6px;
   padding: 0 5px;
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 
 .reopenPillLarge {
   padding: 1px 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 
 .detailPanel {
@@ -128,7 +128,7 @@
   overflow: auto;
   border-radius: var(--radius-md);
   background: var(--sc-muted);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .detailHeader {
@@ -140,7 +140,7 @@
 .detailTitle {
   margin: 0;
   color: var(--sc-foreground);
-  font-size: 15px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
@@ -163,7 +163,7 @@
 }
 
 .routeCode {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .section,
@@ -173,7 +173,7 @@
 
 .sectionTitle {
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 500;
 }
 
@@ -205,7 +205,7 @@
 .attachmentError {
   margin-top: 4px;
   color: var(--sc-status-danger);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
 }
 
@@ -218,7 +218,7 @@
 }
 
 .attachmentSize {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .resolution {
@@ -242,7 +242,7 @@
 .commentMeta {
   margin-bottom: 2px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .commentAuthor {
@@ -254,7 +254,7 @@
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--sc-card);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 
 .commentTime {
@@ -275,7 +275,7 @@
   background: var(--sc-card);
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   resize: vertical;
 }
 
@@ -286,7 +286,7 @@
   background: var(--sc-primary);
   color: var(--sc-primary-foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 500;
 }
 

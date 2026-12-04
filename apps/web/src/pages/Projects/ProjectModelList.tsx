@@ -108,7 +108,7 @@ export function ProjectModelList({
       ) : models && models.items.length > 0 ? (
         <ScrollArea className="overflow-x-auto border-t border-border">
           <table className={listStyles.table}>
-            <thead className="bg-muted/40 text-2xs text-muted-foreground">
+            <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
                 {[
                   "模型名称",

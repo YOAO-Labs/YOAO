@@ -38,7 +38,7 @@ export function AdminDashboard() {
 
       {isError && !stats ? (
         <div role="alert" className="border-y border-border py-6">
-          <h2 className="text-md font-semibold">平台概览暂时无法加载</h2>
+          <h2 className="text-sm font-semibold">平台概览暂时无法加载</h2>
           <p className="mb-4 mt-1 text-sm text-muted-foreground">请稍后重试。</p>
           <Button onClick={() => void refetch()}>重新加载</Button>
         </div>

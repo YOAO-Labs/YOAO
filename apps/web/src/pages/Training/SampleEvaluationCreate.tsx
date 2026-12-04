@@ -217,7 +217,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
         <ArrowLeft className="size-3.5" />
         评估历史
       </Link>
-      <h1 className="text-xl font-semibold">新建逐样本评估</h1>
+      <h1 className="text-heading font-semibold">新建逐样本评估</h1>
       <p className="mb-5 mt-2 text-sm text-muted-foreground">
         在冻结验证成员上核对一个已安装候选的误检与漏检。设置和结果会保留为独立历史记录。
       </p>

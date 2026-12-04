@@ -1,13 +1,13 @@
 .root {
   min-width: 0;
   color: var(--sc-body);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
 .root[data-compact="true"] {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   line-height: 1.45;
 }
 
@@ -24,19 +24,19 @@
 
 .root h1 {
   margin: 0 0 14px;
-  font-size: var(--sc-workbench-title, 1.55em);
+  font-size: var(--sc-workbench-title, var(--sc-text-sm));
 }
 
 .root h2 {
   margin: 20px 0 10px;
   padding-bottom: 5px;
   border-bottom: 1px solid var(--sc-border);
-  font-size: var(--sc-workbench-body, 1.3em);
+  font-size: var(--sc-workbench-body, var(--sc-text-sm));
 }
 
 .root h3 {
   margin: 16px 0 8px;
-  font-size: var(--sc-workbench-body, 1.15em);
+  font-size: var(--sc-workbench-body, var(--sc-text-sm));
 }
 
 .root h4,
@@ -44,6 +44,10 @@
 .root h6 {
   margin: 13px 0 6px;
   font-size: 1em;
+}
+
+.root :is(sub, sup) {
+  font-size: var(--sc-text-xs);
 }
 
 .root[data-compact="true"] h1 {
@@ -157,7 +161,7 @@
   padding: 1px 4px;
   color: var(--sc-code-fg);
   font-family: var(--font-mono);
-  font-size: var(--sc-workbench-meta, 0.92em);
+  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
   background: var(--sc-code-bg);
   border: 1px solid var(--sc-border);
   border-radius: 3px;
@@ -180,7 +184,7 @@
   min-height: 29px;
   padding: 4px 7px 4px 10px;
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-meta, 11px);
+  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
   border-bottom: 1px solid var(--sc-border);
 }
 
@@ -228,14 +232,14 @@
   overflow-x: auto;
   color: var(--sc-code-fg);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   line-height: 1.55;
   white-space: pre;
 }
 
 .root[data-compact="true"] .pre {
   padding: 8px;
-  font-size: var(--sc-workbench-meta, 11px);
+  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
 }
 
 .pre code {
@@ -319,7 +323,7 @@
   max-width: 100%;
   padding: 4px 7px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
@@ -352,7 +356,7 @@
 .imageModalCaption {
   margin: 8px 0 0;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   text-align: center;
 }
 
@@ -361,5 +365,5 @@
   padding-top: 8px;
   border-top: 1px solid var(--sc-border);
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-meta, 0.9em);
+  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
 }

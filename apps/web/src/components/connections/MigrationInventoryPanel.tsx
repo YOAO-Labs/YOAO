@@ -253,7 +253,7 @@ function InventoryOwner({ revision }: { revision: number }) {
       <Card>
         <div className="space-y-3 p-4">
           <div>
-            <h2 className="text-md font-semibold">建立配置源清单</h2>
+            <h2 className="text-sm font-semibold">建立配置源清单</h2>
             <p className="mt-2 text-sm leading-relaxed">
               盘点当前部署配置源的九项平台用途，核验对象内容，为后续迁移准备输入。
             </p>
@@ -333,7 +333,7 @@ function InventoryOwner({ revision }: { revision: number }) {
       </Card>
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-          <h2 className="text-md font-semibold">清单历史</h2>
+          <h2 className="text-sm font-semibold">清单历史</h2>
           <Button
             size="sm"
             disabled={history.isFetching || denied}

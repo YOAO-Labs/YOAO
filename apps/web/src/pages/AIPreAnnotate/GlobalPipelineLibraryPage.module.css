@@ -31,7 +31,7 @@
 
 .fieldLabel {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .textInput,
@@ -40,7 +40,7 @@
   padding: 0 8px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-background);
   border: 1px solid var(--sc-border);
   border-radius: var(--sc-radius);
@@ -78,12 +78,12 @@
 }
 
 .sectionTitle {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .hint {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
 }
 
@@ -127,7 +127,7 @@
 }
 .stageEmptyHint {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
 }
 .warnBar {
@@ -135,7 +135,7 @@
   gap: 6px;
   padding: 8px 10px;
   color: var(--sc-warning-foreground, var(--sc-foreground));
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-warning-bg, transparent);
 }
 
@@ -171,7 +171,7 @@
 }
 .libraryMeta {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 .libraryRowActions {
   display: flex;

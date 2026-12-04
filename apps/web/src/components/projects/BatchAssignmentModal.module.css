@@ -1,6 +1,6 @@
 .description {
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   color: var(--sc-muted-foreground);
 }
 
@@ -8,7 +8,7 @@
   padding: 16px;
   text-align: center;
   color: var(--sc-muted-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .columns {
@@ -25,7 +25,7 @@
 }
 
 .selectionSummary {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 
@@ -54,7 +54,7 @@
   background: transparent;
   border: none;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   font-family: inherit;
 }
@@ -63,7 +63,7 @@
   padding: 16px;
   text-align: center;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .memberButton {
@@ -117,12 +117,12 @@
 }
 
 .memberName {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 500;
 }
 
 .memberEmail {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }

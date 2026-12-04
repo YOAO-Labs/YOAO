@@ -21,7 +21,7 @@
   padding: 5px 6px;
   overflow: hidden;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -32,12 +32,12 @@
 
 .sniffResult {
   color: var(--sc-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .agreement {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .candidates {
@@ -45,10 +45,10 @@
   flex-direction: column;
   gap: 3px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .error {
   color: var(--sc-destructive);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }

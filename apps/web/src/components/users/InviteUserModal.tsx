@@ -263,7 +263,7 @@ export function InviteUserModal({ open, onClose }: Props) {
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                     >
                       <span className="truncate">{project.name}</span>
-                      <span className="font-mono text-2xs text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {project.display_id}
                       </span>
                     </ComboboxItem>

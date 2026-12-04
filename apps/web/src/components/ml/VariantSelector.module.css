@@ -19,7 +19,7 @@
 
 .label {
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-body, 11px);
+  font-size: var(--sc-workbench-body, var(--sc-text-xs));
   font-weight: 600;
 }
 
@@ -31,7 +31,7 @@
   border-radius: var(--radius-sm);
   background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: var(--sc-workbench-body, 12px);
+  font-size: var(--sc-workbench-body, var(--sc-text-xs));
 }
 
 .select:disabled {
@@ -85,6 +85,6 @@
 
 .note {
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-meta, 10px);
+  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
   line-height: 1.4;
 }

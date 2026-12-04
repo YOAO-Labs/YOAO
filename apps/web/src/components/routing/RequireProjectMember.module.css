@@ -1,6 +1,6 @@
 .loading {
   padding: 60px;
   color: var(--sc-muted-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   text-align: center;
 }

@@ -45,7 +45,7 @@ export function SearchInput({
         )}
       />
       {kbd && (
-        <span className="rounded border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-2xs leading-none text-muted-foreground">
+        <span className="rounded border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs leading-none text-muted-foreground">
           {kbd}
         </span>
       )}

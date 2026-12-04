@@ -202,7 +202,7 @@ function ProjectCard({
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold">{project.project_name}</div>
-          <div className="mono mt-0.5 text-2xs text-muted-foreground">{project.project_id}</div>
+          <div className="mono mt-0.5 text-xs text-muted-foreground">{project.project_id}</div>
         </div>
         {project.blockers.length > 0 && (
           <Badge variant="warning">{project.blockers.length} 项阻塞</Badge>
@@ -238,7 +238,7 @@ function ProjectCard({
                   <div>
                     <div className="text-xs font-semibold">{ROLE_LABELS[role]}</div>
                     {rolePreview.batches.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1 text-2xs text-muted-foreground">
+                      <div className="mt-1 flex flex-wrap gap-1 text-xs text-muted-foreground">
                         <span>批次：</span>
                         {rolePreview.batches.map((batch) => (
                           <Badge key={batch.batch_id} variant="outline" title={batch.batch_id}>
@@ -249,10 +249,10 @@ function ProjectCard({
                     )}
                   </div>
                   {role === "owner" && rolePreview.batches.length === 0 && (
-                    <span className="text-2xs text-muted-foreground">项目所有权</span>
+                    <span className="text-xs text-muted-foreground">项目所有权</span>
                   )}
                 </div>
-                <label className="mt-2 block text-2xs font-medium text-muted-foreground">
+                <label className="mt-2 block text-xs font-medium text-muted-foreground">
                   交接接收人
                   <select
                     aria-label={`${project.project_name} ${ROLE_LABELS[role]}接收人`}
@@ -271,7 +271,7 @@ function ProjectCard({
                     ))}
                   </select>
                   {rolePreview.receiver_options.length === 0 && (
-                    <span className="mt-1 block text-2xs text-status-caution">
+                    <span className="mt-1 block text-xs text-status-caution">
                       当前没有符合该角色要求的启用接收人。
                     </span>
                   )}
@@ -283,7 +283,7 @@ function ProjectCard({
       )}
 
       <div className="mt-4">
-        <div className="mb-1.5 text-2xs font-semibold text-muted-foreground">任务状态与锁</div>
+        <div className="mb-1.5 text-xs font-semibold text-muted-foreground">任务状态与锁</div>
         <TaskSummary project={project} />
       </div>
     </div>
@@ -308,7 +308,7 @@ function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
               <Icon name="key" size={12} className="text-muted-foreground" />
               <span className="font-medium">{key.name}</span>
               <span className="mono text-muted-foreground">{key.key_prefix}</span>
-              <span className="ml-auto text-2xs text-muted-foreground">
+              <span className="ml-auto text-xs text-muted-foreground">
                 {key.revoked_at
                   ? `已吊销 ${formatDateTime(key.revoked_at)}`
                   : `最近使用 ${formatDateTime(key.last_used_at)}`}
@@ -317,7 +317,7 @@ function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
           ))}
         </div>
       )}
-      <div className="mt-2 text-2xs text-muted-foreground">
+      <div className="mt-2 text-xs text-muted-foreground">
         停用会吊销当前密钥；恢复账号不会恢复旧密钥。
       </div>
     </div>
@@ -737,7 +737,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
               disabled={historical || offboard.isPending}
               className="w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-sm text-foreground disabled:opacity-60"
             />
-            <span className="mt-1 block text-right text-2xs text-muted-foreground">
+            <span className="mt-1 block text-right text-xs text-muted-foreground">
               {reason.length}/500
             </span>
           </label>
@@ -767,7 +767,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
           )}
 
           <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-            <div className="text-2xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
               {mode === "emergency_suspend"
                 ? "紧急停用不要求接收人；未交接任务会保留在结果中。"
                 : missingReceivers.length > 0

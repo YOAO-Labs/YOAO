@@ -84,7 +84,7 @@ function Heatmap({
       <figcaption id={id} className="text-sm font-semibold">
         {title}
       </figcaption>
-      <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{description}</p>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
       <SegmentedControl
         aria-label={`${title}色阶`}
         value={scale}
@@ -105,7 +105,7 @@ function Heatmap({
         ))}
       </SegmentedControl>
       <div className={`mx-auto mt-3 max-w-64 ${color}`}>
-        <p className="mb-1 text-2xs text-muted-foreground">{yLabel} ↓</p>
+        <p className="mb-1 text-xs text-muted-foreground">{yLabel} ↓</p>
         <svg
           viewBox={`0 0 ${width || 1} ${height || 1}`}
           role="grid"
@@ -163,8 +163,8 @@ function Heatmap({
             </g>
           ))}
         </svg>
-        <p className="mt-1 text-right text-2xs text-muted-foreground">{xLabel} →</p>
-        <div className="mt-2 flex items-center gap-2 text-2xs text-muted-foreground">
+        <p className="mt-1 text-right text-xs text-muted-foreground">{xLabel} →</p>
+        <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
           <span>0</span>
           <svg
             viewBox="0 0 100 6"
@@ -196,12 +196,12 @@ function Heatmap({
                 {data.population ? ((selected / data.population) * 100).toFixed(1) : "0.0"}%
               </span>
             </p>
-            <p className="mt-1 text-2xs text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               {xLabel} {data.x_bins[active.x].label} · {yLabel} {data.y_bins[active.y].label}
             </p>
             {locked && (
               <button
-                className="mt-1 text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                className="mt-1 text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                 onClick={() => {
                   setLocked(false);
                   setActive(null);
@@ -212,15 +212,15 @@ function Heatmap({
             )}
           </>
         ) : (
-          <p className="text-2xs leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             悬停查看计数，点击或触控固定格子。键盘方向键移动，Enter 固定，Esc 清除。
           </p>
         )}
       </div>
-      <p className="mt-3 text-2xs tabular-nums text-muted-foreground">
+      <p className="mt-3 text-xs tabular-nums text-muted-foreground">
         已统计 {data.population} {unit} · {data.unknown_members} 张成员证据未知
       </p>
-      <details className="mt-3 text-2xs text-muted-foreground">
+      <details className="mt-3 text-xs text-muted-foreground">
         <summary className="cursor-pointer">查看坐标区间与计数表</summary>
         <ScrollArea className="mt-2 max-h-64 overflow-auto">
           <table className="w-full text-right tabular-nums">
@@ -273,7 +273,7 @@ export function TrainingDatasetDetectionCharts({
     <section aria-label="检测几何与目标密度" className="space-y-4">
       <div>
         <h3 className="text-sm font-semibold">检测几何与目标密度</h3>
-        <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           检查目标在画面中的位置、大小与聚集情况。各图来自冻结成员，包含重复图片项；未知标注不计为零目标。
         </p>
       </div>
@@ -305,7 +305,7 @@ export function TrainingDatasetDetectionCharts({
       </div>
       <figure aria-label="每张图片目标数量" className="rounded-xl border border-border bg-card p-4">
         <figcaption className="text-sm font-semibold">每张图片目标数量</figcaption>
-        <p className="mt-1 text-2xs text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           已知标注 {density.analyzed_members} 张；另有 {density.unknown_label_members}{" "}
           张未知，未放入零目标分组。
         </p>
@@ -341,14 +341,14 @@ export function TrainingDatasetDetectionCharts({
                   </svg>
                 </span>
                 <span className="mt-2 block font-semibold tabular-nums">{item.count} 张</span>
-                <span className="mt-1 block text-2xs text-muted-foreground">
+                <span className="mt-1 block text-xs text-muted-foreground">
                   {item.label} 个目标
                 </span>
               </button>
             </li>
           ))}
         </ul>
-        <p role="status" className="mt-3 text-2xs text-muted-foreground">
+        <p role="status" className="mt-3 text-xs text-muted-foreground">
           {bin
             ? `${bin.label} 个目标的图片：${bin.count} 张，占已知标注图片 ${density.analyzed_members ? ((bin.count / density.analyzed_members) * 100).toFixed(1) : "0.0"}%。`
             : "悬停或点击柱子查看该组数量与占比。"}{" "}

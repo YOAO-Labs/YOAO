@@ -13,19 +13,19 @@
 
 .title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sc-text-heading);
   font-weight: 600;
 }
 
 .displayId {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .backendLimit,
 .mutedInline {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .cardHeader {
@@ -36,7 +36,7 @@
 }
 
 .sectionTitle {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .inlineCheckbox,
@@ -44,7 +44,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .radioLabel {
@@ -58,7 +58,7 @@
 
 .mutedText {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .batchList {
@@ -87,7 +87,7 @@
 
 .batchName {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .subtleText {
@@ -96,7 +96,7 @@
 
 .taskCount {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -127,7 +127,7 @@
 .textInput {
   height: 28px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-foreground);
   background: var(--sc-background);
   border: 1px solid var(--sc-border);
@@ -144,7 +144,7 @@
   padding: 0 8px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-background);
   border: 1px solid var(--sc-border);
   border-radius: var(--sc-radius);
@@ -156,7 +156,7 @@
 
 .fieldLabel {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .fieldHint {
@@ -166,7 +166,7 @@
 .readonlyValue {
   padding: 4px 8px;
   color: var(--sc-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
@@ -178,7 +178,7 @@
   gap: 6px;
   padding: 8px 10px;
   color: var(--sc-body);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
   background: var(--sc-secondary);
   border: 1px solid var(--sc-border);
@@ -207,7 +207,7 @@
   padding: 3px 9px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
@@ -229,7 +229,7 @@
 
 .aliasName {
   color: var(--sc-muted-foreground);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
 }
 
 .aliasChipConflict {
@@ -269,7 +269,7 @@
   min-width: 0;
   min-height: 24px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   outline: none;
 }
 
@@ -304,7 +304,7 @@
 
 .stageEmptyHint {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
 }
 
@@ -337,7 +337,7 @@
   justify-content: center;
   height: 340px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: 8px;
@@ -380,7 +380,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 .stageCount {
   display: inline-flex;
@@ -389,7 +389,7 @@
 }
 .stageCountLabel {
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
 }
 .stageCountValue {
   color: var(--sc-foreground);
@@ -402,7 +402,7 @@
   gap: 6px;
   padding: 8px 10px;
   color: var(--sc-destructive);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
   background: color-mix(in srgb, var(--sc-destructive) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--sc-destructive) 40%, transparent);
@@ -411,14 +411,14 @@
 
 .aliasCount {
   color: var(--sc-muted-foreground);
-  font-size: 9px;
+  font-size: var(--sc-text-xs);
   font-variant-numeric: tabular-nums;
 }
 
 .refillButton {
   padding: 1px 6px;
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
@@ -429,7 +429,7 @@
   padding: 8px 10px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   resize: vertical;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
@@ -497,7 +497,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .thresholdName {
@@ -517,7 +517,7 @@
 .saveThresholdButton {
   padding: 2px 10px;
   color: var(--sc-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
@@ -540,7 +540,7 @@
   padding: 4px 8px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
@@ -551,7 +551,7 @@
   padding: 4px 8px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-sm);
@@ -563,7 +563,7 @@
   gap: 4px;
   padding: 3px 10px;
   color: var(--sc-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
@@ -614,7 +614,7 @@
   padding: 4px 8px;
   color: var(--sc-popover-foreground);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   text-align: left;
   cursor: pointer;
   background: transparent;
@@ -627,7 +627,7 @@
 }
 .comboOptionIdx {
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
 }
 
 .presetGhostButton {
@@ -636,7 +636,7 @@
   gap: 4px;
   padding: 3px 8px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--sc-border);

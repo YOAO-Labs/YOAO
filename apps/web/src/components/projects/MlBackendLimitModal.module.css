@@ -1,12 +1,12 @@
 .message {
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   line-height: 1.7;
   color: var(--sc-foreground);
 }
 
 .meta {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 

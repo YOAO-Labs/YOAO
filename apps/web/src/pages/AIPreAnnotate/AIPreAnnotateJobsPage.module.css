@@ -5,7 +5,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 12px 16px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
@@ -26,7 +26,7 @@
   border-radius: var(--radius-sm);
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   outline: none;
 }
 
@@ -42,7 +42,7 @@
 .message {
   padding: 16px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   text-align: center;
 }
 
@@ -53,7 +53,7 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .headerRow {
@@ -91,7 +91,7 @@
 .batchCell {
   color: var(--sc-muted-foreground);
   font-family: var(--font-mono, ui-monospace);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .mutedCell {
@@ -128,7 +128,7 @@
 
 .helperInline {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .emptyState {
@@ -143,11 +143,11 @@
 
 .emptyTitle {
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .emptyHint {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .detail {
@@ -164,7 +164,7 @@
 }
 
 .detailKind {
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
@@ -172,7 +172,7 @@
   margin-top: 3px;
   color: var(--sc-muted-foreground);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .detailStats {
@@ -191,14 +191,14 @@
 .detailStat span,
 .detailTimeline {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .detailStat strong {
   display: block;
   margin-top: 5px;
   color: var(--sc-foreground);
-  font-size: 15px;
+  font-size: var(--sc-text-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -216,7 +216,7 @@
 
 .detailSection h3 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-weight: 600;
 }
 
@@ -228,7 +228,7 @@
   overflow: auto;
   color: var(--sc-muted-foreground);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   line-height: 1.45;
   white-space: pre-wrap;
   background: var(--sc-muted);
@@ -254,7 +254,7 @@
 
 .retryTitle {
   color: var(--sc-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 600;
 }
 
@@ -262,7 +262,7 @@
 .retryError {
   margin-top: 3px;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .retryError {

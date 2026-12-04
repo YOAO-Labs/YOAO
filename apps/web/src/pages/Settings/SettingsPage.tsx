@@ -753,7 +753,7 @@ function AvatarField() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <UserAvatar user={user} size="lg" className="size-14 text-lg" />
+        <UserAvatar user={user} size="lg" className="size-14 text-sm" />
         <div className="flex min-w-0 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <button

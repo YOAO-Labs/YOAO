@@ -6,6 +6,6 @@
 }
 
 .label {
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }

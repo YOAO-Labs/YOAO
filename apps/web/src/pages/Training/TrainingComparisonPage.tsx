@@ -154,7 +154,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
       </Link>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">实验比较</h1>
+          <h1 className="text-heading font-semibold">实验比较</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             选择 2–4 个实验，核对变化的输入与同一口径下的表现。
           </p>

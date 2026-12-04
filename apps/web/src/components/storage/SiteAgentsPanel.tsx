@@ -288,7 +288,7 @@ function SiteAgentsOwner() {
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3 p-4">
           <div className="min-w-0">
-            <h2 className="text-md font-semibold">站点与 Agent</h2>
+            <h2 className="text-sm font-semibold">站点与 Agent</h2>
             <p className={`mt-1 ${hint}`}>管理站点连接，再将 Agent 报告的受控根登记为存储位置。</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -517,7 +517,7 @@ function SiteAgentsOwner() {
               )}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h3 className="break-all text-md font-semibold">{agent.name}</h3>
+                  <h3 className="break-all text-sm font-semibold">{agent.name}</h3>
                   <p className={`mt-1 break-all ${hint}`}>{siteName(agent.site_id)}</p>
                 </div>
                 <AgentState agent={agent} />

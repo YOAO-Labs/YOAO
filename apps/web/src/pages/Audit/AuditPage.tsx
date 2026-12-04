@@ -784,7 +784,7 @@ function AuditMonthlySummaryPanel({
   const danger = cssVar("--sc-destructive");
   const muted = cssVar("--sc-muted-foreground");
   const grid = cssVar("--sc-border");
-  const tick = useMemo(() => ({ fill: muted, fontSize: 11 }), [muted]);
+  const tick = useMemo(() => ({ fill: muted, fontSize: "var(--sc-text-xs)" }), [muted]);
   const tooltipStyle = useMemo<CSSProperties>(
     () => ({
       background: "var(--sc-card)",

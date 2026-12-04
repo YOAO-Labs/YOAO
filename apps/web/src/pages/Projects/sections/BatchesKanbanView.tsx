@@ -290,7 +290,7 @@ function KanbanCard({
         {batch.name}
       </div>
       <ProgressBar value={batch.progress_pct ?? 0} />
-      <div className="text-2xs text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         {batch.completed_tasks}/{batch.total_tasks} 个任务
       </div>
     </KanbanCardSlot>

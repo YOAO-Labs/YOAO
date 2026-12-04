@@ -214,7 +214,7 @@ export function AttributeSchemaEditor({
         </Button>
         {recommendedFields.length > 0 && (
           <>
-            <span className="text-2xs text-muted-foreground">推荐（来自模型服务）：</span>
+            <span className="text-xs text-muted-foreground">推荐（来自模型服务）：</span>
             {recommendedFields.map((rf) => (
               <button
                 key={rf.key}
@@ -225,7 +225,7 @@ export function AttributeSchemaEditor({
               >
                 <Icon name="plus" size={10} />
                 {rf.label || rf.key}
-                <code className="translate-y-0.5 text-2xs text-muted-foreground">{rf.key}</code>
+                <code className="translate-y-0.5 text-xs text-muted-foreground">{rf.key}</code>
               </button>
             ))}
           </>

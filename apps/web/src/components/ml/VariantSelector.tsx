@@ -211,7 +211,7 @@ export function VariantSelector({
             field.options.find((option) => option.value === current) ?? field.options[0]!;
           return (
             <div key={field.key} className="flex shrink-0 items-center gap-1">
-              <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground workbench:text-sm">
+              <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground workbench:text-sm">
                 {field.title}
               </span>
               <select

@@ -218,14 +218,14 @@ export function PrefillFromBackendDialog({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   onClick={() => setCheckedClasses(new Set(selected.classes))}
                 >
                   全选
                 </button>
                 <button
                   type="button"
-                  className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                   onClick={() => setCheckedClasses(new Set())}
                 >
                   清空
@@ -253,7 +253,7 @@ export function PrefillFromBackendDialog({
                       onChange={() => setCheckedClasses((p) => toggle(p, name))}
                     />
                     <span className="text-foreground">{name}</span>
-                    {exists && <span className="text-2xs text-muted-foreground">已存在</span>}
+                    {exists && <span className="text-xs text-muted-foreground">已存在</span>}
                   </label>
                 );
               })}
@@ -289,11 +289,11 @@ export function PrefillFromBackendDialog({
                         <code className="rounded-sm bg-muted px-1 py-0.5 text-xs text-muted-foreground">
                           {item.key}
                         </code>
-                        <span className="text-2xs text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           {FIELD_TYPE_LABEL[item.type] ?? item.type}
                         </span>
                         {exists && (
-                          <span className="text-2xs text-status-caution">已存在 · 将覆盖</span>
+                          <span className="text-xs text-status-caution">已存在 · 将覆盖</span>
                         )}
                       </span>
                       {item.options?.length ? (

@@ -125,7 +125,7 @@ export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionD
             </div>
             {request.presets && request.presets.length > 0 ? (
               <div className="flex flex-col gap-1.5 pt-0.5" data-testid="decision-dialog-presets">
-                <span className="text-2xs font-medium text-muted-foreground workbench:text-xs">
+                <span className="text-xs font-medium text-muted-foreground workbench:text-xs">
                   快捷预设标签：
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -133,7 +133,7 @@ export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionD
                     <button
                       key={preset}
                       type="button"
-                      className="cursor-pointer appearance-none rounded-md border border-border bg-muted/50 px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-strong hover:bg-accent hover:text-foreground active:scale-95 workbench:text-sm"
+                      className="cursor-pointer appearance-none rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-strong hover:bg-accent hover:text-foreground active:scale-95 workbench:text-sm"
                       onClick={() => {
                         setValue((prev) => {
                           const trimmed = prev.trim();

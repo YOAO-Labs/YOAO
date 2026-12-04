@@ -227,7 +227,7 @@ function PoolRuntimeCard({
             <CopyValueButton value={pool.id} kind="id" label="复制服务池 ID" />
             {!pool.enabled && <Badge variant="outline">已停用</Badge>}
           </div>
-          <span className="text-2xs text-muted-foreground">{pool.routing_policy}</span>
+          <span className="text-xs text-muted-foreground">{pool.routing_policy}</span>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
             <RuntimeStatusBadge axis="health" value={pool.status} />
             <RuntimeStatusBadge axis="routing" value={effectiveRouting} />
@@ -240,7 +240,7 @@ function PoolRuntimeCard({
             <span className="text-status-positive">{pool.availability.routable}</span>
             <span className="text-muted-foreground"> / {pool.availability.total}</span>
             {(pool.availability.draining > 0 || pool.availability.offline > 0) && (
-              <span className="ml-1 text-2xs text-muted-foreground">
+              <span className="ml-1 text-xs text-muted-foreground">
                 {[
                   pool.availability.draining > 0 ? `${pool.availability.draining} 停流` : null,
                   pool.availability.offline > 0 ? `${pool.availability.offline} 离线` : null,
@@ -293,7 +293,7 @@ function PoolRuntimeCard({
         </div>
 
         {pool.status_reason_codes.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Badge variant={pool.status === "healthy" ? "outline" : "warning"}>状态依据</Badge>
             <span className="font-mono">{pool.status_reason_codes.join(" · ")}</span>
           </div>
@@ -304,7 +304,7 @@ function PoolRuntimeCard({
         <div className="border-t border-border bg-muted/15 px-3 pb-3 pt-3">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="text-xs font-semibold">实例明细</div>
-            <div className="text-2xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
               {pool.members.length} 个实例 · 权重与路由操作保持实时
             </div>
           </div>
@@ -341,7 +341,7 @@ function PoolRuntimeCard({
 function PoolField({ label, children }: { label: string; children: ReactNode }): ReactNode {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <span className="shrink-0 text-2xs text-muted-foreground">{label}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
       <span className="inline-flex min-w-0 items-center gap-1 font-medium">{children}</span>
     </span>
   );

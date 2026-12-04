@@ -1311,7 +1311,7 @@ function TaskDataManagerPage({
                   <div className="mb-2 flex flex-col gap-2">
                     {viewGroups.map((group) => (
                       <details key={group.key} open className="group">
-                        <summary className="cursor-pointer px-1 py-1 text-2xs font-semibold text-muted-foreground marker:text-muted-foreground">
+                        <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-muted-foreground marker:text-muted-foreground">
                           {group.label}
                         </summary>
                         <div className="mt-0.5 flex flex-col gap-0.5">
@@ -1647,7 +1647,7 @@ function TaskDataManagerPage({
                                 {statusLabel(task.status)}
                               </Badge>
                             </div>
-                            <div className="flex items-center gap-3 px-3 pb-2 text-2xs text-muted-foreground">
+                            <div className="flex items-center gap-3 px-3 pb-2 text-xs text-muted-foreground">
                               <span>{task.annotation_count.toLocaleString()} 标注</span>
                               <span>{task.unresolved_issue_count.toLocaleString()} 未解决问题</span>
                               <span>{task.comment_count.toLocaleString()} 评论</span>
@@ -1983,7 +1983,7 @@ function TaskPreview({
         role="img"
         aria-label="点云数据"
         className={cn(
-          "flex items-center justify-center rounded-md bg-muted text-2xs text-foreground",
+          "flex items-center justify-center rounded-md bg-muted text-xs text-foreground",
           width === 44 ? "h-9 w-11" : "h-32 w-40",
         )}
       >

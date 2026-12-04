@@ -64,9 +64,9 @@ export function TrainingParameterField({
             >
               {field.label}
             </label>
-            <code className="ml-2 break-all text-2xs text-muted-foreground">{field.key}</code>
+            <code className="ml-2 break-all text-xs text-muted-foreground">{field.key}</code>
           </div>
-          <p id={`${id}-help`} className="min-w-0 text-2xs leading-relaxed text-muted-foreground">
+          <p id={`${id}-help`} className="min-w-0 text-xs leading-relaxed text-muted-foreground">
             {describeRule(rules)} · 默认 {trainingValueLabel(field.default)}
             {JSON.stringify(field.default) !== JSON.stringify(field.native_default) &&
               ` · 原生默认 ${trainingValueLabel(field.native_default)}`}

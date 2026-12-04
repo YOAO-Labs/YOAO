@@ -422,7 +422,7 @@ function SummaryItem({ label, children }: { label: string; children: ReactNode }
 }
 
 function TabCount({ value }: { value: string | number }): ReactNode {
-  return <span className="text-2xs tabular-nums text-muted-foreground">{value}</span>;
+  return <span className="text-xs tabular-nums text-muted-foreground">{value}</span>;
 }
 
 function SourceErrorBadge({ label, message }: { label: string; message: string }): ReactNode {

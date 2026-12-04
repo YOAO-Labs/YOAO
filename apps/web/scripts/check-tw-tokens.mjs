@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve, dirname } from "node:path";
+import { join, relative, resolve, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +107,13 @@ const STATUS_SOFT_BG_RE = new RegExp(
   "g",
 );
 const ARBITRARY_TEXT_SIZE_RE = /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?text-\[[0-9.]+px\]!?)(?=$|[\s"'`])/g;
+const WORKBENCH_SOURCE_RE = /^src\/(?:pages\/Workbench|components\/workbench)\//;
+const NONSTANDARD_TEXT_SIZE_RE =
+  /(?<![\w-])text-(?:(?:3xs|micro|2xs|ui|base|md|lg|xl|[2-9]xl|stat|control-xl)(?![\w-])|\[(?:length:|size:|(?:\d*\.)?\d+(?:%|[a-z]+)|(?:calc|min|max|clamp)\()[^\]\s]*\]|\((?:length|size):[^)\s]+\))/g;
+const UI_FONT_SIZE = String.raw`(?:inherit|1em|var\(--sc-text-(?:xs|sm|heading)\))`;
+const CSS_FONT_SIZE_RE = new RegExp(
+  String.raw`^(?:${UI_FONT_SIZE}|var\(--sc-workbench-(?:meta|body|title),\s*${UI_FONT_SIZE}\))(?:\s*!important)?$`,
+);
 const DISALLOWED_FONT_WEIGHT_RE =
   /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?font-(?:thin|extralight|light|bold|extrabold|black)!?)(?=$|[\s"'`])/g;
 const RAW_Z_INDEX_RE =
@@ -190,73 +197,96 @@ function checkScaleSemanticHints(value) {
   return hints;
 }
 
-function checkCssColorTokenRefs() {
+function checkTypography(text, file) {
+  if (file === SHADCN_CSS || WORKBENCH_SOURCE_RE.test(file)) return [];
+
+  const matches = [...text.matchAll(NONSTANDARD_TEXT_SIZE_RE)];
+  if (file.endsWith(".css")) {
+    for (const match of text.matchAll(/(?<![\w-])font-size:\s*([^;{}]+)/g)) {
+      if (!CSS_FONT_SIZE_RE.test(match[1].trim())) matches.push(match);
+    }
+  } else {
+    for (const match of text.matchAll(/\bfontSize:\s*(?:\d+(?:\.\d+)?|["']([^"']+)["'])/g)) {
+      if (!CSS_FONT_SIZE_RE.test(match[1] ?? "")) matches.push(match);
+    }
+  }
+
+  return matches.map((match) => ({
+    file,
+    line: lineOf(text, match.index),
+    kind: "font-scale",
+    detail: `${match[0].trim()} 请使用 text-xs / text-sm / text-heading 或对应的 --sc-text-* token`,
+  }));
+}
+
+function checkCss() {
   const files = walkSourceFiles(SCAN_DIR, (name) => name.endsWith(".css"));
   const usages = [];
 
   for (const file of files) {
-    const raw = readFileSync(file, "utf8");
-    const text = stripComments(raw);
+    const filePath = relative(ROOT, file).replaceAll(sep, "/");
+    const text = stripComments(readFileSync(file, "utf8"));
+    usages.push(...checkTypography(text, filePath));
     for (const match of text.matchAll(/var\(\s*(--color-[a-z0-9-]+)/g)) {
-      const filePath = relative(ROOT, file);
       if (filePath === SHADCN_CSS && ALLOWED_SHADCN_TAILWIND_PALETTE_RE.test(match[1])) {
         continue;
       }
       usages.push({
-        token: match[1],
+        kind: "legacy-css-token",
+        detail: `${match[1]} is a legacy CSS token; use --sc-* in CSS`,
         file: filePath,
         line: lineOf(text, match.index),
       });
     }
   }
 
-  return usages.map((usage) => ({
-    kind: "legacy-css-token",
-    detail: `${usage.token} is a legacy CSS token; use --sc-* in CSS`,
-    file: usage.file,
-    line: usage.line,
-  }));
+  return usages;
 }
 
 function main() {
-  const files = walkSourceFiles(SCAN_DIR, (name) => name.endsWith(".tsx"));
+  const files = walkSourceFiles(
+    SCAN_DIR,
+    (name) => /\.[jt]sx?$/.test(name) && !name.includes(".test."),
+  );
   const findings = [];
   const warnings = [];
 
   for (const file of files) {
-    const raw = readFileSync(file, "utf8");
-    const text = stripComments(raw);
+    const filePath = relative(ROOT, file).replaceAll(sep, "/");
+    const text = stripComments(readFileSync(file, "utf8"));
+    findings.push(...checkTypography(text, filePath));
+    if (!file.endsWith(".tsx")) continue;
     for (const { value, index } of extractClassNameChunks(text)) {
       const issues = checkChunk(value);
       for (const issue of issues) {
         findings.push({
-          file: relative(ROOT, file),
+          file: filePath,
           line: lineOf(text, index),
           ...issue,
         });
       }
       for (const warning of checkStatusSemanticHints(value)) {
         warnings.push({
-          file: relative(ROOT, file),
+          file: filePath,
           line: lineOf(text, index),
           ...warning,
         });
       }
       for (const warning of checkScaleSemanticHints(value)) {
         warnings.push({
-          file: relative(ROOT, file),
+          file: filePath,
           line: lineOf(text, index),
           ...warning,
         });
       }
     }
   }
-  findings.push(...checkCssColorTokenRefs());
+  findings.push(...checkCss());
 
   if (findings.length === 0) {
     printWarnings(warnings);
     console.log(
-      "✓ check-tw-tokens: className 无裸色 / 任意色值, 语义色暗色配对完整, CSS 无旧 --color-* 引用.",
+      "✓ check-tw-tokens: className 无裸色 / 任意色值，字号与字重符合规范，CSS 无旧 --color-* 引用。",
     );
     process.exit(0);
   }
@@ -268,6 +298,7 @@ function main() {
     "bare-color": "裸色字面 (#hex / rgb / oklch) 写进 className",
     "arbitrary-color": "Tailwind 任意色值 util-[...] (绕过 token / 调色板)",
     "dark-pair": "语义色缺暗色配对 (设计规范 §2.2)",
+    "font-scale": "非 Workbench 界面超出字号规范",
     "font-weight": "字重超出 400 / 500 / 600 规范",
     "legacy-css-token": "CSS 引用了旧 --color-* token",
   };
@@ -278,6 +309,7 @@ function main() {
     "bare-color",
     "arbitrary-color",
     "dark-pair",
+    "font-scale",
     "font-weight",
     "legacy-css-token",
   ]) {

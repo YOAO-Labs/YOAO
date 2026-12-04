@@ -110,7 +110,7 @@ export function BatchQueueHeader({
       <div className="flex flex-wrap items-end justify-between gap-3">
         {batch && (
           <div className="min-w-0 flex-[1_1_14rem]">
-            <h2 className="text-md font-semibold wrap-anywhere">{batch.batch_name}</h2>
+            <h2 className="text-sm font-semibold wrap-anywhere">{batch.batch_name}</h2>
             <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
               <span className="font-mono wrap-anywhere">{batch.batch_display_id}</span>
               <span className="wrap-anywhere">{batch.project_name}</span>

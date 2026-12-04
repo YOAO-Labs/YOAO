@@ -133,7 +133,7 @@ export function ProjectTrainingDataVersions({
       )}
       <ScrollArea className="overflow-x-auto border-t border-border">
         <table aria-label="训练数据版本列表" className={listStyles.table}>
-          <thead className="bg-muted/40 text-2xs text-muted-foreground">
+          <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
               {[
                 "版本名称",
@@ -164,7 +164,7 @@ export function ProjectTrainingDataVersions({
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       {version.version_ordinal != null && (
-                        <span className="text-2xs tabular-nums text-muted-foreground">
+                        <span className="text-xs tabular-nums text-muted-foreground">
                           V{version.version_ordinal}
                         </span>
                       )}
@@ -178,7 +178,7 @@ export function ProjectTrainingDataVersions({
                       </Link>
                     </div>
                     {version.error_message && (
-                      <p className="mt-1 max-w-64 text-2xs text-status-danger">
+                      <p className="mt-1 max-w-64 text-xs text-status-danger">
                         <CopyableError message={version.error_message} truncate />
                       </p>
                     )}

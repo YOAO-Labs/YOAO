@@ -295,7 +295,7 @@ export function ModelDirectoryPanel() {
             finalFocus={() => opener.current}
           >
             <SheetHeader className="shrink-0 border-b border-border pr-10">
-              <SheetTitle className="text-base">{detail.name}</SheetTitle>
+              <SheetTitle className="text-sm">{detail.name}</SheetTitle>
               <SheetDescription>
                 {[detailGroup.series, taskLabel(detail.task), detail.project?.name ?? "内置模型"]
                   .filter(Boolean)

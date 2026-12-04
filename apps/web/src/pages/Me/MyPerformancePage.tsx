@@ -41,7 +41,7 @@ export function MyPerformancePage() {
   const muted = cssVar("--sc-muted-foreground");
   const danger = cssVar("--sc-destructive");
   const gridColor = cssVar("--sc-border");
-  const axisTick = useMemo(() => ({ fontSize: 11, fill: muted }), [muted]);
+  const axisTick = useMemo(() => ({ fontSize: "var(--sc-text-xs)", fill: muted }), [muted]);
   const axisLine = useMemo(() => ({ stroke: gridColor }), [gridColor]);
   const tooltipContentStyle = useMemo<CSSProperties>(
     () => ({
@@ -208,7 +208,7 @@ export function MyPerformancePage() {
                       itemStyle={tooltipItemStyle}
                       cursor={{ stroke: gridColor, strokeDasharray: "4 4" }}
                     />
-                    <Legend wrapperStyle={{ color: muted, fontSize: 12 }} />
+                    <Legend wrapperStyle={{ color: muted, fontSize: "var(--sc-text-xs)" }} />
                     <Line
                       type="monotone"
                       dataKey="我的产出"

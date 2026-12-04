@@ -80,17 +80,17 @@ export function TrainingResourcePanel({
           const metric = latest?.metrics[key];
           return (
             <div key={key} className="min-w-0 py-1">
-              <dt className="text-2xs text-muted-foreground">{resourceLabels[key]}</dt>
+              <dt className="text-xs text-muted-foreground">{resourceLabels[key]}</dt>
               <dd className="mt-1 font-mono text-sm tabular-nums">
                 {resourceValue(key, metric?.value)}
               </dd>
               {data?.summary?.peaks?.[key] != null && (
-                <dd className="mt-1 text-2xs text-muted-foreground">
+                <dd className="mt-1 text-xs text-muted-foreground">
                   采样峰值 {resourceValue(key, data.summary.peaks?.[key])}
                 </dd>
               )}
               {metric?.value == null && (
-                <dd className="mt-1 text-2xs text-muted-foreground">
+                <dd className="mt-1 text-xs text-muted-foreground">
                   {unavailableLabels[metric?.reason ?? ""] ?? "尚未收到采样"}
                 </dd>
               )}
@@ -98,7 +98,7 @@ export function TrainingResourcePanel({
           );
         })}
       </dl>
-      <p className="text-2xs leading-relaxed text-muted-foreground">
+      <p className="text-xs leading-relaxed text-muted-foreground">
         整卡数值包含同一 GPU 上的其他进程。RSS 为训练进程组求和；PyTorch
         数值来自子进程分配器。无法确认归属的进程 GPU 利用率不可用。
       </p>

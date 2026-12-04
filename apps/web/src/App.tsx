@@ -325,7 +325,12 @@ function NarrowWorkbenchEntry({ mode }: { mode: WorkbenchMode }) {
       aria-labelledby="workbench-entry-title"
       className="mx-auto flex min-h-dvh max-w-md flex-col items-start justify-center gap-4 px-6 py-8 text-foreground"
     >
-      <h1 id="workbench-entry-title" ref={heading} tabIndex={-1} className="text-xl font-semibold">
+      <h1
+        id="workbench-entry-title"
+        ref={heading}
+        tabIndex={-1}
+        className="text-heading font-semibold"
+      >
         {mode === "review" ? "请在桌面端打开审核画布" : "请在桌面端打开标注画布"}
       </h1>
       <p className="text-sm text-muted-foreground">

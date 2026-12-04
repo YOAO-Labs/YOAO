@@ -116,7 +116,7 @@ export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCar
         </div>
       )}
 
-      <div className="text-2xs text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         未纳管容器不携带服务池接流、权重或流量信息{NO_METRICS_LABEL.replace("路由", "")}
       </div>
 

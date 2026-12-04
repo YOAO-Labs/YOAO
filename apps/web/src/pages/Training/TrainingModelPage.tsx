@@ -25,7 +25,7 @@ export function TrainingModelPage() {
         {back.split("?")[0] === `/projects/${id}/learning` ? "返回模型列表" : "返回来源页面"}
       </Link>
       <header className="mb-4">
-        <h1 className="text-xl font-semibold">模型详情与操作</h1>
+        <h1 className="text-heading font-semibold">模型详情与操作</h1>
         <p className="mt-1 text-xs text-muted-foreground">
           查看评估结果、加载试用和发布，或核对模型来源、使用记录与人工备注。
         </p>

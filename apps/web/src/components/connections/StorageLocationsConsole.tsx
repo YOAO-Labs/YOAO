@@ -215,7 +215,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
         role !== "super_admin" ? (
           <Card>
             <div className="p-4">
-              <h2 className="mb-1 text-md font-semibold">平台对象占用</h2>
+              <h2 className="mb-1 text-sm font-semibold">平台对象占用</h2>
               <p className="text-xs text-muted-foreground">平台对象占用仅超级管理员可查看。</p>
             </div>
           </Card>
@@ -227,7 +227,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
       ) : tab === "bindings" ? (
         <Card>
           <div className="p-4">
-            <h2 className="mb-1 text-md font-semibold">平台用途映射</h2>
+            <h2 className="mb-1 text-sm font-semibold">平台用途映射</h2>
             <p className="mb-3 text-xs text-muted-foreground">
               用途与物理桶独立计列；已配置表示用途映射有效，不代表位置在线或迁移完成。
             </p>
@@ -381,7 +381,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
           <Card>
             <div className="p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-md font-semibold">存储位置</h2>
+                <h2 className="text-sm font-semibold">存储位置</h2>
                 <span className="text-xs text-muted-foreground">
                   {locationData?.total ?? "…"} 个
                 </span>
@@ -588,7 +588,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                       <div className="p-4">
                         <div className="mb-3 flex items-start justify-between gap-3">
                           <div>
-                            <h2 className="text-md font-semibold">{selected.name}</h2>
+                            <h2 className="text-sm font-semibold">{selected.name}</h2>
                             <p className="mt-1 text-xs text-muted-foreground">
                               {KIND[selected.kind] ?? selected.kind} · 配置修订{" "}
                               {selected.config_revision}

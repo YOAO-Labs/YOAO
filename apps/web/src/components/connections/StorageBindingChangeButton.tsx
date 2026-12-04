@@ -579,7 +579,7 @@ function ChangeOwner({
                   aria-label={`${noun}绑定变更预览`}
                   className="space-y-3 rounded-md border border-border p-3"
                 >
-                  <h3 className="text-md font-medium">变更预览</h3>
+                  <h3 className="text-sm font-medium">变更预览</h3>
                   <dl className="grid gap-3 sm:grid-cols-2">
                     <div className="min-w-0">
                       <dt className="text-xs text-muted-foreground">当前位置</dt>

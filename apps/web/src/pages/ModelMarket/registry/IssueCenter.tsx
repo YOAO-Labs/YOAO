@@ -98,7 +98,7 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
         <SummaryBadge label="严重" count={counts.critical} variant="danger" />
         <SummaryBadge label="告警" count={counts.warning} variant="warning" />
         <SummaryBadge label="提示" count={counts.info} variant="accent" />
-        <span className="text-2xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           共 {sorted.length} 条（已按 code+subject 去重）
         </span>
       </div>
@@ -173,7 +173,7 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
           <button
             type="button"
             onClick={clearConditions}
-            className="text-2xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
           >
             清除条件（保留搜索）
           </button>
@@ -327,18 +327,18 @@ function DiagnosticRow({
           <span>{sevToken.label}</span>
         </Badge>
         <Badge variant="outline">{diagnostic.code}</Badge>
-        <span className="text-2xs text-muted-foreground">{diagnostic.source}</span>
+        <span className="text-xs text-muted-foreground">{diagnostic.source}</span>
       </div>
       <div className="text-sm">
         <CopyableError message={diagnostic.message} />
       </div>
       {diagnostic.remediation && (
-        <div className="flex items-start gap-1.5 text-2xs text-muted-foreground">
+        <div className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <Icon name="info" size={11} className="mt-0.5 flex-shrink-0" />
           <span>建议 · {diagnostic.remediation}</span>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           对象 · {subjectLabel}
           {subjectResolvable && subjectKind && (
@@ -409,7 +409,7 @@ function AffectedGroup({
           type="button"
           title={`定位到 ${label} ${id}`}
           onClick={() => onNavigate(kind, id)}
-          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent"
+          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground no-underline hover:bg-accent"
         >
           {displayNameFor(kind, id, scope)}
         </button>
@@ -458,7 +458,7 @@ function AffectedGroupOverflow({
           type="button"
           title={`定位到 ${id}`}
           onClick={() => onNavigate(kind, id)}
-          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground no-underline hover:bg-accent"
+          className="cursor-pointer rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground no-underline hover:bg-accent"
         >
           {displayNameFor(kind, id, scope)}
         </button>

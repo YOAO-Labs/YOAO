@@ -58,7 +58,7 @@ function QueryErrorState({
 }) {
   return (
     <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
-      <h2 className="text-lg font-semibold">无法加载{resource}</h2>
+      <h2 className="text-heading font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
       </p>

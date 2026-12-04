@@ -154,7 +154,7 @@ export function LifecycleActions({
       </Button>
 
       {!compact && projectId && (
-        <span className="text-2xs text-muted-foreground" title="在实例详情中查看预热选项">
+        <span className="text-xs text-muted-foreground" title="在实例详情中查看预热选项">
           详情中查看预热
         </span>
       )}

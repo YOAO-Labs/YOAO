@@ -609,7 +609,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
           if (!applying) setReview(null);
         }}
         title={
-          <span className="text-md">
+          <span className="text-sm">
             {review?.receipt.eligible ? "确认准确版本回收" : "准确版本回收受阻"}
           </span>
         }

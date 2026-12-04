@@ -10,7 +10,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   color: var(--sc-muted-foreground);
 }
 
@@ -22,7 +22,7 @@
   align-items: center;
   justify-content: center;
   background: var(--sc-muted);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .stepDotActive {
@@ -37,7 +37,7 @@
 }
 
 .formLabel {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   color: var(--sc-muted-foreground);
 }
 
@@ -48,7 +48,7 @@
   border-radius: 6px;
   background: var(--sc-background);
   color: var(--sc-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .inlineFields {
@@ -90,7 +90,7 @@
 .previewStats {
   display: flex;
   gap: 16px;
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
 }
 
 .previewStat {
@@ -100,12 +100,12 @@
 }
 
 .previewStatLabel {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 
 .previewStatValue {
-  font-size: 18px;
+  font-size: var(--sc-text-heading);
   font-weight: 600;
 }
 
@@ -114,7 +114,7 @@
   overflow: auto;
   border-top: 1px solid var(--sc-border);
   padding-top: 8px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   font-family: var(--font-mono);
 }
 
@@ -124,7 +124,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   color: var(--sc-muted-foreground);
 }
 
@@ -144,7 +144,7 @@
   border-top: 1px solid var(--sc-border);
   padding-top: 8px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   line-height: 1.5;
 }
 
@@ -167,7 +167,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .stepLabel {

@@ -235,7 +235,7 @@ export function TrainingStudyPanel({
                   ，停止宽限中的实际计算已完整计入。
                 </p>
               )}
-              <p className="mt-3 flex items-center gap-1 text-2xs text-muted-foreground">
+              <p className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
                 计划摘要 <CopyValueButton value={study.plan_digest} label="复制搜索计划摘要" />
               </p>
               <div className="mt-4 divide-y divide-border">
@@ -280,7 +280,7 @@ export function TrainingStudyPanel({
                         {secondsLabel(trial.lease_seconds ?? 0)}
                       </p>
                     )}
-                    <p className="mt-2 flex items-center gap-1 text-2xs text-muted-foreground">
+                    <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
                       配置摘要{" "}
                       <CopyValueButton value={trial.config_digest} label="复制试验配置摘要" />
                     </p>
@@ -336,7 +336,7 @@ export function TrainingStudyPanel({
                           </li>
                         ))}
                       </ol>
-                      <p className="mt-2 flex items-center gap-1 text-2xs text-muted-foreground">
+                      <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
                         评估身份{" "}
                         <CopyValueButton
                           value={group.compatibility_digest}

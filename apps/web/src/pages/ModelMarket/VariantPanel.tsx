@@ -26,16 +26,16 @@ interface EnumField {
 
 const SECTION_CLASS = "flex flex-col gap-2";
 const SECTION_TITLE_CLASS = "flex items-center gap-2 text-xs font-semibold text-muted-foreground";
-const CAP_CLASS = "text-2xs font-normal text-muted-foreground";
+const CAP_CLASS = "text-xs font-normal text-muted-foreground";
 const NOTE_CLASS = "text-xs text-muted-foreground";
-const HINT_CLASS = "text-2xs leading-normal text-muted-foreground";
+const HINT_CLASS = "text-xs leading-normal text-muted-foreground";
 const FIELD_CLASS = "flex flex-col gap-1";
-const FIELD_LABEL_CLASS = "text-2xs text-muted-foreground";
+const FIELD_LABEL_CLASS = "text-xs text-muted-foreground";
 const SELECT_CLASS =
   "appearance-none rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground";
 const WARM_ROW_CLASS = "flex flex-wrap items-end gap-2.5";
 const TABLE_CLASS =
-  "w-full min-w-[520px] border-separate border-spacing-0 text-xs [&_td]:border-t [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:text-2xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground";
+  "w-full min-w-[520px] border-separate border-spacing-0 text-xs [&_td]:border-t [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground";
 
 export interface VariantWarmTarget {
   task?: string;
@@ -355,7 +355,7 @@ export function VariantPanel({
           </div>
           {videoSingleModel && (
             <div className="flex flex-col gap-1.5">
-              <div className="text-2xs font-semibold text-muted-foreground">视频权重</div>
+              <div className="text-xs font-semibold text-muted-foreground">视频权重</div>
               <div className="flex flex-wrap gap-1.5">
                 <span className="inline-flex items-center rounded-full border border-strong bg-selected px-2 py-px text-xs leading-relaxed text-foreground">
                   <span className="mono">{videoWeightLabel}</span>
@@ -445,7 +445,7 @@ export function VariantPanel({
       >
         <Icon name={collapsed ? "chevRight" : "chevDown"} size={12} />
         <span className="tracking-[0.02em]">模型预热 · 变体</span>
-        <span className="ml-auto text-2xs font-normal text-muted-foreground">
+        <span className="ml-auto text-xs font-normal text-muted-foreground">
           {collapsed ? "展开" : "收起"}
         </span>
       </button>
@@ -632,7 +632,7 @@ function GenericVariantDirectory({ groups }: { groups: MLBackendSupportedVariant
     <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2">
       {groups.map((group) => (
         <div key={group.key} className="flex flex-col gap-1.5">
-          <div className="text-2xs font-semibold text-muted-foreground">
+          <div className="text-xs font-semibold text-muted-foreground">
             {group.title ?? group.key}
           </div>
           <div className="flex flex-wrap gap-1.5">

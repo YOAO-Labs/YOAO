@@ -57,7 +57,7 @@ export function DirectorySourceProtection({
   return (
     <section aria-label="来源原件保护责任" className="rounded-lg border border-border bg-card p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-md font-semibold">来源原件保护责任</h3>
+        <h3 className="text-sm font-semibold">来源原件保护责任</h3>
         <Button ref={trigger} size="sm" onClick={() => setOpen(true)}>
           {source.external_protection ? "编辑保护责任" : "登记保护责任"}
         </Button>

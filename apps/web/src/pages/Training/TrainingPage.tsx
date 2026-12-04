@@ -149,7 +149,7 @@ export function TrainingPage() {
             <section aria-labelledby="training-projects">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 id="training-projects" className="text-md font-semibold">
+                  <h2 id="training-projects" className="text-sm font-semibold">
                     可训练项目
                     {projects.data && (
                       <span className="ml-2 text-xs font-normal tabular-nums text-muted-foreground">
@@ -311,7 +311,7 @@ export function TrainingPage() {
               className="overflow-hidden rounded-xl border border-border bg-card"
             >
               <div className="border-b border-border px-4 py-4">
-                <h2 id="available-warehouses" className="text-md font-semibold">
+                <h2 id="available-warehouses" className="text-sm font-semibold">
                   可用训练仓库
                 </h2>
                 <button
@@ -329,7 +329,7 @@ export function TrainingPage() {
                   尚未配置训练仓库，请联系管理员配置训练镜像与基础权重。
                 </p>
               )}
-              <p className="flex items-start gap-2 border-t border-border bg-muted/30 p-4 text-2xs leading-relaxed text-muted-foreground">
+              <p className="flex items-start gap-2 border-t border-border bg-muted/30 p-4 text-xs leading-relaxed text-muted-foreground">
                 <Server aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 训练仓库共用同一 GPU 执行器，实验按队列依次运行。
               </p>
@@ -364,7 +364,7 @@ export function TrainingPage() {
         </TabsPanel>
         <TabsPanel value="warehouses" className="space-y-5">
           <div>
-            <h2 className="text-md font-semibold">训练仓库与容器环境</h2>
+            <h2 className="text-sm font-semibold">训练仓库与容器环境</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               以下是管理员配置的训练环境。多个框架可由同一容器提供，所有实验共用同一 GPU 资源。
             </p>

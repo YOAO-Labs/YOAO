@@ -425,7 +425,7 @@ function PersonCard({ item, onClick }: { item: AdminPersonItem; onClick: () => v
         </div>
 
         <div>
-          <div className="text-2xl font-semibold tabular-nums">
+          <div className="text-heading font-semibold tabular-nums">
             {item.main_metric.toLocaleString()}
             {trend != null && (
               <span
@@ -846,7 +846,7 @@ function KpiCell({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="rounded-md border border-border bg-muted px-3 py-2.5">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="text-lg font-semibold tabular-nums">{value}</div>
+      <div className="text-heading font-semibold tabular-nums">{value}</div>
     </div>
   );
 }

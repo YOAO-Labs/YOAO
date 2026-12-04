@@ -150,7 +150,7 @@ export function MigrationCopyGenerationModal({
     >
       <div className="space-y-4 text-sm">
         <section className="rounded-md border border-border p-3">
-          <h3 className="text-md font-semibold">第 {(parent.generation ?? 1) + 1} 批复制计划</h3>
+          <h3 className="text-sm font-semibold">第 {(parent.generation ?? 1) + 1} 批复制计划</h3>
           <p className="mt-2">目标：{parent.target_name ?? "已登记目标"}</p>
           <p className="mt-1 break-all text-xs text-muted-foreground">
             原批次：{parent.copy_id} · 第 {parent.generation ?? 1} 批

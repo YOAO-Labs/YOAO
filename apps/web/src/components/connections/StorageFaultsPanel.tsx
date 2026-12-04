@@ -201,7 +201,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
   return (
     <section aria-label="来源故障观测" className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-md font-semibold">来源故障观测</h3>
+        <h3 className="text-sm font-semibold">来源故障观测</h3>
         <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
           刷新故障观测
         </Button>

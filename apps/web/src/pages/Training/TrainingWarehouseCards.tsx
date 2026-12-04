@@ -91,7 +91,7 @@ function WarehouseCard({
           <Box aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <div>
             <h3 className="text-sm font-semibold">{name}</h3>
-            <div className="mt-1 flex items-center gap-1 font-mono text-2xs text-muted-foreground">
+            <div className="mt-1 flex items-center gap-1 font-mono text-xs text-muted-foreground">
               <span>{item.version}</span>
               {!compact && <CopyValueButton value={item.image_digest} label="复制容器镜像摘要" />}
             </div>
@@ -151,7 +151,7 @@ function WarehouseCard({
                           </span>
                         </p>
                         {group.models.length > 0 && !mixedCapabilities && (
-                          <span className="text-2xs text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {registrations[0] ? "支持模型回流" : "权重下载"}
                           </span>
                         )}
@@ -165,7 +165,7 @@ function WarehouseCard({
                                 key={model.id}
                                 title={`${model.id} · ${capability}`}
                                 aria-label={`${model.id} · ${capability}`}
-                                className="inline-flex items-center gap-1 rounded bg-muted pl-1.5 text-2xs"
+                                className="inline-flex items-center gap-1 rounded bg-muted pl-1.5 text-xs"
                               >
                                 <span
                                   className="break-all font-mono"
@@ -186,13 +186,13 @@ function WarehouseCard({
                             );
                           })}
                           {group.models.length === 0 && (
-                            <span className="text-2xs text-muted-foreground">尚未配置基础模型</span>
+                            <span className="text-xs text-muted-foreground">尚未配置基础模型</span>
                           )}
                         </div>
                         {group.schemas.map((schema) => (
                           <p
                             key={schema.schema_id}
-                            className="text-2xs tabular-nums text-muted-foreground"
+                            className="text-xs tabular-nums text-muted-foreground"
                           >
                             {schema.field_count} 个原生参数 / {schema.editable_count} 个可编辑
                             <span
@@ -222,7 +222,7 @@ function WarehouseCard({
                 onPageChange={pagination.setPage}
                 onPageSizeChange={pagination.setPageSize}
               />
-              <p className="mt-3 text-2xs text-muted-foreground">
+              <p className="mt-3 text-xs text-muted-foreground">
                 规格旁可复制基础权重校验值，完整参数目录位于项目内。
               </p>
             </div>

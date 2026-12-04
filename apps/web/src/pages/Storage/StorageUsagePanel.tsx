@@ -94,7 +94,7 @@ function StorageUsageOwner() {
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-md font-semibold">平台对象占用</h2>
+            <h2 className="text-sm font-semibold">平台对象占用</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               按部署配置的九种用途桶去重，桶标签不代表当前写入绑定。未列入范围的位置与桶、历史版本和磁盘开销不在此统计范围。
             </p>

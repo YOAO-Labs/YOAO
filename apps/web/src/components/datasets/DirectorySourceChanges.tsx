@@ -84,7 +84,7 @@ export function DirectorySourceChanges({
             {Object.entries(labels).map(([key, label]) => (
               <div key={key}>
                 <dt className="text-xs leading-relaxed text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-md font-semibold tabular-nums">
+                <dd className="mt-1 text-sm font-semibold tabular-nums">
                   {data?.counts[key] ?? "—"}
                 </dd>
               </div>

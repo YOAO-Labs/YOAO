@@ -38,7 +38,7 @@
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: 8px;
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
   cursor: pointer;
 }
 .nodeSelected {
@@ -75,7 +75,7 @@
   max-width: 100%;
   padding: 1px 7px;
   color: var(--sc-muted-foreground);
-  font-size: var(--text-xs);
+  font-size: var(--sc-text-xs);
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-pill);

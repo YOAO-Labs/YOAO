@@ -920,7 +920,7 @@ export function EntityDataManagerLens({
                 <div className="mb-2 flex flex-col gap-2">
                   {viewGroups.map((group) => (
                     <details key={group.key} open className="group">
-                      <summary className="cursor-pointer px-1 py-1 text-2xs font-semibold text-muted-foreground marker:text-muted-foreground">
+                      <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-muted-foreground marker:text-muted-foreground">
                         {group.label}
                       </summary>
                       <div className="mt-0.5 flex flex-col gap-0.5">

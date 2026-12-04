@@ -96,7 +96,7 @@ function RoundList({
         返回模型版本
       </Link>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">主动学习人工选样</h1>
+        <h1 className="text-heading font-semibold">主动学习人工选样</h1>
         <Link
           className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted"
           to={`/projects/${projectId}/learning/active-learning/new`}

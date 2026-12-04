@@ -17,7 +17,7 @@
   border-radius: var(--radius-md);
   background: var(--sc-muted);
   color: var(--sc-foreground);
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .grow {
@@ -28,14 +28,14 @@
   padding: 12px;
   color: var(--sc-muted-foreground);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .empty {
   padding: 24px;
   color: var(--sc-muted-foreground);
   text-align: center;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .list {
@@ -48,7 +48,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .row + .row {
@@ -61,12 +61,12 @@
 }
 
 .count {
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .deleteConfirm {
   color: var(--sc-destructive);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
 }
 
 .actions {

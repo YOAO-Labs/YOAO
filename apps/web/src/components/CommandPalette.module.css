@@ -3,7 +3,7 @@
   padding: 10px 12px;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--sc-text-sm);
   background: transparent;
   border: 1px solid var(--sc-input);
   border-radius: var(--radius-md);
@@ -17,14 +17,14 @@
 .empty {
   padding: 32px 18px;
   color: var(--sc-muted-foreground);
-  font-size: 12px;
+  font-size: var(--sc-text-xs);
   text-align: center;
 }
 
 .groupLabel {
   padding: 10px 18px 4px;
   color: var(--sc-muted-foreground);
-  font-size: 10px;
+  font-size: var(--sc-text-xs);
   font-weight: 600;
   text-transform: uppercase;
 }
@@ -68,18 +68,18 @@
 }
 
 .itemLabel {
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
   font-weight: 500;
 }
 
 .itemSublabel {
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }
 
 .footer {
   display: flex;
   justify-content: space-between;
   color: var(--sc-muted-foreground);
-  font-size: 11px;
+  font-size: var(--sc-text-xs);
 }

@@ -166,7 +166,7 @@ export function MigrationWindowPanel({
         <section aria-label="迁移窗口" className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-md font-semibold">迁移维护窗口</h2>
+              <h2 className="text-sm font-semibold">迁移维护窗口</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 从已封存复制批次开启，停止普通登记访问后建立窗口清单。全源停写未证明。
               </p>
@@ -499,7 +499,7 @@ function FinalizationSummary({
       aria-labelledby="migration-window-finalization-title"
       className="space-y-2 rounded-md border border-border p-3"
     >
-      <h3 id="migration-window-finalization-title" className="text-md font-medium">
+      <h3 id="migration-window-finalization-title" className="text-sm font-medium">
         最终核验
       </h3>
       <Badge variant="outline">{FINALIZATION_STATES[finalization.state]}</Badge>

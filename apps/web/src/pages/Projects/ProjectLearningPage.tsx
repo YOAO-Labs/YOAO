@@ -1068,7 +1068,7 @@ function ProjectLearningContent({
           </Link>
           <h1
             title={project.data?.name}
-            className="mt-2 line-clamp-2 break-words text-xl font-semibold tracking-tight"
+            className="mt-2 line-clamp-2 break-words text-heading font-semibold tracking-tight"
           >
             {project.data?.name ?? "项目训练"}
           </h1>

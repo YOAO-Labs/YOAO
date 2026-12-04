@@ -43,8 +43,8 @@ function Stat({
         : "text-muted-foreground";
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-2xs text-muted-foreground">{label}</span>
-      <span className={`mono text-base font-semibold ${accentClass}`}>{value}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className={`mono text-sm font-semibold ${accentClass}`}>{value}</span>
     </div>
   );
 }

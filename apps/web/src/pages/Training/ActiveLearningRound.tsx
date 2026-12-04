@@ -326,7 +326,7 @@ export function RoundContent({
       {round && (
         <>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="min-w-0 break-words text-xl font-semibold">{round.name}</h1>
+            <h1 className="min-w-0 break-words text-heading font-semibold">{round.name}</h1>
             <Badge
               variant={
                 round.status === "succeeded"

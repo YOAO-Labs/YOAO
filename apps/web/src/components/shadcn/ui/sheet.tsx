@@ -92,7 +92,7 @@ function SheetTitle({
 }: ComponentProps<typeof DrawerTitle> & { className?: string }) {
   return (
     <DrawerTitle
-      className={cn("font-semibold text-foreground workbench:text-md", className)}
+      className={cn("text-heading font-semibold text-foreground", className)}
       {...props}
     />
   );

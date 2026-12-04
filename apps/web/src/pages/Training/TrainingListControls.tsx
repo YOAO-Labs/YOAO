@@ -199,7 +199,7 @@ export function TrainingListControls({
               onChange={(event) => onChange({ created_to: event.target.value })}
             />
           </label>
-          <span className="py-2 text-2xs text-muted-foreground">UTC 日期</span>
+          <span className="py-2 text-xs text-muted-foreground">UTC 日期</span>
         </div>
       </details>
       {(hasExtraFilters || keys.some((key) => filters[key])) && (

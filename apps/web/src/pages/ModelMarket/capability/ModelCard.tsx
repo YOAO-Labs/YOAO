@@ -136,21 +136,21 @@ export function ModelCard({
         className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
         title={`输入 ${inputLabels.join("、")} → 输出 ${outputParts.join("、") || "未知"}`}
       >
-        <span className="shrink-0 text-2xs font-semibold">输入 → 输出</span>
+        <span className="shrink-0 text-xs font-semibold">输入 → 输出</span>
         <span className="truncate">
           {inputLabels.join(" / ")} → {outputParts.length > 0 ? outputParts.join(" · ") : "—"}
         </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-14 shrink-0 text-2xs font-semibold text-muted-foreground">运行时</span>
+        <span className="w-14 shrink-0 text-xs font-semibold text-muted-foreground">运行时</span>
         {runtimeKnown ? (
           <>
             <Badge variant="default">池 {currentPoolSize(item)}</Badge>
             <Badge variant={loaded ? "success" : "outline"}>{loaded ? "已加载" : "未加载"}</Badge>
           </>
         ) : (
-          <span className="text-2xs text-muted-foreground">运行状态未知</span>
+          <span className="text-xs text-muted-foreground">运行状态未知</span>
         )}
         <WarmButton item={item} variants={defaultVariants} size="xs" />
       </div>
@@ -234,7 +234,7 @@ export function ModelCard({
             <div className="flex flex-col gap-1.5 border-t border-dashed border-border pt-1">
               {variantGroups.map((g) => (
                 <div key={g.key} className="flex flex-col gap-1">
-                  <span className="text-2xs font-semibold text-muted-foreground">
+                  <span className="text-xs font-semibold text-muted-foreground">
                     {g.title ?? g.key}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
@@ -282,7 +282,7 @@ export function ModelCard({
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="w-14 shrink-0 text-2xs font-semibold text-muted-foreground">{label}</span>
+      <span className="w-14 shrink-0 text-xs font-semibold text-muted-foreground">{label}</span>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </div>
   );

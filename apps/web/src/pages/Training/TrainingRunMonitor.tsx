@@ -147,7 +147,7 @@ export function TrainingRunMonitor({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="break-words text-md font-semibold tracking-tight">{run.name}</h3>
+              <h3 className="break-words text-sm font-semibold tracking-tight">{run.name}</h3>
               <Badge dot variant={trainingStatusVariant(run.status)}>
                 {trainingStatusLabels[run.status] ?? run.status}
               </Badge>
@@ -242,7 +242,7 @@ export function TrainingRunMonitor({
               key={value}
               aria-current={i === stage ? "step" : undefined}
               className={cn(
-                "flex items-center gap-1.5 text-2xs",
+                "flex items-center gap-1.5 text-xs",
                 i < stage || run.status === "succeeded"
                   ? "text-status-positive"
                   : i === stage
@@ -410,21 +410,21 @@ export function TrainingRunMonitor({
                 <p className="text-xs text-muted-foreground">
                   {segmentation ? "最近掩码验证 mAP50–95" : "最近验证 mAP50–95"}
                 </p>
-                <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
+                <p className="mt-1 font-mono text-heading tabular-nums tracking-tight">
                   {mapKey && latest?.[mapKey] != null ? latest[mapKey].toFixed(4) : "—"}
                 </p>
               </div>
               {segmentation && (
                 <div>
                   <p className="text-xs text-muted-foreground">最近框验证 mAP50–95</p>
-                  <p className="mt-1 font-mono text-stat tabular-nums tracking-tight">
+                  <p className="mt-1 font-mono text-heading tabular-nums tracking-tight">
                     {boxMapKey && latest?.[boxMapKey] != null ? latest[boxMapKey].toFixed(4) : "—"}
                   </p>
                 </div>
               )}
               <div className={segmentation ? "col-span-2 sm:col-span-1" : undefined}>
                 <p className="text-xs text-muted-foreground">本次已上报轮次</p>
-                <p className="mt-1 font-sans text-stat font-semibold tabular-nums tracking-tight">
+                <p className="mt-1 font-sans text-heading font-semibold tabular-nums tracking-tight">
                   {latest?.epoch ?? "—"}
                   <span className="ml-1 text-xs font-normal text-muted-foreground">轮</span>
                 </p>
@@ -591,7 +591,7 @@ export function TrainingRunMonitor({
                             <span className="block text-xs font-medium">
                               下载{artifactLabels[artifact.role] ?? filename}
                             </span>
-                            <span className="mt-1 block truncate font-mono text-2xs text-muted-foreground">
+                            <span className="mt-1 block truncate font-mono text-xs text-muted-foreground">
                               {filename}
                               {artifact.size_bytes != null
                                 ? ` · ${(artifact.size_bytes / 1024 / 1024).toFixed(2)} MiB`

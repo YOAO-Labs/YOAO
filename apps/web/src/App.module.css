@@ -29,19 +29,19 @@
 
 .placeholderIcon {
   margin-bottom: 16px;
-  font-size: 48px;
+  font-size: var(--sc-text-heading);
 }
 
 .placeholderTitle {
   margin: 0 0 8px;
   color: var(--sc-foreground);
-  font-size: 18px;
+  font-size: var(--sc-text-heading);
   font-weight: 600;
 }
 
 .placeholderText {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--sc-text-sm);
 }
 
 .fullScreenWorkbench {

@@ -25,7 +25,7 @@ const VIDEO_ASSET_LABELS: Record<VideoAssetKind, string> = {
   chunk: "视频分块",
   frame: "帧缓存",
 };
-const CARD_TITLE_CLASS = "m-0 text-md font-semibold";
+const CARD_TITLE_CLASS = "m-0 text-sm font-semibold";
 
 function assetDetail(asset: VideoAssetFailureItem): string {
   if (asset.asset_type === "chunk") return `chunk #${asset.chunk_id ?? "?"}`;

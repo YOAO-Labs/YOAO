@@ -264,7 +264,7 @@ function EvaluationContent({
       </Link>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="break-words text-xl font-semibold">{run?.name ?? "逐样本评估"}</h1>
+          <h1 className="break-words text-heading font-semibold">{run?.name ?? "逐样本评估"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">冻结成员上的误差证据与候选比较。</p>
         </div>
         <Link
@@ -750,7 +750,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
         {metrics.map(([key, label, fraction]) => (
           <div key={key}>
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">
+            <dd className="mt-1 text-sm font-semibold tabular-nums">
               {metricValue(aggregate[key], fraction)}
             </dd>
           </div>
@@ -762,7 +762,7 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
             {maskMetrics.map(([key, label]) => (
               <div key={key}>
                 <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-lg font-semibold tabular-nums">
+                <dd className="mt-1 text-sm font-semibold tabular-nums">
                   {metricValue(aggregate[key], true)}
                 </dd>
               </div>

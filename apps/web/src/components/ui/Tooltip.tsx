@@ -107,7 +107,7 @@ export function Tooltip({
                 {hotkey.split(/\s+/).map((key, index) => (
                   <kbd
                     key={`${index}-${key}`}
-                    className="rounded border border-border bg-muted px-1 text-2xs leading-tight text-muted-foreground workbench:text-xs"
+                    className="rounded border border-border bg-muted px-1 text-xs leading-tight text-muted-foreground workbench:text-xs"
                   >
                     {key}
                   </kbd>

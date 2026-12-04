@@ -45,7 +45,7 @@ export function DataManagerFrame({
               {canViewMembers ? "返回项目设置" : "返回项目总览"}
             </button>
             <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="truncate text-lg font-semibold tracking-tight">{projectName}</h1>
+              <h1 className="truncate text-heading font-semibold tracking-tight">{projectName}</h1>
               <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {projectDisplayId}
               </span>
@@ -69,7 +69,7 @@ export function DataManagerFrame({
                   <span className="block text-sm font-medium">{item.label}</span>
                   <span
                     className={cn(
-                      "mt-0.5 block text-2xs",
+                      "mt-0.5 block text-xs",
                       active ? "text-foreground" : "text-muted-foreground",
                     )}
                   >

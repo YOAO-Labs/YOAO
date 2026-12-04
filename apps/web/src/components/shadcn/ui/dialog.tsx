@@ -92,7 +92,7 @@ function DialogTitle({
 }: ComponentProps<typeof Title> & { className?: string }) {
   return (
     <Title
-      className={cn("text-lg leading-none font-semibold workbench:text-md", className)}
+      className={cn("text-heading font-semibold workbench:leading-none", className)}
       {...props}
     />
   );

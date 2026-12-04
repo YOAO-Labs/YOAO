@@ -139,8 +139,8 @@ export function AnalyticsPage() {
               <ResponsiveContainer width="100%" height={240}>
                 <LineChart data={aggThroughput} margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                  <XAxis dataKey="day" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                  <XAxis dataKey="day" tick={{ fontSize: "var(--sc-text-xs)" }} />
+                  <YAxis tick={{ fontSize: "var(--sc-text-xs)" }} allowDecimals={false} />
                   <Tooltip />
                   <Line
                     type="monotone"
@@ -174,8 +174,17 @@ export function AnalyticsPage() {
                   margin={{ top: 4, right: 12, bottom: 4, left: 0 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
-                  <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" width={84} tick={{ fontSize: 11 }} />
+                  <XAxis
+                    type="number"
+                    tick={{ fontSize: "var(--sc-text-xs)" }}
+                    allowDecimals={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={84}
+                    tick={{ fontSize: "var(--sc-text-xs)" }}
+                  />
                   <Tooltip />
                   <Bar dataKey="count" name="次数" fill={accent} radius={[0, 3, 3, 0]} />
                 </BarChart>
@@ -239,7 +248,7 @@ export function AnalyticsPage() {
               <div className="mt-0.5 grid grid-cols-[36px_repeat(24,1fr)] gap-1">
                 <span className="text-xs text-muted-foreground" />
                 {HOURS.map((hour) => (
-                  <span key={hour} className="text-left text-2xs text-muted-foreground">
+                  <span key={hour} className="text-left text-xs text-muted-foreground">
                     {hour % 6 === 0 ? hour : ""}
                   </span>
                 ))}

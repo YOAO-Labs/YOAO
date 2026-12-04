@@ -103,7 +103,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
           aria-label="批量编辑选项"
           className={`${CONTROL_CLASS} resize-y font-mono text-xs leading-relaxed`}
         />
-        <div className="mt-1 flex flex-wrap gap-x-3 text-2xs text-muted-foreground">
+        <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <span>{parsed.length} 个选项</span>
           {invalid > 0 && (
             <span className="text-status-danger">{invalid} 行缺少 value，已忽略</span>
@@ -178,7 +178,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
       />
 
       {dup.size > 0 && (
-        <div className="mt-1 text-2xs text-status-danger">value 重复：{[...dup].join("、")}</div>
+        <div className="mt-1 text-xs text-status-danger">value 重复：{[...dup].join("、")}</div>
       )}
     </div>
   );
@@ -257,7 +257,7 @@ function InlineOptionEdit({
         onKeyDown={onKeyDown}
         placeholder="value"
         aria-label="选项 value"
-        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground outline-none"
+        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground outline-none"
       />
       <input
         value={draft.label}
@@ -265,7 +265,7 @@ function InlineOptionEdit({
         onKeyDown={onKeyDown}
         placeholder="显示名"
         aria-label="选项显示名"
-        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-2xs text-foreground outline-none"
+        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground outline-none"
       />
       <button
         type="button"

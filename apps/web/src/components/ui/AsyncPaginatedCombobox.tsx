@@ -220,7 +220,7 @@ export function AsyncPaginatedCombobox({
           collisionPadding={8}
           className="z-popover flex max-h-[min(320px,var(--available-height))] w-[var(--anchor-width)] flex-col overflow-hidden rounded-md border border-border bg-popover p-1 shadow-md"
         >
-          <ComboboxStatus className="px-2 py-1 text-2xs text-muted-foreground">
+          <ComboboxStatus className="px-2 py-1 text-xs text-muted-foreground">
             {loading ? "正在加载选项…" : loadingMore ? "正在加载更多…" : null}
           </ComboboxStatus>
           <ComboboxList render={<ScrollArea />} className="min-h-0 flex-1 overflow-y-auto">
@@ -236,7 +236,7 @@ export function AsyncPaginatedCombobox({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{opt.label}</span>
                   {opt.description && (
-                    <span className="block truncate text-2xs text-muted-foreground">
+                    <span className="block truncate text-xs text-muted-foreground">
                       {opt.description}
                     </span>
                   )}
@@ -278,7 +278,7 @@ export function AsyncPaginatedCombobox({
             </div>
           )}
           {showPager && (
-            <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5 text-2xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5 text-xs text-muted-foreground">
               <Button
                 type="button"
                 size="xs"

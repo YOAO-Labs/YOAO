@@ -69,7 +69,7 @@ export function ProtocolCapabilityListTable({
                   <td className="min-w-[200px]">
                     <div className="flex min-w-0 items-center gap-2">
                       <Badge variant={taskVariant(task.id)}>{task.label}</Badge>
-                      <span className="mono text-2xs text-muted-foreground">{task.id}</span>
+                      <span className="mono text-xs text-muted-foreground">{task.id}</span>
                     </div>
                     <div className="mt-1.5 max-w-[320px] text-xs leading-normal text-muted-foreground">
                       {task.summary}
@@ -88,7 +88,7 @@ export function ProtocolCapabilityListTable({
                           <span className="text-muted-foreground">—</span>
                         )}
                       </div>
-                      <span className="text-2xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         →{" "}
                         {task.default_geometry.length > 0 ? task.default_geometry.join(" · ") : "—"}
                       </span>
@@ -117,7 +117,7 @@ export function ProtocolCapabilityListTable({
                               >
                                 {m.model.display_name ?? m.model.id}
                               </div>
-                              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                 {infra && <span>{infraLabel(infra)}</span>}
                                 {m.model.is_interactive && <span>交互式</span>}
                                 <Badge variant={m.source === "env_only" ? "success" : "outline"}>

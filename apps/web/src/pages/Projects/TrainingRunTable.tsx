@@ -39,7 +39,7 @@ export function TrainingRunTable({
       {loading && <TrainingLoading label="正在加载训练实验…" rows={2} />}
       <ScrollArea className="overflow-x-auto border-t border-border">
         <table aria-label="训练实验列表" className={listStyles.table}>
-          <thead className="bg-muted/40 text-2xs text-muted-foreground">
+          <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
               {["实验名称", "状态", "任务", "训练框架", "基础权重", "训练进度", "创建时间"].map(
                 (label) => (

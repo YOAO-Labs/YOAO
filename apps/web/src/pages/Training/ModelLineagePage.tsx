@@ -384,7 +384,7 @@ function LineageContent({
               {node?.name ?? (contentView === "notes" ? "标记与备注" : "来源与使用")}
             </h2>
           ) : (
-            <h1 className="mt-1 break-words text-lg font-semibold">
+            <h1 className="mt-1 break-words text-heading font-semibold">
               {node?.name ?? "来源与使用记录"}
             </h1>
           )}
