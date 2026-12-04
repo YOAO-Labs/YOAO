@@ -307,7 +307,12 @@ export function TemplateEditModal({ open, onClose, initial, returnFocusRef }: Pr
             ) : (
               <>
                 <h4 className={styles.subheading}>类别</h4>
-                <ClassEditor value={activeBinding.classRows} onChange={onChangeClasses} max={50} />
+                <ClassEditor
+                  key={activeUnit}
+                  value={activeBinding.classRows}
+                  onChange={onChangeClasses}
+                  max={50}
+                />
                 <h4 className={styles.subheading}>属性配置</h4>
                 <AttributeSchemaEditor
                   value={activeBinding.attributeFields}

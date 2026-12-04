@@ -38,6 +38,7 @@ export function Step2ClassesPerUnit({
         </div>
       ) : (
         <ClassEditor
+          key={form.activeUnit}
           className="min-h-0"
           value={rows}
           onChange={onChange}

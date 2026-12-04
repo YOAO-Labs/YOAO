@@ -27,7 +27,8 @@ import {
   type PrefillPicked,
   itemToField,
 } from "./PrefillFromBackendDialog";
-import { ClassEditor, defaultColorFor, type ClassRow } from "./ClassEditor";
+import { ClassEditor, type ClassRow } from "./ClassEditor";
+import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import { useCapabilityInstances } from "@/api/mlCapabilities";
 import { KeypointSchemaEditor } from "./KeypointSchemaEditor";
 import { ToolUnitTabs } from "./ToolUnitTabs";
@@ -63,14 +64,12 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
   useUnsavedWarning(dirty);
 
   const hasSharedClass = useMemo(() => {
-    const counts = new Map<string, number>();
+    const seen = new Set<string>();
     for (const ub of Object.values(bindings)) {
       if (!ub?.enabled) continue;
-      for (const name of new Set(ub.classRows.map((r) => r.name))) {
-        counts.set(name, (counts.get(name) ?? 0) + 1);
-      }
+      if (ub.classRows.some(({ name }) => seen.has(name))) return true;
+      for (const { name } of ub.classRows) seen.add(name);
     }
-    for (const c of counts.values()) if (c >= 2) return true;
     return false;
   }, [bindings]);
 
@@ -127,7 +126,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
         .map((u) => ({
           unitId: u,
           unitLabel: getToolUnitGroup(u)?.label ?? u,
-          classNames: bindings[u]!.classRows.map((r) => r.name),
+          classRows: bindings[u]!.classRows,
         })),
     [bindings, activeUnit],
   );
@@ -352,7 +351,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
       const existing = new Set(cur.map((r) => r.name));
       const newRows = classes
         .filter((n) => !existing.has(n))
-        .map((n) => ({ name: n, color: defaultColorFor(n) }));
+        .map((n) => ({ name: n, color: classColorForCanvas(n) }));
       addedClasses = newRows.length;
       if (newRows.length > 0) onChange([...cur, ...newRows]);
     }
@@ -368,9 +367,9 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
 
   return (
     <section>
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
         <h3 className="text-sm font-semibold">类别与属性</h3>
-        <div className="flex items-center gap-1.5 whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="ghost" onClick={() => setPrefillOpen(true)}>
             <Icon name="sparkles" />
             从模型服务预填
@@ -493,7 +492,12 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
               <div className="flex flex-col gap-3.5">
                 <section className="min-w-0">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="m-0 text-xs font-semibold text-muted-foreground">类别</h4>
+                    <div className="flex items-center gap-2">
+                      <h4 className="m-0 text-xs font-semibold text-muted-foreground">类别</h4>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        共 {activeBinding.classRows.length} 类
+                      </span>
+                    </div>
                     {hasSharedClass && (
                       <Switch
                         checked={renameAllUnits}
@@ -505,6 +509,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                     )}
                   </div>
                   <ClassEditor
+                    key={activeUnit}
                     value={activeBinding.classRows}
                     onChange={onChange}
                     onRename={handleRename}
@@ -562,8 +567,10 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
         projectId={project.id}
         onPrefill={onPrefillFromBackend}
         targetUnitLabel={getToolUnitGroup(activeUnit)?.label ?? activeUnit}
-        existingClassNames={(activeBinding?.classRows ?? []).map((r) => r.name)}
-        existingAttrKeys={(activeBinding?.attributeFields ?? []).map((f) => f.key).filter(Boolean)}
+        existingClassNames={prefillOpen ? activeBinding?.classRows.map((r) => r.name) : undefined}
+        existingAttrKeys={
+          prefillOpen ? activeBinding?.attributeFields.map((f) => f.key).filter(Boolean) : undefined
+        }
       />
     </section>
   );

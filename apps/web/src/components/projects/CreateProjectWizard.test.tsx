@@ -109,7 +109,7 @@ describe("CreateProjectWizard", () => {
     { mode: "template", legacy: false },
     { mode: "template", legacy: true },
   ])("$mode legacy=$legacy 保留显式颜色并用类别默认色预填及提交", async ({ mode, legacy }) => {
-    vi.spyOn(stageColors, "classColor").mockImplementation((name) =>
+    vi.spyOn(stageColors, "classColorForCanvas").mockImplementation((name) =>
       name === "person" ? "#123456" : "#abcdef",
     );
     const classes = [

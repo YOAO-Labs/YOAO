@@ -1,14 +1,15 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import { classColor } from "@/pages/Workbench/stage/colors";
+import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import type { ClassRefLite } from "./resolveClassVisual";
+import { ClassInheritancePicker, type ClassLinkTargetGroup } from "./ClassInheritancePicker";
+import { ClassRowViewport } from "./ClassRowViewport";
 import { cn } from "@/lib/utils";
 
 const CONTROL_CLASS =
-  "box-border appearance-none rounded-sm border border-border bg-muted px-2 py-1.5 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border min-w-0 w-full appearance-none rounded-sm border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 export interface ClassRow {
   name: string;
@@ -30,25 +31,6 @@ function normalizeAlias(raw: string): string {
 
 const ALIAS_NORM_HINTED_KEY = "cfg:aliasNormHinted";
 
-function rgbToHex(rgb: string): string {
-  if (rgb.startsWith("#") && rgb.length === 7) return rgb;
-  try {
-    const cvs = document.createElement("canvas");
-    cvs.width = cvs.height = 1;
-    const ctx = cvs.getContext("2d")!;
-    ctx.fillStyle = rgb;
-    ctx.fillRect(0, 0, 1, 1);
-    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-    return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
-  } catch {
-    return "#888888";
-  }
-}
-
-export function defaultColorFor(name: string): string {
-  return rgbToHex(classColor(name));
-}
-
 interface Props {
   className?: string;
   value: ClassRow[];
@@ -58,7 +40,7 @@ interface Props {
   onRename?: (oldName: string, newName: string) => void;
   renaming?: boolean;
   onConfirmDelete?: (row: ClassRow) => boolean | Promise<boolean>;
-  linkTargets?: { unitId: string; unitLabel: string; classNames: string[] }[];
+  linkTargets?: readonly ClassLinkTargetGroup[];
   resolveLinked?: (ref: ClassRefLite) => { color?: string; alias?: string };
   onLink?: (rowName: string, ref: ClassRefLite | null) => void;
 }
@@ -77,7 +59,9 @@ export function ClassEditor({
   onLink,
 }: Props) {
   const [classInput, setClassInput] = useState("");
-  const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({});
+  const [linkRowName, setLinkRowName] = useState<string | null>(null);
+  const linkTriggerRef = useRef<HTMLButtonElement>(null);
+  const linkRow = linkRowName === null ? undefined : value.find((row) => row.name === linkRowName);
   const pushToast = useToastStore((s) => s.push);
 
   const move = (i: number, dir: -1 | 1) => {
@@ -149,12 +133,12 @@ export function ClassEditor({
       setClassInput("");
       return;
     }
-    onChange([...value, { name: v, color: defaultColorFor(v) }]);
+    onChange([...value, { name: v, color: classColorForCanvas(v) }]);
     setClassInput("");
   };
 
   return (
-    <div className={cn("flex flex-col gap-2.5", className)}>
+    <div className={cn("@container flex min-w-0 flex-col gap-2.5", className)}>
       {value.length === 0 && (
         <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
           {emptyHint}
@@ -162,140 +146,114 @@ export function ClassEditor({
       )}
 
       {value.length > 0 && (
-        <ScrollArea className="flex min-h-0 max-h-[1150px] flex-col overflow-y-auto pr-0.5">
-          {value.map((r, i) => {
-            const linked = !!r.aliasTo;
-            const linkedVisual = linked && resolveLinked ? resolveLinked(r.aliasTo!) : undefined;
-            const swatchColor = linked ? (linkedVisual?.color ?? defaultColorFor(r.name)) : r.color;
+        <ClassRowViewport rows={value} pinnedName={linkRowName ?? undefined}>
+          {(r, i) => {
+            const source = r.aliasTo;
+            const linked = !!source;
+            const linkedVisual = source && resolveLinked?.(source);
+            const color = linked ? (linkedVisual?.color ?? classColorForCanvas(r.name)) : r.color;
+            const sourceLabel = source
+              ? `${linkTargets?.find((group) => group.unitId === source.tool_unit_id)?.unitLabel ?? source.tool_unit_id} / ${source.class_name}`
+              : "不继承";
             return (
-              <div
-                key={r.name}
-                className="grid shrink-0 grid-cols-[auto_24px_minmax(0,1.4fr)_minmax(0,1.2fr)_70px_auto] items-center gap-2 px-2.5 py-2"
-              >
-                <span className="w-5 text-right text-xs text-muted-foreground">{i + 1}</span>
-                <svg
-                  className="inline-block size-[18px] rounded border border-border"
-                  viewBox="0 0 18 18"
-                  aria-hidden="true"
-                >
-                  <rect width="18" height="18" rx="4" ry="4" fill={swatchColor} />
-                </svg>
+              <div className="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_2rem] items-center gap-x-2 gap-y-1.5 px-1 py-2 @min-[40rem]:grid-cols-[1.5rem_minmax(0,1.2fr)_minmax(0,1fr)_2rem_auto]">
+                <span className="col-start-1 row-start-1 text-right text-xs text-muted-foreground tabular-nums">
+                  {i + 1}
+                </span>
                 {onRename ? (
                   <input
-                    value={renameDrafts[r.name] ?? r.name}
-                    onChange={(e) =>
-                      setRenameDrafts((prev) => ({ ...prev, [r.name]: e.target.value }))
-                    }
-                    onBlur={() => {
-                      const draft = (renameDrafts[r.name] ?? r.name).trim();
-                      if (!draft || draft === r.name) {
-                        setRenameDrafts((prev) => {
-                          const { [r.name]: _, ...rest } = prev;
-                          return rest;
-                        });
-                        return;
-                      }
+                    aria-label={`类别名：${r.name}`}
+                    defaultValue={r.name}
+                    onBlur={(e) => {
+                      const draft = e.currentTarget.value.trim();
+                      e.currentTarget.value = r.name;
+                      if (!draft || draft === r.name) return;
                       if (value.some((row, idx) => idx !== i && row.name === draft)) {
                         pushToast({
                           msg: "类别名重复",
                           sub: `「${draft}」已存在`,
                           kind: "error",
                         });
-                        setRenameDrafts((prev) => {
-                          const { [r.name]: _, ...rest } = prev;
-                          return rest;
-                        });
                         return;
                       }
                       onRename(r.name, draft);
-                      setRenameDrafts((prev) => {
-                        const { [r.name]: _, ...rest } = prev;
-                        return rest;
-                      });
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
                       if (e.key === "Escape") {
-                        setRenameDrafts((prev) => {
-                          const { [r.name]: _, ...rest } = prev;
-                          return rest;
-                        });
-                        (e.target as HTMLInputElement).blur();
+                        e.currentTarget.value = r.name;
+                        e.currentTarget.blur();
                       }
                     }}
                     disabled={renaming}
                     maxLength={30}
                     title="重命名 (回车提交 / Esc 取消) — 会同步迁移已有标注"
-                    className={CONTROL_CLASS}
+                    className={cn(CONTROL_CLASS, "col-start-2 row-start-1")}
                   />
                 ) : (
-                  <span className="text-sm text-foreground">{r.name}</span>
-                )}
-                {linked ? (
-                  <input
-                    value={linkedVisual?.alias ?? ""}
-                    disabled
-                    placeholder="继承自链接"
-                    title="英文别名继承自链接的工具单位类别；清除链接后可单独编辑"
-                    className={`${CONTROL_CLASS} text-xs opacity-[0.6]`}
-                  />
-                ) : (
-                  <input
-                    value={r.alias ?? ""}
-                    onChange={(e) => setAlias(i, e.target.value)}
-                    onBlur={() => normalizeAliasOnBlur(i)}
-                    placeholder="英文别名（SAM 提示用，可空）"
-                    maxLength={50}
-                    title="供 SAM 文本预标的提示词选择使用；支持 ASCII 字母、数字、空格、逗号、下划线和连字符；离开输入框时自动规范化"
-                    className={`${CONTROL_CLASS} text-xs`}
-                  />
-                )}
-                {linked ? (
-                  <span
-                    className="inline-flex h-6 w-[60px] items-center justify-center rounded-[3px] border border-dashed border-border text-xs text-muted-foreground"
-                    title="颜色继承自链接的工具单位类"
-                  >
-                    继承
+                  <span className="col-start-2 row-start-1 break-words text-sm text-foreground">
+                    {r.name}
                   </span>
+                )}
+                <input
+                  aria-label={`英文别名：${r.name}`}
+                  value={linked ? (linkedVisual?.alias ?? "") : (r.alias ?? "")}
+                  disabled={linked}
+                  onChange={(e) => setAlias(i, e.currentTarget.value)}
+                  onBlur={() => normalizeAliasOnBlur(i)}
+                  placeholder={linked ? "继承自链接" : "英文别名（可空）"}
+                  maxLength={50}
+                  title={
+                    linked
+                      ? "英文别名继承自来源类别"
+                      : "供 SAM 文本预标使用；离开输入框时自动规范化"
+                  }
+                  className={cn(
+                    CONTROL_CLASS,
+                    "col-span-full row-start-2 text-xs disabled:opacity-60 @min-[40rem]:col-span-1 @min-[40rem]:col-start-3 @min-[40rem]:row-start-1",
+                  )}
+                />
+                {linked ? (
+                  <svg
+                    role="img"
+                    aria-label={`继承颜色：${color}`}
+                    className="col-start-3 row-start-1 size-6 justify-self-center rounded border border-border @min-[40rem]:col-start-4"
+                    viewBox="0 0 18 18"
+                  >
+                    <rect width="18" height="18" rx="3" fill={color} />
+                  </svg>
                 ) : (
                   <input
                     type="color"
+                    aria-label={`颜色：${r.name}`}
                     value={r.color}
                     onChange={(e) => setColor(i, e.target.value)}
-                    className="h-6 w-[60px] cursor-pointer rounded-[3px] border border-border bg-transparent p-0"
+                    className="col-start-3 row-start-1 h-7 w-8 cursor-pointer rounded-sm border border-border bg-transparent @min-[40rem]:col-start-4"
                   />
                 )}
-                <div className="flex items-center gap-1">
-                  {linkTargets && linkTargets.length > 0 && onLink && (
-                    <select
-                      value={r.aliasTo ? `${r.aliasTo.tool_unit_id}␟${r.aliasTo.class_name}` : ""}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (!v) {
-                          onLink(r.name, null);
-                          return;
-                        }
-                        const [tool_unit_id, class_name] = v.split("␟");
-                        onLink(r.name, { tool_unit_id, class_name });
+                <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1 @min-[40rem]:col-span-1 @min-[40rem]:col-start-5 @min-[40rem]:row-start-1 @min-[40rem]:flex-nowrap">
+                  {onLink && linkTargets && (linked || linkTargets.length > 0) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      aria-haspopup="dialog"
+                      aria-label={`继承来源：${r.name}，${sourceLabel}`}
+                      title={`继承来源：${sourceLabel}`}
+                      onClick={(event) => {
+                        linkTriggerRef.current = event.currentTarget;
+                        setLinkRowName(r.name);
                       }}
-                      title="继承另一工具单位同类的颜色 / alias（alias_to 软关联）"
-                      className={`${CONTROL_CLASS} max-w-[120px] text-xs`}
+                      className="min-w-0 max-w-40"
                     >
-                      <option value="">不继承</option>
-                      {linkTargets.map((t) => (
-                        <optgroup key={t.unitId} label={t.unitLabel}>
-                          {t.classNames.map((cn) => (
-                            <option key={cn} value={`${t.unitId}␟${cn}`}>
-                              {cn}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
+                      <span className="truncate">{sourceLabel}</span>
+                      <Icon name="chevDown" size={12} />
+                    </Button>
                   )}
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="size-8 p-0"
+                    aria-label={`上移 ${r.name}`}
                     onClick={() => move(i, -1)}
                     disabled={i === 0}
                     title="上移"
@@ -305,24 +263,47 @@ export function ClassEditor({
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="size-8 p-0"
+                    aria-label={`下移 ${r.name}`}
                     onClick={() => move(i, 1)}
                     disabled={i === value.length - 1}
                     title="下移"
                   >
                     <Icon name="chevDown" size={11} />
                   </Button>
-                  <Button size="sm" variant="danger" onClick={() => remove(i)} title="删除">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    className="size-8 p-0"
+                    aria-label={`删除 ${r.name}`}
+                    onClick={() => remove(i)}
+                    title="删除"
+                  >
                     <Icon name="trash" size={11} />
                   </Button>
                 </div>
               </div>
             );
-          })}
-        </ScrollArea>
+          }}
+        </ClassRowViewport>
+      )}
+      {linkRow && onLink && linkTargets && (
+        <ClassInheritancePicker
+          rowName={linkRow.name}
+          value={linkRow.aliasTo ?? null}
+          targets={linkTargets}
+          onApply={(ref) => {
+            onLink(linkRow.name, ref);
+            setLinkRowName(null);
+          }}
+          onClose={() => setLinkRowName(null)}
+          returnFocusRef={linkTriggerRef}
+        />
       )}
 
       <div className="mt-1 flex shrink-0 gap-1.5">
         <input
+          aria-label="新增类别名"
           value={classInput}
           onChange={(e) => setClassInput(e.target.value)}
           onKeyDown={(e) => {

@@ -7,7 +7,8 @@ import type {
   ProjectResponse,
   ToolBindings,
 } from "@/api/projects";
-import { defaultColorFor, type ClassRow } from "./ClassEditor";
+import type { ClassRow } from "./ClassEditor";
+import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import {
   TOOL_UNIT_GROUPS,
   dataTypeFromLegacy,
@@ -53,7 +54,7 @@ export function buildUnitBindings(project: {
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
         .map((c) => ({
           name: c.name,
-          color: c.color ?? defaultColorFor(c.name),
+          color: c.color ?? classColorForCanvas(c.name),
           ...(c.alias ? { alias: c.alias } : {}),
           ...(c.alias_to ? { aliasTo: c.alias_to } : {}),
         }));
@@ -86,7 +87,7 @@ export function buildUnitBindings(project: {
     const c: ClassConfigEntry | undefined = cfg[name];
     return {
       name,
-      color: c?.color ?? defaultColorFor(name),
+      color: c?.color ?? classColorForCanvas(name),
       ...(c?.alias ? { alias: c.alias } : {}),
     } as ClassRow;
   });
@@ -119,7 +120,7 @@ function foldRetiredAiInteractive(out: UnitBindingMap, tb: ToolBindings): void {
       if (seenNames.has(c.name)) continue;
       ub.classRows.push({
         name: c.name,
-        color: c.color ?? defaultColorFor(c.name),
+        color: c.color ?? classColorForCanvas(c.name),
         ...(c.alias ? { alias: c.alias } : {}),
         ...(c.alias_to ? { aliasTo: c.alias_to } : {}),
       });
@@ -189,7 +190,10 @@ export function useProjectToolBindings(project: ProjectResponse) {
     setActiveUnit((cur) => (initial[cur] ? cur : firstActiveUnit(initial)));
   }, [initial]);
 
-  const dirty = JSON.stringify(bindings) !== JSON.stringify(initial);
+  const dirty = useMemo(
+    () => bindings !== initial && JSON.stringify(bindings) !== JSON.stringify(initial),
+    [bindings, initial],
+  );
 
   return {
     bindings,

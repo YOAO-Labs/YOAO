@@ -26,7 +26,8 @@ import {
 } from "@/api/projects";
 import { projectTemplatesApi, type ProjectTemplateOut } from "@/api/projectTemplates";
 import type { ClassConfigEntry } from "@/api/projects";
-import { defaultColorFor, type ClassRow } from "@/pages/Projects/sections/ClassEditor";
+import type { ClassRow } from "@/pages/Projects/sections/ClassEditor";
+import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import { validateAttributeFields } from "@/pages/Projects/sections/AttributeSchemaEditor";
 import { Step1DataTypeAndTools } from "./steps/Step1DataTypeAndTools";
 import { Step2ClassesPerUnit } from "./steps/Step2ClassesPerUnit";
@@ -127,7 +128,7 @@ function buildUnitBindingsFromSource(src: {
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .map((c) => ({
         name: c.name,
-        color: c.color ?? defaultColorFor(c.name),
+        color: c.color ?? classColorForCanvas(c.name),
         ...(c.alias ? { alias: c.alias } : {}),
       }));
     const attributeFields: AttributeField[] =
@@ -152,7 +153,7 @@ function buildUnitBindingsFromSource(src: {
       const c: ClassConfigEntry | undefined = cfg[name];
       return {
         name,
-        color: c?.color ?? defaultColorFor(name),
+        color: c?.color ?? classColorForCanvas(name),
         ...(c?.alias ? { alias: c.alias } : {}),
       } as ClassRow;
     });
