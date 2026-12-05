@@ -1,50 +1,41 @@
-import { CopyableError } from "@/components/ui/CopyableError";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { clsx } from "clsx";
-import { Link } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
-import { UserAvatar } from "@/components/ui/UserAvatar";
-import { useAuthStore } from "@/stores/authStore";
-import { useLogout } from "@/hooks/useAuth";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { useTheme } from "@/hooks/useTheme";
 import type { IconName } from "@/components/ui/Icon";
 import { HistoryNavigation } from "./HistoryNavigation";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/shadcn/ui/alert-dialog";
-import { PreannotateJobsBadge } from "./PreannotateJobsBadge";
-import { JobsBell } from "./JobsBell";
 import { useWhatsNewStore } from "./WhatsNewDialog";
 import { appVersion } from "@/utils/releaseNotes";
-import { ROLE_LABELS } from "@/constants/roles";
-import type { UserRole } from "@/types";
 
-const NotificationsPopover = lazy(() =>
-  import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
-);
 const CommandPalette = lazy(() =>
   import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
 );
 
 const ICON_BTN_CLASS =
   "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96]";
+const WHATS_NEW_LABEL = `YOAO：查看 v${appVersion} 更新内容`;
+
+export interface SidebarToggleProps {
+  collapsed: boolean;
+  controlsId: string;
+  onToggle: () => void;
+}
 
 interface TopBarProps {
   showHamburger?: boolean;
+  drawerOpen?: boolean;
   onOpenDrawer?: () => void;
+  sidebarToggle?: SidebarToggleProps;
 }
 
-export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
-  const user = useAuthStore((s) => s.user);
-  const logout = useLogout();
+export function TopBar({
+  showHamburger = false,
+  drawerOpen = false,
+  onOpenDrawer,
+  sidebarToggle,
+}: TopBarProps) {
   const qc = useQueryClient();
   const isFetching = useIsFetching();
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -86,6 +77,7 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
   const themeIcon: IconName = nextTheme === "dark" ? "moon" : "sun";
   const themeActionLabel = nextTheme === "dark" ? "切到夜间" : "切到日间";
   const themeTitle = `当前${resolved === "dark" ? "夜间" : "日间"}，${themeActionLabel}`;
+  const sidebarToggleLabel = sidebarToggle?.collapsed ? "展开侧边栏" : "收起侧边栏";
 
   return (
     <>
@@ -97,33 +89,50 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
           {showHamburger && (
             <button
               type="button"
+              id="shell-navigation-trigger"
               title="打开导航菜单"
               aria-label="打开导航菜单"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              aria-controls={drawerOpen ? "shell-navigation-drawer" : undefined}
               onClick={onOpenDrawer}
               className={ICON_BTN_CLASS}
             >
               <Icon name="menu" size={16} />
             </button>
           )}
-          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold tracking-[0.01em]">
+          <button
+            type="button"
+            title={WHATS_NEW_LABEL}
+            aria-label={WHATS_NEW_LABEL}
+            aria-haspopup="dialog"
+            onClick={() => useWhatsNewStore.getState().openManually()}
+            className="inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md px-1 text-sm font-semibold tracking-[0.01em] hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          >
             <img
               src="/ai-annotation-platform-icon.svg"
               alt=""
-              aria-hidden="true"
               className="size-[22px] shrink-0 rounded-md"
             />
             <span className="max-sm:sr-only">YOAO</span>
-            <button
-              type="button"
-              title="查看本次更新内容"
-              aria-label={`查看 v${appVersion} 更新内容`}
-              onClick={() => useWhatsNewStore.getState().openManually()}
-              className="ml-1 cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors duration-200 hover:text-foreground"
-            >
-              v{appVersion}
-            </button>
+          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <HistoryNavigation />
+            {!showHamburger && sidebarToggle && (
+              <Tooltip name={sidebarToggleLabel}>
+                <button
+                  type="button"
+                  aria-label={sidebarToggleLabel}
+                  aria-expanded={!sidebarToggle.collapsed}
+                  aria-controls={sidebarToggle.controlsId}
+                  onClick={sidebarToggle.onToggle}
+                  className={ICON_BTN_CLASS}
+                >
+                  <Icon name="panelLeft" size={16} />
+                </button>
+              </Tooltip>
+            )}
           </div>
-          <HistoryNavigation />
         </div>
 
         <div className={showHamburger ? "shrink-0" : "flex min-w-0 flex-1 justify-center px-3"}>
@@ -172,49 +181,6 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
           >
             <Icon name={themeIcon} size={15} />
           </button>
-
-          <PreannotateJobsBadge />
-
-          <JobsBell />
-
-          <Suspense
-            fallback={
-              <button type="button" aria-label="通知加载中" disabled className={ICON_BTN_CLASS}>
-                <Icon name="bell" size={15} />
-              </button>
-            }
-          >
-            <NotificationsPopover />
-          </Suspense>
-
-          <Link
-            to="/settings?section=profile"
-            aria-label="个人资料设置"
-            title="个人资料设置"
-            className="flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 text-foreground no-underline transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-accent active:translate-y-0 active:scale-[0.98]"
-          >
-            <UserAvatar user={user ?? { name: "?" }} size="sm" />
-            <div
-              className={clsx(
-                "flex flex-col items-start leading-[1.2] whitespace-nowrap",
-                showHamburger && "hidden",
-              )}
-            >
-              <span className="text-xs font-medium">{user?.name ?? "—"}</span>
-              <span className="text-xs text-muted-foreground">
-                {user ? (ROLE_LABELS[user.role as UserRole] ?? user.role) : "—"}
-              </span>
-            </div>
-          </Link>
-          <button
-            type="button"
-            title="退出登录"
-            onClick={() => void logout.requestLogout()}
-            disabled={logout.isLoggingOut}
-            className={ICON_BTN_CLASS}
-          >
-            <Icon name="logout" size={15} />
-          </button>
         </div>
       </header>
       {searchOpener && (
@@ -222,57 +188,6 @@ export function TopBar({ showHamburger = false, onOpenDrawer }: TopBarProps) {
           <CommandPalette opener={searchOpener} onClose={() => setSearchOpener(null)} />
         </Suspense>
       )}
-      <AlertDialog
-        open={logout.prompt !== null}
-        onOpenChange={(open) => {
-          if (!open) logout.cancelLogout();
-        }}
-      >
-        <AlertDialogContent data-testid="logout-offline-prompt">
-          <AlertDialogHeader>
-            <AlertDialogTitle>退出前处理离线操作</AlertDialogTitle>
-            <AlertDialogDescription>
-              {logout.prompt?.pendingCount == null
-                ? "暂时无法确认本机待同步记录。"
-                : `当前账号还有 ${logout.prompt.pendingCount} 条待同步操作。`}
-              请选择如何处理；保留本机记录不会删除这些操作，重新登录当前账号后仍可继续同步。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {logout.syncError && (
-            <div
-              role="alert"
-              data-testid="logout-sync-error"
-              className="rounded-md border border-status-danger/30 bg-status-danger-soft px-3 py-2 text-sm text-status-danger"
-            >
-              <CopyableError message={logout.syncError} />
-            </div>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={logout.isLoggingOut}>继续使用</AlertDialogCancel>
-            <AlertDialogAction
-              variant="outline"
-              disabled={logout.isLoggingOut}
-              data-testid="logout-keep-queue"
-              onClick={(event) => {
-                event.preventDefault();
-                void logout.confirmLogout("keep");
-              }}
-            >
-              保留记录并退出
-            </AlertDialogAction>
-            <AlertDialogAction
-              disabled={logout.isLoggingOut}
-              data-testid="logout-sync-queue"
-              onClick={(event) => {
-                event.preventDefault();
-                void logout.confirmLogout("sync");
-              }}
-            >
-              {logout.isLoggingOut ? "处理中…" : "同步并退出"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

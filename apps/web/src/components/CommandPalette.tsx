@@ -84,8 +84,10 @@ export function CommandPalette({ opener, onClose }: Props) {
         filter={false}
         loop={false}
         status={isLoading ? "loading" : "idle"}
-        onQueryChange={(text, details) => {
-          if (!details.composing) setQuery(text);
+        onQueryChange={(text, { composing, reason }) => {
+          if (composing) return;
+          if (reason === "escape-key") onClose();
+          else setQuery(text);
         }}
         onAction={(href) => {
           onClose();

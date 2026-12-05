@@ -113,7 +113,7 @@ test("members restore filters, clear selection on filter changes, and isolate in
     page.getByRole("checkbox", { name: `选择 ${names.inactive}`, exact: true }),
   ).not.toBeChecked();
   const invitations = getResponse(page, "/invitations/query", { search: keys.invitations });
-  await page.getByRole("tab", { name: "邀请记录", exact: true }).click();
+  await page.getByRole("link", { name: "邀请记录", exact: true }).click();
   const inviteResult = await checked(await invitations);
   expect(inviteResult.items.map((invite: { id: string }) => invite.id)).toEqual([
     filtering.operations.invitation_ids[0],

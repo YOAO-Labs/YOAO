@@ -1,19 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultHomePath, sanitizeLoginRedirect } from "./authRedirect";
-
-describe("defaultHomePath", () => {
-  it("super_admin 落在平台概览 /overview", () => {
-    expect(defaultHomePath("super_admin")).toBe("/overview");
-  });
-
-  it("其余平台角色与未加载完身份时落在 /dashboard", () => {
-    expect(defaultHomePath("project_admin")).toBe("/dashboard");
-    expect(defaultHomePath("employee")).toBe("/dashboard");
-    expect(defaultHomePath("viewer")).toBe("/dashboard");
-    expect(defaultHomePath(undefined)).toBe("/dashboard");
-    expect(defaultHomePath(null)).toBe("/dashboard");
-  });
-});
+import { sanitizeLoginRedirect } from "./authRedirect";
 
 describe("sanitizeLoginRedirect", () => {
   it("保留站内业务路径,含 query 与 hash", () => {

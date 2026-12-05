@@ -4,34 +4,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createMemoryRouter, createPath, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockAuthApi = vi.hoisted(() => ({
-  logout: vi.fn(),
-}));
-const mockOfflineQueue = vi.hoisted(() => ({
-  count: vi.fn(),
-  drain: vi.fn(),
-  replaceAnnotationId: vi.fn(),
-}));
-const mockTasksApi = vi.hoisted(() => ({
-  createAnnotation: vi.fn(),
-  updateAnnotation: vi.fn(),
-  deleteAnnotation: vi.fn(),
-}));
-
-vi.mock("@/api/auth", () => ({ authApi: mockAuthApi }));
-vi.mock("@/api/tasks", () => ({ tasksApi: mockTasksApi }));
-vi.mock("@/pages/Workbench/state/offlineQueue", () => ({
-  ...mockOfflineQueue,
-  countDurably: mockOfflineQueue.count,
-}));
 vi.mock("@/hooks/useTheme", () => ({
   useTheme: () => ({ resolved: "light", setTheme: vi.fn() }),
 }));
-vi.mock("./NotificationsPopover", () => ({
-  NotificationsPopover: () => <button type="button">通知</button>,
-}));
-vi.mock("./PreannotateJobsBadge", () => ({ PreannotateJobsBadge: () => null }));
-vi.mock("./JobsBell", () => ({ JobsBell: () => null }));
 
 import type { MeResponse } from "@/api/auth";
 import { searchApi, type SearchResponse } from "@/api/search";
@@ -72,70 +47,60 @@ describe("TopBar", () => {
     vi.clearAllMocks();
     search.mockReset().mockResolvedValue(noResults);
     useAuthStore.getState().setAuth("jwt", user);
-    mockAuthApi.logout.mockResolvedValue(undefined);
-    mockOfflineQueue.count.mockResolvedValue(0);
-    mockOfflineQueue.drain.mockResolvedValue({ ok: 0, failed: 0 });
-    mockOfflineQueue.replaceAnnotationId.mockResolvedValue(undefined);
-  });
-
-  it("keeps the shell available while notifications load", async () => {
-    renderTopBar();
-
-    expect(screen.getByRole("button", { name: "通知加载中" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
-    expect(await screen.findByRole("button", { name: "通知" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "通知加载中" })).not.toBeInTheDocument();
   });
 
   it.each([false, true])(
+    "leaves account and utility actions out of the header (compact=%s)",
+    (compact) => {
+      renderTopBar(compact);
+
+      expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: /账户|退出登录|通知|后台任务|预标注/ }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /个人资料/ })).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([false, true])(
     "keeps health and performance out of the admin top bar (compact=%s)",
-    async (compact) => {
+    (compact) => {
       useAuthStore.getState().setAuth("jwt", { ...user, role: "super_admin" });
       renderTopBar(compact);
-      expect(await screen.findByRole("button", { name: "通知" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: /系统健康|性能监控/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /系统健康|性能监控/ })).not.toBeInTheDocument();
     },
   );
 
-  it("有离线操作时先展示同步或保留记录的明确选择", async () => {
-    mockOfflineQueue.count.mockResolvedValue(2);
-    renderTopBar();
-
-    fireEvent.click(screen.getByTitle("退出登录"));
-
-    await waitFor(() => expect(screen.getByTestId("logout-offline-prompt")).toBeInTheDocument());
-    expect(screen.getByTestId("logout-sync-queue")).toHaveTextContent("同步并退出");
-    expect(screen.getByTestId("logout-keep-queue")).toHaveTextContent("保留记录并退出");
-    expect(mockAuthApi.logout).not.toHaveBeenCalled();
-  });
-
-  it("选择保留记录并退出时不清空离线队列", async () => {
-    mockOfflineQueue.count.mockResolvedValue(1);
-    renderTopBar();
-
-    fireEvent.click(screen.getByTitle("退出登录"));
-    await waitFor(() => expect(screen.getByTestId("logout-keep-queue")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("logout-keep-queue"));
-
-    await waitFor(() => expect(mockAuthApi.logout).toHaveBeenCalledOnce());
-    expect(mockOfflineQueue.drain).not.toHaveBeenCalled();
-    expect(useAuthStore.getState().user).toBeNull();
-  });
-
-  it("同步失败时保留对话框并显示可重试错误", async () => {
-    mockOfflineQueue.count.mockResolvedValue(1);
-    mockOfflineQueue.drain.mockRejectedValue(new Error("network unavailable"));
-    renderTopBar();
-
-    fireEvent.click(screen.getByTitle("退出登录"));
-    await waitFor(() => expect(screen.getByTestId("logout-sync-queue")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("logout-sync-queue"));
-
-    await waitFor(() => expect(screen.getByTestId("logout-sync-error")).toBeInTheDocument());
-    expect(screen.getByTestId("logout-sync-error")).toHaveTextContent("network unavailable");
-    expect(screen.getByTestId("logout-keep-queue")).toBeInTheDocument();
-    expect(mockAuthApi.logout).not.toHaveBeenCalled();
+  it("renders the desktop sidebar toggle in the top bar and wires aria-expanded and aria-controls", () => {
+    const onToggle = vi.fn();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: "*",
+          element: (
+            <TopBar
+              showHamburger={false}
+              sidebarToggle={{ collapsed: false, controlsId: "sidebar-panel", onToggle }}
+            />
+          ),
+        },
+      ],
+      { initialEntries: [start] },
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    const toggle = screen.getByRole("button", { name: "收起侧边栏" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", "sidebar-panel");
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledOnce();
   });
 
   it.each(["Control", "Meta"])("%s+K 打开后聚焦搜索框，Escape 将焦点还给原按钮", async (key) => {
@@ -176,6 +141,7 @@ describe("TopBar", () => {
       fireEvent.input(input, { target: { value: "后台查询" } });
       fireEvent.keyDown(input, { key: "Escape" });
       await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(trigger).toHaveFocus();
       expect(search).not.toHaveBeenCalled();
     } finally {
@@ -244,6 +210,7 @@ describe("TopBar", () => {
     try {
       fireEvent.compositionStart(input);
       fireEvent.input(input, { target: { value: "图片" }, isComposing: true });
+      fireEvent.keyDown(input, { key: "Escape", isComposing: true, keyCode: 229 });
       fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
       await act(() => vi.advanceTimersByTimeAsync(500));
       expect(search).toHaveBeenCalledOnce();

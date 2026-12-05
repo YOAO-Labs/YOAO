@@ -1,8 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { PageNavTabs } from "@/components/layout/PageTabs";
-import { NAV, systemHealthPath } from "@/components/shell/navigation";
+import { Badge } from "@/components/ui/Badge";
+import { getSystemHealthNavigation, NAV, systemHealthPath } from "@/components/shell/navigation";
 import { useAuthStore } from "@/stores/authStore";
 import { ServicesView } from "./health/ServicesView";
 
@@ -13,9 +13,21 @@ const PerformanceView = lazy(() =>
 export function SystemHealthPage() {
   const session = useAuthStore((s) => s.session);
   const { search } = useLocation();
-  if (session.status !== "authenticated" || session.loggingOut) return null;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const authenticated = session.status === "authenticated" && !session.loggingOut;
+  const role =
+    authenticated && session.user.role === "super_admin" ? "super_admin" : "project_admin";
+  const { canSeeServices, activeTab, selected } = getSystemHealthNavigation(role, search);
+  const prevTabRef = useRef(activeTab);
 
-  const canSeeServices = session.user.role === "super_admin";
+  useEffect(() => {
+    if (prevTabRef.current === activeTab) return;
+    prevTabRef.current = activeTab;
+    headingRef.current?.focus();
+  }, [activeTab]);
+
+  if (!authenticated) return null;
+
   const tab = new URLSearchParams(search).get("tab");
   if (!canSeeServices && tab !== "performance") {
     return <Navigate to={systemHealthPath("performance", search)} replace />;
@@ -29,35 +41,16 @@ export function SystemHealthPage() {
     <Page>
       <PageHeader
         title={NAV.adminHealth.label}
+        meta={<Badge variant="outline">{selected.label}</Badge>}
         description={
           canSeeServices
-            ? "查看基础服务是否可用，按宿主机排查推理负载。"
-            : "按宿主机查看推理服务的资源使用情况。"
+            ? selected.description
+            : "项目管理员 · 按宿主机查看推理服务的资源使用情况。"
         }
+        headingRef={headingRef}
       />
-      {canSeeServices ? (
-        <PageNavTabs
-          label="系统健康视图"
-          items={[
-            {
-              to: systemHealthPath("services", search),
-              label: "服务健康",
-              active: tab !== "performance",
-            },
-            {
-              to: systemHealthPath("performance", search),
-              label: "性能监控",
-              active: tab === "performance",
-            },
-          ]}
-        />
-      ) : (
-        <p className="mb-5 border-b border-border pb-3 text-sm text-muted-foreground">
-          项目管理员 · 仅可查看性能监控
-        </p>
-      )}
       <div className="@container/health-stage">
-        {tab === "performance" ? (
+        {activeTab === "performance" ? (
           <Suspense
             fallback={
               <p role="status" className="text-sm text-muted-foreground">

@@ -25,6 +25,7 @@ import { tasksApi } from "@/api/tasks";
 import { batchesApi } from "@/api/batches";
 import { projectsApi } from "@/api/projects";
 import { ShellPopover, SHELL_POPOVER_HEADER_CLASS } from "./ShellPopover";
+import { RailUtilityTrigger, useRailUtility } from "./RailUtilities";
 import {
   DiscussionNotificationError,
   resolveDiscussionNotification,
@@ -343,7 +344,7 @@ export function NotificationsPopover({
   const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
   const unreadQ = useUnreadCount();
   const unread = unreadQ.data?.unread ?? null;
-  const [open, setOpen] = useState(false);
+  const { mode: surface, open, setOpen, dismissNavigation } = useRailUtility("notifications");
   const go = useCallback(
     (to: string) => (navigateExternal ? navigateExternal(to) : navigate(to)),
     [navigateExternal, navigate],
@@ -368,7 +369,7 @@ export function NotificationsPopover({
     return () => {
       cancelNavigation();
     };
-  }, [cancelNavigation, userId]);
+  }, [cancelNavigation, setOpen, userId]);
 
   const openNotificationTarget = async (item: NotificationItem) => {
     const request = ++navigationRequest.current;
@@ -465,59 +466,74 @@ export function NotificationsPopover({
 
   return (
     <>
-      <button
-        type="button"
-        title={triggerLabel}
-        aria-label={triggerLabel}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? "shell-popover-notifications" : undefined}
-        data-shell-popover-trigger="notifications"
-        data-testid="notifications-trigger"
-        onClick={() => setOpen((value) => !value)}
-        className={clsx(
-          "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
-          compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
-          open && "bg-muted",
-        )}
+      <ShellPopover
+        id="notifications"
+        label="通知"
+        open={open}
+        onOpenChange={setOpen}
+        trigger={
+          surface === "standalone" ? (
+            <button
+              type="button"
+              title={triggerLabel}
+              aria-label={triggerLabel}
+              data-shell-popover-trigger="notifications"
+              data-testid="notifications-trigger"
+              className={clsx(
+                "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
+                compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
+                open && "bg-muted",
+              )}
+            >
+              <Icon name="bell" size={compact ? 14 : 15} />
+              {badgeText !== null && (
+                <span
+                  data-testid="notifications-unread-badge"
+                  aria-hidden="true"
+                  className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
+                >
+                  {badgeText}
+                </span>
+              )}
+            </button>
+          ) : (
+            <RailUtilityTrigger
+              utility="notifications"
+              label={triggerLabel}
+              shortLabel="通知"
+              open={open}
+              badge={badgeText ?? undefined}
+              testId="notifications-trigger"
+            >
+              <Icon name="bell" size={18} />
+            </RailUtilityTrigger>
+          )
+        }
       >
-        <Icon name="bell" size={compact ? 14 : 15} />
-        {badgeText !== null && (
-          <span
-            data-testid="notifications-unread-badge"
-            aria-hidden="true"
-            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
-          >
-            {badgeText}
-          </span>
-        )}
-      </button>
-      {open && (
-        <ShellPopover id="notifications" label="通知" onClose={() => setOpen(false)}>
-          <NotificationsPanel
-            unread={unread ?? 0}
-            onItemClick={(item) => {
-              if (item.target_type === "bug_report") {
-                if (role === "super_admin" || role === "project_admin") {
-                  go("/bugs");
-                } else {
-                  openBugDrawer(item.target_id);
-                }
-              } else if (item.target_type === "task" || item.target_type === "batch") {
-                void openNotificationTarget(item);
-              } else if (
-                item.target_type === "feedback" ||
-                item.target_type === "annotation_comment"
-              ) {
-                void openNotificationTarget(item);
-              } else if (item.target_type === "export" || item.target_type === "async_job") {
-                setSelectedJobId(item.target_id);
+        <NotificationsPanel
+          unread={unread ?? 0}
+          inDrawer={surface === "drawer"}
+          onItemClick={(item) => {
+            dismissNavigation();
+            if (item.target_type === "bug_report") {
+              if (role === "super_admin" || role === "project_admin") {
+                go("/bugs");
+              } else {
+                openBugDrawer(item.target_id);
               }
-              setOpen(false);
-            }}
-          />
-        </ShellPopover>
-      )}
+            } else if (item.target_type === "task" || item.target_type === "batch") {
+              void openNotificationTarget(item);
+            } else if (
+              item.target_type === "feedback" ||
+              item.target_type === "annotation_comment"
+            ) {
+              void openNotificationTarget(item);
+            } else if (item.target_type === "export" || item.target_type === "async_job") {
+              setSelectedJobId(item.target_id);
+            }
+          }}
+        />
+      </ShellPopover>
       {selectedJobId && (
         <Suspense fallback={null}>
           <AsyncJobDetailModal
@@ -568,9 +584,11 @@ export function NotificationsPopover({
 
 function NotificationsPanel({
   unread,
+  inDrawer,
   onItemClick,
 }: {
   unread: number;
+  inDrawer: boolean;
   onItemClick: (item: NotificationItem) => void;
 }) {
   const notificationsQ = useNotifications(true);
@@ -599,14 +617,18 @@ function NotificationsPanel({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className={`${SHELL_POPOVER_HEADER_CLASS} justify-between`}>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="font-semibold">通知{unread > 0 ? ` · ${unread} 未读` : ""}</span>
-          <span className="truncate text-xs workbench:text-xs font-normal text-muted-foreground">
-            仅显示已加载通知
-          </span>
+      <div
+        className={`${SHELL_POPOVER_HEADER_CLASS} h-auto min-h-11 flex-wrap justify-between gap-y-1 py-2`}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          {(!inDrawer || unread > 0) && (
+            <span className="font-semibold">
+              {inDrawer ? `${unread} 未读` : unread > 0 ? `通知 · ${unread} 未读` : "通知"}
+            </span>
+          )}
+          <span className="text-xs font-normal text-muted-foreground">仅显示已加载通知</span>
         </div>
-        <div className="flex items-center gap-2.5 whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-2.5">
           {hasRead && (
             <button
               type="button"

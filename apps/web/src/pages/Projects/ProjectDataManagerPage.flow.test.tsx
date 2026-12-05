@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
@@ -10,6 +10,7 @@ import type { ProjectTaskQueryPayload } from "@/api/taskViews";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import {
+  accessResponse,
   createDataManagerTask,
   createTaskView,
   installDataManagerApi,
@@ -100,6 +101,64 @@ describe("ProjectDataManagerPage task data", () => {
       limit: 20,
       offset: 0,
     });
+  });
+
+  it("never queries a newly selected project with the previous project's filter", async () => {
+    const original = installDataManagerApi();
+    const targetQueries: ProjectTaskQueryPayload[] = [];
+    server.use(
+      http.get("*/api/v1/projects/p2", () =>
+        HttpResponse.json({ id: "p2", name: "目标项目", display_id: "P-2" }),
+      ),
+      http.get("*/api/v1/projects/p2/access", () =>
+        HttpResponse.json({ ...accessResponse(READ_CAPABILITIES), project_id: "p2" }),
+      ),
+      http.get("*/api/v1/projects/p2/data-manager/schema", () => HttpResponse.json(SCHEMA)),
+      http.get("*/api/v1/projects/p2/task-views", () =>
+        HttpResponse.json({
+          items: [
+            createTaskView({
+              project_id: "p2",
+              key: "all",
+              owner_id: null,
+              name: "全部任务",
+              visibility: "project",
+              builtin: true,
+            }),
+          ],
+        }),
+      ),
+      http.post("*/api/v1/projects/p2/data-manager/summary", () => HttpResponse.json(SUMMARY)),
+      http.post("*/api/v1/projects/p2/tasks/query", async ({ request }) => {
+        targetQueries.push((await request.json()) as ProjectTaskQueryPayload);
+        return HttpResponse.json({
+          items: [createDataManagerTask({ id: "task-2", project_id: "p2", display_id: "T-2" })],
+          total: 1,
+        });
+      }),
+    );
+
+    const actor = userEvent.setup();
+    renderDataManager(
+      "/projects/p2/data-manager",
+      <>
+        <Link to={"/projects/p1/data-manager?lens=tasks&view=builtin:all&q=source-only"}>
+          原项目
+        </Link>
+        <Link to="/projects/p2/data-manager">目标项目</Link>
+      </>,
+    );
+    await screen.findByText("T-2");
+    await actor.click(screen.getByRole("link", { name: "原项目" }));
+    const sourceFilter = { field: "task.keyword", op: "contains", value: "source-only" };
+    await waitFor(() =>
+      expect(lastTaskQuery(original.taskQueries)?.filter_json).toEqual(sourceFilter),
+    );
+
+    await actor.click(screen.getByRole("link", { name: "目标项目" }));
+    await screen.findByText("T-2");
+    expect(screen.getByRole("textbox", { name: "搜索任务编号或文件名" })).toHaveValue("");
+    expect(targetQueries.map((query) => query.filter_json)).not.toContainEqual(sourceFilter);
   });
 
   it("filters the first task and summary requests from a dataset and class deep link", async () => {

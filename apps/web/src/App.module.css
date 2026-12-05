@@ -8,12 +8,7 @@
 }
 
 .appShellCompact {
-  grid-template-columns: 0 1fr;
-}
-
-.hiddenSidebarSlot {
-  width: 0;
-  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .main {

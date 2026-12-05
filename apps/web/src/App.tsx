@@ -28,6 +28,9 @@ const DashboardPage = lazy(() =>
 const AdminDashboard = lazy(() =>
   import("@/pages/Dashboard/AdminDashboard").then((m) => ({ default: m.AdminDashboard })),
 );
+const ProjectOverview = lazy(() =>
+  import("@/pages/Dashboard/ProjectOverview").then((m) => ({ default: m.ProjectOverview })),
+);
 const AdminProjectsDashboard = lazy(() =>
   import("@/pages/Dashboard/AdminProjectsDashboard").then((m) => ({
     default: m.AdminProjectsDashboard,
@@ -172,7 +175,7 @@ import { useFabAutoHideDriver } from "@/stores/fabRevealStore";
 import { initBugReportCapture, patchFetchForBugCapture } from "@/utils/bugReportCapture";
 import { PageLoader } from "@/components/PageLoader";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
-import { defaultHomePath } from "@/utils/authRedirect";
+import { NAV } from "@/components/shell/navigation";
 import {
   currentWorkbenchReturnTo,
   NARROW_WORKBENCH_QUERY,
@@ -198,22 +201,14 @@ function DashboardRouter() {
   }
 }
 
-function AdminOverviewRoute() {
+function OverviewRoute() {
   const { role } = usePermissions();
-  if (role !== "super_admin") {
-    return <Navigate to="/unauthorized" replace />;
-  }
-  return <AdminDashboard />;
+  return role === "super_admin" ? <AdminDashboard /> : <ProjectOverview />;
 }
 
 function RedirectWithSearch({ to }: { to: string }) {
   const { search } = useLocation();
   return <Navigate to={`${to}${search}`} replace />;
-}
-
-function DefaultLandingRedirect() {
-  const { role } = usePermissions();
-  return <Navigate to={defaultHomePath(role)} replace />;
 }
 
 function LazyAppShell() {
@@ -393,9 +388,9 @@ export function App() {
             </RequireAuth>
           }
         >
-          <Route index element={<DefaultLandingRedirect />} />
+          <Route index element={<Navigate to={NAV.overview.path} replace />} />
           <Route path="/dashboard" element={<DashboardRouter />} />
-          <Route path="/overview" element={<AdminOverviewRoute />} />
+          <Route path={NAV.overview.path} element={<OverviewRoute />} />
           <Route path="/projects" element={<RedirectWithSearch to="/dashboard" />} />
           <Route
             path="/admin/people"
@@ -649,7 +644,7 @@ export function App() {
             }
           />
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to={NAV.overview.path} replace />} />
         </Route>
       </Routes>
     </DiscussionDraftProvider>

@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 import { cn } from "@/lib/utils";
 
 export type PageLayout = "flow" | "fill";
@@ -34,9 +34,17 @@ export interface PageHeaderProps {
   meta?: ReactNode;
   actions?: ReactNode;
   notice?: ReactNode;
+  headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function PageHeader({ title, description, meta, actions, notice }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  description,
+  meta,
+  actions,
+  notice,
+  headingRef,
+}: PageHeaderProps) {
   return (
     <header
       data-slot="page-header"
@@ -44,7 +52,13 @@ export function PageHeader({ title, description, meta, actions, notice }: PageHe
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-heading font-semibold">{title}</h1>
+          <h1
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
+            className="text-heading font-semibold"
+          >
+            {title}
+          </h1>
           {meta}
         </div>
         <p data-slot="page-description" className="mt-1 text-sm text-muted-foreground">

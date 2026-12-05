@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter } from "react-router-dom";
 import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
+import type { LogoutController } from "@/hooks/useAuth";
 
 const mockPushToast = vi.fn();
 
@@ -27,6 +28,7 @@ vi.mock("@/stores/authStore", () => {
   };
   const useAuthStore = Object.assign((sel: (s: any) => any) => sel(store), {
     getState: () => store,
+    subscribe: () => () => {},
   });
   return { useAuthStore };
 });
@@ -37,7 +39,7 @@ vi.mock("@/hooks/usePermissions", () => ({
     hasPermission: () => true,
     hasAnyPermission: () => true,
     canAccessPage: () => true,
-    allowedPages: [],
+    allowedPages: ["settings"],
   }),
 }));
 
@@ -59,7 +61,17 @@ vi.mock("@/hooks/useMe", () => ({
 }));
 
 const mockLogoutAll = { mutate: vi.fn(), isPending: false };
+const mockLogout = {
+  requestLogout: vi.fn(),
+  confirmLogout: vi.fn(),
+  cancelLogout: vi.fn(),
+  prompt: null,
+  syncError: null,
+  isLoggingOut: false,
+  state: { kind: "idle" },
+} satisfies LogoutController;
 vi.mock("@/hooks/useAuth", () => ({
+  useLogout: () => mockLogout,
   useLogoutAll: () => mockLogoutAll,
 }));
 
@@ -155,7 +167,12 @@ vi.mock("./MLBackendOperationsSection", () => ({
   MLBackendOperationsSection: () => <div>ML 服务认证与维护</div>,
 }));
 
+import { Sidebar } from "@/components/shell/Sidebar";
 import { SettingsPage } from "./SettingsPage";
+
+function settingsNavLink(name: string | RegExp) {
+  return within(screen.getByRole("navigation", { name: "设置" })).getByRole("link", { name });
+}
 
 function renderUI(initialEntry = "/settings") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -163,6 +180,7 @@ function renderUI(initialEntry = "/settings") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialEntry]}>
         <Link to="/settings?section=profile">打开个人资料</Link>
+        <Sidebar reviewCount={0} />
         <SettingsPage />
         <DecisionDialogHost />
       </MemoryRouter>
@@ -172,6 +190,7 @@ function renderUI(initialEntry = "/settings") {
 
 describe("SettingsPage", () => {
   beforeEach(() => {
+    localStorage.removeItem("anno.sidebar-layout");
     mockSettingsUser.password_admin_reset_at = null;
     mockSettingsUser.avatar_ref = null;
     mockPushToast.mockReset();
@@ -197,10 +216,11 @@ describe("SettingsPage", () => {
     });
   });
 
-  it("默认渲染个人资料 tab，显示邮箱与姓名", () => {
+  it("默认渲染个人资料分区，显示邮箱与姓名，且不再渲染页内顶部页签", () => {
     renderUI();
-    expect(screen.getByText("设置")).toBeInTheDocument();
-    expect(screen.getByText("个人资料")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "设置" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(settingsNavLink("个人资料")).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
   });
 
@@ -209,7 +229,7 @@ describe("SettingsPage", () => {
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "打开个人资料" }));
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
+    fireEvent.click(settingsNavLink("标注偏好"));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "打开个人资料" }));
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
@@ -220,7 +240,7 @@ describe("SettingsPage", () => {
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
   });
 
-  it("未保存的系统设置在头像深链和分区切换时共用一次离开确认", async () => {
+  it("未保存的系统设置在头像深链和二级边栏切换时共用一次离开确认", async () => {
     renderUI("/settings?section=system");
     const registration = screen.getByLabelText(/已关闭.*仅邀请注册/);
     fireEvent.click(registration);
@@ -230,12 +250,12 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(registration).toBeChecked();
 
-    fireEvent.click(screen.getByRole("tab", { name: "个人资料" }));
+    fireEvent.click(settingsNavLink("个人资料"));
     expect(await screen.findByRole("alertdialog")).toHaveTextContent("系统设置有未保存修改");
     fireEvent.click(screen.getByRole("button", { name: "离开" }));
     await waitFor(() => expect(screen.getByText("alice@example.com")).toBeInTheDocument());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
+    fireEvent.click(settingsNavLink("标注偏好"));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
@@ -314,29 +334,31 @@ describe("SettingsPage", () => {
 
   it("退出其他设备保留当前会话并调用既有 logout-all action", () => {
     renderUI();
+    expect(screen.getByRole("button", { name: "退出登录" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "退出其他设备" }));
     expect(mockLogoutAll.mutate).toHaveBeenCalledWith(undefined, expect.any(Object));
   });
 
-  it("点击「系统设置」tab → 显示系统设置表单（super_admin 才可见）", () => {
+  it("点击「系统设置」导航 → 显示系统设置表单（super_admin 才可见）", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
-    expect(screen.getByText(/开放注册/)).toBeInTheDocument();
+    fireEvent.click(settingsNavLink(/系统设置/));
+    expect(settingsNavLink("系统设置")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByLabelText(/已关闭.*仅邀请注册/)).toBeInTheDocument();
     expect(screen.getByText(/SMTP 邮件/)).toBeInTheDocument();
     expect(screen.getByText("连接器主机白名单")).toBeInTheDocument();
     expect(screen.getByText("ML 服务认证与维护")).toBeInTheDocument();
   });
 
-  it("系统设置 - 系统设置 tab 加载中状态", () => {
+  it("系统设置 - 系统设置分区加载中状态", () => {
     mockUseSystemSettings.mockReturnValue({ data: undefined, isLoading: true, error: null });
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
+    fireEvent.click(settingsNavLink(/系统设置/));
     expect(screen.getByText("加载中...")).toBeInTheDocument();
   });
 
   it("系统设置 - 修改 open registration 后保存触发 mutation", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /系统设置/ }));
+    fireEvent.click(settingsNavLink(/系统设置/));
     const checkbox = screen.getByLabelText(/已关闭.*仅邀请注册/);
     fireEvent.click(checkbox);
     fireEvent.submit(checkbox.closest("form")!);
@@ -345,9 +367,9 @@ describe("SettingsPage", () => {
     expect(patch).toHaveProperty("allow_open_registration", true);
   });
 
-  it("点击「标注偏好」tab → 显示图像平滑选项", () => {
+  it("点击「标注偏好」导航 → 显示图像平滑选项", () => {
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /标注偏好/ }));
+    fireEvent.click(settingsNavLink(/标注偏好/));
     expect(screen.getByText(/图像平滑/)).toBeInTheDocument();
     expect(screen.getAllByTestId(/^setting-field-/)).toHaveLength(45);
     for (const label of [
@@ -369,7 +391,7 @@ describe("SettingsPage", () => {
   it("标注偏好首次读取失败时不显示可写的默认值，并支持重试", () => {
     mockWorkbenchLoad.error = new Error("offline");
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: "标注偏好" }));
+    fireEvent.click(settingsNavLink("标注偏好"));
     expect(screen.getByText("无法加载标注偏好")).toBeInTheDocument();
     expect(screen.queryAllByTestId(/^setting-field-/)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -377,7 +399,7 @@ describe("SettingsPage", () => {
     expect(mockWorkbenchUpdate).not.toHaveBeenCalled();
   });
 
-  it("点击「通知偏好」tab → 显示共享偏好面板（每类接收+弹出两开关）", async () => {
+  it("点击「通知偏好」导航 → 显示共享偏好面板（每类接收+弹出两开关）", async () => {
     preferencesMock.data = {
       items: [
         { type: "batch.rejected", in_app: true, email: false, toast: true },
@@ -388,7 +410,7 @@ describe("SettingsPage", () => {
       ],
     };
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /通知偏好/ }));
+    fireEvent.click(settingsNavLink(/通知偏好/));
     await waitFor(() =>
       expect(screen.getByTestId("notification-preferences-panel")).toBeInTheDocument(),
     );
@@ -402,9 +424,9 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("checkbox", { name: "BUG 反馈：状态变更 弹出提示" })).toBeDisabled();
   });
 
-  it("点击「我的反馈」tab → 显示空态提示", async () => {
+  it("点击「我的反馈」导航 → 显示空态提示", async () => {
     renderUI();
-    fireEvent.click(screen.getByRole("tab", { name: /我的反馈/ }));
+    fireEvent.click(settingsNavLink(/我的反馈/));
     await waitFor(() => expect(screen.getByText(/暂无反馈记录/)).toBeInTheDocument());
   });
 

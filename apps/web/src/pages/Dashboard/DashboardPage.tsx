@@ -1,17 +1,11 @@
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Icon, type IconName } from "@/components/ui/Icon";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
-import { listStyles } from "@/components/ui/listStyles";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
-import { UserAvatar } from "@/components/ui/UserAvatar";
-import { StatCard, StatStrip } from "@/components/ui/StatCard";
-import { SearchInput } from "@/components/ui/SearchInput";
-import { ProgressBar } from "@/components/ui/ProgressBar";
-import { useToastStore } from "@/components/ui/Toast";
+import { Badge } from "@/components/ui/Badge";
 import { Can } from "@/components/guards/Can";
 import { useProjectPage, useProjectStats } from "@/hooks/useProjects";
 import { type ProjectResponse } from "@/api/projects";
@@ -30,160 +24,12 @@ import {
   type DashboardStatus,
 } from "./dashboardUrlState";
 import { ProjectPagination } from "./ProjectPagination";
-import { ProjectResults, projectListLayout } from "./ProjectTable";
-import { ProjectActionsMenu } from "./ProjectActionsMenu";
-import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
-import { projectDisplayType } from "@/utils/projectDisplay";
-import { statSeriesHint, statSparkValues, statTrendFromSeries } from "@/utils/projectStatsSeries";
+import { ProjectResults, ProjectSearch, projectListLayout } from "./ProjectTable";
+import { ProjectDirectorySummary } from "./ProjectDirectorySummary";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { useDashboardQuerySync } from "./useDashboardQuerySync";
-
-const DATA_TYPE_ICONS: Record<string, IconName> = {
-  image: "image",
-  video: "video",
-  lidar: "cube",
-};
-const WORKBENCH_DATA_TYPES = new Set(["image", "video", "lidar"]);
-
-const BATCH_LINK_CLASS =
-  "mt-1 cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs text-muted-foreground underline decoration-dotted underline-offset-2 [font:inherit]";
-
-function ProjectRow({
-  p,
-  onOpen,
-  canManage,
-  onSettings,
-}: {
-  p: ProjectResponse;
-  onOpen: (p: ProjectResponse) => void;
-  canManage: boolean;
-  onSettings: (p: ProjectResponse, section?: string) => void;
-}) {
-  const total = p.total_tasks || 1;
-  const pct = Math.round((p.completed_tasks / total) * 100);
-  const aiPct = p.ai_enabled ? Math.round(((p.ai_completed_tasks ?? 0) / total) * 100) : 0;
-  const startedPct = Math.round(
-    (((p.in_progress_tasks ?? 0) + p.review_tasks + p.completed_tasks) / total) * 100,
-  );
-  const due = p.due_date ?? "—";
-  const updated = p.updated_at ? new Date(p.updated_at).toLocaleDateString("zh-CN") : "—";
-
-  return (
-    <tr className="h-16">
-      <td>
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
-            <Icon name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"} size={14} />
-          </div>
-          <div className="min-w-0">
-            <div className="font-medium [overflow-wrap:anywhere]">{p.name}</div>
-            <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="mono text-xs leading-4 text-muted-foreground">{p.display_id}</span>
-              <span className="leading-4 text-muted-foreground">·</span>
-              <span className="text-xs leading-4 text-muted-foreground">
-                {projectDisplayType(p)}
-              </span>
-            </div>
-          </div>
-        </div>
-      </td>
-      <td>
-        <div className="flex items-center gap-2">
-          <UserAvatar size="sm" user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }} />
-          <div className="min-w-0">
-            <div className="text-sm [overflow-wrap:anywhere]">{p.owner_name ?? "—"}</div>
-            <div className="text-xs text-muted-foreground">
-              {(p.member_count ?? 0) > 0 ? `${p.member_count} 名成员` : "暂无成员"}
-            </div>
-          </div>
-        </div>
-      </td>
-      <td>
-        <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} neutral />
-        <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-1 text-xs text-muted-foreground tabular-nums">
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {p.completed_tasks.toLocaleString()} / {p.total_tasks.toLocaleString()}
-            {(p.in_progress_tasks ?? 0) + p.review_tasks > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {" · "}
-                {(p.in_progress_tasks ?? 0) > 0 && <>{p.in_progress_tasks} 进行中</>}
-                {(p.in_progress_tasks ?? 0) > 0 && p.review_tasks > 0 && " · "}
-                {p.review_tasks > 0 && <>{p.review_tasks} 待审</>}
-              </span>
-            )}
-          </span>
-          <span className={listStyles.numericCell}>{pct}%</span>
-        </div>
-        {canManage && (
-          <>
-            {(p.batch_summary?.total ?? 0) > 0 && (
-              <div className="mt-[3px] text-xs text-muted-foreground">
-                {p.batch_summary?.total} 个批次
-                {(p.batch_summary?.assigned ?? 0) > 0 && <> · {p.batch_summary?.assigned} 已分派</>}
-                {(p.batch_summary?.in_review ?? 0) > 0 && (
-                  <>
-                    {" "}
-                    · <span>{p.batch_summary?.in_review} 审核中</span>
-                  </>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSettings(p, "batches");
-              }}
-              className={BATCH_LINK_CLASS}
-              title="跳转到项目设置 → 批次管理"
-            >
-              <Icon name="layers" size={10} /> 查看批次分派
-            </button>
-          </>
-        )}
-      </td>
-      <td className="text-xs text-muted-foreground">
-        {p.ai_enabled ? (p.ml_backend_id ? "已接入模型" : "未接入模型") : "未启用"}
-      </td>
-      <td className="whitespace-nowrap">
-        {p.status === "in_progress" && (
-          <Badge variant="accent" dot>
-            进行中
-          </Badge>
-        )}
-        {p.status === "completed" && (
-          <Badge variant="success" dot>
-            已完成
-          </Badge>
-        )}
-        {p.status === "pending_review" && (
-          <Badge variant="warning" dot>
-            待审核
-          </Badge>
-        )}
-      </td>
-      <td className={`${listStyles.numericCell} text-xs`}>
-        <div>{due}</div>
-        <div className="text-muted-foreground">更新 {updated}</div>
-      </td>
-      <td className="whitespace-nowrap text-end" onClick={(e) => e.stopPropagation()}>
-        <div className="flex justify-end gap-1">
-          <Button size="sm" onClick={() => onOpen(p)}>
-            打开 <Icon name="chevRight" size={11} />
-          </Button>
-          <ProjectActionsMenu
-            project={p}
-            canManage={canManage}
-            onSettings={canManage ? () => onSettings(p) : undefined}
-            compact
-          />
-        </div>
-      </td>
-    </tr>
-  );
-}
 
 const FILTERS = ["全部", "进行中", "待审核", "已完成"] as const;
 const FILTER_STATUS_MAP: Record<string, DashboardStatus | undefined> = {
@@ -195,9 +41,7 @@ const FILTER_STATUS_MAP: Record<string, DashboardStatus | undefined> = {
 
 export function DashboardPage() {
   const [filterOpen, setFilterOpen] = useState(false);
-  const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
-  const location = useLocation();
   const [searchParams] = useSearchParams();
   const urlState = useUrlFilterState({
     codec: dashboardUrlCodec,
@@ -258,23 +102,7 @@ export function DashboardPage() {
     return currentUser.role === "project_admin" && p.owner_id === currentUser.id;
   };
 
-  const onSettings = (p: ProjectResponse, section?: string) =>
-    navigate(`/projects/${p.id}/settings${section ? `?section=${section}` : ""}`);
-
-  const onOpenProject = (p: ProjectResponse) => {
-    if (p.data_type && WORKBENCH_DATA_TYPES.has(p.data_type)) {
-      navigate(
-        buildProjectEntryUrl(p.id, p.my_project_role, {
-          returnTo: currentWorkbenchReturnTo(location),
-        }),
-      );
-    } else {
-      pushToast({
-        msg: `项目 "${p.name}" 已打开`,
-        sub: `${projectDisplayType(p)} 的标注界面尚未实现`,
-      });
-    }
-  };
+  const onSettings = (p: ProjectResponse) => navigate(`/projects/${p.id}/settings`);
 
   const openWizard = () => {
     const next = new URLSearchParams(searchParams);
@@ -345,7 +173,7 @@ export function DashboardPage() {
   const recentActivity = audit?.items ?? [];
   const filtered = Boolean(currentUrl.query || advanced.status || advancedActiveCount);
   const createProject = (
-    <Button variant="primary" onClick={openWizard}>
+    <Button variant="primary" size="sm" onClick={openWizard}>
       <Icon name="plus" size={13} />
       新建项目
     </Button>
@@ -353,14 +181,14 @@ export function DashboardPage() {
   const showEmptyCreate = !isError && !isLoading && !filtered && projects.length === 0;
 
   return (
-    <Page>
+    <Page width="full">
       <PageHeader
         title={NAV.projects.label}
-        description="管理你的标注项目,跟踪进度与 AI 辅助效率"
+        description="查看可访问项目的进度，进入项目设置、数据管理或标注工作台。"
         actions={
           <>
             <Can permission="dataset.create">
-              <Button onClick={() => setImportOpen(true)}>
+              <Button size="sm" onClick={() => setImportOpen(true)}>
                 <Icon name="upload" size={13} />
                 导入数据集
               </Button>
@@ -381,44 +209,7 @@ export function DashboardPage() {
           </>
         }
       />
-      <StatStrip>
-        <StatCard
-          icon="layers"
-          label="任务总量"
-          value={(stats?.total_data ?? 0).toLocaleString()}
-          trend={statTrendFromSeries(stats?.total_data_series)}
-          sparkValues={statSparkValues(stats?.total_data_series)}
-          sparkColor="var(--sc-chart-1)"
-          hint={statSeriesHint(stats?.total_data_series)}
-        />
-        <StatCard
-          icon="check"
-          label="已完成任务"
-          value={(stats?.completed ?? 0).toLocaleString()}
-          trend={statTrendFromSeries(stats?.completed_series)}
-          sparkValues={statSparkValues(stats?.completed_series)}
-          sparkColor="var(--sc-chart-2)"
-          hint={statSeriesHint(stats?.completed_series)}
-        />
-        <StatCard
-          icon="sparkles"
-          label="AI 派生标注率"
-          value={`${stats?.ai_rate ?? 0}%`}
-          trend={statTrendFromSeries(stats?.ai_rate_series)}
-          sparkValues={statSparkValues(stats?.ai_rate_series)}
-          sparkColor="var(--sc-chart-4)"
-          hint={statSeriesHint(stats?.ai_rate_series)}
-        />
-        <StatCard
-          icon="flag"
-          label="待审核任务"
-          value={(stats?.pending_review ?? 0).toLocaleString()}
-          trend={statTrendFromSeries(stats?.pending_review_series)}
-          sparkValues={statSparkValues(stats?.pending_review_series)}
-          sparkColor="var(--sc-caution)"
-          hint={statSeriesHint(stats?.pending_review_series)}
-        />
-      </StatStrip>
+      <ProjectDirectorySummary stats={stats} />
       <section aria-labelledby="my-projects-title">
         <div className={projectListLayout.toolbar}>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -431,22 +222,17 @@ export function DashboardPage() {
               onValueChange={(next) => {
                 if (next !== null) updateFilterTab(next);
               }}
-              className="flex-wrap"
+              className="flex-wrap bg-card"
             >
               {FILTERS.map((option) => (
-                <SegmentedControlItem key={option} value={option}>
+                <SegmentedControlItem className="text-xs" key={option} value={option}>
                   {option}
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
           </div>
           <div className={projectListLayout.toolbarActions}>
-            <SearchInput
-              placeholder="搜索项目..."
-              value={query}
-              onChange={updateQuery}
-              width={220}
-            />
+            <ProjectSearch value={query} onChange={updateQuery} />
             <ProjectFilterControl
               open={filterOpen}
               onOpenChange={setFilterOpen}
@@ -455,6 +241,7 @@ export function DashboardPage() {
               count={advancedActiveCount}
             />
             <Button
+              size="sm"
               onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
               title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
               className={viewMode === "grid" ? "bg-muted" : undefined}
@@ -482,7 +269,7 @@ export function DashboardPage() {
         {isError && !projectPage ? (
           <div
             role="alert"
-            className="flex items-center justify-center gap-3 p-10 text-sm text-muted-foreground"
+            className="flex flex-wrap items-center justify-center gap-3 px-4 py-10 text-sm text-muted-foreground"
           >
             项目列表暂时无法加载
             <Button size="xs" onClick={() => void refetch()}>
@@ -497,18 +284,8 @@ export function DashboardPage() {
             filtered={filtered}
             onClearFilters={clearFilters}
             createAction={<Can permission="project.create">{createProject}</Can>}
-            onOpen={onOpenProject}
             canManage={canManageProject}
             onSettings={onSettings}
-            renderRow={(p) => (
-              <ProjectRow
-                key={p.id}
-                p={p}
-                onOpen={onOpenProject}
-                canManage={canManageProject(p)}
-                onSettings={onSettings}
-              />
-            )}
           />
         )}
         {(!isError || projectPage) && (
@@ -522,11 +299,8 @@ export function DashboardPage() {
           />
         )}
       </section>
-      <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <section
-          aria-labelledby="dashboard-ai-title"
-          className="min-w-0 rounded-lg border border-border bg-card p-4"
-        >
+      <div className="mt-6 grid grid-cols-1 gap-5 border-t border-border pt-4 md:grid-cols-2">
+        <section aria-labelledby="dashboard-ai-title" className="min-w-0">
           <h2 id="dashboard-ai-title" className="flex items-center gap-2 text-sm font-semibold">
             <Icon name="sparkles" size={16} stroke={3} className="text-muted-foreground" />
             AI 预标注
@@ -535,25 +309,22 @@ export function DashboardPage() {
           <p className="mt-1 text-xs text-muted-foreground">在「完整历史」中查看任务进度和结果。</p>
         </section>
 
-        <section
-          aria-labelledby="dashboard-activity-title"
-          className="min-w-0 rounded-lg border border-border bg-card"
-        >
+        <section aria-labelledby="dashboard-activity-title" className="min-w-0">
           <h2
             id="dashboard-activity-title"
-            className="flex items-center gap-2 px-4 pt-4 text-sm font-semibold"
+            className="flex items-center gap-2 text-sm font-semibold"
           >
             <Icon name="activity" size={16} stroke={3} className="text-muted-foreground" />
             近期活动
           </h2>
           {recentActivity.length === 0 ? (
-            <p className="px-4 pt-2 pb-4 text-sm text-muted-foreground">暂无业务事件</p>
+            <p className="pt-2 text-sm text-muted-foreground">暂无业务事件</p>
           ) : (
             <ul className="m-0 mt-2 list-none divide-y divide-border p-0">
               {recentActivity.map((it) => (
                 <li
                   key={it.id}
-                  className="flex flex-wrap items-start gap-x-2.5 gap-y-1 px-4 py-2.5 text-sm"
+                  className="flex flex-wrap items-start gap-x-2.5 gap-y-1 py-2.5 text-sm"
                 >
                   <Avatar initial={(it.actor_email ?? "?").slice(0, 1).toUpperCase()} size="sm" />
                   <div className="min-w-0 flex-1">

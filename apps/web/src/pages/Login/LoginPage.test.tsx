@@ -10,6 +10,7 @@ import {
 } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { ApiError } from "@/api/client";
+import { createTestUser } from "@/test/auth";
 
 const mockLogin: any = { isPending: false, isError: false, error: null, mutate: vi.fn() };
 const mockRegStatus: any = { data: { open_registration_enabled: true } };
@@ -38,7 +39,7 @@ function loginUI(initial = "/login") {
     <MemoryRouter initialEntries={[initial]}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/dashboard" element={<div>DASHBOARD</div>} />
+        <Route path="/overview" element={<div>OVERVIEW</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -68,10 +69,10 @@ describe("LoginPage", () => {
     mockCaptcha.proof = "captcha-proof-a";
   });
 
-  it("已登录 → 跳 /dashboard", () => {
+  it("已登录 → 跳 /overview", () => {
     useAuthStore.setState({ token: "t", user: null });
     renderUI();
-    expect(screen.getByText("DASHBOARD")).toBeInTheDocument();
+    expect(screen.getByText("OVERVIEW")).toBeInTheDocument();
   });
 
   it("管理员临时密码登录后 → 进入设置完成改密", () => {
@@ -84,7 +85,7 @@ describe("LoginPage", () => {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/settings" element={<div>SETTINGS</div>} />
-          <Route path="/dashboard" element={<div>DASHBOARD</div>} />
+          <Route path="/overview" element={<div>OVERVIEW</div>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -285,7 +286,7 @@ describe("LoginPage", () => {
     expect(createPath(router.state.location)).toBe("/health?tab=performance#resources");
   });
 
-  it("来源是 /unauthorized → 回落 /dashboard,不再回错误页", () => {
+  it("来源是 /unauthorized → 回落 /overview，不再回错误页", () => {
     useAuthStore.setState({ token: "t", user: null });
     render(
       <MemoryRouter
@@ -293,29 +294,21 @@ describe("LoginPage", () => {
       >
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/dashboard" element={<div>DASHBOARD</div>} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(screen.getByText("DASHBOARD")).toBeInTheDocument();
-  });
-
-  it("超级管理员无有效返回目标时默认落到 /overview", () => {
-    useAuthStore.setState({
-      token: "t",
-      user: { id: "1", role: "super_admin" } as never,
-    });
-    render(
-      <MemoryRouter initialEntries={["/login"]}>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
           <Route path="/overview" element={<div>OVERVIEW</div>} />
-          <Route path="/dashboard" element={<div>DASHBOARD</div>} />
         </Routes>
       </MemoryRouter>,
     );
     expect(screen.getByText("OVERVIEW")).toBeInTheDocument();
   });
+
+  it.each(["super_admin", "project_admin", "employee", "viewer"] as const)(
+    "%s 无有效返回目标时默认落到 /overview",
+    (role) => {
+      useAuthStore.setState({ token: "t", user: createTestUser({ role }) });
+      renderUI();
+      expect(screen.getByText("OVERVIEW")).toBeInTheDocument();
+    },
+  );
 
   it("超级管理员来源是 /unauthorized → 回落 /overview 而非错误页", () => {
     useAuthStore.setState({
@@ -336,17 +329,17 @@ describe("LoginPage", () => {
     expect(screen.getByText("OVERVIEW")).toBeInTheDocument();
   });
 
-  it("?next=/unauthorized → 被过滤,回落 /dashboard", () => {
+  it("?next=/unauthorized → 被过滤，回落 /overview", () => {
     useAuthStore.setState({ token: "t", user: null });
     render(
       <MemoryRouter initialEntries={["/login?next=%2Funauthorized"]}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/dashboard" element={<div>DASHBOARD</div>} />
+          <Route path="/overview" element={<div>OVERVIEW</div>} />
         </Routes>
       </MemoryRouter>,
     );
-    expect(screen.getByText("DASHBOARD")).toBeInTheDocument();
+    expect(screen.getByText("OVERVIEW")).toBeInTheDocument();
   });
 
   it("?next= 合法业务路径 → 保留返回能力", () => {

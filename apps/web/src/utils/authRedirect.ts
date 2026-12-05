@@ -1,9 +1,3 @@
-import type { UserRole } from "@/types";
-
-export function defaultHomePath(role: UserRole | undefined | null): string {
-  return role === "super_admin" ? "/overview" : "/dashboard";
-}
-
 const NON_RETURNABLE_PATHS = new Set([
   "/login",
   "/register",

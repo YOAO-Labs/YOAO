@@ -1,10 +1,60 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { MeResponse } from "@/api/auth";
 import { useAuthStore } from "@/stores/authStore";
 import { ApiError } from "@/api/client";
+
+class ProgressSocket {
+  static readonly OPEN = 1;
+  static readonly CONNECTING = 0;
+  static instances: ProgressSocket[] = [];
+  readyState = ProgressSocket.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  close = vi.fn();
+
+  constructor(readonly url: string) {
+    ProgressSocket.instances.push(this);
+  }
+
+  sendProgress(
+    job: {
+      job_id: string;
+      project_id: string;
+      project_name: string;
+      current: number;
+      total: number;
+    },
+    receivedAt: number,
+  ) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(receivedAt);
+    try {
+      this.onmessage?.(
+        new MessageEvent("message", { data: JSON.stringify({ status: "running", ...job }) }),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  }
+}
+
+const activeTriggerName = "后台任务，有任务进行中";
+const aiHeading = "AI 预标注进行中";
+const alpha = {
+  job_id: "job-a",
+  project_id: "alpha",
+  project_name: "Alpha",
+  current: 2,
+  total: 5,
+};
+const beta = {
+  job_id: "job-b",
+  project_id: "beta",
+  project_name: "Beta",
+  current: 7,
+  total: 10,
+};
 
 const mockList = vi.fn();
 const mockCancel = vi.fn();
@@ -29,6 +79,11 @@ vi.mock("@/api/asyncJobs", () => ({
 
 import { JobsBell } from "./JobsBell";
 
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <span data-testid="current-location">{`${pathname}${search}`}</span>;
+}
+
 function renderBell() {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchInterval: false } },
@@ -37,6 +92,7 @@ function renderBell() {
     <QueryClientProvider client={qc}>
       <MemoryRouter>
         <JobsBell />
+        <CurrentLocation />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -62,6 +118,8 @@ const baseRow = {
 
 describe("JobsBell", () => {
   beforeEach(() => {
+    ProgressSocket.instances = [];
+    vi.stubGlobal("WebSocket", ProgressSocket);
     localStorage.clear();
     useAuthStore.getState().setAuth("jobs-u1-token", { id: "u1", role: "employee" } as MeResponse);
     mockList.mockReset();
@@ -69,6 +127,8 @@ describe("JobsBell", () => {
     mockGet.mockReset();
     mockCancel.mockResolvedValue({ status: "cancel_requested", id: "j1" });
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it("迁移清单显示未知总量并接入共享取消", async () => {
     useAuthStore
@@ -103,7 +163,7 @@ describe("JobsBell", () => {
       act(() => useAuthStore.getState().setUser({ id: "u1", role: "project_admin" } as MeResponse));
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.queryByTestId("job-row-j1")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("jobs-bell-badge")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: activeTriggerName })).not.toBeInTheDocument();
       await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
     },
   );
@@ -141,7 +201,7 @@ describe("JobsBell", () => {
     );
     fireEvent.click(screen.getByTestId("jobs-bell-trigger"));
     expect(screen.queryByTestId("job-row-j1")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("jobs-bell-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: activeTriggerName })).not.toBeInTheDocument();
   });
 
   it("同账号降权后的迟到取消响应不刷新新权限列表", async () => {
@@ -188,29 +248,102 @@ describe("JobsBell", () => {
     client.clear();
   });
 
-  it("空列表 → 不显示 badge，drawer 打开显示空态", async () => {
+  it("空列表时没有活动标记，打开任务面板显示空态", async () => {
     mockList.mockResolvedValue({ items: [], total: 0 });
     renderBell();
-    await screen.findByTestId("jobs-bell-trigger");
-    expect(screen.queryByTestId("jobs-bell-badge")).toBeNull();
     fireEvent.click(screen.getByTestId("jobs-bell-trigger"));
     await screen.findByText("暂无后台任务");
+    expect(screen.queryByTestId("jobs-activity-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: aiHeading })).not.toBeInTheDocument();
+    expect(ProgressSocket.instances).toHaveLength(0);
   });
 
-  it("有 running job → 显示 badge 计数 + drawer 列出 row", async () => {
-    mockList.mockResolvedValue({
-      items: [baseRow, { ...baseRow, id: "j2", status: "running" }],
-      total: 2,
-    });
+  it.each(["running", "pending"])("有 %s 异步任务时按钮提示有任务进行中", async (status) => {
+    mockList.mockResolvedValue({ items: [{ ...baseRow, status }], total: 1 });
     renderBell();
-    const badge = await screen.findByTestId("jobs-bell-badge");
-    expect(badge.textContent).toBe("2");
-    fireEvent.click(screen.getByTestId("jobs-bell-trigger"));
+    const trigger = await screen.findByRole("button", { name: activeTriggerName });
+    expect(screen.getByTestId("jobs-activity-badge")).toBeVisible();
+    fireEvent.click(trigger);
     expect(await screen.findByTestId("job-row-j1")).toBeInTheDocument();
-    expect(screen.getByTestId("job-row-j2")).toBeInTheDocument();
   });
 
-  it("terminal jobs (completed/failed) 不计入 badge", async () => {
+  it("仅有 AI 预标注时同一按钮打开进度，最近更新的项目排在前面且可直达", async () => {
+    useAuthStore
+      .getState()
+      .setAuth("admin-token", { id: "u1", role: "project_admin" } as MeResponse);
+    mockList.mockResolvedValue({ items: [], total: 0 });
+    renderBell();
+    expect(ProgressSocket.instances).toHaveLength(1);
+    const socket = ProgressSocket.instances[0];
+    expect(socket.url).toContain("/ws/prediction-jobs");
+    act(() => {
+      socket.sendProgress(alpha, 1);
+      socket.sendProgress(beta, 2);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: activeTriggerName }));
+    await screen.findByRole("heading", { name: aiHeading });
+    const projects = screen.getAllByRole("link");
+    expect(projects.map((project) => project.getAttribute("href"))).toEqual([
+      "/ai-pre?project_id=beta",
+      "/ai-pre?project_id=alpha",
+    ]);
+    expect(projects[0]).toHaveTextContent("7/10 · 70%");
+    expect(screen.getByRole("progressbar", { name: "Beta 预标进度" })).toHaveAttribute(
+      "aria-valuenow",
+      "70",
+    );
+    fireEvent.click(projects[0]);
+    expect(screen.getByTestId("current-location")).toHaveTextContent("/ai-pre?project_id=beta");
+    expect(screen.queryByRole("dialog", { name: "后台任务" })).not.toBeInTheDocument();
+    expect(ProgressSocket.instances).toHaveLength(1);
+  });
+
+  it("两种任务同时进行时只显示一个活动标记，并在面板内分开呈现", async () => {
+    useAuthStore.getState().setAuth("admin-token", { id: "u1", role: "super_admin" } as MeResponse);
+    mockList.mockResolvedValue({ items: [baseRow], total: 1 });
+    renderBell();
+    act(() => ProgressSocket.instances[0].sendProgress(alpha, 1));
+
+    const [trigger] = screen.getAllByRole("button");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(trigger).toHaveAccessibleName(activeTriggerName);
+    expect(screen.getByTestId("jobs-activity-badge")).toBeVisible();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("heading", { name: aiHeading })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "异步任务" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Alpha/ })).toBeInTheDocument();
+    expect(await screen.findByTestId("job-row-j1")).toBeInTheDocument();
+  });
+
+  it("切换到另一管理员时不展示上一账号的预标项目", async () => {
+    useAuthStore
+      .getState()
+      .setAuth("admin-token", { id: "u1", role: "project_admin" } as MeResponse);
+    mockList.mockResolvedValue({ items: [], total: 0 });
+    renderBell();
+    const formerSocket = ProgressSocket.instances[0];
+    act(() => formerSocket.sendProgress(alpha, 1));
+    fireEvent.click(screen.getByRole("button", { name: activeTriggerName }));
+    await screen.findByRole("link", { name: /Alpha/ });
+
+    act(() =>
+      useAuthStore
+        .getState()
+        .setAuth("other-token", { id: "u2", role: "project_admin" } as MeResponse),
+    );
+    expect(formerSocket.close).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: activeTriggerName })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "后台任务" }));
+    await screen.findByText("暂无后台任务");
+    expect(screen.queryByRole("link", { name: /Alpha/ })).not.toBeInTheDocument();
+    expect(ProgressSocket.instances).toHaveLength(2);
+    act(() => ProgressSocket.instances[1].sendProgress(beta, 2));
+    expect(await screen.findByRole("link", { name: /Beta/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Alpha/ })).not.toBeInTheDocument();
+  });
+
+  it("只有已结束的任务时不显示活动标记", async () => {
     mockList.mockResolvedValue({
       items: [
         { ...baseRow, status: "completed", progress_pct: 100 },
@@ -219,8 +352,9 @@ describe("JobsBell", () => {
       total: 2,
     });
     renderBell();
-    await screen.findByTestId("jobs-bell-trigger");
-    expect(screen.queryByTestId("jobs-bell-badge")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "后台任务" }));
+    await screen.findByTestId("job-row-j1");
+    expect(screen.queryByTestId("jobs-activity-badge")).not.toBeInTheDocument();
   });
 
   it("加载更早记录后可直达指定作业，跨页重复记录只显示一次", async () => {
@@ -256,11 +390,17 @@ describe("JobsBell", () => {
   });
 
   it("查询失败显示重试，不误报没有后台任务", async () => {
-    mockList.mockRejectedValue(new Error("offline"));
+    mockList.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
+      items: [baseRow],
+      total: 1,
+    });
     renderBell();
     fireEvent.click(await screen.findByTestId("jobs-bell-trigger"));
     expect(await screen.findByRole("alert")).toHaveTextContent("后台任务加载失败");
     expect(screen.queryByText("暂无后台任务")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
+    expect(await screen.findByTestId("job-row-j1")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each(["native_json", "aap_json"])("导出作业保留 %s 的格式摘要与下载", async (target) => {

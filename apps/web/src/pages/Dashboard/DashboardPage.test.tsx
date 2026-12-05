@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -15,8 +15,6 @@ type OpenModalProps = {
 const mockUseProjectPage = vi.fn();
 const mockUseProjectStats = vi.fn();
 const mockUseAuditLogs = vi.fn();
-const mockPushToast = vi.fn();
-const mockBuildWorkbenchUrl = vi.hoisted(() => vi.fn((id: string) => `/workbench/${id}`));
 const mockAuthStore = vi.fn(<T,>(sel: (s: MockAuthState) => T) => sel({ user: null }));
 
 vi.mock("@/hooks/useProjects", () => ({
@@ -45,11 +43,6 @@ vi.mock("@/components/datasets/ImportDatasetWizard", () => ({
 vi.mock("./ProjectFilterControl", () => ({ ProjectFilterControl: () => null }));
 vi.mock("./ProjectFilterSummary", () => ({ ProjectFilterSummary: () => null }));
 
-vi.mock("./ProjectGrid", () => ({
-  projectGridClass: "",
-  ProjectGrid: () => <div data-testid="project-grid" />,
-}));
-
 vi.mock("./ExportModal", () => ({
   ExportModal: () => null,
 }));
@@ -58,28 +51,13 @@ vi.mock("@/components/guards/Can", () => ({
   Can: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("@/utils/workbenchNavigation", () => ({
-  buildProjectEntryUrl: (id: string) => mockBuildWorkbenchUrl(id),
-  currentWorkbenchReturnTo: () => "/dashboard",
-}));
-
-vi.mock("@/components/ui/Toast", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/components/ui/Toast")>("@/components/ui/Toast");
-  return {
-    ...actual,
-    useToastStore: <T,>(sel: (s: { push: typeof mockPushToast }) => T) =>
-      sel({ push: mockPushToast }),
-  };
-});
-
 function pageResult(items: unknown[] = [], total = items.length, page = 1, pageSize = 20) {
   return { items, total, page, page_size: pageSize, pages: Math.ceil(total / pageSize) };
 }
 
 import { DashboardPage } from "./DashboardPage";
 
-const baseUser = { id: "u1", role: "super_admin", email: "admin@x.com" };
+const baseUser = { id: "u1", role: "project_admin", email: "admin@x.com" };
 
 function renderUI(initialPath = "/dashboard", navigateTo?: string) {
   return render(
@@ -106,8 +84,6 @@ function LocationProbe() {
 
 describe("DashboardPage", () => {
   beforeEach(() => {
-    mockPushToast.mockReset();
-    mockBuildWorkbenchUrl.mockClear();
     mockAuthStore.mockImplementation(<T,>(sel: (s: MockAuthState) => T) => sel({ user: baseUser }));
     mockUseProjectStats.mockReturnValue({ data: undefined });
     mockUseAuditLogs.mockReturnValue({ data: { items: [] } });
@@ -171,7 +147,10 @@ describe("DashboardPage", () => {
       isLoading: false,
     });
     renderUI();
-    expect(screen.getByText("Demo项目")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Demo项目" })).toHaveAttribute(
+      "href",
+      "/projects/p1/settings",
+    );
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("P-1")).toBeInTheDocument();
     expect(screen.getByText("图片")).toBeInTheDocument();
@@ -210,17 +189,18 @@ describe("DashboardPage", () => {
     expect(screen.queryByText("视频 · 时序追踪")).not.toBeInTheDocument();
   });
 
-  it("列表行空白点击不进入工作台，只有打开按钮进入", () => {
+  it("non-owned projects enter data management and viewers do not get a workbench or settings link", () => {
     mockUseProjectPage.mockReturnValue({
       data: pageResult([
         {
           id: "p1",
           display_id: "P-1",
-          name: "Demo项目",
+          name: "共享项目",
           type_label: "图像 · 目标检测",
           type_key: "image-det",
           data_type: "image",
-          owner_id: "u1",
+          owner_id: "another-user",
+          my_project_role: "viewer",
           owner_name: "Alice",
           member_count: 3,
           status: "in_progress",
@@ -234,10 +214,12 @@ describe("DashboardPage", () => {
       isLoading: false,
     });
     renderUI();
-    fireEvent.click(screen.getByText("Demo项目"));
-    expect(mockBuildWorkbenchUrl).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /打开/ }));
-    expect(mockBuildWorkbenchUrl).toHaveBeenCalledWith("p1");
+    const row = within(screen.getByRole("row", { name: /共享项目/ }));
+    expect(row.getByRole("link", { name: "共享项目" })).toHaveAttribute(
+      "href",
+      "/projects/p1/data-manager?section=overview",
+    );
+    expect(row.queryByRole("link", { name: /打开工作台|查看批次分派/ })).not.toBeInTheDocument();
   });
 
   it("有 stats → stat 卡片渲染正确数值", () => {
@@ -256,6 +238,7 @@ describe("DashboardPage", () => {
     renderUI();
     expect(screen.getByText("1,234")).toBeInTheDocument();
     expect(screen.getByText("42%")).toBeInTheDocument();
+    expect(screen.getByText("完成度 46%")).toBeInTheDocument();
     expect(screen.getAllByText("近 12 周").length).toBeGreaterThan(0);
     expect(screen.queryByText("↑ 12%")).not.toBeInTheDocument();
   });
@@ -285,17 +268,30 @@ describe("DashboardPage", () => {
     expect(screen.getByText("暂无业务事件")).toBeInTheDocument();
   });
 
-  it("点击视图切换按钮 → URL 追加 layout=grid 并渲染 ProjectGrid", () => {
+  it("切换网格后保留项目入口，并更新 layout 查询参数", () => {
     mockUseProjectPage.mockReturnValue({
       data: pageResult([
-        { id: "p1", name: "样例项目", total_tasks: 10, completed_tasks: 0, review_tasks: 0 },
+        {
+          id: "p1",
+          name: "样例项目",
+          owner_id: "u1",
+          data_type: "image",
+          total_tasks: 10,
+          completed_tasks: 0,
+          review_tasks: 0,
+        },
       ]),
       isLoading: false,
     });
     renderUI();
     const toggleBtn = screen.getByTitle(/切换到网格视图/);
     fireEvent.click(toggleBtn);
-    expect(screen.getByTestId("project-grid")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "样例项目" })).toHaveAttribute(
+      "href",
+      "/projects/p1/settings",
+    );
+    expect(screen.getByTestId("location-search")).toHaveTextContent("layout=grid");
   });
 
   it("初始 ?new=1 → CreateProjectWizard 加载后 open", async () => {

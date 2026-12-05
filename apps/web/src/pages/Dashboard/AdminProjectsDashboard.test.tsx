@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 
 const mockUseProjectPage = vi.fn();
 const mockUseProjectStats = vi.fn();
-const mockPushToast = vi.fn();
 
 vi.mock("@/hooks/useProjects", () => ({
   useProjectPage: (...args: unknown[]) => mockUseProjectPage(...args),
@@ -32,21 +32,6 @@ vi.mock("./ProjectFilterSummary", () => ({ ProjectFilterSummary: () => null }));
 vi.mock("./ExportModal", () => ({
   ExportModal: () => null,
 }));
-
-vi.mock("@/utils/workbenchNavigation", () => ({
-  buildProjectEntryUrl: (id: string) => `/workbench/${id}`,
-  currentWorkbenchReturnTo: () => "/dashboard",
-}));
-
-vi.mock("@/components/ui/Toast", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/components/ui/Toast")>("@/components/ui/Toast");
-  return {
-    ...actual,
-    useToastStore: <T,>(sel: (s: { push: typeof mockPushToast }) => T) =>
-      sel({ push: mockPushToast }),
-  };
-});
 
 function pageResult(items: unknown[] = [], total = items.length, page = 1, pageSize = 20) {
   return { items, total, page, page_size: pageSize, pages: Math.ceil(total / pageSize) };
@@ -81,7 +66,6 @@ describe("AdminProjectsDashboard", () => {
   beforeEach(() => {
     mockUseProjectPage.mockReset();
     mockUseProjectStats.mockReset();
-    mockPushToast.mockReset();
     mockUseProjectPage.mockReturnValue({ data: pageResult([]), isLoading: false });
     mockUseProjectStats.mockReturnValue({ data: undefined });
   });
@@ -114,7 +98,7 @@ describe("AdminProjectsDashboard", () => {
     expect(screen.queryByText("↑ 12%")).not.toBeInTheDocument();
   });
 
-  it("opens the project directly and routes management actions through its menu", async () => {
+  it("enters project settings from the name and keeps separate menu and workbench routes", async () => {
     mockUseProjectPage.mockReturnValue({
       data: pageResult([
         {
@@ -137,11 +121,24 @@ describe("AdminProjectsDashboard", () => {
       ]),
       isLoading: false,
     });
-    renderUI();
+    const user = userEvent.setup();
+    renderUI("/dashboard?q=demo");
     const location = screen.getByTestId("location");
-    fireEvent.click(screen.getByText("Demo项目"));
-    expect(location).toHaveTextContent(/^\/dashboard$/);
+    fireEvent.click(screen.getByText("Alice"));
+    expect(location).toHaveTextContent(/^\/dashboard\?q=demo$/);
+    fireEvent.click(screen.getByRole("link", { name: "打开工作台：Demo项目" }));
+    expect(location).toHaveTextContent(
+      /^\/projects\/p1\/annotate\?returnTo=%2Fdashboard%3Fq%3Ddemo$/,
+    );
 
+    const projectLink = screen.getByRole("link", { name: "Demo项目" });
+    projectLink.focus();
+    await user.keyboard("{Enter}");
+    expect(location).toHaveTextContent(/^\/projects\/p1\/settings$/);
+    expect(screen.getByRole("link", { name: "查看批次分派" })).toHaveAttribute(
+      "href",
+      "/projects/p1/settings?section=batches",
+    );
     const menu = screen.getByRole("button", { name: "Demo项目的更多操作" });
     expect(screen.queryByRole("button", { name: "数据管理" })).not.toBeInTheDocument();
     fireEvent.click(menu);
@@ -151,9 +148,32 @@ describe("AdminProjectsDashboard", () => {
     fireEvent.click(menu);
     fireEvent.click(await screen.findByRole("menuitem", { name: "数据管理" }));
     expect(location).toHaveTextContent(/^\/projects\/p1\/data-manager\?section=overview$/);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "打开 Demo项目 工作台" }));
-    expect(location).toHaveTextContent(/^\/workbench\/p1$/);
+  it("keeps the filtered directory URL as the review workbench return destination", () => {
+    mockUseProjectPage.mockReturnValue({
+      data: pageResult(
+        [
+          {
+            id: "p1",
+            name: "待审项目",
+            data_type: "video",
+            my_project_role: "reviewer",
+            total_tasks: 10,
+            completed_tasks: 5,
+            review_tasks: 2,
+          },
+        ],
+        30,
+        2,
+      ),
+      isLoading: false,
+    });
+    renderUI("/dashboard?q=demo&status=pending_review&page=2");
+    const entry = screen.getByRole<HTMLAnchorElement>("link", { name: "打开工作台：待审项目" });
+    const url = new URL(entry.href);
+    expect(url.pathname).toBe("/projects/p1/review");
+    expect(url.searchParams.get("returnTo")).toBe("/dashboard?q=demo&status=pending_review&page=2");
   });
 
   it("restores status from the URL and tab changes the query", () => {

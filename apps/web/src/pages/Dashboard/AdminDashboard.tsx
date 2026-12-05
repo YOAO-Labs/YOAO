@@ -29,7 +29,7 @@ export function AdminDashboard() {
     ) : undefined;
 
   return (
-    <Page>
+    <Page width="full">
       <PageHeader
         title={NAV.overview.label}
         description="集中掌握项目推进、模型服务开销与近期平台变更"

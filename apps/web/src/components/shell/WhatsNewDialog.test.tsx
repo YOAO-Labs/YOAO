@@ -173,7 +173,7 @@ describe("WhatsNewDialog", () => {
     );
   });
 
-  it("顶栏版本号手动打开(未确认)→ 可看要点;「知道了」写入已读", async () => {
+  it("手动打开更新内容(未确认)→ 可看要点;「知道了」写入已读", async () => {
     render(<WhatsNewDialog />);
     act(() => signIn({ ui: { changelog_seen_version: "" } }));
     await screen.findByText(/v2.0.0/);

@@ -216,7 +216,7 @@ test.describe("shared Markdown authoring", () => {
     await richText(editor).press("End");
     await richText(editor).press("a");
     await richText(editor).press("Control+z");
-    await page.getByRole("heading", { name: "标注指引", exact: true }).click();
+    await page.getByRole("heading", { level: 3, name: "标注指引", exact: true }).click();
     expect((await fixture.read()).annotation_guide).toBe(originalGuide);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
@@ -599,7 +599,7 @@ test.describe("shared Markdown authoring", () => {
       expect((await fixture.read()).annotation_guide).toContain("编辑中的规则 B");
       await richText(editor).fill("初始规则 A");
       await expect.poll(hasUnsavedWarning).toBe(true);
-      await page.getByRole("heading", { name: "标注指引", exact: true }).click();
+      await page.getByRole("heading", { level: 3, name: "标注指引", exact: true }).click();
       releaseResponse();
       await expect.poll(async () => (await fixture.read()).annotation_guide).toBe("初始规则 A");
       await expect(richText(editor)).toHaveText("初始规则 A");

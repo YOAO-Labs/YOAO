@@ -1,5 +1,4 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
 import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
@@ -43,11 +42,10 @@ import { usersApi, type UserResponse } from "@/api/users";
 import { ApiError } from "@/api/client";
 import type { UserRole } from "@/types";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
-import { NAV } from "@/components/shell/navigation";
+import { getUsersNavigation, NAV } from "@/components/shell/navigation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
-import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec, type UsersTab } from "./usersUrlState";
+import { USERS_URL_DEFAULTS, USERS_URL_KEYS, usersUrlCodec } from "./usersUrlState";
 
 const EDITABLE_TARGET_ROLES_BY_ACTOR: Record<UserRole, UserRole[]> = {
   super_admin: ["super_admin", "project_admin", "employee", "viewer"],
@@ -308,26 +306,64 @@ function UsersPageContent() {
   };
 
   const roleKeys = Object.keys(ROLE_PERMISSIONS) as Array<keyof typeof ROLE_PERMISSIONS>;
+  const { tabs: userTabs } = getUsersNavigation();
+  const activeTabMeta = userTabs.find((item) => item.key === tab) ?? userTabs[0];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const prevTabRef = useRef(tab);
 
-  const tabs: [UsersTab, string][] = [
-    ["members", `成员 (${usersStats?.total ?? pageMeta?.total ?? allUsers.length})`],
-    ["roles", `角色 (${roleKeys.length})`],
-    ["groups", `数据组 (${groupsData.length})`],
-    ["invitations", "邀请记录"],
-  ];
+  useEffect(() => {
+    if (prevTabRef.current === tab) return;
+    prevTabRef.current = tab;
+    headingRef.current?.focus();
+  }, [tab]);
 
-  return (
-    <Tabs
-      render={<Page layout="fill" />}
-      value={tab}
-      activation="manual"
-      onValueChange={(next) => {
-        if (next !== null) patch({ tab: next }, { replace: false });
-      }}
-    >
+  const headerActions =
+    tab === "members" ? (
+      <>
+        <Can permission="user.export">
+          <Button onClick={handleExport} disabled={exporting}>
+            <Icon name="download" size={13} />
+            {exporting ? "导出中…" : "导出名单"}
+          </Button>
+        </Can>
+        <Can permission="user.invite">
+          <Button onClick={() => setBulkInviteOpen(true)}>
+            <Icon name="users" size={13} />
+            批量邀请
+          </Button>
+          <Button variant="primary" onClick={() => setInviteOpen(true)}>
+            <Icon name="plus" size={13} />
+            邀请成员
+          </Button>
+        </Can>
+      </>
+    ) : tab === "groups" ? (
+      <Can permission="group.manage">
+        <Button variant="primary" onClick={() => setManageGroupsOpen(true)}>
+          <Icon name="settings" size={13} />
+          管理数据组
+        </Button>
+      </Can>
+    ) : tab === "invitations" ? (
+      <Can permission="user.invite">
+        <Button onClick={() => setBulkInviteOpen(true)}>
+          <Icon name="users" size={13} />
+          批量邀请
+        </Button>
+        <Button variant="primary" onClick={() => setInviteOpen(true)}>
+          <Icon name="plus" size={13} />
+          邀请成员
+        </Button>
+      </Can>
+    ) : undefined;
+
+  const content = (
+    <>
       <PageHeader
         title={NAV.users.label}
-        description="管理团队成员、角色权限与数据组分配"
+        meta={<Badge variant="outline">{activeTabMeta.label}</Badge>}
+        description={activeTabMeta.description}
+        headingRef={headingRef}
         notice={
           !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">
@@ -335,189 +371,156 @@ function UsersPageContent() {
             </div>
           )
         }
-        actions={
-          <>
-            <Can permission="user.export">
-              <Button onClick={handleExport} disabled={exporting}>
-                <Icon name="download" size={13} />
-                {exporting ? "导出中…" : "导出名单"}
-              </Button>
-            </Can>
-            <Can permission="user.invite">
-              <Button onClick={() => setBulkInviteOpen(true)}>
-                <Icon name="users" size={13} />
-                批量邀请
-              </Button>
-              <Button variant="primary" onClick={() => setInviteOpen(true)}>
-                <Icon name="plus" size={13} />
-                邀请成员
-              </Button>
-            </Can>
-          </>
-        }
+        actions={headerActions}
       />
-      <PageTabsList aria-label="用户管理页签">
-        {tabs.map(([value, label]) => (
-          <PageTab key={value} value={value}>
-            {label}
-          </PageTab>
-        ))}
-      </PageTabsList>
 
-      <StatStrip>
-        <StatCard
-          icon="users"
-          label="团队成员"
-          value={usersStats?.total ?? pageMeta?.total ?? allUsers.length}
-          hint={userStatus === "active" ? "当前筛选" : "同筛选范围"}
-        />
-        <StatCard icon="shield" label="平台角色" value={roleKeys.length} hint="内置角色" />
-        <StatCard icon="folder" label="数据组" value={groupsData.length} hint="可分配" />
-        <StatCard
-          icon="activity"
-          label="本周活跃"
-          value={usersStats?.weekly_active ?? "—"}
-          hint={usersStats ? `在线 ${usersStats.online}` : "近 7 日"}
-        />
-      </StatStrip>
+      {tab === "members" && (
+        <StatStrip>
+          <StatCard
+            icon="users"
+            label="团队成员"
+            value={usersStats?.total ?? pageMeta?.total ?? allUsers.length}
+            hint={userStatus === "active" ? "当前筛选" : "同筛选范围"}
+          />
+          <StatCard icon="shield" label="平台角色" value={roleKeys.length} hint="内置角色" />
+          <StatCard icon="folder" label="数据组" value={groupsData.length} hint="可分配" />
+          <StatCard
+            icon="activity"
+            label="本周活跃"
+            value={usersStats?.weekly_active ?? "—"}
+            hint={usersStats ? `在线 ${usersStats.online}` : "近 7 日"}
+          />
+        </StatStrip>
+      )}
 
       <div className={tab === "roles" ? "min-w-0 shrink-0" : listStyles.pane}>
-        {(tab === "members" || tab === "groups") && (
+        {tab === "members" && (
           <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2.5">
-            {tab === "members" && (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <FilterGroup label="账号" hideLabel compact>
-                  <FilterSelect
-                    aria-label="账号状态"
-                    value={userStatus}
-                    onChange={(e) => {
-                      clearSelection();
-                      patch(
-                        { status: e.target.value as "active" | "inactive" | "all", page: 1 },
-                        { replace: false },
-                      );
-                    }}
-                  >
-                    {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </FilterSelect>
-                </FilterGroup>
-                <SearchInput
-                  placeholder="搜索姓名或邮箱..."
-                  value={queryDraft}
-                  onChange={(value) => {
-                    syncingQueryDraft.current = false;
-                    setQueryDraft(value);
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <FilterGroup label="账号" hideLabel compact>
+                <FilterSelect
+                  aria-label="账号状态"
+                  value={userStatus}
+                  onChange={(e) => {
+                    clearSelection();
+                    patch(
+                      { status: e.target.value as "active" | "inactive" | "all", page: 1 },
+                      { replace: false },
+                    );
                   }}
-                  width={240}
-                />
-                <FilterPanel
-                  open={filtersOpen}
-                  onOpenChange={setFiltersOpen}
-                  trigger={
-                    <FilterTrigger
-                      count={[projectFilter, filters.role, groupFilter].filter(Boolean).length}
-                      countLabel="附加筛选条件（不含账号状态）"
-                    />
-                  }
-                  title="成员筛选"
-                  description="即时生效 · 按项目、角色和数据组筛选成员。"
-                  footer={
-                    <div className="flex items-center justify-between gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          clearSelection();
-                          patch(
-                            { projectId: "", role: "", groupId: "", page: 1 },
-                            { replace: false },
-                          );
-                        }}
-                      >
-                        清除附加条件
-                      </Button>
-                      <Button size="sm" onClick={() => setFiltersOpen(false)}>
-                        完成
-                      </Button>
-                    </div>
-                  }
                 >
-                  <div className="grid gap-3">
-                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                      项目
-                      <FilterSelect
-                        aria-label="项目筛选"
-                        value={projectFilter}
-                        onChange={(event) => {
-                          clearSelection();
-                          patch({ projectId: event.target.value, page: 1 }, { replace: false });
-                        }}
-                        className="w-full"
-                      >
-                        <option value="">全部项目</option>
-                        {projects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.name}
-                          </option>
-                        ))}
-                      </FilterSelect>
-                    </label>
-                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                      角色
-                      <FilterSelect
-                        aria-label="角色筛选"
-                        value={selectedRole}
-                        onChange={(e) => {
-                          clearSelection();
-                          patch(
-                            { role: e.target.value === "全部" ? "" : e.target.value, page: 1 },
-                            { replace: false },
-                          );
-                        }}
-                        className="w-full"
-                      >
-                        <option>全部</option>
-                        {roleKeys.map((r) => (
-                          <option key={r} value={r}>
-                            {ROLE_LABELS[r] ?? r}
-                          </option>
-                        ))}
-                      </FilterSelect>
-                    </label>
-                    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                      数据组
-                      <FilterSelect
-                        aria-label="数据组筛选"
-                        value={groupFilter}
-                        onChange={(event) => {
-                          clearSelection();
-                          patch({ groupId: event.target.value, page: 1 }, { replace: false });
-                        }}
-                        className="w-full"
-                      >
-                        <option value="">全部数据组</option>
-                        {groupsData.map((group) => (
-                          <option key={group.id} value={group.id}>
-                            {group.name}
-                          </option>
-                        ))}
-                      </FilterSelect>
-                    </label>
+                  {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </FilterSelect>
+              </FilterGroup>
+              <SearchInput
+                placeholder="搜索姓名或邮箱..."
+                value={queryDraft}
+                onChange={(value) => {
+                  syncingQueryDraft.current = false;
+                  setQueryDraft(value);
+                }}
+                width={240}
+              />
+              <FilterPanel
+                open={filtersOpen}
+                onOpenChange={setFiltersOpen}
+                trigger={
+                  <FilterTrigger
+                    count={[projectFilter, filters.role, groupFilter].filter(Boolean).length}
+                    countLabel="附加筛选条件（不含账号状态）"
+                  />
+                }
+                title="成员筛选"
+                description="即时生效 · 按项目、角色和数据组筛选成员。"
+                footer={
+                  <div className="flex items-center justify-between gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        clearSelection();
+                        patch(
+                          { projectId: "", role: "", groupId: "", page: 1 },
+                          { replace: false },
+                        );
+                      }}
+                    >
+                      清除附加条件
+                    </Button>
+                    <Button size="sm" onClick={() => setFiltersOpen(false)}>
+                      完成
+                    </Button>
                   </div>
-                </FilterPanel>
-              </div>
-            )}
-            {tab === "groups" && (
-              <Can permission="group.manage">
-                <Button onClick={() => setManageGroupsOpen(true)}>
-                  <Icon name="settings" size={12} /> 管理数据组
-                </Button>
-              </Can>
-            )}
+                }
+              >
+                <div className="grid gap-3">
+                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                    项目
+                    <FilterSelect
+                      aria-label="项目筛选"
+                      value={projectFilter}
+                      onChange={(event) => {
+                        clearSelection();
+                        patch({ projectId: event.target.value, page: 1 }, { replace: false });
+                      }}
+                      className="w-full"
+                    >
+                      <option value="">全部项目</option>
+                      {projects.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </FilterSelect>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                    角色
+                    <FilterSelect
+                      aria-label="角色筛选"
+                      value={selectedRole}
+                      onChange={(e) => {
+                        clearSelection();
+                        patch(
+                          { role: e.target.value === "全部" ? "" : e.target.value, page: 1 },
+                          { replace: false },
+                        );
+                      }}
+                      className="w-full"
+                    >
+                      <option>全部</option>
+                      {roleKeys.map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABELS[r] ?? r}
+                        </option>
+                      ))}
+                    </FilterSelect>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                    数据组
+                    <FilterSelect
+                      aria-label="数据组筛选"
+                      value={groupFilter}
+                      onChange={(event) => {
+                        clearSelection();
+                        patch({ groupId: event.target.value, page: 1 }, { replace: false });
+                      }}
+                      className="w-full"
+                    >
+                      <option value="">全部数据组</option>
+                      {groupsData.map((group) => (
+                        <option key={group.id} value={group.id}>
+                          {group.name}
+                        </option>
+                      ))}
+                    </FilterSelect>
+                  </label>
+                </div>
+              </FilterPanel>
+            </div>
           </div>
         )}
 
@@ -564,7 +567,7 @@ function UsersPageContent() {
         )}
 
         {tab === "members" && (
-          <TabsPanel value="members" className={listStyles.pane}>
+          <section aria-label="成员列表" className={listStyles.pane}>
             <div className={listStyles.selectionHost}>
               <ScrollArea
                 className={`${listStyles.viewport} ${listStyles.selectionViewportPadding}`}
@@ -904,11 +907,11 @@ function UsersPageContent() {
                 patch({ page: 1 }, { replace: false });
               }}
             />
-          </TabsPanel>
+          </section>
         )}
 
         {tab === "roles" && (
-          <TabsPanel value="roles" className="grid gap-3 py-4 md:grid-cols-2">
+          <section aria-label="角色权限" className="grid gap-3 py-4 md:grid-cols-2">
             {roleKeys.map((rk) => {
               const perms = ROLE_PERMISSIONS[rk];
               const permsSet = new Set<Permission>(perms);
@@ -948,11 +951,11 @@ function UsersPageContent() {
                 </div>
               );
             })}
-          </TabsPanel>
+          </section>
         )}
 
         {tab === "groups" && (
-          <TabsPanel value="groups" className={listStyles.pane}>
+          <section aria-label="数据组列表" className={listStyles.pane}>
             <ScrollArea className={`${listStyles.viewport} px-4`}>
               {groupsData.length === 0 && (
                 <div className="p-7.5 text-center text-sm text-muted-foreground">
@@ -1003,13 +1006,13 @@ function UsersPageContent() {
               onPageChange={groupPagination.setPage}
               onPageSizeChange={groupPagination.setPageSize}
             />
-          </TabsPanel>
+          </section>
         )}
 
         {tab === "invitations" && (
-          <TabsPanel value="invitations" className={listStyles.pane}>
+          <section aria-label="邀请记录" className={listStyles.pane}>
             <InvitationListPanel />
-          </TabsPanel>
+          </section>
         )}
       </div>
 
@@ -1287,6 +1290,8 @@ function UsersPageContent() {
           </div>
         )}
       </Modal>
-    </Tabs>
+    </>
   );
+
+  return tab === "roles" ? <Page>{content}</Page> : <Page layout="fill">{content}</Page>;
 }

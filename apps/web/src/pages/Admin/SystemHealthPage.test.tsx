@@ -11,10 +11,13 @@ import { useAuthStore } from "@/stores/authStore";
 import { createTestUser } from "@/test/auth";
 import { createTestQueryClient } from "@/test/queryClient";
 
+import { Sidebar } from "@/components/shell/Sidebar";
+
 vi.mock("@/hooks/useNotificationSocket", () => ({ useNotificationSocket: () => {} }));
 vi.mock("@/hooks/useHeartbeat", () => ({ useHeartbeat: () => {} }));
-vi.mock("@/components/shell/TopBar", () => ({ TopBar: () => null }));
-vi.mock("@/components/shell/Sidebar", () => ({ Sidebar: () => null }));
+vi.mock("@/components/shell/WorkspaceNavigation", () => ({
+  WorkspaceNavigation: () => <Sidebar reviewCount={0} />,
+}));
 vi.mock("@/components/shell/WhatsNewDialog", () => ({ WhatsNewDialog: () => null }));
 
 class StatsSocket {
@@ -69,6 +72,7 @@ function shortcut(target: Element | Window, extra: KeyboardEventInit = {}) {
 }
 
 beforeEach(() => {
+  localStorage.removeItem("anno.sidebar-layout");
   useAuthStore.getState().setAuth("token-A", admin);
   StatsSocket.connections = [];
   vi.stubGlobal("WebSocket", StatsSocket);
@@ -113,8 +117,10 @@ describe("system health navigation", () => {
     const router = openBookmark(path);
     expect(await screen.findByRole("heading", { name: "推理资源" })).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("系统健康");
+    expect(screen.getByText("性能监控")).toBeVisible();
     expect(createPath(router.state.location)).toBe("/admin/health?via=bookmark&tab=performance");
     expect(screen.queryByRole("navigation", { name: "系统健康视图" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "系统健康" })).not.toBeInTheDocument();
     expect(screen.queryByText(/version-A/)).not.toBeInTheDocument();
     expect(health).not.toHaveBeenCalled();
     expect(StatsSocket.connections).toHaveLength(1);
@@ -257,7 +263,9 @@ describe("system health navigation", () => {
       expect(createPath(router.state.location)).toBe("/admin/health?via=shortcut&tab=performance"),
     );
     expect(await screen.findByRole("heading", { name: "推理资源" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "性能监控", current: "page" })).toBeVisible();
     await act(() => router.navigate(-1));
     expect(createPath(router.state.location)).toBe("/admin/health?via=shortcut");
+    expect(screen.getByRole("link", { name: "服务健康", current: "page" })).toBeVisible();
   });
 });

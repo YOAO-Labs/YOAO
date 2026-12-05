@@ -243,6 +243,10 @@ function normalizeTaskSelection(values: string[] | null | undefined) {
 
 export function ProjectDataManagerPage() {
   const { id = "" } = useParams<{ id: string }>();
+  return <ProjectDataManagerContent key={id} projectId={id} />;
+}
+
+function ProjectDataManagerContent({ projectId: id }: { projectId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { data: project, isLoading, error } = useProject(id);
   const schemaQ = useDataManagerSchema(id, "tasks");

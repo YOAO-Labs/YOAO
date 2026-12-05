@@ -312,7 +312,7 @@ export function AuditPage() {
   };
 
   return (
-    <Page>
+    <Page width="full">
       <PageHeader
         title={NAV.audit.label}
         description="查看团队成员与系统关键业务操作的历史记录。"

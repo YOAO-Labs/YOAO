@@ -44,7 +44,7 @@ export function HistoryNavigation() {
         disabled={!canGoBack}
         onClick={() => navigate(-1)}
       >
-        <Icon name="chevLeft" aria-hidden="true" />
+        <Icon name="arrowLeft" aria-hidden="true" className="rtl:rotate-180" />
       </Button>
       <Button
         type="button"
@@ -55,7 +55,7 @@ export function HistoryNavigation() {
         disabled={!canGoForward}
         onClick={() => navigate(1)}
       >
-        <Icon name="chevRight" aria-hidden="true" />
+        <Icon name="arrowRight" aria-hidden="true" className="rtl:rotate-180" />
       </Button>
     </div>
   );

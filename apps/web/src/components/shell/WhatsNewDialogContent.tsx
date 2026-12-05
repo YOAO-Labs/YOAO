@@ -32,7 +32,7 @@ export default function WhatsNewDialogContent({
           </DialogTitle>
           <DialogDescription>
             {notes?.date ? `发布于 ${notes.date} · ` : ""}
-            每个版本只在登录时提醒一次,点击「知道了」后不再提醒;顶栏版本号可随时查看。
+            每个版本只在登录时提醒一次。点击「知道了」后不再提醒，也可以随时点击工作区顶栏的「YOAO」查看。
           </DialogDescription>
         </DialogHeader>
         {notes && notes.groups.length > 0 ? (

@@ -72,7 +72,7 @@ describe("GeneralSection", () => {
 
   it("渲染初值: 项目名 / 状态 / 类型", () => {
     renderUI(makeProject());
-    const nameInput = screen.getByDisplayValue("Demo Project") as HTMLInputElement;
+    const nameInput = screen.getByRole("textbox", { name: "项目名称" });
     expect(nameInput).toBeInTheDocument();
     expect(screen.getByText("图像检测")).toBeInTheDocument();
     expect(screen.getByText("Scene 模式")).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe("GeneralSection", () => {
 
   it("修改状态 → 即时保存只提交 status", () => {
     renderUI(makeProject());
-    fireEvent.change(screen.getByDisplayValue("进行中"), {
+    fireEvent.change(screen.getByRole("combobox", { name: "项目状态" }), {
       target: { value: "completed" },
     });
     expect(mockUpdateMutate).toHaveBeenCalledTimes(1);

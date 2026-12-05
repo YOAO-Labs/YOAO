@@ -8,8 +8,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Input } from "@/components/shadcn/ui/input";
 import { Captcha } from "@/components/Captcha";
 import { ApiError } from "@/api/client";
-import { defaultHomePath, sanitizeLoginRedirect } from "@/utils/authRedirect";
-import type { UserRole } from "@/types";
+import { NAV } from "@/components/shell/navigation";
+import { sanitizeLoginRedirect } from "@/utils/authRedirect";
 
 export function LoginPage() {
   const token = useAuthStore((s) => s.token);
@@ -20,7 +20,7 @@ export function LoginPage() {
   const from =
     sanitizeLoginRedirect(requestedNext) ??
     sanitizeLoginRedirect(returnLocation?.pathname ? createPath(returnLocation) : null) ??
-    defaultHomePath((user?.role ?? undefined) as UserRole | undefined);
+    NAV.overview.path;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);

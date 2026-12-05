@@ -33,13 +33,9 @@ vi.mock("@/hooks/useNotificationSocket", async () => {
     },
   };
 });
-vi.mock("@/components/shell/TopBar", () => ({
-  TopBar: () => <header data-testid="shell-topbar" />,
+vi.mock("@/components/shell/WorkspaceNavigation", () => ({
+  WorkspaceNavigation: () => <header data-testid="shell-topbar" />,
 }));
-vi.mock("@/components/shell/Sidebar", () => ({
-  Sidebar: () => <aside data-testid="shell-sidebar" />,
-}));
-vi.mock("@/components/shell/SidebarDrawer", () => ({ SidebarDrawer: () => null }));
 vi.mock("@/hooks/useHeartbeat", () => ({ useHeartbeat: () => {} }));
 vi.mock("@/pages/Workbench/state/useUserPreferences", () => ({ useUserPreferences: () => ({}) }));
 vi.mock("@/components/bugreport/BugReportFAB", () => ({ BugReportFAB: () => null }));
@@ -51,6 +47,9 @@ vi.mock("@/hooks/useProjects", () => ({
   useProject: () => ({
     data: { id: "p1", name: "项目", display_id: "P-1", type_key: "image" },
     isLoading: false,
+  }),
+  useProjectStats: () => ({
+    data: { total_data: 42, completed: 21, pending_review: 5, ai_rate: 30 },
   }),
 }));
 vi.mock("@/hooks/useProjectAccess", () => ({
@@ -187,6 +186,19 @@ describe("dashboard navigation preserves the notification session", () => {
     expect(socketLifecycle.mounts).toBe(1);
     expect(socketLifecycle.unmounts).toBe(0);
   });
+
+  it.each(["project_admin", "employee", "viewer"] as const)(
+    "%s 从根路由进入时可查看有权访问的项目统计",
+    async (role) => {
+      useAuthStore.getState().setAuth("fixture-token", { ...user, role });
+      mountApp("/");
+      expect(await screen.findByRole("heading", { name: "平台概览" })).toBeVisible();
+      expect(screen.getByText("任务总量")).toBeVisible();
+      expect(screen.getByText("42")).toBeVisible();
+      expect(screen.getByRole("link", { name: "查看项目" })).toHaveAttribute("href", "/dashboard");
+      expect(screen.queryByTestId("admin-overview")).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("notification socket application lifetime", () => {

@@ -62,7 +62,7 @@ function DefaultFallback({ error, onReset }: { error: Error; onReset: () => void
           <button
             onClick={() => {
               onReset();
-              window.location.href = "/dashboard";
+              window.location.href = "/";
             }}
             className={styles.ghostButton}
           >

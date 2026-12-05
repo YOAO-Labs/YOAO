@@ -8,10 +8,10 @@
 
 [现有页面路由](../../apps/web/src/App.tsx)是 `/admin/health`，保留为正式地址。新增 **Web 端** `/health` 短入口，用已有的 `RedirectWithSearch` 保留查询参数并替换历史记录。性能监控可直达 `/admin/health?tab=performance`。短入口只在 React Router 注册；API 服务根路径的 [`GET /health`](../../apps/api/app/api/health.py) 仍是返回 JSON 和 200/503 的探针，Web 容器的 [`/healthz`](../../infra/docker/nginx.conf) 也不变。
 
-侧栏“管理 → 系统健康”是唯一可见的导航入口。删除[顶栏](../../apps/web/src/components/shell/TopBar.tsx)的性能图标和触发器，桌面和窄屏都不保留替代链接或菜单项。[管理外壳](../../apps/web/src/components/shell/AppShell.tsx)保留 `Ctrl+Shift+P` 作为键盘直达，不再切换浮窗；无权限、正在输入或有对话框时不拦截。
+一级侧栏的“头像 → 系统健康”是唯一可见的导航入口。删除[顶栏](../../apps/web/src/components/shell/TopBar.tsx)的性能图标和触发器，桌面和窄屏都不保留替代链接或菜单项。[管理外壳](../../apps/web/src/components/shell/AppShell.tsx)保留 `Ctrl+Shift+P` 作为键盘直达，不再切换浮窗；无权限、正在输入或有对话框时不拦截。
 
-- **超级管理员**从侧栏默认进入“服务健康”，可以切到“性能监控”。切换写入 URL，刷新和浏览器前进、后退能回到同一视图。
-- **项目管理员**从同一侧栏入口进入“性能监控”，不显示“服务健康”页签、平台状态或版本。直接输入 `?tab=services` 或无效页签时，用 `replace` 转到其可见视图，不先挂载服务组件。
+- **超级管理员**从头像菜单默认进入“服务健康”，可以切到“性能监控”。切换写入 URL，刷新和浏览器前进、后退能回到同一视图。
+- **项目管理员**从同一头像菜单入口进入“性能监控”，不显示“服务健康”页签、平台状态或版本。直接输入 `?tab=services` 或无效页签时，用 `replace` 转到其可见视图，不先挂载服务组件。
 - **员工与只读用户**没有入口，直达走现有无权限页；未登录走登录流程。两种情况都不发管理健康请求，不建性能 WebSocket。
 
 [页面权限表](../../apps/web/src/constants/permissions.ts)中的 `admin-health` 只表示能进统一页；[导航表](../../apps/web/src/components/shell/navigation.ts)据此展示入口。服务视图单独按 `super_admin` 挂载，保留[健康 API 的服务端角色检查](../../apps/api/app/api/v1/admin_system_health.py)。[性能流](../../apps/api/app/api/v1/ws.py)目前对两类管理员广播同一快照，不是按项目过滤的流；合并不扩大权限，也不把前端筛选当作项目隔离。

@@ -242,7 +242,7 @@ export function BugsPage() {
   };
 
   return (
-    <Page layout="fill">
+    <Page layout="fill" width="full">
       <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
 
       <FilterGroup label="筛选" hideLabel className={styles.filters}>

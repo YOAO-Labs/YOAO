@@ -146,7 +146,7 @@ test("图像设置：外部关闭保存、搜索、焦点隔离及响应式布�
   await dialog.getByRole("link", { name: "个人设置页" }).click();
   await expect(page).toHaveURL(/\/settings(?:\?|$)/);
   await expect(page.locator("body")).toHaveCSS("font-size", "14px");
-  await page.getByRole("button", { name: "标注偏好", exact: true }).click();
+  await page.getByRole("link", { name: "标注偏好", exact: true }).click();
   await expect(page.getByTestId(/^setting-field-/)).toHaveCount(45);
   await expect(page.getByTestId("setting-field-common.showAnnotationComments")).toHaveCount(1);
   await expect(page.getByText("画布与视角", { exact: true })).toBeVisible();

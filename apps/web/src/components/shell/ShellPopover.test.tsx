@@ -1,11 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MeResponse } from "@/api/auth";
+import { createTestUser } from "@/test/auth";
 import { useAuthStore } from "@/stores/authStore";
-import { JobsBell } from "./JobsBell";
-import { NotificationsPopover } from "./NotificationsPopover";
+import { WorkspaceNavigation } from "./WorkspaceNavigation";
+
+const fixture = vi.hoisted(() => ({ unread: 0 }));
+vi.mock("@/hooks/useProjects", () => ({
+  useProjectPage: () => ({ data: { items: [] } }),
+}));
+vi.mock("@/hooks/useGlobalPreannotationJobs", () => ({
+  useGlobalPreannotationJobs: () => ({ runningJobs: [] }),
+}));
 
 vi.mock("@/api/asyncJobs", () => ({
   CANCELLABLE_ASYNC_JOB_KINDS: new Set(),
@@ -13,22 +21,32 @@ vi.mock("@/api/asyncJobs", () => ({
 }));
 vi.mock("@/hooks/useNotifications", () => ({
   useNotifications: () => ({ data: { pages: [{ items: [] }] }, hasNextPage: false }),
-  useUnreadCount: () => ({ data: { unread: 0 } }),
+  useUnreadCount: () => ({ data: { unread: fixture.unread } }),
   useMarkRead: () => ({ mutate: vi.fn() }),
   useMarkAllRead: () => ({ mutate: vi.fn() }),
   useClearReadNotifications: () => ({ mutate: vi.fn() }),
   useDeleteNotification: () => ({ mutate: vi.fn() }),
 }));
 
-function renderPanels() {
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return (
+    <output aria-label="当前位置">
+      {pathname}
+      {search}
+    </output>
+  );
+}
+
+function renderPanels(compact = false) {
   const outsideClick = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/dashboard"]}>
         <button onClick={outsideClick}>正文操作</button>
-        <JobsBell />
-        <NotificationsPopover />
+        <WorkspaceNavigation compact={compact} />
+        <CurrentLocation />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -40,19 +58,20 @@ const panels = [
   { trigger: "通知，0 条未读", label: "通知" },
 ];
 
-describe("top-bar information panels", () => {
+describe("管理界面一级导航", () => {
   beforeEach(() => {
-    useAuthStore.getState().setAuth("fixture-token", {
-      id: "fixture-admin",
-      role: "super_admin",
-    } as MeResponse);
+    fixture.unread = 0;
+    localStorage.removeItem("anno.sidebar-layout");
+    useAuthStore
+      .getState()
+      .setAuth("fixture-token", createTestUser({ name: "李明", role: "viewer" }));
   });
 
   it.each(panels)(
     "$trigger keeps inside clicks and closes on outside interaction",
     async ({ trigger, label }) => {
       const outsideClick = renderPanels();
-      fireEvent.click(screen.getByRole("button", { name: trigger }));
+      fireEvent.click(await screen.findByRole("button", { name: trigger }));
       const panel = await screen.findByRole("dialog", { name: label });
       fireEvent.pointerDown(panel);
       fireEvent.click(panel);
@@ -70,7 +89,7 @@ describe("top-bar information panels", () => {
     "$trigger toggles off on its trigger and Escape restores focus",
     async ({ trigger, label }) => {
       renderPanels();
-      const button = screen.getByRole("button", { name: trigger });
+      const button = await screen.findByRole("button", { name: trigger });
       fireEvent.click(button);
       await screen.findByRole("dialog", { name: label });
       fireEvent.pointerDown(button);
@@ -84,6 +103,19 @@ describe("top-bar information panels", () => {
     },
   );
 
+  it.each(panels)("键盘可从 $trigger 进入面板操作并返回原按钮", async ({ trigger, label }) => {
+    const keyboard = userEvent.setup();
+    renderPanels();
+    const opener = await screen.findByRole("button", { name: trigger });
+    opener.focus();
+    await keyboard.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: label });
+    await keyboard.tab();
+    expect(within(panel).getByRole("radio", { name: "全部" })).toHaveFocus();
+    await keyboard.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it("replaces the open jobs panel with notifications", async () => {
     renderPanels();
     fireEvent.click(screen.getByRole("button", { name: "后台任务" }));
@@ -95,5 +127,59 @@ describe("top-bar information panels", () => {
       "aria-expanded",
       "false",
     );
+  });
+  it("收起项目导航仍可从一级栏打开账户，顶栏没有重复的入口", async () => {
+    const input = userEvent.setup();
+    renderPanels();
+    const rail = within(screen.getByRole("group", { name: "任务、通知与账户" }));
+    await rail.findByRole("button", { name: "通知，0 条未读" });
+    expect(rail.queryByTestId("notifications-unread-badge")).toBeNull();
+    expect(rail.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "后台任务",
+      "通知，0 条未读",
+      "账户菜单，李明",
+    ]);
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", { name: /账户|退出|后台任务|通知/ }),
+    ).toBeNull();
+    await input.click(screen.getByRole("button", { name: "收起侧边栏" }));
+    await input.click(rail.getByRole("button", { name: "通知，0 条未读" }));
+    await screen.findByRole("dialog", { name: "通知" });
+    await input.click(rail.getByRole("button", { name: "账户菜单，李明" }));
+    expect(await screen.findByRole("menuitem", { name: "设置" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "通知" })).toBeNull();
+  });
+
+  it("窄屏任务、通知与账户共用一个抽屉，返回和 Escape 还原焦点，设置链接关闭导航", async () => {
+    fixture.unread = 128;
+    const input = userEvent.setup();
+    renderPanels(true);
+    const hamburger = screen.getByRole("button", { name: "打开导航菜单" });
+    await input.click(hamburger);
+    const navigation = await screen.findByRole("dialog", { name: "导航菜单" });
+    const notifications = await within(navigation).findByRole("button", {
+      name: "通知，128 条未读",
+    });
+    expect(within(notifications).getByText("99+")).toBeVisible();
+    await input.click(notifications);
+    expect(await screen.findByRole("dialog", { name: "通知" })).toBe(navigation);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "返回导航" })).toHaveFocus();
+    await input.keyboard("{Escape}");
+    await waitFor(() => expect(notifications).toHaveFocus());
+    const jobs = within(navigation).getByRole("button", { name: "后台任务" });
+    await input.click(jobs);
+    expect(await within(navigation).findByText("暂无后台任务")).toBeVisible();
+    await input.click(screen.getByRole("button", { name: "返回导航" }));
+    expect(jobs).toHaveFocus();
+    await input.keyboard("{Escape}");
+    await waitFor(() => expect(hamburger).toHaveFocus());
+    await input.click(hamburger);
+    await input.click(await screen.findByRole("button", { name: "账户菜单，李明" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+    await input.click(screen.getByRole("link", { name: "设置" }));
+    expect(screen.getByLabelText("当前位置")).toHaveTextContent("/settings");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

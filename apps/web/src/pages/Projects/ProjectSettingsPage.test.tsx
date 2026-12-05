@@ -1,10 +1,11 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ProjectResponse } from "@/api/projects";
+import type { ProjectAccessResponse, ProjectResponse } from "@/api/projects";
+import { ProjectContextNav } from "@/components/shell/ProjectContextNav";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -58,8 +59,20 @@ function projectResponse(overrides: Partial<ProjectResponse>): ProjectResponse {
   } as unknown as ProjectResponse;
 }
 
-function installProjectApi(project: ProjectResponse) {
-  server.use(http.get("*/api/v1/projects/:projectId", () => HttpResponse.json(project)));
+function installProjectApi(project: ProjectResponse, access?: Partial<ProjectAccessResponse>) {
+  server.use(
+    http.get("*/api/v1/projects/:projectId", () => HttpResponse.json(project)),
+    http.get("*/api/v1/projects/:projectId/access", () =>
+      HttpResponse.json({
+        project_id: project.id,
+        user_id: OWNER_ID,
+        platform_role: "project_admin",
+        access_kind: "owner",
+        capabilities: ["project.read", "project.manage", "annotation.write", "review.write"],
+        ...access,
+      } satisfies ProjectAccessResponse),
+    ),
+  );
 }
 
 function LocationProbe() {
@@ -73,10 +86,22 @@ function LocationProbe() {
   );
 }
 
+function SettingsWithNav() {
+  const { id = "" } = useParams();
+  return (
+    <>
+      <ProjectContextNav projectId={id} />
+      <main>
+        <ProjectSettingsPage />
+      </main>
+    </>
+  );
+}
+
 function renderSettingsPage(path: string | string[]) {
   return renderWithProviders(
     <Routes>
-      <Route path="/projects/:id/settings" element={<ProjectSettingsPage />} />
+      <Route path="/projects/:id/settings" element={<SettingsWithNav />} />
       <Route path="/projects/:id/annotate" element={<div>workbench-target</div>} />
       <Route path="/dashboard" element={<div>dashboard</div>} />
       <Route path="/unauthorized" element={<div>unauthorized</div>} />
@@ -96,6 +121,19 @@ afterEach(() => {
 });
 
 describe("ProjectSettingsPage", () => {
+  it("retries a temporary project read failure without leaving settings", async () => {
+    installProjectApi(projectResponse({}));
+    server.use(
+      http.get("*/api/v1/projects/p-image", () => new HttpResponse(null, { status: 503 }), {
+        once: true,
+      }),
+    );
+    renderSettingsPage("/projects/p-image/settings");
+    fireEvent.click(await screen.findByRole("button", { name: "重新加载" }));
+    expect(await screen.findByRole("heading", { name: "基本信息" })).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent("/projects/p-image/settings");
+  });
+
   it("shows the workbench entry for video projects", async () => {
     installProjectApi(
       projectResponse({
@@ -110,7 +148,9 @@ describe("ProjectSettingsPage", () => {
 
     renderSettingsPage("/projects/p-video/settings");
 
-    fireEvent.click(await screen.findByRole("button", { name: /打开工作台/ }));
+    fireEvent.click(
+      await within(screen.getByRole("main")).findByRole("link", { name: "打开标注工作台" }),
+    );
 
     expect(screen.getByText("workbench-target")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent(
@@ -128,8 +168,8 @@ describe("ProjectSettingsPage", () => {
     );
     renderSettingsPage("/projects/p-image/settings");
 
-    fireEvent.click(await screen.findByRole("tab", { name: "批次管理" }));
-    expect(await screen.findByRole("heading", { name: "批次管理" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("link", { name: "批次管理" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "批次管理" })).toBeVisible();
     expect((await screen.findByText("未归类任务")).parentElement).toHaveTextContent(
       "7 个 未归类任务",
     );
@@ -153,7 +193,9 @@ describe("ProjectSettingsPage", () => {
 
     renderSettingsPage("/projects/p-lidar/settings");
 
-    fireEvent.click(await screen.findByRole("button", { name: /打开工作台/ }));
+    fireEvent.click(
+      await within(screen.getByRole("main")).findByRole("link", { name: "打开标注工作台" }),
+    );
 
     expect(screen.getByText("workbench-target")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent(
@@ -173,24 +215,24 @@ describe("ProjectSettingsPage", () => {
     const entry = "/projects/p-video/settings?section=video-sampling&from=queue";
     renderSettingsPage(["/dashboard?view=list", entry]);
 
-    const sampling = await screen.findByRole("tab", { name: "视频采样", selected: true });
+    const sampling = await screen.findByRole("link", { name: "视频采样", current: "page" });
     const fps = screen.getByRole("spinbutton", { name: /目标 fps/ });
     await actor.clear(fps);
     await actor.type(fps, "0");
     act(() => sampling.focus());
-    await actor.keyboard("{ArrowLeft}");
-    expect(sampling).toHaveFocus();
-    await actor.keyboard("{ArrowUp}");
-    const rendering = screen.getByRole("tab", { name: "工作台规范", selected: false });
+    await actor.tab({ shift: true });
+    const rendering = screen.getByRole("link", { name: "工作台规范" });
     expect(rendering).toHaveFocus();
-    expect(screen.getByRole("tabpanel", { name: "视频采样" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "视频采样" })).toBeVisible();
     expect(screen.getByRole("spinbutton", { name: /目标 fps/ })).toHaveValue(0);
     expect(screen.getByTestId("location")).toHaveTextContent(entry);
 
     await actor.keyboard("{Enter}");
-    const panel = screen.getByRole("tabpanel", { name: "工作台规范" });
-    expect(panel).toHaveTextContent("rendering-section");
-    expect(rendering).toHaveAttribute("aria-controls", panel.id);
+    expect(screen.getByRole("region", { name: "工作台规范" })).toHaveTextContent(
+      "rendering-section",
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "工作台规范" })).toHaveFocus();
+    expect(rendering).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/projects/p-video/settings?section=rendering&from=queue",
     );
@@ -198,26 +240,20 @@ describe("ProjectSettingsPage", () => {
     expect(screen.getByTestId("location")).toHaveTextContent("/dashboard?view=list");
   });
 
-  it("opens old attributes links without rewriting them and uses horizontal arrows on narrow screens", async () => {
-    const media = window.matchMedia("(width < 48rem)");
-    vi.spyOn(window, "matchMedia").mockReturnValue({ ...media, matches: true });
+  it("opens legacy attributes links without rewriting them or rendering an in-page nav", async () => {
     const actor = userEvent.setup();
     installProjectApi(projectResponse({}));
     const entry = "/projects/p-image/settings?section=attributes";
     renderSettingsPage(entry);
 
-    const classes = await screen.findByRole("tab", { name: "类别与属性", selected: true });
-    expect(screen.getByRole("tabpanel", { name: "类别与属性" })).toHaveTextContent(
-      "classes-section",
-    );
-    act(() => classes.focus());
-    await actor.keyboard("{ArrowDown}");
-    expect(classes).toHaveFocus();
-    await actor.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "成员管理", selected: false })).toHaveFocus();
+    const classes = await screen.findByRole("link", { name: "类别与属性", current: "page" });
+    expect(classes).toHaveAttribute("href", entry);
+    expect(screen.getByRole("region", { name: "类别与属性" })).toHaveTextContent("classes-section");
+    expect(screen.getByRole("heading", { level: 1, name: "类别与属性" })).toHaveFocus();
+    expect(within(screen.getByRole("main")).queryByRole("link", { name: "类别与属性" })).toBeNull();
     expect(screen.getByTestId("location")).toHaveTextContent(entry);
-    await actor.keyboard(" ");
-    expect(screen.getByRole("tabpanel", { name: "成员管理" })).toHaveTextContent("members-section");
+    await actor.click(screen.getByRole("link", { name: "成员管理" }));
+    expect(screen.getByRole("region", { name: "成员管理" })).toHaveTextContent("members-section");
   });
 
   it.each(["owner", "video-sampling"])(
@@ -227,22 +263,26 @@ describe("ProjectSettingsPage", () => {
       const entry = `/projects/p-image/settings?section=${section}`;
       renderSettingsPage(entry);
 
-      expect(await screen.findByRole("tabpanel", { name: "基本信息" })).toHaveTextContent(
+      expect(await screen.findByRole("region", { name: "基本信息" })).toHaveTextContent(
         "general-section",
       );
-      expect(screen.queryByRole("tab", { name: "负责人" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("tab", { name: "视频采样" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "负责人" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "视频采样" })).not.toBeInTheDocument();
       expect(screen.getByTestId("location")).toHaveTextContent(entry);
     },
   );
 
   it("opens the owner section for a super admin who does not own the project", async () => {
-    installProjectApi(projectResponse({}));
+    installProjectApi(projectResponse({}), {
+      user_id: "super-2",
+      platform_role: "super_admin",
+      access_kind: "super_admin",
+    });
     seedAuthUser(createTestUser({ id: "super-2", role: "super_admin" }));
     renderSettingsPage("/projects/p-image/settings?section=owner");
 
-    expect(await screen.findByRole("tab", { name: "负责人", selected: true })).toBeVisible();
-    expect(screen.getByRole("tabpanel", { name: "负责人" })).toHaveTextContent("owner-section");
+    expect(await screen.findByRole("link", { name: "负责人", current: "page" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "负责人" })).toHaveTextContent("owner-section");
   });
 
   it("keeps a non-owner employee out of project settings", async () => {

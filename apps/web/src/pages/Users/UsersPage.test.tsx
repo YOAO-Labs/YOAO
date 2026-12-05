@@ -48,9 +48,14 @@ vi.mock("@/components/ui/Toast", async () => {
   };
 });
 
+import { Sidebar } from "@/components/shell/Sidebar";
 import { UsersPage } from "./UsersPage";
 
 const ACTOR_ID = "me-id";
+
+function usersNavLink(name: string | RegExp) {
+  return within(screen.getByRole("navigation", { name: "用户与权限" })).getByRole("link", { name });
+}
 
 function LocationProbe() {
   const location = useLocation();
@@ -66,10 +71,16 @@ function LocationProbe() {
 
 function renderUsers(initialEntries: string | string[] = "/users") {
   const entries = Array.isArray(initialEntries) ? initialEntries : [initialEntries];
-  return renderWithProviders(<UsersPage />, {
-    initialEntries: entries,
-    children: <LocationProbe />,
-  });
+  return renderWithProviders(
+    <>
+      <Sidebar reviewCount={0} />
+      <UsersPage />
+    </>,
+    {
+      initialEntries: entries,
+      children: <LocationProbe />,
+    },
+  );
 }
 
 function renderUsersAt(initialEntries: string[], initialIndex: number) {
@@ -78,6 +89,7 @@ function renderUsersAt(initialEntries: string[], initialIndex: number) {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries} initialIndex={initialIndex}>
         <LocationProbe />
+        <Sidebar reviewCount={0} />
         <UsersPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -105,6 +117,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  localStorage.removeItem("anno.sidebar-layout");
   vi.stubGlobal(
     "URL",
     class extends URL {
@@ -127,10 +140,13 @@ afterEach(() => {
 });
 
 describe("UsersPage", () => {
-  it("渲染页面标题与成员表格", async () => {
+  it("渲染页面标题、成员统计条与成员表格，且不再渲染页内顶部页签", async () => {
     installUsersApi();
     renderUsers();
-    expect(screen.getByText("用户与权限")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "用户与权限" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(usersNavLink("成员")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("团队成员")).toBeInTheDocument();
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("Bob")).toBeInTheDocument();
   });
@@ -203,27 +219,28 @@ describe("UsersPage", () => {
     await waitFor(() => expect(capturedQuery(captured.pageQueries).get("search")).toBe("Alice"));
   });
 
-  it("点击「角色」tab → 显示角色卡片", () => {
+  it("点击「角色」二级栏链接 → 显示角色卡片并隐藏共用统计条", () => {
     installUsersApi();
     renderUsers();
-    fireEvent.click(screen.getByRole("tab", { name: /^角色/ }));
-    const roles = screen.getByRole("tabpanel", { name: /^角色/ });
+    expect(screen.getByText("团队成员")).toBeInTheDocument();
+    fireEvent.click(usersNavLink("角色"));
+    const roles = screen.getByRole("region", { name: "角色权限" });
     expect(within(roles).getByText("超级管理员")).toBeVisible();
+    expect(screen.queryByText("团队成员")).not.toBeInTheDocument();
+    expect(usersNavLink("角色")).toHaveAttribute("aria-current", "page");
   });
 
-  it("成员数更新时保留键盘焦点，不切换当前面板", async () => {
-    const actor = userEvent.setup();
+  it("成员数更新时保留二级栏焦点，不切换当前视图", async () => {
     const stats = { total: 21, online: 2, weekly_active: 5 };
     installUsersApi({ total: 21, stats });
     const { queryClient } = renderUsers("/users?tab=roles");
-    const members = await screen.findByRole("tab", { name: "成员 (21)" });
-    screen.getByRole("tab", { name: /^角色/, selected: true }).focus();
-    await actor.keyboard("{ArrowLeft}");
+    const members = usersNavLink("成员");
+    members.focus();
     expect(members).toHaveFocus();
     stats.total = 22;
     await act(() => queryClient.refetchQueries());
-    expect(await screen.findByRole("tab", { name: "成员 (22)" })).toHaveFocus();
-    expect(screen.getByRole("tabpanel", { name: /^角色/ })).toBeVisible();
+    expect(usersNavLink("成员")).toHaveFocus();
+    expect(screen.getByRole("region", { name: "角色权限" })).toBeVisible();
     expect(locationSearch()).toBe("?tab=roles");
   });
 
@@ -276,20 +293,17 @@ describe("UsersPage", () => {
     );
     const search = "?q=Alice&role=employee&page=2&invite_q=sample&invite_scope=all";
     renderUsers(`/users${search}`);
-    const members = await screen.findByRole("tab", { name: /^成员/, selected: true });
-    const memberPanel = screen.getByRole("tabpanel", { name: /^成员/ });
+    const members = usersNavLink("成员");
+    expect(members).toHaveAttribute("aria-current", "page");
+    const memberPanel = screen.getByRole("region", { name: "成员列表" });
     expect(await within(memberPanel).findByText("Alice")).toBeVisible();
-    expect(members).toHaveAttribute("aria-controls", memberPanel.id);
-    members.focus();
-    await actor.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
-    const invitations = screen.getByRole("tab", { name: "邀请记录", selected: false });
-    expect(invitations).toHaveFocus();
-    expect(memberPanel).toBeVisible();
-    expect(locationSearch()).toBe(search);
     expect(reads).toHaveLength(0);
-    await actor.keyboard("{Enter}");
-    const invitePanel = screen.getByRole("tabpanel", { name: "邀请记录" });
-    expect(invitations).toHaveAttribute("aria-controls", invitePanel.id);
+
+    const invitations = usersNavLink("邀请记录");
+    await actor.click(invitations);
+    const invitePanel = screen.getByRole("region", { name: "邀请记录" });
+    expect(usersNavLink("邀请记录")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText("团队成员")).not.toBeInTheDocument();
     expect(await within(invitePanel).findByText(own.email)).toBeVisible();
     expect(reads.filter((url) => url.searchParams.get("scope") !== "me").map(String)).toEqual([]);
     expect(screen.queryByText(other.email)).not.toBeInTheDocument();
@@ -311,7 +325,7 @@ describe("UsersPage", () => {
     await actor.click(screen.getByRole("button", { name: "浏览器后退" }));
     expect(locationSearch()).toBe(search);
     expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
-    const restored = screen.getByRole("tabpanel", { name: /^成员/ });
+    const restored = screen.getByRole("region", { name: "成员列表" });
     expect(within(restored).getByText("Alice")).toBeVisible();
   });
 
@@ -481,11 +495,12 @@ describe("UsersPage", () => {
     expect(screen.getByText(/没有权限查看用户列表/)).toBeInTheDocument();
   });
 
-  it("数据组 tab 空态 → 显示暂无数据组提示", () => {
+  it("数据组视图空态 → 显示暂无数据组提示并隐藏共用统计条", () => {
     installUsersApi({ groups: [] });
     renderUsers();
-    fireEvent.click(screen.getByRole("tab", { name: /^数据组/ }));
+    fireEvent.click(usersNavLink("数据组"));
     expect(screen.getByText(/暂无数据组/)).toBeInTheDocument();
+    expect(screen.queryByText("团队成员")).not.toBeInTheDocument();
   });
 
   it("账号状态筛选显示已停用账号，并保留继续交接与恢复入口", async () => {

@@ -2,9 +2,11 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Progress, ProgressIndicator, ProgressTrack } from "@ui-sdk/react/progress";
+import { Link } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useToastStore } from "@/components/ui/Toast";
@@ -24,8 +26,13 @@ import {
 } from "@/api/asyncJobs";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { getAuthSessionRevision } from "@/stores/authSession";
+import {
+  useGlobalPreannotationJobs,
+  type GlobalJobProgress,
+} from "@/hooks/useGlobalPreannotationJobs";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
 import { ApiError } from "@/api/client";
+import { RailUtilityTrigger, useRailUtility, type RailUtilityState } from "./RailUtilities";
 import { ShellPopover, SHELL_POPOVER_HEADER_CLASS } from "./ShellPopover";
 
 const POLL_INTERVAL_MS = 5000;
@@ -312,16 +319,101 @@ function JobRow({
   );
 }
 
+function ActivePreannotationJobs({
+  jobs,
+  onNavigate,
+}: {
+  jobs: GlobalJobProgress[];
+  onNavigate: () => void;
+}) {
+  const sorted = useMemo(() => [...jobs].sort((a, b) => b.receivedAt - a.receivedAt), [jobs]);
+
+  return (
+    <section className="border-b border-border pb-2">
+      <h3 className="flex items-center gap-2 px-2.5 py-2 text-xs font-semibold">
+        <Icon name="sparkles" size={14} />
+        AI 预标注进行中
+      </h3>
+      {sorted.map((job) => {
+        const percent = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
+        const label = job.project_name ?? job.project_id.slice(0, 8);
+        return (
+          <Link
+            key={job.job_id}
+            to={`/ai-pre?project_id=${encodeURIComponent(job.project_id)}`}
+            onClick={(event) => {
+              if (
+                !event.defaultPrevented &&
+                event.button === 0 &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
+                onNavigate();
+              }
+            }}
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-sm px-2.5 py-2 text-foreground hover:bg-muted focus-visible:outline-offset-[-2px]"
+          >
+            <div className="flex justify-between gap-3 text-xs font-medium">
+              <span className="min-w-0 break-words underline underline-offset-2">{label}</span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {job.current}/{job.total} · {percent}%
+              </span>
+            </div>
+            <Progress value={percent} aria-label={`${label} 预标进度`}>
+              <ProgressTrack className="h-[3px] overflow-hidden rounded-[2px] bg-border">
+                <ProgressIndicator className="h-full bg-status-positive motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out" />
+              </ProgressTrack>
+            </Progress>
+          </Link>
+        );
+      })}
+    </section>
+  );
+}
+
 export function JobsBell() {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const token = useAuthStore((state) => state.token);
   const role = useAuthStore((state) => state.user?.role);
   const revision = useSessionRevision();
   const ownerKey = `${userId ?? "anonymous"}:${token ?? "none"}:${role ?? "none"}:${revision}`;
-  const [deniedOwnerKey, setDeniedOwnerKey] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [selectedJob, setSelectedJob] = useState<{ id: string; ownerKey: string } | null>(null);
-  const [renderedOwnerKey, setRenderedOwnerKey] = useState(ownerKey);
+  const utility = useRailUtility("jobs");
+  const previousOwnerKey = useRef(ownerKey);
+  const { setOpen } = utility;
+
+  useEffect(() => {
+    if (previousOwnerKey.current === ownerKey) return;
+    previousOwnerKey.current = ownerKey;
+    setOpen(false);
+  }, [ownerKey, setOpen]);
+
+  return (
+    <OwnerJobsBell
+      key={ownerKey}
+      ownerKey={ownerKey}
+      userId={userId}
+      signedIn={Boolean(userId && token)}
+      utility={utility}
+    />
+  );
+}
+
+function OwnerJobsBell({
+  ownerKey,
+  userId,
+  signedIn,
+  utility: { mode, open, setOpen, dismissNavigation },
+}: {
+  ownerKey: string;
+  userId: string | null;
+  signedIn: boolean;
+  utility: RailUtilityState;
+}) {
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const { runningJobs } = useGlobalPreannotationJobs();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
 
@@ -334,16 +426,16 @@ export function JobsBell() {
       lastPage.items.length > 0 && lastOffset + lastPage.items.length < lastPage.total
         ? lastOffset + lastPage.items.length
         : undefined,
-    enabled: Boolean(userId && token && deniedOwnerKey !== ownerKey),
+    enabled: signedIn && !permissionDenied,
     refetchInterval: POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
   });
   const accessDenied =
     jobsQuery.error instanceof ApiError && [401, 403].includes(jobsQuery.error.status);
-  const denied = deniedOwnerKey === ownerKey || accessDenied;
+  const denied = permissionDenied || accessDenied;
   useEffect(() => {
-    if (accessDenied) setDeniedOwnerKey(ownerKey);
-  }, [accessDenied, ownerKey]);
+    if (accessDenied) setPermissionDenied(true);
+  }, [accessDenied]);
   const data = denied ? undefined : jobsQuery.data;
 
   const jobs = useMemo(
@@ -354,13 +446,7 @@ export function JobsBell() {
     ],
     [data],
   );
-  const runningCount = useMemo(
-    () =>
-      renderedOwnerKey === ownerKey
-        ? jobs.filter((j) => j.status === "running" || j.status === "pending").length
-        : 0,
-    [jobs, ownerKey, renderedOwnerKey],
-  );
+  const hasActiveJobs = runningJobs.length > 0 || jobs.some((job) => !isTerminal(job.status));
 
   const [filter, setFilter] = useState<JobFilter>(() => readFilter(userId));
   const [dismissed, setDismissed] = useState<Set<string>>(() => readDismissed(userId));
@@ -380,16 +466,6 @@ export function JobsBell() {
       pushToast({ msg: "取消后台任务失败", sub: (error as Error).message, kind: "error" });
     },
   });
-  const resetCancelMutation = cancelMut.reset;
-
-  useEffect(() => {
-    setRenderedOwnerKey(ownerKey);
-    setOpen(false);
-    setSelectedJob(null);
-    setFilter(readFilter(userId));
-    setDismissed(readDismissed(userId));
-    resetCancelMutation();
-  }, [ownerKey, resetCancelMutation, userId]);
 
   const changeFilter = (next: JobFilter) => {
     setFilter(next);
@@ -406,7 +482,7 @@ export function JobsBell() {
   };
 
   useEffect(() => {
-    if (!data || renderedOwnerKey !== ownerKey) return;
+    if (!data) return;
     setDismissed((prev) => {
       if (prev.size === 0) return prev;
       const windowIds = new Set(jobs.map((j) => j.id));
@@ -415,16 +491,15 @@ export function JobsBell() {
       persistDismissed(next, userId);
       return next;
     });
-  }, [data, jobs, ownerKey, renderedOwnerKey, userId]);
+  }, [data, jobs, userId]);
 
   const visibleJobs = useMemo(() => {
-    if (renderedOwnerKey !== ownerKey) return [];
     return jobs.filter((j) => {
       if (filter === "active" && isTerminal(j.status)) return false;
       if (isTerminal(j.status) && dismissed.has(j.id)) return false;
       return true;
     });
-  }, [jobs, filter, dismissed, ownerKey, renderedOwnerKey]);
+  }, [jobs, filter, dismissed]);
 
   const visibleTerminalIds = useMemo(
     () => visibleJobs.filter((j) => isTerminal(j.status)).map((j) => j.id),
@@ -442,132 +517,125 @@ export function JobsBell() {
   };
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        title="后台任务"
-        aria-label="后台任务"
-        aria-haspopup="dialog"
-        aria-expanded={open && renderedOwnerKey === ownerKey}
-        aria-controls={open ? "shell-popover-jobs" : undefined}
-        data-shell-popover-trigger="jobs"
-        className={`relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm border bg-transparent transition-colors duration-100 ${
-          open
-            ? "border-border bg-muted text-foreground"
-            : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
-        }`}
-        data-testid="jobs-bell-trigger"
-      >
-        <Icon name="layers" size={15} />
-        {runningCount > 0 && (
-          <span
-            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-center text-xs font-semibold leading-4 text-secondary-foreground"
-            data-testid="jobs-bell-badge"
+    <>
+      <ShellPopover
+        id="jobs"
+        label="后台任务"
+        open={open}
+        onOpenChange={setOpen}
+        trigger={
+          <RailUtilityTrigger
+            utility="jobs"
+            label={hasActiveJobs ? "后台任务，有任务进行中" : "后台任务"}
+            shortLabel="任务"
+            open={open}
+            badge={hasActiveJobs && <Icon name="clock" size={12} />}
+            testId="jobs-bell-trigger"
           >
-            {runningCount}
-          </span>
-        )}
-      </button>
-
-      {open && renderedOwnerKey === ownerKey && (
-        <ShellPopover id="jobs" label="后台任务" onClose={() => setOpen(false)}>
-          <div className={`${SHELL_POPOVER_HEADER_CLASS} font-semibold`}>
-            <span>后台任务 {runningCount > 0 ? `(${runningCount} 进行中)` : ""}</span>
-          </div>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <SegmentedControl
-              aria-label="任务筛选"
-              value={filter}
-              onValueChange={(next) => {
-                if (next !== null) changeFilter(next);
-              }}
-            >
-              <SegmentedControlItem value="all" data-testid="jobs-bell-filter-all">
-                全部
-              </SegmentedControlItem>
-              <SegmentedControlItem value="active" data-testid="jobs-bell-filter-active">
-                进行中
-              </SegmentedControlItem>
-            </SegmentedControl>
-            {visibleTerminalIds.length > 0 && (
-              <button
-                type="button"
-                onClick={dismissAllTerminal}
-                className="cursor-pointer appearance-none rounded-sm border border-border bg-transparent px-2 py-1 text-xs font-semibold text-muted-foreground transition-colors duration-100 hover:border-muted-foreground hover:bg-muted hover:text-foreground"
-                data-testid="jobs-bell-clear-terminal"
-              >
-                清空已结束
-              </button>
+            <Icon name="listChecks" size={18} />
+          </RailUtilityTrigger>
+        }
+      >
+        {open && (
+          <>
+            {mode !== "drawer" && (
+              <h2 className={`${SHELL_POPOVER_HEADER_CLASS} font-semibold`}>后台任务</h2>
             )}
-          </div>
-          <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-1">
-            {jobsQuery.isError && (
-              <div role="alert" className="space-y-2 px-3 py-2 text-xs text-status-danger">
-                <p className="m-0">
-                  {denied
-                    ? "当前账号已无权读取后台任务，请重新登录或联系管理员。"
-                    : "后台任务加载失败，已有记录已保留。"}
-                </p>
-                {!denied && (
+            <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-1">
+              {runningJobs.length > 0 && (
+                <ActivePreannotationJobs jobs={runningJobs} onNavigate={dismissNavigation} />
+              )}
+              <h3 className="px-2.5 py-2 text-xs font-semibold">异步任务</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 pb-2">
+                <SegmentedControl
+                  aria-label="任务筛选"
+                  value={filter}
+                  onValueChange={(next) => {
+                    if (next !== null) changeFilter(next);
+                  }}
+                >
+                  <SegmentedControlItem value="all" data-testid="jobs-bell-filter-all">
+                    全部
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="active" data-testid="jobs-bell-filter-active">
+                    进行中
+                  </SegmentedControlItem>
+                </SegmentedControl>
+                {visibleTerminalIds.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => void jobsQuery.refetch()}
-                    className="rounded border border-border px-2 py-1 text-foreground"
+                    onClick={dismissAllTerminal}
+                    className="cursor-pointer appearance-none rounded-sm border border-border bg-transparent px-2 py-1 text-xs font-semibold text-muted-foreground transition-colors duration-100 hover:border-muted-foreground hover:bg-muted hover:text-foreground"
+                    data-testid="jobs-bell-clear-terminal"
                   >
-                    重新加载
+                    清空已结束
                   </button>
                 )}
               </div>
-            )}
-            {jobsQuery.isPending ? (
-              <p role="status" className="px-3 py-5 text-center text-xs text-muted-foreground">
-                {jobsQuery.fetchStatus === "paused"
-                  ? "当前离线，联网后加载任务"
-                  : "正在加载后台任务…"}
-              </p>
-            ) : !jobsQuery.isError && visibleJobs.length === 0 ? (
-              <div className="px-3 py-5 text-center text-xs text-muted-foreground">
-                {filter === "active" ? "暂无进行中任务" : "暂无后台任务"}
-              </div>
-            ) : (
-              visibleJobs.map((j) => (
-                <JobRow
-                  key={j.id}
-                  job={j}
-                  onDismiss={dismissOne}
-                  onCancel={(jobId) => cancelMut.mutate(jobId)}
-                  onDetail={(jobId) => {
-                    setOpen(false);
-                    setSelectedJob({ id: jobId, ownerKey });
-                  }}
-                  cancelPending={cancelMut.isPending && cancelMut.variables === j.id}
-                />
-              ))
-            )}
-            {!denied && jobsQuery.hasNextPage && (
-              <button
-                type="button"
-                onClick={() => void jobsQuery.fetchNextPage()}
-                disabled={jobsQuery.isFetchingNextPage}
-                className="w-full rounded-sm px-3 py-2 text-xs font-medium text-secondary-foreground enabled:hover:bg-accent disabled:opacity-50"
-              >
-                {jobsQuery.isFetchingNextPage ? "正在加载…" : "加载更早任务"}
-              </button>
-            )}
-          </ScrollArea>
-        </ShellPopover>
-      )}
-      {selectedJob &&
-        !denied &&
-        selectedJob.ownerKey === ownerKey &&
-        renderedOwnerKey === ownerKey && (
-          <AsyncJobDetailModal
-            key={`${selectedJob.ownerKey}:${selectedJob.id}`}
-            jobId={selectedJob.id}
-            onClose={() => setSelectedJob(null)}
-          />
+              {jobsQuery.isError && (
+                <div role="alert" className="space-y-2 px-3 py-2 text-xs text-status-danger">
+                  <p className="m-0">
+                    {denied
+                      ? "当前账号已无权读取后台任务，请重新登录或联系管理员。"
+                      : "后台任务加载失败，已有记录已保留。"}
+                  </p>
+                  {!denied && (
+                    <button
+                      type="button"
+                      onClick={() => void jobsQuery.refetch()}
+                      className="rounded border border-border px-2 py-1 text-foreground"
+                    >
+                      重新加载
+                    </button>
+                  )}
+                </div>
+              )}
+              {jobsQuery.isPending ? (
+                <p role="status" className="px-3 py-5 text-center text-xs text-muted-foreground">
+                  {jobsQuery.fetchStatus === "paused"
+                    ? "当前离线，联网后加载任务"
+                    : "正在加载后台任务…"}
+                </p>
+              ) : !jobsQuery.isError && visibleJobs.length === 0 ? (
+                <div className="px-3 py-5 text-center text-xs text-muted-foreground">
+                  {filter === "active" ? "暂无进行中任务" : "暂无后台任务"}
+                </div>
+              ) : (
+                visibleJobs.map((j) => (
+                  <JobRow
+                    key={j.id}
+                    job={j}
+                    onDismiss={dismissOne}
+                    onCancel={(jobId) => cancelMut.mutate(jobId)}
+                    onDetail={(jobId) => {
+                      dismissNavigation();
+                      setSelectedJob(jobId);
+                    }}
+                    cancelPending={cancelMut.isPending && cancelMut.variables === j.id}
+                  />
+                ))
+              )}
+              {!denied && jobsQuery.hasNextPage && (
+                <button
+                  type="button"
+                  onClick={() => void jobsQuery.fetchNextPage()}
+                  disabled={jobsQuery.isFetchingNextPage}
+                  className="w-full rounded-sm px-3 py-2 text-xs font-medium text-secondary-foreground enabled:hover:bg-accent disabled:opacity-50"
+                >
+                  {jobsQuery.isFetchingNextPage ? "正在加载…" : "加载更早任务"}
+                </button>
+              )}
+            </ScrollArea>
+          </>
         )}
-    </div>
+      </ShellPopover>
+      {selectedJob && !denied && (
+        <AsyncJobDetailModal
+          key={selectedJob}
+          jobId={selectedJob}
+          onClose={() => setSelectedJob(null)}
+        />
+      )}
+    </>
   );
 }

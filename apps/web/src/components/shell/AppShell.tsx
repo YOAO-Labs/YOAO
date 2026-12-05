@@ -1,9 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { TopBar } from "@/components/shell/TopBar";
-import { Sidebar } from "@/components/shell/Sidebar";
-import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
+import { WorkspaceNavigation } from "@/components/shell/WorkspaceNavigation";
 import { NAV, systemHealthPath } from "@/components/shell/navigation";
 import { Toaster } from "@/components/shadcn/ui/sonner";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
@@ -45,7 +43,6 @@ export function AppShell() {
     (s) => s.session.status === "authenticated" && !s.session.loggingOut,
   );
   const canOpenHealth = usePermissions().canAccessPage("admin-health") && authenticated;
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const bugDrawerFocusId = useBugDrawerStore((s) => s.focusBugId);
   const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
@@ -85,18 +82,14 @@ export function AppShell() {
 
   return (
     <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
-      <TopBar showHamburger={compact} onOpenDrawer={() => setDrawerOpen(true)} />
-      {compact ? (
-        <>
-          <aside className={styles.hiddenSidebarSlot} aria-hidden="true" />
-          <SidebarDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-            <Sidebar reviewCount={0} drawer />
-          </SidebarDrawer>
-        </>
-      ) : (
-        <Sidebar reviewCount={0} />
-      )}
-      <ScrollArea as="main" className={styles.main}>
+      <a
+        href="#workspace-content"
+        className="fixed start-2 top-2 z-dropdown -translate-y-[calc(100%+1rem)] rounded-md bg-card px-3 py-2 text-sm font-medium focus:translate-y-0"
+      >
+        跳到主要内容
+      </a>
+      <WorkspaceNavigation compact={compact} />
+      <ScrollArea as="main" id="workspace-content" tabIndex={-1} className={styles.main}>
         <Suspense fallback={<PageLoader />}>
           <Outlet />
         </Suspense>

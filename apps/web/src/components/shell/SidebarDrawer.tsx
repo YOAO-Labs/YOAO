@@ -1,42 +1,35 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import type { ReactNode } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent } from "@ui-sdk/react/drawer";
-
-import { useElementStyle } from "../ui/useElementStyle";
 
 interface SidebarDrawerProps {
   open: boolean;
   onClose: () => void;
+  onBack?: () => void;
+  label: string;
   children: ReactNode;
-  width?: number;
 }
 
-export function SidebarDrawer({ open, onClose, children, width = 240 }: SidebarDrawerProps) {
-  const location = useLocation();
-  const panelRef = useElementStyle<HTMLDivElement>({
-    "--sidebar-drawer-width": width,
-  } as CSSProperties);
-
-  useEffect(() => {
-    if (open) onClose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname]);
-
+export function SidebarDrawer({ open, onClose, onBack, label, children }: SidebarDrawerProps) {
   return (
     <Drawer
       open={open}
       side="left"
-      onOpenChange={(next) => {
-        if (!next) onClose();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (details.reason === "escape-key" && onBack) {
+          details.cancel();
+          onBack();
+        } else {
+          onClose();
+        }
       }}
     >
-      <DrawerBackdrop className="fixed inset-0 z-app-drawer-backdrop bg-black/40 transition-opacity duration-[220ms] ease-out" />
+      <DrawerBackdrop className="fixed inset-0 z-app-drawer-backdrop bg-black/40" />
       <DrawerContent
-        render={<ScrollArea />}
-        ref={panelRef}
-        aria-label="导航菜单"
-        className="fixed left-0 top-0 z-app-drawer h-screen w-[var(--sidebar-drawer-width)] overflow-auto border-r border-border bg-background shadow-xl outline-none"
+        id="shell-navigation-drawer"
+        aria-label={label}
+        finalFocus="#shell-navigation-trigger"
+        className="fixed inset-y-0 start-0 z-app-drawer h-dvh w-80 max-w-full overflow-hidden overscroll-contain bg-card shadow-xl outline-none"
       >
         {children}
       </DrawerContent>

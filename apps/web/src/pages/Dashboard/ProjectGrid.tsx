@@ -1,133 +1,56 @@
 import { Card } from "@/components/ui/Card";
-import { Icon, type IconName } from "@/components/ui/Icon";
-import { Badge } from "@/components/ui/Badge";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { Button } from "@/components/ui/Button";
-import { ProgressBar } from "@/components/ui/ProgressBar";
-import { type ProjectResponse } from "@/api/projects";
-import { ProjectActionsMenu } from "./ProjectActionsMenu";
-import { projectDisplayType } from "@/utils/projectDisplay";
-
-const DATA_TYPE_ICONS: Record<string, IconName> = {
-  image: "image",
-  video: "video",
-  lidar: "cube",
-};
+import type { ProjectResponse } from "@/api/projects";
+import {
+  ProjectDirectoryActions,
+  ProjectIdentity,
+  ProjectProgress,
+  ProjectStatus,
+} from "./ProjectDirectoryItem";
 
 interface Props {
   projects: ProjectResponse[];
-  onOpen: (p: ProjectResponse) => void;
   canManage: (p: ProjectResponse) => boolean;
-  onSettings: (p: ProjectResponse, section?: string) => void;
+  onSettings: (p: ProjectResponse) => void;
+  returnTo: string;
 }
 
 export const projectGridClass =
   "grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3";
 
-export function ProjectGrid({ projects, onOpen, canManage, onSettings }: Props) {
+export function ProjectGrid({ projects, canManage, onSettings, returnTo }: Props) {
   return (
     <div className={projectGridClass}>
-      {projects.map((p) => {
-        const total = p.total_tasks || 1;
-        const pct = Math.round((p.completed_tasks / total) * 100);
-        const aiPct = p.ai_enabled ? Math.round(((p.ai_completed_tasks ?? 0) / total) * 100) : 0;
-        const startedPct = Math.round(
-          (((p.in_progress_tasks ?? 0) + p.review_tasks + p.completed_tasks) / total) * 100,
-        );
-        const due = p.due_date ?? "—";
-
+      {projects.map((project) => {
+        const manage = canManage(project);
         return (
-          <Card key={p.id} onClick={() => onOpen(p)}>
-            <div className="flex min-h-full cursor-pointer flex-col gap-2.5 p-3.5">
-              <div className="flex items-start gap-2.5">
-                <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
-                  <Icon
-                    name={DATA_TYPE_ICONS[p.data_type ?? "image"] || "image"}
-                    size={16}
-                    stroke={3}
-                  />
-                </div>
+          <Card key={project.id}>
+            <div className="flex min-h-full flex-col gap-3 p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold [overflow-wrap:anywhere]">{p.name}</div>
-                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
-                    <span className="mono break-all text-xs leading-[15px] text-muted-foreground">
-                      {p.display_id}
-                    </span>
-                    <span className="text-xs leading-[15px] text-muted-foreground">
-                      {projectDisplayType(p)}
-                    </span>
-                  </div>
+                  <ProjectIdentity project={project} canManage={manage} />
                 </div>
-                {p.status === "in_progress" && (
-                  <Badge variant="accent" dot>
-                    进行中
-                  </Badge>
-                )}
-                {p.status === "completed" && (
-                  <Badge variant="success" dot>
-                    已完成
-                  </Badge>
-                )}
-                {p.status === "pending_review" && (
-                  <Badge variant="warning" dot>
-                    待审核
-                  </Badge>
-                )}
+                <ProjectStatus status={project.status} />
               </div>
-
-              <div>
-                <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} neutral />
-                <div className="mt-1 flex justify-between text-xs text-muted-foreground">
-                  <span className="mono">
-                    {p.completed_tasks.toLocaleString()} / {p.total_tasks.toLocaleString()}
-                  </span>
-                  <span className="font-medium text-foreground">{pct}%</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <ProjectProgress project={project} canManage={manage} />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <UserAvatar
                     size="sm"
-                    user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }}
+                    user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
                   />
-                  <span className="overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-                    {p.owner_name ?? "—"}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    · {p.member_count ?? 0} 成员
-                  </span>
+                  <span className="wrap-anywhere">{project.owner_name ?? "—"}</span>
+                  <span className="shrink-0">· {project.member_count ?? 0} 成员</span>
                 </div>
-                <span className="flex-[0_0_auto] text-xs text-muted-foreground">截止 {due}</span>
+                <span>截止 {project.due_date ?? "—"}</span>
               </div>
-
-              <div
-                className="mt-auto flex flex-wrap justify-end gap-1.5"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {canManage(p) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSettings(p);
-                    }}
-                  >
-                    <Icon name="settings" size={12} />
-                    设置
-                  </Button>
-                )}
-                <ProjectActionsMenu project={p} canManage={canManage(p)} />
-                <Button
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpen(p);
-                  }}
-                >
-                  打开 <Icon name="chevRight" size={11} />
-                </Button>
+              <div className="mt-auto">
+                <ProjectDirectoryActions
+                  project={project}
+                  canManage={manage}
+                  onSettings={onSettings}
+                  returnTo={returnTo}
+                />
               </div>
             </div>
           </Card>

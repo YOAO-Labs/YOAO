@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useRef } from "react";
+import { lazy, Suspense, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import {
   useSidebarLayout,
@@ -7,165 +7,352 @@ import {
   SIDEBAR_MIN,
   SIDEBAR_MAX,
   SIDEBAR_COLLAPSED,
+  SIDEBAR_DEFAULT,
 } from "./useSidebarLayout";
-import { NavLink } from "react-router-dom";
-import { clsx } from "clsx";
+import { Link, NavLink, useLocation, useMatch } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
+import { useProjectPage } from "@/hooks/useProjects";
+import type { ProjectResponse } from "@/api/projects";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useFailedPredictions } from "@/hooks/useFailedPredictions";
 import { useAdminStats } from "@/hooks/useDashboard";
-import { NAV, navSectionsForRole, type NavDestination } from "./navigation";
+import {
+  NAV,
+  getVisibleNavSections,
+  resolveSidebarRoutePanel,
+  type NavSection,
+  type SidebarPanel,
+} from "./navigation";
+
+const ProjectContextNav = lazy(() =>
+  import("./ProjectContextNav").then((module) => ({ default: module.ProjectContextNav })),
+);
 
 const NAV_ITEM_CLASS =
-  "relative flex min-h-8 flex-wrap items-center gap-2.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm font-medium text-secondary-foreground no-underline cursor-pointer select-none transition-colors duration-200 hover:bg-accent hover:text-foreground";
+  "relative flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-md px-2.5 py-1.5 text-start text-sm text-secondary-foreground no-underline hover:bg-accent hover:text-foreground";
 const NAV_ITEM_ACTIVE_CLASS =
-  "bg-selected text-foreground hover:bg-selected before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-['']";
-const BADGE_BASE =
-  "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium";
-const BADGE_AI = "bg-status-info-soft text-status-info";
-const BADGE_DANGER = "bg-status-danger-soft text-status-danger";
+  "bg-selected font-medium text-foreground hover:bg-selected before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground";
+const RAIL_ITEM =
+  "relative flex min-h-10 w-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground";
+const RAIL_SELECTED =
+  "bg-selected text-foreground before:absolute before:inset-y-2 before:-start-2 before:w-0.5 before:rounded-full before:bg-foreground";
+const BADGE =
+  "inline-flex items-center whitespace-nowrap rounded-md px-1.5 text-xs font-medium tabular-nums";
+
+function ProjectShortcut({ project }: { project: ProjectResponse }) {
+  const owner = useIsProjectOwner(project);
+  return (
+    <Link
+      to={`/projects/${project.id}/${owner ? "settings" : "data-manager"}`}
+      className="flex min-h-8 items-start gap-2 rounded-md px-2.5 py-1.5 text-xs text-secondary-foreground hover:bg-accent hover:text-foreground"
+    >
+      <Icon name="folder" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />
+      <bdi className="min-w-0 wrap-anywhere">{project.name}</bdi>
+    </Link>
+  );
+}
+
+function WorkspaceProjects() {
+  const { data, isPending, isError, refetch } = useProjectPage({ page: 1, page_size: 3 });
+  return (
+    <section className="mt-6 px-2.5">
+      <h3 className="mb-1 px-2.5 text-xs font-medium text-muted-foreground">项目快捷入口</h3>
+      {isError ? (
+        <p className="px-2.5 py-1 text-xs text-muted-foreground">
+          项目未能加载。{" "}
+          <button
+            type="button"
+            className="underline underline-offset-2"
+            onClick={() => void refetch()}
+          >
+            重试
+          </button>
+        </p>
+      ) : isPending ? (
+        <p role="status" className="px-2.5 py-1 text-xs text-muted-foreground">
+          正在加载项目…
+        </p>
+      ) : data?.items.length ? (
+        data.items.map((project) => <ProjectShortcut key={project.id} project={project} />)
+      ) : (
+        <p className="px-2.5 py-1 text-xs text-muted-foreground">暂无可访问的项目</p>
+      )}
+    </section>
+  );
+}
 
 interface SidebarProps {
   reviewCount: number;
-  drawer?: boolean;
+  onDismiss?: () => void;
+  utilities?: ReactNode;
+  layout?: ReturnType<typeof useSidebarLayout>;
+  panelId?: string;
 }
 
-export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
-  const { width, collapsed: savedCollapsed, setLayout } = useSidebarLayout();
-  const collapsed = !drawer && savedCollapsed;
-  const drag = useRef<{ x: number; width: number } | null>(null);
-  const sidebarRef = useElementStyle<HTMLDivElement>({
-    width: drawer ? "100%" : collapsed ? SIDEBAR_COLLAPSED : width,
+export function Sidebar({
+  reviewCount,
+  onDismiss,
+  utilities,
+  layout: sharedLayout,
+  panelId: sharedPanelId,
+}: SidebarProps) {
+  const drawer = onDismiss !== undefined;
+  const location = useLocation();
+  const projectRoute = useMatch("/projects/:id/*");
+  const fallbackPanelId = useId();
+  const panelId = sharedPanelId ?? fallbackPanelId;
+  const [browsedState, setBrowsedState] = useState<{
+    entry: string;
+    id: NavSection["id"];
+  } | null>(null);
+  const browsed = browsedState?.entry === location.key ? browsedState.id : null;
+  const localLayout = useSidebarLayout();
+  const { width, collapsed: savedCollapsed, setLayout } = sharedLayout ?? localLayout;
+  const drag = useRef<{ x: number; width: number; sign: number } | null>(null);
+  const { allowedPages, hasAnyPermission, role } = usePermissions();
+  const sections = useMemo(() => getVisibleNavSections(role, allowedPages), [allowedPages, role]);
+  const routePanel = useMemo<SidebarPanel>(
+    () =>
+      resolveSidebarRoutePanel({
+        pathname: location.pathname,
+        search: location.search,
+        role,
+        allowedPages,
+        sections,
+        projectId: projectRoute?.params.id,
+      }),
+    [allowedPages, location.pathname, location.search, projectRoute?.params.id, role, sections],
+  );
+  const browsedSection = drawer ? sections.find(({ id }) => id === browsed) : undefined;
+  const panel: SidebarPanel = drawer
+    ? browsedSection
+      ? { kind: "section", section: browsedSection }
+      : routePanel.kind === "none" && sections[0]
+        ? { kind: "section", section: sections[0] }
+        : routePanel
+    : routePanel;
+  const hasPanel = panel.kind !== "none";
+  const collapsed = !drawer && (!hasPanel || savedCollapsed);
+  const activeRailSectionId: NavSection["id"] | null = browsedSection
+    ? browsedSection.id
+    : routePanel.kind === "project"
+      ? "workspace"
+      : routePanel.kind === "section"
+        ? routePanel.section.id
+        : null;
+  const sidebarRef = useElementStyle<HTMLElement>({
+    width: drawer ? "100%" : SIDEBAR_COLLAPSED + (collapsed ? 0 : width),
   });
-  const { canAccessPage, hasAnyPermission, role } = usePermissions();
+  const showAi = !collapsed && panel.kind === "section" && panel.section.id === "ai";
   const canSeeFailed = hasAnyPermission("ml-backend.manage");
-  const failedQuery = useFailedPredictions(1, 1, false, canSeeFailed);
-  const failedTotal = failedQuery.data?.total ?? 0;
-  const adminStatsQ = useAdminStats(role === "super_admin");
-  const preAnnotatedTotal = adminStatsQ.data?.pre_annotated_batches ?? 0;
-  const navigationLabel = (item: NavDestination) => {
-    if (item.page === "review" && reviewCount > 0) {
-      return `${item.label} · ${reviewCount} 待审核`;
-    }
-    if (item.page === "ai-pre") {
-      return `${item.label} · ${preAnnotatedTotal} 待接管 · ${failedTotal} 失败`;
-    }
-    return item.label;
-  };
-
-  const visibleSections = navSectionsForRole(role === "super_admin")
-    .map((sec) => ({
-      label: sec.label,
-      items: sec.items.map((id) => NAV[id]).filter((item) => canAccessPage(item.page)),
-    }))
-    .filter((sec) => sec.items.length > 0);
+  const failedQuery = useFailedPredictions(1, 1, false, showAi && canSeeFailed);
+  const failedTotal = canSeeFailed ? (failedQuery.data?.total ?? 0) : 0;
+  const adminStatsQ = useAdminStats(showAi && role === "super_admin");
+  const preAnnotatedTotal =
+    role === "super_admin" ? (adminStatsQ.data?.pre_annotated_batches ?? 0) : 0;
 
   return (
     <aside
       ref={sidebarRef}
       aria-label="主导航"
-      className="relative flex min-h-0 flex-col border-r border-border bg-background"
+      className="relative flex h-full min-h-0 min-w-0 border-e border-border bg-card"
     >
-      {!drawer && (
-        <div
-          className={clsx(
-            "flex h-11 shrink-0 items-center px-2",
-            collapsed ? "justify-center" : "justify-between",
-          )}
-        >
-          {!collapsed && (
-            <span className="px-2.5 text-xs font-medium text-muted-foreground">导航</span>
-          )}
-          <button
-            type="button"
-            aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
-            aria-expanded={!collapsed}
-            aria-controls="sidebar-navigation"
-            title={collapsed ? "展开侧边栏" : "收起侧边栏"}
-            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:scale-95"
-            onClick={() =>
-              setLayout((previous) => ({ ...previous, collapsed: !previous.collapsed }))
-            }
-          >
-            <Icon name="panelLeft" size={16} />
-          </button>
-        </div>
-      )}
-      <ScrollArea
-        id={drawer ? undefined : "sidebar-navigation"}
-        className={clsx(
-          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1",
-          collapsed && "[&>.os-scrollbar]:hidden",
+      <div className="flex w-14 shrink-0 flex-col items-center border-e border-border bg-muted dark:bg-background">
+        {drawer && (
+          <div className="flex w-full shrink-0 justify-center pt-2">
+            <button
+              type="button"
+              aria-label="关闭导航菜单"
+              onClick={onDismiss}
+              className={cn(RAIL_ITEM, "min-h-11 w-11")}
+            >
+              <Icon name="x" size={18} />
+            </button>
+          </div>
         )}
-      >
-        {visibleSections.map((sec, index) => (
-          <div key={sec.label}>
-            {collapsed ? (
-              <div className="flex h-9 items-center justify-center">
-                <span className="sr-only">{sec.label}</span>
-                {index > 0 && <span aria-hidden="true" className="h-px w-4 bg-border" />}
-              </div>
-            ) : (
-              <div className="px-2.5 pb-1.5 pt-3.5 text-xs font-medium leading-4 text-muted-foreground">
-                {sec.label}
-              </div>
-            )}
-            {sec.items.map((item) => (
+        <ScrollArea
+          as="nav"
+          aria-label="功能分区"
+          className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain"
+        >
+          <div className="flex flex-col items-center gap-2 py-3">
+            <Tooltip name={NAV.overview.label}>
               <NavLink
-                key={item.path}
-                to={item.path}
-                title={collapsed ? navigationLabel(item) : undefined}
-                aria-label={navigationLabel(item)}
+                end
+                to={NAV.overview.path}
+                aria-label={NAV.overview.label}
                 className={({ isActive }) =>
-                  cn(
-                    NAV_ITEM_CLASS,
-                    collapsed && "justify-center px-0",
-                    isActive && NAV_ITEM_ACTIVE_CLASS,
-                  )
+                  cn(RAIL_ITEM, isActive && RAIL_SELECTED, drawer && "min-h-12 w-11")
                 }
               >
-                <Icon name={item.icon} size={16} className="shrink-0 opacity-[0.85]" />
-                <span className={clsx("whitespace-nowrap", collapsed && "sr-only")}>
-                  {item.label}
-                </span>
-                {collapsed &&
-                  ((item.page === "review" && reviewCount > 0) ||
-                    (item.page === "ai-pre" && (preAnnotatedTotal > 0 || failedTotal > 0))) && (
-                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-status-caution" />
-                  )}
-                {!collapsed && item.page === "review" && reviewCount > 0 && (
-                  <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                    {reviewCount}
-                  </span>
-                )}
-                {!collapsed &&
-                  item.page === "ai-pre" &&
-                  (preAnnotatedTotal > 0 || failedTotal > 0) && (
-                    <span className="ml-auto inline-flex gap-1">
-                      {preAnnotatedTotal > 0 && (
-                        <span
-                          title={`${preAnnotatedTotal} 批 AI 预标完成、待人工接管`}
-                          className={clsx(BADGE_BASE, BADGE_AI)}
-                        >
-                          {preAnnotatedTotal > 99 ? "99+" : preAnnotatedTotal} 待接管
-                        </span>
-                      )}
-                      {failedTotal > 0 && (
-                        <span
-                          title={`${failedTotal} 条失败预测待处理`}
-                          className={clsx(BADGE_BASE, BADGE_DANGER)}
-                        >
-                          {failedTotal > 99 ? "99+" : failedTotal} 失败
-                        </span>
-                      )}
-                    </span>
-                  )}
+                <Icon name={NAV.overview.icon} size={18} />
+                {drawer && <span className="text-xs">概览</span>}
               </NavLink>
-            ))}
+            </Tooltip>
+            {sections.map((group) => {
+              const active = group.id === activeRailSectionId;
+              const icon = <Icon name={group.icon} size={18} />;
+              const className = cn(RAIL_ITEM, active && RAIL_SELECTED);
+              return drawer ? (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-label={group.label}
+                  aria-pressed={active}
+                  aria-controls={panelId}
+                  onClick={() => setBrowsedState({ entry: location.key, id: group.id })}
+                  className={cn(className, "min-h-12 w-11")}
+                >
+                  {icon}
+                  <span className="text-xs">{group.shortLabel}</span>
+                </button>
+              ) : (
+                <Tooltip key={group.id} name={group.label}>
+                  <Link
+                    to={active && collapsed ? location : group.items[0].path}
+                    aria-label={group.label}
+                    aria-current={active ? "true" : undefined}
+                    className={className}
+                    onClick={(event) => {
+                      if (
+                        !savedCollapsed ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.altKey ||
+                        event.shiftKey
+                      )
+                        return;
+                      if (active) event.preventDefault();
+                      setLayout((previous) => ({ ...previous, collapsed: false }));
+                    }}
+                  >
+                    {icon}
+                  </Link>
+                </Tooltip>
+              );
+            })}
           </div>
-        ))}
-      </ScrollArea>
+        </ScrollArea>
+        {utilities && (
+          <div
+            role="group"
+            aria-label="任务、通知与账户"
+            className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
+          >
+            <div aria-hidden="true" className="mb-1 h-px w-7 bg-border" />
+            {utilities}
+          </div>
+        )}
+      </div>
+      <div id={panelId} hidden={collapsed} className="min-h-0 min-w-0 flex-1">
+        {!collapsed && panel.kind !== "none" && (
+          <ScrollArea
+            as={panel.kind === "project" ? "div" : "nav"}
+            aria-label={
+              panel.kind === "project"
+                ? undefined
+                : panel.kind === "subnav"
+                  ? panel.nav.label
+                  : panel.section.label
+            }
+            className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-3"
+          >
+            {panel.kind === "project" ? (
+              <Suspense
+                fallback={
+                  <p role="status" className="p-3 text-xs text-muted-foreground">
+                    正在加载项目导航…
+                  </p>
+                }
+              >
+                <ProjectContextNav key={panel.projectId} projectId={panel.projectId} />
+              </Suspense>
+            ) : panel.kind === "subnav" ? (
+              <>
+                <h2 className="flex min-h-11 items-center border-b border-border px-4 py-2 text-sm font-semibold">
+                  {panel.nav.label}
+                </h2>
+                <div className="space-y-0.5 px-2.5 pt-3">
+                  {panel.nav.items.map((item) => (
+                    <Link
+                      key={item.key}
+                      to={item.to}
+                      replace={item.replace}
+                      aria-current={item.active ? "page" : undefined}
+                      onClick={(event) => {
+                        if (
+                          item.active &&
+                          event.button === 0 &&
+                          !event.altKey &&
+                          !event.ctrlKey &&
+                          !event.metaKey &&
+                          !event.shiftKey
+                        ) {
+                          event.preventDefault();
+                          onDismiss?.();
+                        }
+                      }}
+                      className={cn(NAV_ITEM_CLASS, item.active && NAV_ITEM_ACTIVE_CLASS)}
+                    >
+                      <Icon name={item.icon} size={15} className="shrink-0" />
+                      <span>{item.label}</span>
+                    </Link>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="flex min-h-11 items-center border-b border-border px-4 py-2 text-sm font-semibold">
+                  {panel.section.label}
+                </h2>
+                <div className="space-y-0.5 px-2.5 pt-3">
+                  {panel.section.items.map((item) => {
+                    const review = item.page === "review" && reviewCount > 0;
+                    const ai = item.page === "ai-pre";
+                    return (
+                      <NavLink
+                        key={item.path}
+                        to={item.path}
+                        className={({ isActive }) =>
+                          cn(NAV_ITEM_CLASS, isActive && NAV_ITEM_ACTIVE_CLASS)
+                        }
+                      >
+                        <Icon name={item.icon} size={15} className="shrink-0" />
+                        <span>{item.label}</span>
+                        {review && (
+                          <span className={cn(BADGE, "ms-auto bg-muted text-secondary-foreground")}>
+                            {reviewCount} 待审核
+                          </span>
+                        )}
+                        {ai && (preAnnotatedTotal > 0 || failedTotal > 0) && (
+                          <span className="ms-auto inline-flex flex-wrap gap-1">
+                            {preAnnotatedTotal > 0 && (
+                              <span className={cn(BADGE, "bg-status-info-soft text-status-info")}>
+                                {preAnnotatedTotal} 待接管
+                              </span>
+                            )}
+                            {failedTotal > 0 && (
+                              <span
+                                className={cn(BADGE, "bg-status-danger-soft text-status-danger")}
+                              >
+                                {failedTotal} 失败
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+                {panel.section.id === "workspace" && <WorkspaceProjects />}
+              </>
+            )}
+          </ScrollArea>
+        )}
+      </div>
       {!drawer && !collapsed && (
         <div
           role="separator"
@@ -176,17 +363,23 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
           aria-valuemax={SIDEBAR_MAX}
           aria-valuenow={width}
           title="拖动调整宽度，双击恢复默认；方向键微调"
-          className="absolute inset-y-0 -right-1 z-base w-2 touch-none cursor-col-resize select-none hover:bg-accent focus-visible:bg-accent"
-          onDoubleClick={() => setLayout((previous) => ({ ...previous, width: 220 }))}
+          className="absolute inset-y-0 -end-1 z-base w-2 touch-none cursor-col-resize select-none hover:bg-accent focus-visible:bg-accent"
+          onDoubleClick={() => setLayout((previous) => ({ ...previous, width: SIDEBAR_DEFAULT }))}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.preventDefault();
-            drag.current = { x: event.clientX, width };
+            drag.current = {
+              x: event.clientX,
+              width,
+              sign: getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1,
+            };
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={(event) => {
             if (!drag.current) return;
-            const next = clampSidebarWidth(drag.current.width + event.clientX - drag.current.x);
+            const next = clampSidebarWidth(
+              drag.current.width + (event.clientX - drag.current.x) * drag.current.sign,
+            );
             setLayout((previous) => ({ ...previous, width: next }));
           }}
           onPointerUp={(event) => {
@@ -202,12 +395,13 @@ export function Sidebar({ reviewCount, drawer = false }: SidebarProps) {
           onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();
+            const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
             const next =
               event.key === "Home"
                 ? SIDEBAR_MIN
                 : event.key === "End"
                   ? SIDEBAR_MAX
-                  : width + (event.key === "ArrowLeft" ? -10 : 10);
+                  : width + ((event.key === "ArrowLeft") !== rtl ? -10 : 10);
             setLayout((previous) => ({ ...previous, width: clampSidebarWidth(next) }));
           }}
         />

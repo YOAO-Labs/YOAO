@@ -1,8 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
-import { useSearchParams } from "react-router-dom";
-import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
+import { useLocation } from "react-router-dom";
 import { listStyles } from "@/components/ui/listStyles";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -45,14 +44,13 @@ import {
 } from "@/pages/Workbench/state/workbenchSettingsFields";
 import type { UserRole } from "@/types";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
-import { NAV } from "@/components/shell/navigation";
+import { Badge } from "@/components/ui/Badge";
+import { getSettingsNavigation, NAV } from "@/components/shell/navigation";
 import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
+import { LogoutButton } from "./LogoutButton";
 import { SystemSettingsSection } from "./SystemSettingsSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
 import { useUnsavedSettingsGuard } from "./useUnsavedSettingsGuard";
-
-type SectionKey = "profile" | "workbench" | "apikeys" | "feedback" | "notifications" | "system";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
@@ -68,70 +66,48 @@ export function SettingsPage() {
   const { role } = usePermissions();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const isAdmin = role === "super_admin";
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { search } = useLocation();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [systemDirty, setSystemDirty] = useState(false);
   useUnsavedSettingsGuard(systemDirty);
 
-  const sections: {
-    key: SectionKey;
-    label: string;
-    icon: "user" | "flag" | "bell" | "settings" | "image" | "key";
-  }[] = [
-    { key: "profile", label: "个人资料", icon: "user" },
-    { key: "workbench", label: "标注偏好", icon: "image" },
-    { key: "apikeys", label: "API 密钥", icon: "key" },
-    { key: "feedback", label: "我的反馈", icon: "flag" },
-    { key: "notifications", label: "通知偏好", icon: "bell" },
-    ...(isAdmin
-      ? [{ key: "system" as SectionKey, label: "系统设置", icon: "settings" as const }]
-      : []),
-  ];
-  const section =
-    sections.find((item) => item.key === searchParams.get("section"))?.key ?? "profile";
+  const { selected } = getSettingsNavigation(role, search);
+  const section = selected.key;
+  const prevSectionRef = useRef(section);
 
-  return (
-    <Page layout="fill">
-      <PageHeader title={NAV.settings.label} description="管理你的账号信息与平台配置" />
+  useEffect(() => {
+    if (prevSectionRef.current === section) return;
+    prevSectionRef.current = section;
+    headingRef.current?.focus();
+  }, [section]);
 
-      <Tabs
-        className={section === "apikeys" ? listStyles.pane : "min-w-0 shrink-0"}
-        activation="manual"
-        value={section}
-        onValueChange={(next) => {
-          if (!next || next === section) return;
-          const params = new URLSearchParams(searchParams);
-          params.set("section", next);
-          setSearchParams(params, { replace: true });
-        }}
-      >
-        <PageTabsList aria-label="设置分类">
-          {sections.map((s) => (
-            <PageTab key={s.key} value={s.key} icon={s.icon}>
-              {s.label}
-            </PageTab>
-          ))}
-        </PageTabsList>
-        <TabsPanel
-          key={section}
-          value={section}
-          className={section === "apikeys" ? listStyles.pane : "min-w-0"}
-        >
-          {section === "profile" && <ProfileSection />}
-          {section === "workbench" && <WorkbenchPreferencesSection />}
-          {section === "apikeys" && <ApiKeysSection />}
-          {section === "feedback" && <MyFeedbackSection />}
-          {section === "notifications" && <NotificationPreferencesSection />}
-          {section === "system" && isAdmin && (
-            <div className="flex flex-col gap-4">
-              <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
-              <MLBackendOperationsSection />
-              <ConnectorAllowlistSettings />
-            </div>
-          )}
-        </TabsPanel>
-      </Tabs>
-    </Page>
+  const content = (
+    <>
+      <PageHeader
+        title={NAV.settings.label}
+        meta={<Badge variant="outline">{selected.label}</Badge>}
+        description={selected.description}
+        headingRef={headingRef}
+      />
+
+      <div key={section} className={section === "apikeys" ? listStyles.pane : "min-w-0"}>
+        {section === "profile" && <ProfileSection />}
+        {section === "workbench" && <WorkbenchPreferencesSection />}
+        {section === "apikeys" && <ApiKeysSection />}
+        {section === "feedback" && <MyFeedbackSection />}
+        {section === "notifications" && <NotificationPreferencesSection />}
+        {section === "system" && isAdmin && (
+          <div className="flex flex-col gap-4">
+            <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
+            <MLBackendOperationsSection />
+            <ConnectorAllowlistSettings />
+          </div>
+        )}
+      </div>
+    </>
   );
+
+  return section === "apikeys" ? <Page layout="fill">{content}</Page> : <Page>{content}</Page>;
 }
 
 function ProfileSection() {
@@ -303,7 +279,7 @@ function SecuritySessionsCard() {
         <div className="text-sm text-muted-foreground">
           退出其他设备上的登录会话，当前设备继续使用。个人 API 密钥是独立入口，不会被此操作撤销。
         </div>
-        <div className={ACTIONS_END_CLASS}>
+        <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className={INPUT_BUTTON_CLASS}
@@ -312,6 +288,7 @@ function SecuritySessionsCard() {
           >
             {logoutAllMut.isPending ? "退出中..." : "退出其他设备"}
           </button>
+          <LogoutButton />
         </div>
       </div>
     </Card>
@@ -455,7 +432,6 @@ function WorkbenchPreferencesSection() {
   if (!loaded || loadError) {
     return (
       <Card>
-        <SectionHeader title="标注偏好" />
         <div className="p-5 text-sm text-muted-foreground">
           {loadError ? (
             <>
@@ -482,7 +458,6 @@ function WorkbenchPreferencesSection() {
 
   return (
     <Card>
-      <SectionHeader title="标注偏好" />
       <div className={FORM_CLASS}>
         {groups.map(({ key, label, sections }) => (
           <div key={key} className="mt-2.5">
@@ -531,7 +506,6 @@ function WorkbenchPreferencesSection() {
 function ApiKeysSection() {
   return (
     <section className={listStyles.pane}>
-      <SectionHeader title="API 密钥" />
       <ApiKeysPanel active />
     </section>
   );
