@@ -1,6 +1,5 @@
 import {
   Tooltip as SdkTooltip,
-  TooltipArrow,
   TooltipContent as SdkTooltipContent,
   TooltipTrigger,
 } from "@ui-sdk/react/tooltip";
@@ -39,7 +38,6 @@ function TooltipContent({
       {...props}
     >
       {children}
-      <TooltipArrow className="size-2 rotate-45 border border-border bg-popover" />
     </SdkTooltipContent>
   );
 }
