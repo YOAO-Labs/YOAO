@@ -3,7 +3,6 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Progress, ProgressIndicator, ProgressTrack } from "@ui-sdk/react/progress";
 import { Link } from "react-router-dom";
@@ -178,9 +177,10 @@ const STATUS_LABEL: Record<AsyncJobStatus, string> = {
 };
 
 function ProgressBar({ pct, status }: { pct: number; status: AsyncJobStatus }) {
+  const scale = Math.min(1, Math.max(0, pct / 100));
   const ref = useElementStyle<HTMLDivElement>({
-    "--async-job-progress": `${pct}%`,
-  } as CSSProperties);
+    transform: `scaleX(${scale})`,
+  });
   const fillColor =
     status === "completed" || status === "running"
       ? "bg-status-positive"
@@ -188,11 +188,8 @@ function ProgressBar({ pct, status }: { pct: number; status: AsyncJobStatus }) {
         ? "bg-status-danger"
         : "bg-muted-foreground";
   return (
-    <div className="h-[3px] overflow-hidden rounded-[2px] bg-border">
-      <div
-        ref={ref}
-        className={`h-full w-[var(--async-job-progress)] transition-[width] duration-200 ease-out ${fillColor}`}
-      />
+    <div className="relative h-[3px] overflow-hidden rounded-[2px] bg-border">
+      <div ref={ref} className={`sc-progress-fill ${fillColor}`} />
     </div>
   );
 }
@@ -362,8 +359,18 @@ function ActivePreannotationJobs({
               </span>
             </div>
             <Progress value={percent} aria-label={`${label} 预标进度`}>
-              <ProgressTrack className="h-[3px] overflow-hidden rounded-[2px] bg-border">
-                <ProgressIndicator className="h-full bg-status-positive motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out" />
+              <ProgressTrack
+                ref={(element) => {
+                  if (element) {
+                    element.style.setProperty(
+                      "--sc-progress-scale",
+                      String(Math.min(1, Math.max(0, percent / 100))),
+                    );
+                  }
+                }}
+                className="relative h-[3px] overflow-hidden rounded-[2px] bg-border"
+              >
+                <ProgressIndicator className="sc-progress-indicator bg-status-positive" />
               </ProgressTrack>
             </Progress>
           </Link>

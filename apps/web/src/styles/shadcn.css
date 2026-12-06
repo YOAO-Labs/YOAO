@@ -5,6 +5,7 @@
 @import "tw-animate-css";
 @import "./scrollbars.css";
 @import "./motion-overlays.css";
+@import "./motion-controls.css";
 
 @custom-variant dark ([data-theme="dark"] &);
 @custom-variant workbench (&:where([data-density="workbench"] *));
@@ -436,7 +437,7 @@ select:has(> option[disabled][hidden]) > option:disabled {
 @layer components {
   [data-slot="tabs-list"],
   .tab-list {
-    @apply flex min-w-0 shrink-0 items-center gap-3 overflow-x-auto border-b border-border;
+    @apply relative isolate flex min-w-0 shrink-0 items-center gap-3 overflow-x-auto border-b border-border;
 
     &[aria-orientation="vertical"] {
       @apply flex-col items-stretch overflow-y-auto border-b-0;

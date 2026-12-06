@@ -1,5 +1,11 @@
-import type { ComponentProps } from "react";
-import { Tabs as TabsRoot, TabsList as List, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import type { ComponentProps, ReactNode } from "react";
+import {
+  Tabs as TabsRoot,
+  TabsIndicator,
+  TabsList as List,
+  TabsPanel,
+  TabsTab,
+} from "@ui-sdk/react/tabs";
 import { ScrollArea } from "./scroll-area";
 
 import { cn } from "@/lib/utils";
@@ -24,8 +30,16 @@ function Tabs<T extends string>({
   );
 }
 
-function TabsList(props: ComponentProps<typeof List>) {
-  return <List render={<ScrollArea />} {...props} />;
+function TabsList({
+  children,
+  ...props
+}: Omit<ComponentProps<typeof List>, "children"> & { children?: ReactNode }) {
+  return (
+    <List render={<ScrollArea />} {...props}>
+      {children}
+      <TabsIndicator className="sc-tabs-indicator" />
+    </List>
+  );
 }
 
 function TabsTrigger({ className, ...props }: StyledProps<ComponentProps<typeof TabsTab>>) {
@@ -41,7 +55,7 @@ function TabsTrigger({ className, ...props }: StyledProps<ComponentProps<typeof 
 }
 
 function TabsContent({ className, ...props }: StyledProps<ComponentProps<typeof TabsPanel>>) {
-  return <TabsPanel className={cn("flex-1 outline-none", className)} {...props} />;
+  return <TabsPanel className={cn("sc-tabs-panel flex-1 outline-none", className)} {...props} />;
 }
 
 export { Tabs, TabsList, TabsTrigger, TabsContent };

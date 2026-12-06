@@ -11,8 +11,8 @@ interface ProgressBarProps {
   style?: React.CSSProperties;
 }
 
-function clampPct(value: number): string {
-  return `${Math.min(100, Math.max(0, value))}%`;
+function clampRatio(value: number): number {
+  return Math.min(1, Math.max(0, value / 100));
 }
 
 const UNITLESS_STYLE_KEYS = new Set([
@@ -52,7 +52,10 @@ export function ProgressBar({
 }: ProgressBarProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const callerStyleKeysRef = useRef<Array<keyof React.CSSProperties>>([]);
-  const normalizedAiValue = aiValue || 0;
+  const normalizedAiValue = aiValue ? Math.min(100, Math.max(0, aiValue)) : 0;
+  const inProgressScale = inProgressValue !== undefined ? clampRatio(inProgressValue) : 0;
+  const aiScale = clampRatio(normalizedAiValue);
+  const manualScale = clampRatio(value - normalizedAiValue);
 
   useEffect(() => {
     const element = rootRef.current;
@@ -74,41 +77,36 @@ export function ProgressBar({
     }
   }, [style]);
 
-  const segBase = "absolute inset-y-0 rounded-[inherit]";
+  const segBase = "sc-progress-fill rounded-[inherit]";
 
   return (
     <div ref={rootRef} className="relative h-1.5 overflow-hidden rounded-full bg-muted">
       {inProgressValue !== undefined && inProgressValue > 0 && (
         <i
           ref={(element) => {
-            if (element) element.style.width = clampPct(inProgressValue);
+            if (element) element.style.transform = `scaleX(${inProgressScale})`;
           }}
-          className={cn(
-            segBase,
-            "left-0 bg-foreground/10",
-            !neutral && "motion-safe:transition-[width] motion-safe:duration-300",
-          )}
+          className={cn(segBase, "bg-foreground/10", neutral && "transition-none")}
         />
       )}
       {aiValue !== undefined && aiValue > 0 && (
         <i
           ref={(element) => {
-            if (element) element.style.width = clampPct(aiValue);
+            if (element) element.style.transform = `scaleX(${aiScale})`;
           }}
-          className={cn(segBase, "left-0", neutral ? "bg-foreground/40" : "bg-violet-500")}
+          className={cn(segBase, neutral ? "bg-foreground/40 transition-none" : "bg-status-info")}
         />
       )}
       <i
         ref={(element) => {
           if (!element) return;
-          element.style.left = normalizedAiValue ? clampPct(normalizedAiValue) : "0%";
-          element.style.width = clampPct(value - normalizedAiValue);
+          element.style.transform =
+            normalizedAiValue > 0
+              ? `translateX(${aiScale * 100}%) scaleX(${manualScale})`
+              : `scaleX(${manualScale})`;
           element.style.background = neutral ? "var(--sc-muted-foreground)" : color;
         }}
-        className={cn(
-          segBase,
-          !neutral && "motion-safe:transition-[width] motion-safe:duration-300",
-        )}
+        className={cn(segBase, neutral && "transition-none")}
       />
     </div>
   );

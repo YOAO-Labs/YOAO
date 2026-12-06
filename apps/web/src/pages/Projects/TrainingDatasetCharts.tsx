@@ -112,7 +112,7 @@ export function TrainingDatasetSplitChart({
                 </span>
                 <span
                   aria-hidden="true"
-                  className="text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                  className="text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
                 >
                   →
                 </span>
@@ -199,42 +199,54 @@ export function TrainingDatasetClassChart({
         </span>
       </div>
       <ul className="mt-3 space-y-2">
-        {shown.map((row) => (
-          <li key={row.index}>
-            <button
-              className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted"
-              aria-label={`按类别图查看 ${row.name} ${count(row)} ${label}`}
-              onPointerEnter={() => setActive(row.index)}
-              onPointerLeave={() => setActive(null)}
-              onFocus={() => setActive(row.index)}
-              onBlur={() => setActive(null)}
-              onClick={() => onSelect(row.index, split === "all" ? undefined : split)}
-            >
-              <span className="truncate font-medium" title={row.name}>
-                {row.name}
-              </span>
-              <span className="flex h-3 overflow-hidden rounded-sm bg-muted" aria-hidden="true">
-                {split !== "val" && (
-                  <span
-                    className="h-full bg-chart-1 transition-[width]"
-                    ref={(e) => {
-                      if (e) e.style.width = `${(row[`train_${unit}`] / maximum) * 100}%`;
-                    }}
-                  />
-                )}
-                {split !== "train" && (
-                  <span
-                    className="h-full bg-chart-2 transition-[width]"
-                    ref={(e) => {
-                      if (e) e.style.width = `${(row[`val_${unit}`] / maximum) * 100}%`;
-                    }}
-                  />
-                )}
-              </span>
-              <span className="tabular-nums">{count(row)}</span>
-            </button>
-          </li>
-        ))}
+        {shown.map((row) => {
+          const trainScale = split !== "val" ? row[`train_${unit}`] / maximum : 0;
+          const valScale = split !== "train" ? row[`val_${unit}`] / maximum : 0;
+          return (
+            <li key={row.index}>
+              <button
+                className="grid w-full grid-cols-[minmax(3rem,1fr)_minmax(0,3fr)_auto] items-center gap-3 rounded-md py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                aria-label={`按类别图查看 ${row.name} ${count(row)} ${label}`}
+                onPointerEnter={() => setActive(row.index)}
+                onPointerLeave={() => setActive(null)}
+                onFocus={() => setActive(row.index)}
+                onBlur={() => setActive(null)}
+                onClick={() => onSelect(row.index, split === "all" ? undefined : split)}
+              >
+                <span className="truncate font-medium" title={row.name}>
+                  {row.name}
+                </span>
+                <span
+                  className="relative block h-3 overflow-hidden rounded-sm bg-muted"
+                  aria-hidden="true"
+                >
+                  {split !== "val" && (
+                    <span
+                      className="sc-progress-fill bg-chart-1"
+                      ref={(e) => {
+                        if (e) e.style.transform = `scaleX(${trainScale})`;
+                      }}
+                    />
+                  )}
+                  {split !== "train" && (
+                    <span
+                      className="sc-progress-fill bg-chart-2"
+                      ref={(e) => {
+                        if (e) {
+                          e.style.transform =
+                            trainScale > 0
+                              ? `translateX(${trainScale * 100}%) scaleX(${valScale})`
+                              : `scaleX(${valScale})`;
+                        }
+                      }}
+                    />
+                  )}
+                </span>
+                <span className="tabular-nums">{count(row)}</span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
       {!shown.length && (
         <p className="mt-4 text-xs text-muted-foreground">没有可展示的冻结类别。</p>

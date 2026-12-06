@@ -6,6 +6,7 @@ import { Checkbox } from "./checkbox";
 import { Switch } from "./switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs";
 import { Toggle } from "./toggle";
+import { SegmentedControl, SegmentedControlItem } from "./toggle-group";
 
 it("submits named choices but not mixed, off, or disabled controls", async () => {
   const user = userEvent.setup();
@@ -106,4 +107,73 @@ it("exposes the named controls to agent actions through the same change callback
   expect(screen.getByRole("checkbox", { name: "全部类别" })).toBeChecked();
   expect(screen.getByRole("switch", { name: "人工审核" })).toBeChecked();
   expect(screen.getByRole("button", { name: "颜色预览", pressed: true })).toBeVisible();
+});
+
+it("suppresses initial tab indicator animation and updates selection via keyboard", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <Tabs defaultValue="catalog">
+      <TabsList aria-label="模型视图">
+        <TabsTrigger value="catalog">模型目录</TabsTrigger>
+        <TabsTrigger value="runtime">运行时观测</TabsTrigger>
+        <TabsTrigger value="registry">注册管理</TabsTrigger>
+      </TabsList>
+      <TabsContent value="catalog">目录面板</TabsContent>
+      <TabsContent value="runtime">观测面板</TabsContent>
+      <TabsContent value="registry">注册面板</TabsContent>
+    </Tabs>,
+  );
+
+  const tablist = screen.getByRole("tablist", { name: "模型视图" });
+  const indicator = tablist.querySelector('[data-slot="tabs-indicator"]');
+  expect(indicator).toBeInTheDocument();
+  expect(indicator).toHaveAttribute("data-activation-direction", "none");
+  expect(indicator).toHaveAttribute("data-orientation", "horizontal");
+
+  const firstTab = screen.getByRole("tab", { name: "模型目录" });
+  firstTab.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(screen.getByRole("tab", { name: "运行时观测", selected: true })).toBeVisible();
+  expect(screen.getByText("观测面板")).toBeVisible();
+
+  rerender(
+    <Tabs defaultValue="catalog" orientation="vertical">
+      <TabsList aria-label="模型视图">
+        <TabsTrigger value="catalog">模型目录</TabsTrigger>
+        <TabsTrigger value="runtime">运行时观测</TabsTrigger>
+      </TabsList>
+      <TabsContent value="catalog">目录面板</TabsContent>
+      <TabsContent value="runtime">观测面板</TabsContent>
+    </Tabs>,
+  );
+  expect(tablist.querySelector('[data-slot="tabs-indicator"]')).toHaveAttribute(
+    "data-orientation",
+    "vertical",
+  );
+});
+
+it("suppresses initial segmented indicator motion and updates active choice by click and keyboard", async () => {
+  const user = userEvent.setup();
+  const onValueChange = vi.fn();
+  render(
+    <SegmentedControl aria-label="通知类型筛选" defaultValue="all" onValueChange={onValueChange}>
+      <SegmentedControlItem value="all">全部</SegmentedControlItem>
+      <SegmentedControlItem value="task">标注任务</SegmentedControlItem>
+      <SegmentedControlItem value="export">导出</SegmentedControlItem>
+    </SegmentedControl>,
+  );
+
+  const group = screen.getByRole("radiogroup", { name: "通知类型筛选" });
+  const indicator = group.querySelector('[data-slot="segmented-control-indicator"]');
+  expect(indicator).toBeInTheDocument();
+  expect(indicator).toHaveAttribute("data-activation-direction", "none");
+  expect(indicator).not.toHaveAttribute("data-indicator-ready");
+
+  await user.click(screen.getByRole("radio", { name: "标注任务" }));
+  expect(screen.getByRole("radio", { name: "标注任务", checked: true })).toBeVisible();
+  expect(onValueChange).toHaveBeenLastCalledWith("task", expect.anything());
+
+  await user.keyboard("{ArrowRight}");
+  expect(screen.getByRole("radio", { name: "导出", checked: true })).toBeVisible();
+  expect(onValueChange).toHaveBeenLastCalledWith("export", expect.anything());
 });

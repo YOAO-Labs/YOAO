@@ -1,4 +1,3 @@
-import { type CSSProperties } from "react";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { confidenceTone } from "./IdentityHeader";
 
@@ -20,17 +19,15 @@ export interface ConfidenceBarProps {
 
 export function ConfidenceBar({ value }: ConfidenceBarProps) {
   const pct = Math.round(value * 100);
+  const scale = Math.min(1, Math.max(0, pct / 100));
   const tone = confidenceTone(value);
-  const fillRef = useElementStyle<HTMLDivElement>({ "--cf-fill": `${pct}%` } as CSSProperties);
+  const fillRef = useElementStyle<HTMLDivElement>({ transform: `scaleX(${scale})` });
 
   return (
     <div className="flex items-center gap-2">
       <span className="flex-none text-sm text-muted-foreground">置信度</span>
-      <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
-        <div
-          ref={fillRef}
-          className={`h-full w-[var(--cf-fill)] rounded-full transition-[width] duration-[250ms] ease-in-out motion-reduce:transition-none ${TONE_TRACK_CLASS[tone]}`}
-        />
+      <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+        <div ref={fillRef} className={`sc-progress-fill rounded-full ${TONE_TRACK_CLASS[tone]}`} />
       </div>
       <span className={`flex-none text-xs font-semibold tabular-nums ${TONE_VALUE_CLASS[tone]}`}>
         {pct}%
