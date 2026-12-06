@@ -169,7 +169,7 @@ export function RuntimeObservePanel(): React.ReactElement {
               <Button size="sm" onClick={refetchAll} disabled={fetching}>
                 <RefreshCw
                   data-icon="inline-start"
-                  className={fetching ? "animate-spin" : undefined}
+                  className={fetching ? "animate-spin motion-reduce:animate-pulse" : undefined}
                   aria-hidden="true"
                 />
                 刷新

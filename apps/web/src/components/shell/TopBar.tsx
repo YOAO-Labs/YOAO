@@ -14,7 +14,7 @@ const CommandPalette = lazy(() =>
 );
 
 const ICON_BTN_CLASS =
-  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:-translate-y-px hover:bg-accent hover:text-foreground active:translate-y-0 active:scale-[0.96]";
+  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground sc-press hover:bg-accent hover:text-foreground";
 const WHATS_NEW_LABEL = `YOAO：查看 v${appVersion} 更新内容`;
 
 export interface SidebarToggleProps {
@@ -168,7 +168,7 @@ export function TopBar({
             <Icon
               name="refresh"
               size={15}
-              className={isFetching > 0 ? "animate-spin" : undefined}
+              className={isFetching > 0 ? "animate-spin motion-reduce:animate-pulse" : undefined}
             />
           </button>
 

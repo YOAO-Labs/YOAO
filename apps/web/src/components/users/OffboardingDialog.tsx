@@ -587,7 +587,11 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
         </div>
       ) : previewQuery.isLoading ? (
         <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
-          <Icon name="loader2" size={22} className="animate-spin text-muted-foreground" />
+          <Icon
+            name="loader2"
+            size={22}
+            className="animate-spin motion-reduce:animate-pulse text-muted-foreground"
+          />
           <span>正在读取项目责任、任务锁和 API Key…</span>
         </div>
       ) : previewQuery.isError ? (

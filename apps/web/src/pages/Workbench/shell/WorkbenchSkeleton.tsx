@@ -15,7 +15,11 @@ function Block({ w, h, mb = 0 }: { w: number | string; h: number; mb?: 0 | 6 | 8
               : w === "40%"
                 ? "w-2/5"
                 : "";
-  return <div className={`rounded animate-pulse bg-muted ${wClass} h-[${h}px] ${mbClass}`} />;
+  return (
+    <div
+      className={`rounded animate-pulse motion-reduce:animate-none bg-muted ${wClass} h-[${h}px] ${mbClass}`}
+    />
+  );
 }
 
 export function WorkbenchSkeleton() {
@@ -46,7 +50,7 @@ export function WorkbenchSkeleton() {
           <Block w={80} h={26} />
         </div>
         <div className="relative flex-1 p-10">
-          <div className="absolute inset-10 rounded-md animate-pulse bg-muted" />
+          <div className="absolute inset-10 rounded-md animate-pulse motion-reduce:animate-none bg-muted" />
         </div>
         <div className="p-2 border-t border-border bg-card">
           <Block w="40%" h={11} />

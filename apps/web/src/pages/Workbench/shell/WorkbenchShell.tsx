@@ -24,8 +24,9 @@ const MaskConversionDialog = lazy(() =>
 );
 
 const ISSUE_FAB_CLASS =
-  "fixed right-6 z-workbench-top inline-flex size-10 cursor-pointer appearance-none items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg hover:bg-muted transition-all duration-300 ease-out";
-const FAB_HIDDEN_CLASS = "translate-x-[150%] opacity-0 pointer-events-none";
+  "fixed right-6 z-workbench-top inline-flex size-10 cursor-pointer appearance-none items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg hover:bg-muted sc-press transition-[background-color,border-color,color,translate,transform,opacity] duration-[var(--sc-duration-reveal)] ease-[var(--sc-ease-out)] motion-reduce:transition-[background-color,border-color,color,opacity]";
+const FAB_HIDDEN_CLASS =
+  "translate-x-[150%] motion-reduce:translate-x-0 opacity-0 pointer-events-none";
 
 export function WorkbenchShell({ mode = "annotate" }: { mode?: "annotate" | "review" }) {
   const model = useWorkbenchShellModel({ mode });

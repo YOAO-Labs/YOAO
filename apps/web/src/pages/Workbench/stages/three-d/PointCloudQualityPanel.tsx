@@ -202,7 +202,9 @@ export function PointCloudQualityPanel({
       {tab === "issues" && (
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
           <Button size="sm" variant="primary" disabled={scanning} onClick={startScan}>
-            <RefreshCw className={cn("size-3.5", scanning && "animate-spin")} />
+            <RefreshCw
+              className={cn("size-3.5", scanning && "animate-spin motion-reduce:animate-pulse")}
+            />
             {scanning
               ? `扫描中 ${activeRun?.progress_pct ?? 0}%`
               : canScanScene

@@ -97,7 +97,7 @@ export function CapabilityDriftReviewDialog({
 
         {preview.isLoading && (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <Icon name="loader2" size={14} className="animate-spin" />
+            <Icon name="loader2" size={14} className="animate-spin motion-reduce:animate-pulse" />
             正在读取能力差异…
           </div>
         )}

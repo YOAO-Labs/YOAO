@@ -14,18 +14,38 @@
   border: none;
   border-radius: 50%;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  -webkit-tap-highlight-color: transparent;
   transition:
-    transform 0.15s,
-    opacity 0.15s;
+    background-color var(--sc-duration-color) var(--sc-ease-color),
+    transform var(--sc-duration-press) var(--sc-ease-out),
+    opacity var(--sc-duration-swap) var(--sc-ease-out);
 }
 
-.button:hover {
-  background: var(--sc-primary-hover);
-  transform: scale(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .button:hover {
+    background: var(--sc-primary-hover);
+  }
+}
+
+.button:not(:disabled):active {
+  transform: scale(var(--sc-scale-press));
 }
 
 .hidden {
   transform: translateX(150%);
   opacity: 0;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition:
+      background-color var(--sc-duration-color) var(--sc-ease-color),
+      opacity var(--sc-duration-swap) var(--sc-ease-out);
+  }
+
+  .button:not(:disabled):active,
+  .hidden {
+    transform: none;
+  }
 }

@@ -59,16 +59,21 @@
 
 .viewportRect {
   position: absolute;
-  left: var(--minimap-viewport-left);
-  top: var(--minimap-viewport-top);
+  top: 0;
+  left: 0;
   width: var(--minimap-viewport-width);
   height: var(--minimap-viewport-height);
   border: 2px solid oklch(0.62 0.18 252);
   background: rgb(99 130 217 / 12%);
   pointer-events: none;
-  transition:
-    left 80ms linear,
-    top 80ms linear;
+  transform: translate3d(var(--minimap-viewport-left, 0px), var(--minimap-viewport-top, 0px), 0);
+  transition: transform 80ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewportRect {
+    transition: none;
+  }
 }
 
 .viewportRectDragging {

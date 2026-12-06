@@ -4,17 +4,17 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary-hover",
-        destructive: "bg-destructive text-destructive-foreground hover:bg-status-danger",
+        default: "sc-press bg-primary text-primary-foreground hover:bg-primary-hover",
+        destructive: "sc-press bg-destructive text-destructive-foreground hover:bg-status-danger",
         outline:
-          "border border-strong bg-transparent text-secondary-foreground hover:bg-accent hover:text-foreground",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-accent",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-foreground underline decoration-strong underline-offset-4 hover:decoration-current",
+          "sc-press border border-strong bg-transparent text-secondary-foreground hover:bg-accent hover:text-foreground",
+        secondary: "sc-press bg-secondary text-secondary-foreground hover:bg-accent",
+        ghost: "sc-press hover:bg-accent hover:text-accent-foreground",
+        link: "text-foreground underline decoration-strong underline-offset-4 transition-colors hover:decoration-current",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

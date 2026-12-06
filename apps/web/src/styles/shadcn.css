@@ -222,6 +222,34 @@
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.06);
   --shadow-md: 0 2px 8px rgba(24, 24, 27, 0.08), 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow-lg: 0 16px 40px rgba(24, 24, 27, 0.1), 0 2px 6px rgba(24, 24, 27, 0.06);
+
+  --sc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --sc-ease-soft: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --sc-ease-away: cubic-bezier(0.33, 0.17, 0.67, 0.5);
+  --sc-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --sc-ease-draw: cubic-bezier(0, 0, 0.58, 1);
+  --sc-ease-color: cubic-bezier(0.25, 0.1, 0.25, 1);
+
+  --sc-duration-press: 120ms;
+  --sc-duration-swap: 150ms;
+  --sc-duration-color: 200ms;
+  --sc-duration-dismiss: 200ms;
+  --sc-duration-menu: 220ms;
+  --sc-duration-reveal: 300ms;
+  --sc-duration-disclosure: 350ms;
+  --sc-duration-overlay: 400ms;
+
+  --sc-scale-press: 0.97;
+  --sc-scale-choice: 0.985;
+  --sc-lift-card: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sc-scale-press: 1;
+    --sc-scale-choice: 1;
+    --sc-lift-card: 0px;
+  }
 }
 
 [data-theme="dark"] {
@@ -589,7 +617,64 @@ select:has(> option[disabled][hidden]) > option:disabled {
     box-shadow: var(--shadow-sm);
   }
 
-  .surface-shadow-md-on-hover:hover {
-    box-shadow: var(--shadow-md);
+  @media (hover: hover) and (pointer: fine) {
+    .surface-shadow-md-on-hover:hover {
+      box-shadow: var(--shadow-md);
+    }
+  }
+
+  :where(.sc-press) {
+    -webkit-tap-highlight-color: transparent;
+    transition-property: background-color, border-color, color, box-shadow, transform;
+    transition-duration:
+      var(--sc-duration-color), var(--sc-duration-color), var(--sc-duration-color),
+      var(--sc-duration-color), var(--sc-duration-press);
+    transition-timing-function:
+      var(--sc-ease-color), var(--sc-ease-color), var(--sc-ease-color), var(--sc-ease-color),
+      var(--sc-ease-out);
+  }
+
+  .sc-press:not(:disabled, [aria-disabled="true"]):active {
+    transform: scale(var(--sc-scale-press));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(.sc-press) {
+      transition-property: background-color, border-color, color, box-shadow;
+    }
+
+    .sc-press:not(:disabled, [aria-disabled="true"]):active {
+      transform: none;
+    }
+  }
+
+  :where(.sc-card-interactive) {
+    -webkit-tap-highlight-color: transparent;
+    transition-property: border-color, box-shadow, transform;
+    transition-duration:
+      var(--sc-duration-color), var(--sc-duration-color), var(--sc-duration-press);
+    transition-timing-function: var(--sc-ease-color), var(--sc-ease-color), var(--sc-ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .sc-card-interactive:hover {
+      box-shadow: var(--shadow-md);
+      transform: translateY(var(--sc-lift-card));
+    }
+  }
+
+  .sc-card-interactive:not(:disabled, [aria-disabled="true"]):active {
+    transform: scale(var(--sc-scale-choice));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(.sc-card-interactive) {
+      transition-property: border-color, box-shadow;
+    }
+
+    .sc-card-interactive:hover,
+    .sc-card-interactive:not(:disabled, [aria-disabled="true"]):active {
+      transform: none;
+    }
   }
 }

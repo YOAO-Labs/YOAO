@@ -40,7 +40,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           variant: base,
           size: size === "xs" ? "xs" : size === "sm" ? "sm" : "default",
         }),
-        "transition-[background-color,border-color,color,box-shadow,transform] duration-200 hover:-translate-y-px active:translate-y-0 active:scale-[0.98]",
         extra,
         className,
       )}

@@ -17,8 +17,8 @@ export function Card({ children, style, className, onClick }: CardProps) {
     <div
       ref={styleRef}
       className={cn(
-        "surface-shadow-sm rounded-lg border border-border bg-card transition-[border-color,box-shadow,transform] duration-200",
-        onClick && "surface-shadow-md-on-hover hover:-translate-y-px",
+        "surface-shadow-sm rounded-lg border border-border bg-card",
+        onClick && "sc-card-interactive",
         className,
       )}
       onClick={onClick}

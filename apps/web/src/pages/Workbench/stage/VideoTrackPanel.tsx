@@ -466,7 +466,7 @@ export function VideoTrackPanel({
                       <div
                         className={cn(
                           "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
-                          "pointer-events-none translate-x-1.5 opacity-0 transition-all duration-200 ease-out",
+                          "pointer-events-none translate-x-1.5 opacity-0 transition-[opacity,translate] duration-[var(--sc-duration-color)] ease-[var(--sc-ease-out)] motion-reduce:translate-x-0 motion-reduce:transition-opacity",
                           "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
                           "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
                           actionsPinnedId === ann.id &&

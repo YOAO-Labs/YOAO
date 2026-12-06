@@ -149,10 +149,10 @@
     animation: wait 800ms linear 4;
   }
   .retry {
-    transition: scale 150ms ease-out;
+    transition: transform var(--sc-duration-press) var(--sc-ease-out);
   }
-  .retry:active {
-    scale: 0.96;
+  .retry:not(:disabled):active {
+    transform: scale(var(--sc-scale-press));
   }
   [data-new-reply] .avatarCell > span::after {
     content: "";
