@@ -3,7 +3,7 @@ import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { useTheme } from "@/hooks/useTheme";
+import { useTheme, type Resolved } from "@/hooks/useTheme";
 import type { IconName } from "@/components/ui/Icon";
 import { HistoryNavigation } from "./HistoryNavigation";
 import { useWhatsNewStore } from "./WhatsNewDialog";
@@ -41,6 +41,18 @@ export function TopBar({
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const [searchOpener, setSearchOpener] = useState<HTMLElement | null>(null);
   const { resolved, setTheme } = useTheme();
+  const [themeSwap, setThemeSwap] = useState<{
+    prev: Resolved;
+    tick: number;
+    direction: "to-dark" | "to-light";
+  }>({ prev: resolved, tick: 0, direction: "to-dark" });
+  if (themeSwap.prev !== resolved) {
+    setThemeSwap({
+      prev: resolved,
+      tick: themeSwap.tick + 1,
+      direction: resolved === "dark" ? "to-dark" : "to-light",
+    });
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -176,10 +188,19 @@ export function TopBar({
             type="button"
             title={themeTitle}
             aria-label={themeTitle}
-            onClick={() => setTheme(nextTheme)}
+            onClick={(event) => setTheme(nextTheme, { origin: event.currentTarget })}
             className={clsx(ICON_BTN_CLASS, "text-foreground")}
           >
-            <Icon name={themeIcon} size={15} />
+            <span className="sc-theme-icon-stage" aria-hidden="true">
+              <span
+                key={themeSwap.tick}
+                className="sc-theme-icon-glyph"
+                data-entering={themeSwap.tick > 0 ? "true" : undefined}
+                data-direction={themeSwap.direction}
+              >
+                <Icon name={themeIcon} size={15} />
+              </span>
+            </span>
           </button>
         </div>
       </header>

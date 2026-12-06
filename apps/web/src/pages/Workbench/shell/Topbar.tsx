@@ -4,7 +4,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import { SkipTaskModal, type SkipReason } from "./SkipTaskModal";
 import { BatchStatusBadge } from "@/components/badges/BatchStatusBadge";
-import { useTheme } from "@/hooks/useTheme";
+import { useTheme, type Resolved } from "@/hooks/useTheme";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 import type { TaskResponse } from "@/types";
 import type { VideoSegment } from "@/api/videoTracker";
@@ -142,6 +142,18 @@ export function Topbar({
   onNotificationNavigate,
 }: TopbarProps) {
   const { resolved, setTheme } = useTheme();
+  const [themeSwap, setThemeSwap] = useState<{
+    prev: Resolved;
+    tick: number;
+    direction: "to-dark" | "to-light";
+  }>({ prev: resolved, tick: 0, direction: "to-dark" });
+  if (themeSwap.prev !== resolved) {
+    setThemeSwap({
+      prev: resolved,
+      tick: themeSwap.tick + 1,
+      direction: resolved === "dark" ? "to-dark" : "to-light",
+    });
+  }
   const openBugDrawer = useBugDrawerStore((state) => state.openDrawer);
   const [skipOpen, setSkipOpen] = useState(false);
   const status = task?.status;
@@ -533,12 +545,21 @@ export function Topbar({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setTheme(nextTheme)}
+              onClick={(event) => setTheme(nextTheme, { origin: event.currentTarget })}
               title={themeTitle}
               aria-label={themeTitle}
               className={TOPBAR_ICON_BTN_CLASS}
             >
-              <Icon name={themeIcon} size={14} />
+              <span className="sc-theme-icon-stage" aria-hidden="true">
+                <span
+                  key={themeSwap.tick}
+                  className="sc-theme-icon-glyph"
+                  data-entering={themeSwap.tick > 0 ? "true" : undefined}
+                  data-direction={themeSwap.direction}
+                >
+                  <Icon name={themeIcon} size={14} />
+                </span>
+              </span>
             </Button>
 
             {onOpenWorkbenchSettings && (

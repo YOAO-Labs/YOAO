@@ -6,6 +6,7 @@
 @import "./scrollbars.css";
 @import "./motion-overlays.css";
 @import "./motion-controls.css";
+@import "./theme-transition.css";
 
 @custom-variant dark ([data-theme="dark"] &);
 @custom-variant workbench (&:where([data-density="workbench"] *));

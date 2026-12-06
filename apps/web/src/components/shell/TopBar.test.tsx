@@ -4,8 +4,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createMemoryRouter, createPath, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const { mockSetTheme } = vi.hoisted(() => ({ mockSetTheme: vi.fn() }));
 vi.mock("@/hooks/useTheme", () => ({
-  useTheme: () => ({ resolved: "light", setTheme: vi.fn() }),
+  useTheme: () => ({ resolved: "light", setTheme: mockSetTheme }),
 }));
 
 import type { MeResponse } from "@/api/auth";
@@ -101,6 +102,15 @@ describe("TopBar", () => {
     expect(toggle).toHaveAttribute("aria-controls", "sidebar-panel");
     fireEvent.click(toggle);
     expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("passes the theme button element as transition origin and preserves focus on click", () => {
+    renderTopBar();
+    const themeBtn = screen.getByRole("button", { name: "当前日间，切到夜间" });
+    themeBtn.focus();
+    fireEvent.click(themeBtn);
+    expect(mockSetTheme).toHaveBeenCalledWith("dark", { origin: themeBtn });
+    expect(themeBtn).toHaveFocus();
   });
 
   it.each(["Control", "Meta"])("%s+K 打开后聚焦搜索框，Escape 将焦点还给原按钮", async (key) => {

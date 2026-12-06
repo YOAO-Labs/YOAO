@@ -1,0 +1,113 @@
+:root {
+  --sc-duration-theme-wipe: 520ms;
+}
+
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+
+:root:active-view-transition-type(theme) body,
+:root:active-view-transition-type(theme) body *,
+:root[data-theme-transition="radial"] body,
+:root[data-theme-transition="radial"] body * {
+  view-transition-name: none !important;
+}
+
+:root[data-theme-transition="radial"]::view-transition-old(root),
+:root[data-theme-transition="radial"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-theme-transition="radial"]::view-transition-old(root) {
+  z-index: 1;
+}
+
+:root[data-theme-transition="radial"]::view-transition-new(root) {
+  z-index: 2;
+  animation: sc-theme-radial-bloom var(--sc-duration-theme-wipe) var(--sc-ease-in-out) both;
+}
+
+@keyframes sc-theme-radial-bloom {
+  from {
+    clip-path: circle(0px at var(--sc-theme-origin-x, 50%) var(--sc-theme-origin-y, 50%));
+  }
+  to {
+    clip-path: circle(
+      var(--sc-theme-origin-r, 150vmax) at var(--sc-theme-origin-x, 50%)
+        var(--sc-theme-origin-y, 50%)
+    );
+  }
+}
+
+@layer utilities {
+  .sc-theme-icon-stage {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .sc-theme-icon-glyph {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sc-theme-icon-glyph[data-entering="true"][data-direction="to-dark"] {
+    animation: sc-theme-icon-cw var(--sc-duration-spring-pop) var(--sc-spring-pop) backwards;
+  }
+
+  .sc-theme-icon-glyph[data-entering="true"][data-direction="to-light"] {
+    animation: sc-theme-icon-ccw var(--sc-duration-spring-pop) var(--sc-spring-pop) backwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-theme-transition="radial"]::view-transition-new(root),
+    :root[data-theme-transition="radial"]::view-transition-old(root) {
+      animation: none !important;
+    }
+
+    .sc-theme-icon-glyph[data-entering="true"][data-direction] {
+      animation: sc-theme-icon-reduce var(--sc-duration-press) var(--sc-ease-out) backwards;
+    }
+  }
+}
+
+@keyframes sc-theme-icon-cw {
+  from {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(0.5) rotate(-90deg);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes sc-theme-icon-ccw {
+  from {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(0.5) rotate(90deg);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes sc-theme-icon-reduce {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
