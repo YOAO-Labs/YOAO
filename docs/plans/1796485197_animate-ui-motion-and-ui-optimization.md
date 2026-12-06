@@ -1,6 +1,6 @@
 # 使用 Animate UI 规范优化 Web 动效与 UI 规划
 
-状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）与 PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-4 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）、PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）与 PR-4（`3ee022c84`，**Origin Bloom 原点光圈** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-5 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
 
 ## 变更概览与架构判定
 
@@ -42,9 +42,8 @@
 
 1. **模态框与弹层动效性格（影响 PR-2，已确认）**：
    - 操作者已确认选择 **Springy 弹性生动**（通过 `/variant` 实机对比 `Crisp` / `Fluid` / `Springy` 三套变体选定）：Popover 与 Tooltip 采用 Animate UI `spring.pop` 物理弹簧 `linear()`（~3.7% 过冲，原点缩放），Dialog 与 AlertDialog 采用 3D 俯仰入场（`perspective(500px) rotateX(-16deg) scale(0.84)` + `blur(4px)`，弹簧落位，200ms `ease.away` 加速退场，`@property` 遮罩色值与模糊联动），Menu / Select / CommandPalette 遵循频次门控保持阻尼过渡无 3D 俯仰，Sheet 使用 `SheetPhysics`（`response: 0.38, dampingRatio: 0.84, momentumDampingRatio: 0.78`）。
-2. **主题切换动效（影响 PR-4）**：
-   - 选项 A（推荐）：`AppShell` 管理端支持 View Transition 局部扩散切换（仅动画 `::view-transition-new(root)` 的 `clip-path`，遵循 `catalog.md` 主题切换规范），工作台密度与减动效模式走单帧过渡抑制无拖影切换。
-   - 选项 B：全站统一使用单帧过渡抑制瞬间切换，不启用 View Transition 扩散。
+2. **主题切换动效（影响 PR-4，已确认）**：
+   - 操作者经 `/variant` 实机对比 `Instant Snap` / `Curtain Wipe` / `Origin Bloom` 三套变体后选定 **Origin Bloom 原点光圈扩散**：管理端从触发按钮中心通过 View Transition `clip-path: circle(...)`（`520ms ease.inOut`、`types: ['theme']`）扩散切换，并配 `390ms spring.pop` ±90° 日夜旋转模糊图标；工作台密度与减动效模式强制降级为单帧过渡抑制无拖影瞬切。
 3. **第二层微交互强度（影响 PR-5、PR-6）**：
    - 选项 A（推荐）：**Subtle**（默认克制档，仅在复制反馈、批量操作栏退场、通知铃铛、概览 KPI 与向导切步使用轻量动效）。
    - 选项 B：**More**（在 Subtle 基础上增强向导与状态切换的位移与模糊幅度）。
@@ -175,22 +174,23 @@ flowchart LR
 
 ### PR-4：主题切换防拖影与日夜图标切换
 
-- [ ] **依赖**：依赖 `PR-1`；与 `PR-2`、`PR-3` 互不冲突可并行。
-- [ ] **允许编辑文件**：见上方文件独占边界 `PR-4` 列表。
-- [ ] **单一核心变更**：
-  1. 在 `apps/web/src/hooks/useTheme.ts` 封装主题应用机制：
-     - 默认提供单帧过渡抑制（挂 `data-theme-switching` 暂停全页 CSS transition，强制 style flush，下一帧移除），彻底消除明暗切换时的多元素色差拖影。
-     - 若操作者选择 View Transition 扩散方案：在非工作台路由、浏览器支持 `document.startViewTransition` 且 `prefers-reduced-motion: no-preference` 时，通过 `startViewTransition({ update, types: ['theme'] })`（含对象参数不支持时的回调回退）从点击按钮坐标以 `clip-path` 展开 `::view-transition-new(root)`，并在 `theme-transition.css` 中按 `catalog.md § Theme wipe` 临时取消子树 `view-transition-name`。工作台（`[data-density="workbench"]`）与减动效场景始终走单帧过渡抑制。
-  2. 在 `components/shell/TopBar.tsx` 与 `pages/Workbench/shell/Topbar.tsx` 升级主题切换图标，使用原地淡出模糊加 `90deg` 旋转切换（`sun` <-> `moon`，减动效仅淡入淡出），保持按钮尺寸与焦点稳定（A17）。
-- [ ] **可见结果**：亮暗主题切换干净利落无拖影，按钮内日月图标旋转呼应切换方向，工作台画布与图表在切换时无闪烁或帧率抖动。
-- [ ] **验证（Unit / Static）**：
-  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
-  - [ ] 跑通 `TopBar.test.tsx`，新增 `useTheme` 单元测试覆盖：普通切换、减动效回退、`startViewTransition` 缺失或抛错回退、工作台密度强制跳过 View Transition。
-- [ ] **验证（Live 真实浏览器）**：
-  - [ ] 在独立 worktree 用 `agent-browser` 分别在概览页、数据管理页与工作台页面点击亮暗切换按钮，验证亮->暗与暗->亮两种方向，在 `reducedMotion: "reduce"` 下确认无扩散且无拖影，验证焦点始终停留在主题按钮上且 `aria-label` 同步更新。
-- [ ] **验证（Perf / Bundle）**：
-  - [ ] 对比 trunk 基线：新增 CSS/JS <= 1.5 KB gzip；连续切换 5 次主题后 `document.documentElement` 无残留 `data-theme-switching` 属性且无未释放样式表。
-- [ ] **操作者 UI 复审**：合并前由操作者复核明暗切换观感。
+- [x] **依赖**：依赖 `PR-1`；与 `PR-2`、`PR-3` 互不冲突可并行。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-4` 列表（新增 `apps/web/src/styles/theme-transition.css` 并由 `shadcn.css` 引入）。
+- [x] **单一核心变更（操作者选定 `Origin Bloom` 原点光圈方案）**：
+  1. 在 `apps/web/src/hooks/useTheme.ts` 封装主题应用与多消费者同步机制：
+     - 派生同步 `resolved` 并通过模块内订阅集广播，保证 View Transition 快照帧内所有 `useTheme()` 消费者（`TopBar`、`sonner`、图表等）同步换色无一帧滞后。
+     - 单帧过渡抑制（`data-theme-switching` 暂停全页 CSS transition，强制 style flush，下一帧或 `transition.ready` 移除，配合递增代际号防快速连点误清理），彻底消除明暗切换色差拖影。
+     - 管理端非工作台、支持 `document.startViewTransition` 且 `prefers-reduced-motion: no-preference` 时，通过 `startViewTransition({ update, types: ['theme'] })`（含对象参数抛错时回调回退与整体异常回退）以点击按钮中心坐标扩散 `::view-transition-new(root)` 的圆形 `clip-path`（`520ms ease.inOut`），并在 `theme-transition.css` 中按 `catalog.md § Theme wipe` 临时取消子树 `view-transition-name`。工作台（`[data-density="workbench"]`）与减动效场景强制走单帧过渡抑制。
+  2. 在 `components/shell/TopBar.tsx` 与 `pages/Workbench/shell/Topbar.tsx` 升级主题切换按钮：传入 `origin: event.currentTarget`，按钮节点保持挂载确保焦点不丢失且 `aria-label` 同步更新（A17）；日夜图标采用 `390ms spring.pop` 原地模糊加 ±90° 方向旋转切换（首屏挂载不触发、减动效收敛为 `120ms` 纯透明度淡入）。
+- [x] **可见结果**：管理端点击日夜按钮以按钮为中心圆环平滑展开新主题且零色差拖影；日夜图标随切换方向弹性旋转；工作台画布与图表切换干净瞬时无帧率抖动。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm lint:comments`、`prettier --check`、`git diff --check` 全部通过；`@animate-ui/cli audit` 触及 4 文件均具备减动效路径且 0 A 类缺陷。
+  - [x] `useTheme.test.ts`（9/9）、`Workbench/shell/Topbar.test.tsx`（11/11）与 `TopBar.test.tsx` 非 Node v26 `AbortSignal` 基线用例（9/9，含新增按钮 `origin` 传参与焦点保持用例）全部通过；新增 `useTheme` 用例完整覆盖 Origin Bloom View Transition、多消费者同步、减动效回退、工作台密度强制跳过、对象参数/抛错回退与连续 5 次快切零残留。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在命名 `agent-browser` 会话 `pr4-live-verify` 中实测 `/overview`（深->浅与浅->深双方向、`types: ["theme"]`、按钮真实坐标 `(1409px, 24px)` 与半径 `1660px`、焦点与 `aria-label` 同步更新）、`/datasets`（连续 5 次切换无残留属性）、`prefers-reduced-motion: reduce`（`startViewTransition` 跳过次数 0、图标收敛为 `sc-theme-icon-reduce`）与 2D 工作台（`[data-density="workbench"]` 强制跳过 View Transition、单帧无拖影切换且焦点保留），控制台报错 `0`。
+- [x] **验证（Perf / Bundle）**：
+  - [x] 对比 PR-3 生产构建与 `pnpm --filter web size`：主包 JS `394.87 kB -> 397.37 kB`（`+0.69 kB` gzip），主包 CSS `220.31 kB -> 222.63 kB`（`+0.41 kB` gzip），合计增量 `+1.10 kB` gzip（低于 `<= 1.5 KB gzip` 预算），4 项体积预算全部通过；连续切换 5 次后 `document.documentElement` 无残留 `data-theme-switching` 或 `data-theme-transition`。
+- [x] **操作者 UI 复审**：操作者经 `/variant` 选定 `Origin Bloom` 方案并确认提交（`3ee022c84`）。
 
 ---
 

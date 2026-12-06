@@ -119,3 +119,40 @@
 - `/model-market`：`PageTabsList` 首帧 `data-activation-direction="none"`、`transitionProperty: "none"`，横向 `::after` 居中宽 `46px / 92px`（精确 `50%`、`borderRadius: 9999px`），`zIndex: 0 < 1`；点击第 3 项并在 `120ms`（`translate3d(161.182px, 33.5px, 0)`）中途快速改点第 2 项平滑转向 `direction: "left"`，落点对齐误差 `0px`。
 - 2D 工作台 `WorkbenchSettingsDialog`：垂直页签指示条首帧 `direction: "none"`，`::after` 高 `13px`（与工作台 `text-sm` 字高一致）、宽 `2.5px` 圆角竖条，切换「标注显示」后 `direction: "down"` 且对齐误差 `0px`；内容区 `SettingsFieldControl`（`.border-0` 胶囊页签）自动隐藏下划线（`display: "none"`）；`Switch` 真实按住（`mouse down`）触发 `matrix(0.96, 0, 0, 0.96, 0, 0)` 与滑块液态拉长 `20px` 且完全位于轨道内（`insideTrack: true`）。
 - 减动效（`prefers-reduced-motion: reduce`）：垂直 `TabsIndicator`、`SegmentedControlIndicator`、`SwitchThumb`、`ProgressBar` 全部收敛为 `transitionProperty: "none"`，控制台报错为 `0`。
+
+---
+
+## 2026-12-07 PR-4 验收汇总（分支 `dev`，提交 `3ee022c84`，`Origin Bloom` 方案）
+
+### 变更范围（5 个前端源码文件 + 2 个测试文件）
+
+- 主题切换样式与日夜旋转图标：`apps/web/src/styles/theme-transition.css`、`apps/web/src/styles/shadcn.css`
+- 主题应用与 View Transition 编排：`apps/web/src/hooks/useTheme.ts`
+- 管理端与工作台顶部栏按钮：`apps/web/src/components/shell/TopBar.tsx`、`apps/web/src/pages/Workbench/shell/Topbar.tsx`
+- 单元测试：`apps/web/src/hooks/useTheme.test.ts`、`apps/web/src/components/shell/TopBar.test.tsx`
+
+### 静态、审计与体积测量
+
+| 检查项                                                         | PR-3 基线                       | PR-4 实测结果                                        | 结论            |
+| -------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------- | --------------- |
+| `pnpm --filter web typecheck`                                  | 退出码 0                        | 退出码 0                                             | 通过            |
+| `pnpm --filter web lint`（含 `check-tw-tokens`、4 项结构检查） | 退出码 0                        | 退出码 0（0 errors，触及文件 0 warnings）            | 通过            |
+| `pnpm lint:comments`                                           | 0 新增                          | 0 新增                                               | 通过            |
+| `@animate-ui/cli audit`（PR-4 触及 4 文件）                    | —                               | 4/4 文件均含减动效路径，0 项 A 类缺陷                | 通过            |
+| `prettier --check` + `git diff --check`                        | 退出码 0                        | 退出码 0                                             | 通过            |
+| 主入口 JS（`dist/assets/index-*.js`）                          | `394.87 kB`（`127.98 kB` gzip） | `397.37 kB`（`128.67 kB` gzip）                      | `+0.69 kB` gzip |
+| 主入口 CSS（`dist/assets/index-*.css`）                        | `220.31 kB`（`36.20 kB` gzip）  | `222.63 kB`（`36.61 kB` gzip）                       | `+0.41 kB` gzip |
+| `pnpm --filter web size`（4 项预算）                           | 全部 OK                         | 全部 OK（合计增量 `+1.10 kB` gzip <= `1.5 kB` 阈值） | 通过            |
+
+### 单元测试（Vitest）
+
+- `src/hooks/useTheme.test.ts`（9/9 通过）：覆盖登出态写本地、登录态同步服务端、初始采纳服务端主题、post-mount hydration、Origin Bloom `types: ["theme"]` 与多消费者同步、减动效跳过、工作台密度强制跳过、对象参数降级回调与异常回退，以及连续 5 次快切零残留。
+- `src/pages/Workbench/shell/Topbar.test.tsx`（11/11 通过）。
+- `src/components/shell/TopBar.test.tsx`（9/9 非 `AbortSignal` 用例通过，含新增主题按钮 `origin` 传参与焦点保留用例；另 3 个路由导航搜索用例仍为本机 Node v26 `undici` `AbortSignal` 与 `jsdom@25` 既有环境冲突，与 PR-4 无关）。
+
+### 真实浏览器验证（`agent-browser` 会话 `pr4-live-verify`，服务 `http://localhost:3000`）
+
+- `/overview`：点击顶部栏日夜按钮（坐标 `(1409px, 24px)`），触发 `startViewTransition({ update, types: ["theme"] })`、`--sc-theme-origin-r: 1660px`、`data-theme-transition="radial"`；深->浅与浅->深双方向均零色差拖影，焦点始终保留在日夜按钮上，`aria-label` 同步切为「当前日间，切到夜间」/「当前夜间，切到日间」，图标 `.sc-theme-icon-glyph` 命中 `data-entering="true"`，结束后无残留 `data-theme-switching` / `data-theme-transition`。
+- `/datasets`：连续 5 次点击日夜按钮后 `data-theme-switching` 与 `data-theme-transition` 残留均为 `false`。
+- 减动效（`prefers-reduced-motion: reduce`）：`startViewTransition` 调用次数 `0`，走单帧抑制瞬切，图标动画收敛为 `sc-theme-icon-reduce`（120ms 纯淡入），焦点保留。
+- 2D 工作台（`/projects/c738b92f-f6f9-4255-a201-ebfeede63abe/annotate`，`[data-density="workbench"]`）：深->浅与浅->深往返切换期间 `startViewTransition` 调用次数恒为 `0`，单帧瞬切无闪烁，焦点停留在按钮上且已还原初始主题，控制台报错 `0`。
