@@ -1,0 +1,264 @@
+# 使用 Animate UI 规范优化 Web 动效与 UI 规划
+
+状态：PR-1 已完成本地实现与验收；操作者已通过 `/variant` 对比确认 PR-2 采用 **Springy（弹性生动）** 动效方案（Animate UI 标志性物理弹簧 `linear()` 配合弹窗 3D 俯仰入场，命令面板与高频菜单按频次门控保持克制），临时对比路由已移除。PR-2 待开工，PR-3 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+
+## 变更概览与架构判定
+
+本规划为 `apps/web` 建立统一的动效令牌体系、修复现有动效质量缺陷，并在不破坏现有技术边界的前提下升级共享交互控件与高价值微交互。
+
+### 为什么走 Animate UI Path C 与双层混合方案
+
+1. `apps/web/src/components/shadcn/ui` 已全部迁移到 `@ui-sdk/react` `0.1.0-beta.20`（见 [shadcn 与 UI SDK 迁移记录](1796347874_shadcn-ui-sdk-base.md)），仓库 ESLint 禁止在 `apps/web/src` 直接导入 `radix-ui` 或 `@radix-ui/*`。Animate UI 的 Path A（`@animate-ui/cli animate`）与 Path B（`@animate-ui/react/primitives/radix-ui|base-ui|react-aria`）仅面向 Radix UI、Base UI 和 React Aria，因此不适用于本项目。
+2. `@ui-sdk/react` 原生在浏览器 top layer 渲染弹层，内置 `data-starting-style`、`data-ending-style` 退出等待、`TabsIndicator`、`SegmentedControlIndicator` 以及 `Drawer` 物理拖拽与减动效回退。
+3. 仓库对冷启动路由有明确约束（`/login`、`/projects/:id/annotate`、`/projects/:id/review` 不允许随意引入常驻运行时依赖），且标注工作台包含 Konva、Three.js/WebGPU 与 Dockview 高频渲染路径。
+4. 实查 npm 元数据确认 `@animate-ui/react@2.4.6` 声明 `"motion": "^14.0.0"`，而 npm 最新 `motion` 为 `15.0.1`；其余 9 个 peerDependencies（`radix-ui`、`@base-ui/react`、`react-aria-components` 等）均标记为 `optional: true`。安装运行时必须显式锁定 `"motion": "^14.0.0"` 以避免 peer 冲突。
+
+因此采用双层架构：
+
+- **第一层（零新增 JS，纯 CSS 动效令牌 + `@ui-sdk/react` 原生状态）**：在 `apps/web/src/styles/shadcn.css` 定义单一来源的 `--sc-motion-*` 令牌，覆盖所有高频基础控件（Button、Card、Dialog、AlertDialog、Popover、Tooltip、Select、DropdownMenu、Sheet、SidebarDrawer、Tabs、SegmentedControl、Switch、Checkbox、ProgressBar、Theme 切换）。冷登录页与冷工作台零新增 JS 体积，且不与 `@ui-sdk/react` 抢夺焦点或卸载生命周期。
+- **第二层（隔离懒加载 `vendor-motion` chunk，`@animate-ui/react@^2.4.6` + `motion@^14.0.0`）**：仅在 `AppShell` 懒加载子树内启用 `AnimateUIProvider` 与 `ReducedMotionConfig`，承接纯 CSS 难以表达的退出动画、原地模糊图标切换、动态高度测量与少量高语义动态图标（`CopyButton`、`CopyValueButton`、`SelectionBar`、`Sidebar` 收放、精选 `AnimateIcon`、`StatCard` 数字滚动、向导步骤切换）。
+
+### 现有代码基线审计（`pnpm dlx @animate-ui/cli@latest audit apps/web/src --json` + 源码核对）
+
+审计扫描 1,238 个文件，检出 66 个含动效文件和 202 条事实，逐条核对源码后分三类处理：
+
+**已确认需要修复的质量缺陷（A 类规则）**
+
+- `transition-all`（A11，4 处）：`apps/web/src/pages/Workbench/shell/WorkbenchShell.tsx:27`、`apps/web/src/pages/Workbench/shell/ToolGestureHintPill.tsx:257`、`apps/web/src/pages/Workbench/stage/BoxListItem.tsx:330`、`apps/web/src/pages/Workbench/stage/VideoTrackPanel.tsx:469`。
+- 悬停缩放与未按指针能力隔离的 hover（A3、B4、A1）：`apps/web/src/components/bugreport/BugReportFAB.module.css:22` 对 `.button:hover` 应用 `scale(1.08)`，未包裹 `@media (hover: hover) and (pointer: fine)` 且无减动效路径。
+- 无限循环动画缺少减动效处理（A1、A4）：`apps/web/src/components/shadcn/ui/skeleton.tsx:7`、`spinner.tsx:10`、`apps/web/src/components/shell/TopBar.tsx:171`、`apps/web/src/components/users/OffboardingDialog.tsx:590`、`apps/web/src/pages/Workbench/shell/WorkbenchSkeleton.tsx:18,49`、`apps/web/src/pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx:205`、`apps/web/src/pages/ModelMarket/RuntimeObservePanel.tsx:172`、`apps/web/src/pages/ModelMarket/registry/CapabilityDriftReviewDialog.tsx:100`。
+- 布局属性动画与静态 `will-change`（A8）：`apps/web/src/pages/Workbench/stage/shared/Minimap.module.css:69` 过渡 `left`/`top`；`apps/web/src/components/ui/ProgressBar.tsx:89,110`、`apps/web/src/components/shell/JobsBell.tsx:194,366`、`apps/web/src/pages/Workbench/shell/selectionCard/ConfidenceBar.tsx:32`、`apps/web/src/pages/Projects/TrainingDatasetCharts.tsx:219,227` 过渡 `width`；`apps/web/src/pages/Workbench/shell/SelectedAnnotationCard.module.css:7` 常驻 `will-change: transform, opacity` 且退场使用 `cubic-bezier(0.4, 0, 1, 1)`。
+- 弹层退出动画失效（`@ui-sdk/react` 状态属性错位）：`apps/web/src/components/shadcn/ui/popover.tsx:23`、`tooltip.tsx:33`、`select.tsx:56` 将退出动画挂在 `data-closed:` 而非 `data-ending-style:`，导致关闭时立刻卸载不播放退场；`dropdown-menu.tsx` 与 `apps/web/src/components/shell/ShellPopover.tsx:50` 完全没有进退场过渡；`apps/web/src/components/ui/Modal.tsx:71` 将 `backdrop-blur-overlay` 叠加在 `opacity` 过渡的遮罩上（违反 B7）。
+- 按钮按压反馈三套实现漂移（B4、B8）：`shadcn/ui/button.tsx` 无按压缩放、`ui/Button.tsx:43` 使用 `hover:-translate-y-px active:scale-[0.98]`（缺少禁用排除与减动效门控）、`TopBar.tsx:17` 使用 `hover:-translate-y-px active:scale-[0.96]`、`AnnotationHistoryTimeline.module.css:155` 使用 `scale: 0.96`。
+- 主题切换未抑制过渡：`apps/web/src/hooks/useTheme.ts:38` 直接改写 `document.documentElement.dataset.theme`，触发全页 `transition-colors` 同步拖影。
+
+**已核对排除的审计误报（不纳入修改）**
+
+- 24 处 `layout-animation` 告警均经源码核实为非 Motion JSX 属性（`<Page layout="fill">`、Recharts `<BarChart layout="...">`、`<Sidebar layout={...}>`、`<SettingsFieldControl layout={...}>`）。
+- `apps/web/src/components/AnnotationHistoryTimeline.module.css:149,164` 两处 `800ms` 告警分别为线性加载旋转与单次新回复高亮衰减，且已包裹在 `@media (prefers-reduced-motion: no-preference)` 中。
+- 纯颜色过渡文件（如 `CreateProjectWizard.module.css`、`ProjectDetailPanel.module.css`、`AvatarPickerDialog.tsx`）被工具标为 `no-reduced-motion`；按规则 A1 仅颜色渐变在减动效下允许保留，无需额外包裹。
+
+### 需操作者在实施前确认的产品偏好项
+
+1. **模态框与弹层动效性格（影响 PR-2，已确认）**：
+   - 操作者已确认选择 **Springy 弹性生动**（通过 `/variant` 实机对比 `Crisp` / `Fluid` / `Springy` 三套变体选定）：Popover 与 Tooltip 采用 Animate UI `spring.pop` 物理弹簧 `linear()`（~3.7% 过冲，原点缩放），Dialog 与 AlertDialog 采用 3D 俯仰入场（`perspective(500px) rotateX(-16deg) scale(0.84)` + `blur(4px)`，弹簧落位，200ms `ease.away` 加速退场，`@property` 遮罩色值与模糊联动），Menu / Select / CommandPalette 遵循频次门控保持阻尼过渡无 3D 俯仰，Sheet 使用 `SheetPhysics`（`response: 0.38, dampingRatio: 0.84, momentumDampingRatio: 0.78`）。
+2. **主题切换动效（影响 PR-4）**：
+   - 选项 A（推荐）：`AppShell` 管理端支持 View Transition 局部扩散切换（仅动画 `::view-transition-new(root)` 的 `clip-path`，遵循 `catalog.md` 主题切换规范），工作台密度与减动效模式走单帧过渡抑制无拖影切换。
+   - 选项 B：全站统一使用单帧过渡抑制瞬间切换，不启用 View Transition 扩散。
+3. **第二层微交互强度（影响 PR-5、PR-6）**：
+   - 选项 A（推荐）：**Subtle**（默认克制档，仅在复制反馈、批量操作栏退场、通知铃铛、概览 KPI 与向导切步使用轻量动效）。
+   - 选项 B：**More**（在 Subtle 基础上增强向导与状态切换的位移与模糊幅度）。
+
+### 明确不做的范围（Non-goals）
+
+- 不运行 `@animate-ui/cli animate` 改写现有 `@ui-sdk/react` 组件，不引入 `radix-ui`、`@base-ui/react`、`react-aria-components`。
+- 不替换 `sonner` 通知体系（遵循 `AGENTS.md` 与 `shadcn` 技能约束）。
+- 不为工作台 Konva/Three.js/WebGPU 画布内部、虚拟滚动表格每一行、或 `ContextToolbar` 之外的快捷键高频操作增加阻塞式入场动画。
+- 不为页面首屏主标题增加挂载时隐藏的入场动画（避免首绘白屏，遵循 `animate-ui` 规则 C.5）。
+
+---
+
+## 合入顺序与依赖图
+
+落地顺序为 `PR-1` -> (`PR-2` || `PR-3` || `PR-4`) -> `PR-5` -> `PR-6`。
+
+```mermaid
+flowchart LR
+  PR1["PR-1 审计修复与 CSS 动效令牌"]
+  PR2["PR-2 弹层与命令面板动效统一"]
+  PR3["PR-3 控件、滑动指示器与进度条"]
+  PR4["PR-4 主题切换防拖影与图标切换"]
+  PR5["PR-5 Motion 懒加载层与状态微交互"]
+  PR6["PR-6 概览 KPI、向导与设计门禁收尾"]
+
+  PR1 --> PR2
+  PR1 --> PR3
+  PR1 --> PR4
+  PR2 --> PR5
+  PR3 --> PR5
+  PR5 --> PR6
+```
+
+| PR ID  | 依赖前提       | 可并行组           | 核心变更域                                                                                                   | 需要操作者 UI 复审 |
+| ------ | -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------ |
+| `PR-1` | trunk          | 串行起点           | 动效 CSS 令牌、审计 A 类缺陷、按钮按压统一                                                                   | 是                 |
+| `PR-2` | `PR-1`         | 与 PR-3、PR-4 并行 | `@ui-sdk/react` 弹层、Modal、Sheet、CommandPalette                                                           | 是                 |
+| `PR-3` | `PR-1`         | 与 PR-2、PR-4 并行 | TabsIndicator、SegmentedControlIndicator、Switch、Checkbox、ProgressBar                                      | 是                 |
+| `PR-4` | `PR-1`         | 与 PR-2、PR-3 并行 | `useTheme` 单帧过渡抑制、View Transition、日夜图标旋转切换                                                   | 是                 |
+| `PR-5` | `PR-2`, `PR-3` | 串行               | 隔离安装 `motion@^14` 与 `@animate-ui/react@^2`、`CopyButton`、`SelectionBar`、`Sidebar`、精选 `AnimateIcon` | 是                 |
+| `PR-6` | `PR-5`         | 串行收尾           | `StatCard` 数字滚动、创建/导入向导切步、空态与全站设计门禁、文档更新                                         | 是                 |
+
+### 文件独占边界（支持 PR-2 / PR-3 / PR-4 并行不冲突）
+
+- `PR-1`：`apps/web/src/styles/shadcn.css`、`apps/web/src/components/shadcn/ui/{button.tsx,skeleton.tsx,spinner.tsx}`、`apps/web/src/components/ui/{Button.tsx,Card.tsx}`、`apps/web/src/components/bugreport/BugReportFAB.module.css`、`apps/web/src/components/shell/TopBar.tsx`（仅 `ICON_BTN_CLASS` 与刷新 spin 减动效）、`apps/web/src/components/users/OffboardingDialog.tsx`、`apps/web/src/components/AnnotationHistoryTimeline.module.css`、`apps/web/src/pages/ModelMarket/{RuntimeObservePanel.tsx,registry/CapabilityDriftReviewDialog.tsx}`、`apps/web/src/pages/Workbench/shell/{WorkbenchShell.tsx,ToolGestureHintPill.tsx,WorkbenchSkeleton.tsx,SelectedAnnotationCard.module.css}`、`apps/web/src/pages/Workbench/stage/{BoxListItem.tsx,VideoTrackPanel.tsx,shared/Minimap.module.css}`、`apps/web/src/pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx`。
+- `PR-2`：`apps/web/src/components/shadcn/ui/{dialog.tsx,alert-dialog.tsx,dialog-surface.ts,popover.tsx,tooltip.tsx,select.tsx,dropdown-menu.tsx,sheet.tsx}`、`apps/web/src/components/ui/{Modal.tsx,Tooltip.tsx,TooltipPanel.tsx,DropdownMenu.tsx,OpenMenuSurface.tsx,DropdownFormPanel.tsx}`、`apps/web/src/components/shell/{ShellPopover.tsx,SidebarDrawer.tsx}`、`apps/web/src/components/CommandPalette.tsx` 及对应 `.test.tsx`。
+- `PR-3`：`apps/web/src/components/shadcn/ui/{tabs.tsx,toggle-group.tsx,switch.tsx,switch-appearance.ts,checkbox.tsx,progress.tsx}`、`apps/web/src/components/layout/PageTabs.tsx`、`apps/web/src/components/ui/ProgressBar.tsx`、`apps/web/src/components/shell/JobsBell.tsx`、`apps/web/src/pages/Workbench/shell/selectionCard/ConfidenceBar.tsx`、`apps/web/src/pages/Projects/TrainingDatasetCharts.tsx` 及对应 `.test.tsx`（若需新增指标器样式规则，放到独立导入的 `apps/web/src/styles/motion-controls.css` 并由 `shadcn.css` 引入，避免与 PR-4 冲突）。
+- `PR-4`：`apps/web/src/hooks/useTheme.ts`、`apps/web/src/styles/theme-transition.css`（由 `shadcn.css` 引入）、`apps/web/src/components/shell/TopBar.tsx`（仅主题按钮区）、`apps/web/src/pages/Workbench/shell/Topbar.tsx`（仅主题按钮区）及对应测试。
+- `PR-5`：`apps/web/package.json`、`pnpm-lock.yaml`、`apps/web/vite.config.ts`、`apps/web/.size-limit.json`、`apps/web/eslint.config.*`、`apps/web/src/styles/shadcn.css`（同步 `css-timing.mjs` 生成曲线）、`apps/web/src/components/shell/{AppShell.tsx,Sidebar.tsx,TopBar.tsx,NotificationsPopover.tsx}`、`apps/web/src/components/ui/{CopyButton.tsx,CopyValueButton.tsx,SelectionBar.tsx}`、`apps/web/src/components/animate-ui/icons/*` 及对应测试。
+- `PR-6`：`apps/web/src/components/ui/StatCard.tsx`、`apps/web/src/components/shadcn/ui/empty.tsx`、`apps/web/src/components/projects/CreateProjectWizard*`、`apps/web/src/components/datasets/ImportDatasetWizard*`、`CHANGELOG.md` 与对应 `YOAO-Labs/YOAO-Docs` 文档。
+
+---
+
+## 分 PR 执行清单
+
+### PR-1：审计 A 类缺陷修复与 CSS 动效令牌底座
+
+- [x] **依赖**：基于当前 trunk `HEAD` 拉出独立 worktree 实施后集成至当前分支。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-1` 列表（共 20 个文件）。
+- [x] **单一核心变更**：
+  1. 在 `apps/web/src/styles/shadcn.css` 定义 `--sc-ease-out`（`cubic-bezier(0.23, 1, 0.32, 1)`）、`--sc-ease-soft`（`cubic-bezier(0.215, 0.61, 0.355, 1)`）、`--sc-ease-away`（`cubic-bezier(0.33, 0.17, 0.67, 0.5)`）、`--sc-ease-in-out`（`cubic-bezier(0.77, 0, 0.175, 1)`）、`--sc-ease-draw`（`cubic-bezier(0, 0, 0.58, 1)`）、`--sc-ease-color`（`cubic-bezier(0.25, 0.1, 0.25, 1)`）、`--sc-duration-press`、`--sc-duration-swap`、`--sc-duration-color`、`--sc-duration-dismiss`、`--sc-duration-menu`、`--sc-duration-reveal`、`--sc-duration-disclosure`、`--sc-duration-overlay`、`--sc-scale-press: 0.97`、`--sc-scale-choice: 0.985`、`--sc-lift-card: -2px`，并在 `@media (prefers-reduced-motion: reduce)` 下清零位移动画量与禁用 transform。
+  2. 将 4 处 `transition-all` 替换为显式属性列表（`WorkbenchShell.tsx`、`ToolGestureHintPill.tsx`、`BoxListItem.tsx`、`VideoTrackPanel.tsx`）。
+  3. 修复 `BugReportFAB.module.css`：移除 `.button:hover` 的 `scale(1.08)`，将 hover 样式放进 `@media (hover: hover) and (pointer: fine)`，补充按压缩放与 `@media (prefers-reduced-motion: reduce)`。
+  4. 为 8 处无限循环动画补充减动效规则：骨架屏使用 `motion-reduce:animate-none`；加载旋转图标在 `prefers-reduced-motion: reduce` 下切换为 `motion-reduce:animate-pulse`（避免死帧，遵循 A4）。
+  5. 将 `Minimap.module.css` 的 `.viewportRect` 改为 `transform: translate3d(...)` 合成层位移并加减动效保护；移除 `SelectedAnnotationCard.module.css` 静态 `will-change`，入场改为 `--sc-ease-out`，退场改为 `--sc-ease-away`。
+  6. 统一全站按钮与卡片按压反馈：在 `shadcn.css` 提供 `:where(.sc-press)` 与 `:where(.sc-card-interactive)`（保持低优先级以免覆盖显式过渡工具类），移除 `ui/Button.tsx` 与 `TopBar.tsx` 图标按钮的 `hover:-translate-y-px`，统一按钮按压为 `0.97`（排除禁用态与 `link` 变体），可点击 `Card` 仅在细指针 hover 抬升 `-2px` 且按压缩放 `0.985`。
+- [x] **可见结果**：全站按钮按压手感一致且禁用态不缩放，触屏轻点 FAB 不残留悬停放大，开启系统“减少动态效果”后骨架屏停止闪烁且加载指示保持温和脉动，工作台小地图平移走合成层 `transform`。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
+  - [x] 受影响 Vitest 23 个文件（175 用例）通过；另 3 个文件的既有失败已定位为本机 Node v26 `AbortSignal` 与 `2026-07-20` 过期时间戳（详见 `run-ledger.md`）。
+  - [x] 重跑 `pnpm dlx @animate-ui/cli@latest audit apps/web/src --json`，`transition-all`、`hover-scale`、`hover-not-gated`、`ease-in`、静态 `will-change` 与未门控循环动画均已清零。
+  - [x] `git diff --check` 与 `prettier --check` 通过。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在命名 `agent-browser` 会话中实测 `/login`、`/overview`（深/浅双主题）与 2D/3D 工作台，覆盖悬停、真实按压、禁用按钮、Bug FAB、`issue-fab`、`tool-gesture-hint-pill` 与放大后的 `Minimap` `.viewportRect`，并在 `reduced-motion` 下验证位移清零与 0 控制台报错（详细测量见 `run-ledger.md`）。
+- [x] **验证（Perf / Bundle）**：
+  - [x] 实测 trunk 基线与 PR-1 生产构建对比：主包 JS `394.95 kB -> 394.87 kB`（`-0.05 kB` gzip），主包 CSS `202.19 kB -> 205.18 kB`（`+0.54 kB` gzip），`pnpm --filter web size` 4 项预算全部通过；`Minimap` `.viewportRect` 转为合成层 `transform`。
+- [x] **操作者 UI 复审**：操作者已确认先提交 PR-1 与规划改动，并选定 PR-2 为 `Springy` 方案。
+
+---
+
+### PR-2：`@ui-sdk/react` 弹层、对话框、抽屉与命令面板动效统一
+
+- [ ] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌。
+- [ ] **允许编辑文件**：见上方文件独占边界 `PR-2` 列表。
+- [ ] **单一核心变更**：
+  1. 修复 `popover.tsx`、`tooltip.tsx`、`select.tsx`：移除 `tw-animate-css` 的 `data-closed:animate-out`，改为 `@ui-sdk/react` 原生 `data-starting-style:` 与 `data-ending-style:` 配合 `origin-(--transform-origin)` 与对应令牌缩放（Popover `0.92`/`0.8` 随令牌、Tooltip `0.85`/`0.7`、Select `0.9` + `--sc-duration-menu`）。
+  2. 为 `dropdown-menu.tsx`（含 `DropdownMenuSubContent`）与 `ShellPopover.tsx`（通知与后台任务浮层）补齐 `origin-(--transform-origin)`、`data-starting-style`、`data-ending-style` 进退场过渡与 `overscroll-behavior: contain`。
+  3. 改造 `ui/Tooltip.tsx` + `TooltipPanel.tsx` 与 `ui/DropdownMenu.tsx` + `OpenMenuSurface.tsx` + `DropdownFormPanel.tsx`：保持首击同步且冷启动懒加载边界不变，同时改用 `@ui-sdk/react` 的 `onOpenChangeComplete` 在退场动画结束后再卸载，并增加模块级 300ms Tooltip 预热分组状态（连续悬停相邻触发器即时切换无重复入场，遵循 A14）。
+  4. 升级 `dialog.tsx`、`alert-dialog.tsx`、`dialog-surface.ts`、`Modal.tsx`：分离入场与快速退场时序（按操作者确认的平面微缩或 3D 俯仰选项落地）；遮罩层改过渡 `background-color` 与 `backdrop-filter`（或自定义 `@property` 进度变量），禁止在 `backdrop-blur` 上直接做 `opacity` 淡入淡出（遵循 B7）。
+  5. 为 `Modal` / `DialogContent` 增加 `surfaceRole="modal" | "palette"`，`CommandPalette.tsx` 使用 `"palette"`，采用无等待快捷面板节奏（`scale.menu` + `transition.menu`，退场不慢于入场，结果列表不 stagger，遵循 `recipes/palette.md`）。
+  6. 核对 `sheet.tsx` 与 `SidebarDrawer.tsx`，让 `@ui-sdk/react/drawer` 统一接管滑入/拖拽/减动效淡入淡出，移除与其冲突的定位或遮罩硬切样式。
+- [ ] **可见结果**：所有 Popover、Tooltip、Select、DropdownMenu、通知/任务浮层均从触发器方向自然生长并完整播放退场；相邻 Tooltip 移动时即时切换；`Ctrl/⌘ K` 命令面板秒开无拖沓；Modal 与 AlertDialog 入场沉稳、关闭利落，遮罩模糊从 0 平滑展开。
+- [ ] **验证（Unit / Static）**：
+  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
+  - [ ] 跑通 `Modal.test.tsx`、`decisionDialog.test.tsx`、`Tooltip.test.tsx`、`DropdownMenu.test.tsx`、`dropdown-menu.test.tsx`、`select.test.tsx`、`ShellPopover.test.tsx`、`DeferredPopup.test.tsx`；补测 Tooltip 300ms 预热切换与 `onOpenChangeComplete` 退场后焦点归还。
+- [ ] **验证（Live 真实浏览器）**：
+  - [ ] 在独立 worktree 用 `agent-browser` 覆盖：TopBar 通知/任务浮层、表格行菜单与子菜单、表单 Select、侧栏相邻 Tooltip 连续滑动、`Ctrl/⌘ K` 命令面板、新建/确认弹窗、移动端窄视口 `SidebarDrawer` 滑动与返回。
+  - [ ] 10% 慢放断言：锚定弹层 `transform-origin` 指向触发器；关闭弹层完整播放退场且不提前闪断；快速连按两次开关时无缝重定目标不重头闪烁；键盘（Tab / Enter / Arrow / Escape）与鼠标动画一致且关闭后焦点准确回到触发器；`reducedMotion: "reduce"` 下仅淡入淡出无位移。
+- [ ] **验证（Perf / Bundle）**：
+  - [ ] 对比 trunk 生产构建 `manifest` 与 `pnpm --filter web size`：`/login` 零新增请求，主包增量 <= 3 KB gzip，工作台冷启动不新增静态 chunk。
+- [ ] **操作者 UI 复审**：合并前由操作者复核弹层原点、弹窗节奏与命令面板手感。
+
+---
+
+### PR-3：共享控件、滑动指示器与合成层进度条
+
+- [ ] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌；与 `PR-2`、`PR-4` 互不冲突可并行。
+- [ ] **允许编辑文件**：见上方文件独占边界 `PR-3` 列表。
+- [ ] **单一核心变更**：
+  1. `shadcn/ui/tabs.tsx` 与 `PageTabs.tsx`：在 `TabsList` 内接入 `@ui-sdk/react/tabs` 的 `TabsIndicator`（基于 `--active-tab-*` 变量滑动，首次渲染 `data-activation-direction="none"` 禁止过渡避免初次飞入，`not([data-visible])` 隐藏，减动效即时跳转；保持垂直页签与 RTL 兼容）。
+  2. `shadcn/ui/toggle-group.tsx`：在 `SegmentedControl` 内接入 `SegmentedControlIndicator`（隔离层 `isolation: isolate`、指示器位于选项文字下层、选项文字 `relative z-1` 避免滑动遮字，遵循 `recipes/indicator.md`）。
+  3. `shadcn/ui/switch.tsx` 与 `switch-appearance.ts`：为滑块应用 Animate UI `spring.thumb` 的 CSS 曲线并添加 `motion-reduce:transition-none`。
+  4. `shadcn/ui/checkbox.tsx`：点击首帧立即响应背景填充变化（A5），对 `CheckIcon` / `MinusIcon` 应用 SVG `stroke-dashoffset` 描边绘入（`--sc-ease-draw`，减动效直接显现）。
+  5. 重构 `ui/ProgressBar.tsx`、`JobsBell.tsx`（`L194,366`）、`ConfidenceBar.tsx`（`L32`）、`TrainingDatasetCharts.tsx`（`L219,227`）：将 `transition-[width]` 替换为裁切容器内的 `transform: scaleX(...)` / `translateX(...)`（保留多段 `inProgressValue` + `aiValue` + `value` 正确叠层与百分比定位，遵循 A8、B9）。
+- [ ] **可见结果**：所有管理页页签与分段控件（如通知筛选、设置分组、模型市场、训练页签）切换时指示器顺滑滑动，键盘方向键与鼠标体验一致；开关与复选框交互即时且清晰；进度条更新全程运行在 GPU 合成层。
+- [ ] **验证（Unit / Static）**：
+  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
+  - [ ] 跑通 `form-controls.test.tsx`、`JobsBell.test.tsx`、`NotificationsPopover.test.tsx`；补测 Tabs/SegmentedControl 首次渲染无指示器位移动画、键盘切换更新选中态。
+  - [ ] 重跑 `@animate-ui/cli audit`，确认目标进度条文件的 `width(layout)` 告警清零。
+- [ ] **验证（Live 真实浏览器）**：
+  - [ ] 在独立 worktree 用 `agent-browser` 验收设置页/项目管理页 `PageTabs`、通知浮层 `SegmentedControl`、表单 `Switch`/`Checkbox`、任务队列 `ProgressBar` 与工作台 `ConfidenceBar`。
+  - [ ] 10% 慢放断言：指示器滑动过程中从不遮挡相邻标签文字；快速连续点击多个页签时指示器从当前位置平滑转向不跳回起点；`reducedMotion: "reduce"` 下指示器瞬时切换无滑动。
+- [ ] **验证（Perf / Bundle）**：
+  - [ ] 对比 trunk 基线：`pnpm --filter web size` 增幅 <= 2 KB gzip；高频进度刷新场景（模拟 10Hz 进度更新）Layout 阶段耗时为 0ms 增量。
+- [ ] **操作者 UI 复审**：合并前由操作者复核页签与分段滑动效果及复选框绘入节奏。
+
+---
+
+### PR-4：主题切换防拖影与日夜图标切换
+
+- [ ] **依赖**：依赖 `PR-1`；与 `PR-2`、`PR-3` 互不冲突可并行。
+- [ ] **允许编辑文件**：见上方文件独占边界 `PR-4` 列表。
+- [ ] **单一核心变更**：
+  1. 在 `apps/web/src/hooks/useTheme.ts` 封装主题应用机制：
+     - 默认提供单帧过渡抑制（挂 `data-theme-switching` 暂停全页 CSS transition，强制 style flush，下一帧移除），彻底消除明暗切换时的多元素色差拖影。
+     - 若操作者选择 View Transition 扩散方案：在非工作台路由、浏览器支持 `document.startViewTransition` 且 `prefers-reduced-motion: no-preference` 时，通过 `startViewTransition({ update, types: ['theme'] })`（含对象参数不支持时的回调回退）从点击按钮坐标以 `clip-path` 展开 `::view-transition-new(root)`，并在 `theme-transition.css` 中按 `catalog.md § Theme wipe` 临时取消子树 `view-transition-name`。工作台（`[data-density="workbench"]`）与减动效场景始终走单帧过渡抑制。
+  2. 在 `components/shell/TopBar.tsx` 与 `pages/Workbench/shell/Topbar.tsx` 升级主题切换图标，使用原地淡出模糊加 `90deg` 旋转切换（`sun` <-> `moon`，减动效仅淡入淡出），保持按钮尺寸与焦点稳定（A17）。
+- [ ] **可见结果**：亮暗主题切换干净利落无拖影，按钮内日月图标旋转呼应切换方向，工作台画布与图表在切换时无闪烁或帧率抖动。
+- [ ] **验证（Unit / Static）**：
+  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
+  - [ ] 跑通 `TopBar.test.tsx`，新增 `useTheme` 单元测试覆盖：普通切换、减动效回退、`startViewTransition` 缺失或抛错回退、工作台密度强制跳过 View Transition。
+- [ ] **验证（Live 真实浏览器）**：
+  - [ ] 在独立 worktree 用 `agent-browser` 分别在概览页、数据管理页与工作台页面点击亮暗切换按钮，验证亮->暗与暗->亮两种方向，在 `reducedMotion: "reduce"` 下确认无扩散且无拖影，验证焦点始终停留在主题按钮上且 `aria-label` 同步更新。
+- [ ] **验证（Perf / Bundle）**：
+  - [ ] 对比 trunk 基线：新增 CSS/JS <= 1.5 KB gzip；连续切换 5 次主题后 `document.documentElement` 无残留 `data-theme-switching` 属性且无未释放样式表。
+- [ ] **操作者 UI 复审**：合并前由操作者复核明暗切换观感。
+
+---
+
+### PR-5：引入隔离懒加载 Motion 层与高频状态微交互
+
+- [ ] **依赖**：依赖 `PR-2`、`PR-3` 合入（避免共享样式与 shell 组件冲突）。
+- [ ] **允许编辑文件**：见上方文件独占边界 `PR-5` 列表。
+- [ ] **单一核心变更**：
+  1. 在 `apps/web/package.json` 安装 `"@animate-ui/react": "^2.4.6"` 与 `"motion": "^14.0.0"`，校验 `pnpm-lock.yaml` 不引入任何 `radix-ui`、`@base-ui/react`、`react-aria-components` 直接依赖。
+  2. 在 `apps/web/vite.config.ts` 新增 `vendor-motion` 手动分包，在 `apps/web/.size-limit.json` 新增 `vendor-motion` 体积预算条目；在 ESLint 中禁止 `apps/web/src` 导入 `@animate-ui/react/primitives/radix-ui`、`base-ui`、`react-aria` 路径。
+  3. 用 `.agents/skills/animate-ui/scripts/css-timing.mjs` 从已安装的 `@animate-ui/react` 导出 `spring.press`、`spring.pop`、`spring.selection`、`spring.thumb` 的精确 `linear()` 曲线回填 `shadcn.css`，实现 CSS 第一层与 Motion 第二层令牌严格同源。
+  4. 在懒加载的 `apps/web/src/components/shell/AppShell.tsx` 根部挂载 `<AnimateUIProvider>` 与 `<ReducedMotionConfig>`（绝不放入 `main.tsx`、`App.tsx` 或 `FullScreenWorkbench`）。
+  5. 升级 4 组高收益状态微交互：
+     - `CopyButton.tsx` 与 `CopyValueButton.tsx`：原地 `copy` -> `check` 模糊缩放切换（`scale.icon`、`blur.icon`、`transition.swap`，`AnimatePresence mode="popLayout" initial={false}`），新增常驻 `role="status"` 区域同步播报复制结果，保持按钮本身不被重新挂载以免丢焦点（A17）；保留既有提示语义且不在工作台冷路径引入静态 Motion 导入。
+     - `SelectionBar.tsx`：移除 `if (count <= 0) return null` 硬卸载，改用 `AnimatePresence` + `ReducedMotionConfig` 让批量选择栏具备完整的入场与快速退场动画，退场时挂 `inert` 防误聚焦（A17）。
+     - `Sidebar.tsx`：桌面端展开/收起宽度采用 `transition.collapse`（`280ms ease.inOut`）与文字标签 `transition.collapseLabel` 模糊淡入淡出，拖拽调宽期间即时禁用过渡保证跟手。
+     - 在 `apps/web/src/components/animate-ui/icons/` 引入 3 个精选动态 Lucide 图标（`Bell` 用于 `NotificationsPopover`、`RefreshCw` 用于 `TopBar` 刷新按钮、`Check` 用于复制完成态），统一 `strokeWidth={1.6}` 匹配 `Icon.tsx` 视觉重量，使用 `<AnimateIcon animateOnHover asChild>` 绑定整颗按钮。
+- [ ] **可见结果**：复制操作在点击处立即给到 `copy -> check` 视觉确认；全选/取消选择时底部批量栏平滑出现与退场；侧边栏收放连贯不闪跳；通知铃铛与刷新图标带有克制的物理微反馈；`/login` 与冷启动工作台零加载 `vendor-motion`。
+- [ ] **验证（Unit / Static）**：
+  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
+  - [ ] 跑通 `CopyValueButton.test.tsx`、`CopyableError.test.tsx`、`SelectionBar.test.tsx`、`Sidebar.test.tsx`、`TopBar.test.tsx`、`NotificationsPopover.test.tsx`；补测复制后按钮焦点保留、SelectionBar 退场 `inert` 与重选可中断性。
+  - [ ] 静态校验 ESLint 规则：尝试导入 `@animate-ui/react/primitives/radix-ui/dialog` 时报 lint 错误。
+- [ ] **验证（Live 真实浏览器）**：
+  - [ ] 在独立 worktree 用 `agent-browser` 验收：点击复制 ID/哈希（确认图标切换、焦点不丢、2 秒复原）、在列表页勾选与取消勾选（确认 `SelectionBar` 退场完整、快速勾选/取消可中断）、点击 TopBar 侧栏收放与拖拽调宽、悬停通知铃铛与刷新按钮。
+  - [ ] 在 `reducedMotion: "reduce"` 下重跑上述流程，确认无位移、无图标摆动、状态切换仍清晰可读。
+  - [ ] 在无缓存浏览器网络面板分别访问 `/login` 与 `/projects/:id/annotate`，确认 `vendor-motion-*.js` 请求数为 **0**。
+- [ ] **验证（Perf / Bundle）**：
+  - [ ] 对比 trunk 基线与 `pnpm --filter web build && pnpm --filter web size`。
+  - [ ] 失败阈值：`/login` 或冷工作台加载任意 `vendor-motion` 模块（> 0 bytes 即失败）；`vendor-motion` chunk 超过 160 KB 未压缩（约 50 KB gzip）；`index-*.js` 超过 `.size-limit.json` 730 KB 预算或相对 PR-4 增幅 > 5 KB gzip。
+- [ ] **操作者 UI 复审**：合并前由操作者复核 `CopyButton`、`SelectionBar`、`Sidebar` 收放与动态图标质感。
+
+---
+
+### PR-6：概览数字、向导切步、空态润色与设计门禁收尾
+
+- [ ] **依赖**：依赖 `PR-5`。
+- [ ] **允许编辑文件**：见上方文件独占边界 `PR-6` 列表。
+- [ ] **单一核心变更**：
+  1. `StatCard.tsx`：新增可选 `animateValue` 属性，使用 `@animate-ui/react/primitives/texts/counting-number`（包裹 `<ReducedMotionConfig remount>`），仅用于概览与仪表盘大数字（保持 `font-sans tabular-nums`、减动效立即显示终值，不用于常规表格单元格）。
+  2. `CreateProjectWizard` 与 `ImportDatasetWizard`：步骤切换接入方向性切步动画（`shift.step`、`blur.panel`、`transition.panelOut` / `transition.panelIn` 与 `@animate-ui/react/primitives/effects/auto-height`），离场步骤置 `inert` 且焦点按步骤语义落位（A17）。
+  3. `shadcn/ui/empty.tsx`：为异步空态提供克制的 `Fade` 入场（仅非首屏主标题元素，避免隐藏首屏主内容）。
+  4. **AGENTS.md 设计门禁清扫**：在真实浏览器逐页巡检触及页面（`Overview`、`Dashboard`、`Datasets`、`Projects`、`Settings`、`ModelMarket`、`Training`），清理多余嵌套卡片边框/背景/阴影、检查同心圆角与滚动弹层 `overscroll-behavior: contain`、确认无 `:focus-visible` 裁切。
+  5. 文档沉淀：更新 `CHANGELOG.md` 的 `Unreleased` 段与 `YOAO-Labs/YOAO-Docs` 的 `dev/reference/design-system.md`（记录 `--sc-motion-*` 令牌、第一层 CSS 与第二层 Motion 边界、冷启动约束及禁用 Path A/B 的原因）。
+- [ ] **可见结果**：仪表盘关键数字加载自然平滑，新建项目与导入数据集向导切步方向清晰且高度顺滑，空态呈现柔和，触及页面全部通过设计门禁无冗余嵌套卡片。
+- [ ] **验证（Unit / Static）**：
+  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm --filter web test` 全量通过。
+  - [ ] 重跑 `pnpm dlx @animate-ui/cli@latest audit apps/web/src --json`，核对全部新增 Motion 代码零 A 类违规。
+  - [ ] `git diff --check` 通过。
+- [ ] **验证（Live 真实浏览器）**：
+  - [ ] 在独立 worktree 用 `agent-browser` 覆盖：亮/暗双主题、桌面与窄视口下的 `Overview` KPI 数字、`CreateProjectWizard` 与 `ImportDatasetWizard` 前进/后退切步（含 10% 慢放、键盘 Tab 焦点与 `reducedMotion: "reduce"`）、空态页面与设计门禁逐项肉眼核验。
+- [ ] **验证（Perf / Bundle）**：
+  - [ ] 对比 PR-5 与 trunk 基线：`pnpm --filter web build && pnpm --filter web size` 全部通过；`/login` 与冷工作台 `vendor-motion` 传输量保持 0 bytes；概览页 LCP 相对 trunk 回归不超过 +50ms。
+- [ ] **操作者 UI 复审**：合并前由操作者复核向导切步、KPI 动效与设计门禁清扫结果。
+
+---
+
+## 尚待实测验证的未知项
+
+以下事项在规划阶段未修改业务代码或安装运行时依赖，须在对应 PR 首个检查点实测确认：
+
+1. 当前 `HEAD` 对应的生产构建精确字节基线（当前仓库残留的 `apps/web/dist/assets/index-DX5jzUnA.js` 为 11 月 21 日构建产物 454 KB，尚未代表 12 月 UI SDK 迁移后的最新主包大小，需在 PR-1 先测 trunk 基线）。
+2. `@animate-ui/react@2.4.6` + `motion@14.x` 在 Vite 6 下按子路径导入（`/utils/motion`、`/provider`、`/icons`、`/primitives/effects/auto-height`、`/primitives/texts/counting-number`）的真实 tree-shaking 体积，将在 PR-5 建立 `vendor-motion` chunk 时以 `pnpm --filter web build` 实测为准。
+3. `DialogBackdrop` 在 Chromium / Safari / Firefox 下对 `backdrop-filter: blur(...)` 与 `@property` 进度变量联动过渡的实际渲染表现，将在 PR-2 真实浏览器 10% 慢放中验收。
+4. `ui/Tooltip.tsx` 与 `ui/DropdownMenu.tsx` 切到 `onOpenChangeComplete` 卸载后，需在工作台高频工具栏场景实测快速连续开关是否存在残留浮层或焦点竞争。
+
+## 完成后必做收尾（遵循 `docs/plans/README.md`）
+
+1. 在本文件末尾追加 `## Outcome` 段，列出合入提交、`YOAO-Labs/YOAO-Docs` 对应路径、`CHANGELOG.md` 变更与剩余事项（发布里程碑由维护者确认，未确认时填“尚未确定”）。
+2. 将动效令牌、双层架构边界与冷启动规则写入 `YOAO-Labs/YOAO-Docs` 的 `dev/reference/design-system.md`，不把长期规范留在计划文档中。
+3. 完成后可将本计划移至 `docs/plans/archive/` 并同步更新所有引用链接。
