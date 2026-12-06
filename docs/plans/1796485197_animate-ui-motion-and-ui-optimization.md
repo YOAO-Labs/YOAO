@@ -1,6 +1,6 @@
 # 使用 Animate UI 规范优化 Web 动效与 UI 规划
 
-状态：PR-1 已完成本地实现与验收；操作者已通过 `/variant` 对比确认 PR-2 采用 **Springy（弹性生动）** 动效方案（Animate UI 标志性物理弹簧 `linear()` 配合弹窗 3D 俯仰入场，命令面板与高频菜单按频次门控保持克制），临时对比路由已移除。PR-2 待开工，PR-3 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+状态：PR-1（`ca45fab24`）与 PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-3 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
 
 ## 变更概览与架构判定
 
@@ -91,7 +91,7 @@ flowchart LR
 ### 文件独占边界（支持 PR-2 / PR-3 / PR-4 并行不冲突）
 
 - `PR-1`：`apps/web/src/styles/shadcn.css`、`apps/web/src/components/shadcn/ui/{button.tsx,skeleton.tsx,spinner.tsx}`、`apps/web/src/components/ui/{Button.tsx,Card.tsx}`、`apps/web/src/components/bugreport/BugReportFAB.module.css`、`apps/web/src/components/shell/TopBar.tsx`（仅 `ICON_BTN_CLASS` 与刷新 spin 减动效）、`apps/web/src/components/users/OffboardingDialog.tsx`、`apps/web/src/components/AnnotationHistoryTimeline.module.css`、`apps/web/src/pages/ModelMarket/{RuntimeObservePanel.tsx,registry/CapabilityDriftReviewDialog.tsx}`、`apps/web/src/pages/Workbench/shell/{WorkbenchShell.tsx,ToolGestureHintPill.tsx,WorkbenchSkeleton.tsx,SelectedAnnotationCard.module.css}`、`apps/web/src/pages/Workbench/stage/{BoxListItem.tsx,VideoTrackPanel.tsx,shared/Minimap.module.css}`、`apps/web/src/pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx`。
-- `PR-2`：`apps/web/src/components/shadcn/ui/{dialog.tsx,alert-dialog.tsx,dialog-surface.ts,popover.tsx,tooltip.tsx,select.tsx,dropdown-menu.tsx,sheet.tsx}`、`apps/web/src/components/ui/{Modal.tsx,Tooltip.tsx,TooltipPanel.tsx,DropdownMenu.tsx,OpenMenuSurface.tsx,DropdownFormPanel.tsx}`、`apps/web/src/components/shell/{ShellPopover.tsx,SidebarDrawer.tsx}`、`apps/web/src/components/CommandPalette.tsx` 及对应 `.test.tsx`。
+- `PR-2`：`apps/web/src/styles/motion-overlays.css`（由 `shadcn.css` 引入）、`apps/web/src/components/shadcn/ui/{dialog.tsx,alert-dialog.tsx,dialog-surface.ts,popover.tsx,tooltip.tsx,select.tsx,dropdown-menu.tsx,sheet.tsx}`、`apps/web/src/components/ui/{Modal.tsx,Tooltip.tsx,TooltipPanel.tsx,DropdownMenu.tsx,OpenMenuSurface.tsx,DropdownFormPanel.tsx}`、`apps/web/src/components/shell/{ShellPopover.tsx,SidebarDrawer.tsx}`、`apps/web/src/components/CommandPalette.tsx` 及对应 `.test.tsx`。
 - `PR-3`：`apps/web/src/components/shadcn/ui/{tabs.tsx,toggle-group.tsx,switch.tsx,switch-appearance.ts,checkbox.tsx,progress.tsx}`、`apps/web/src/components/layout/PageTabs.tsx`、`apps/web/src/components/ui/ProgressBar.tsx`、`apps/web/src/components/shell/JobsBell.tsx`、`apps/web/src/pages/Workbench/shell/selectionCard/ConfidenceBar.tsx`、`apps/web/src/pages/Projects/TrainingDatasetCharts.tsx` 及对应 `.test.tsx`（若需新增指标器样式规则，放到独立导入的 `apps/web/src/styles/motion-controls.css` 并由 `shadcn.css` 引入，避免与 PR-4 冲突）。
 - `PR-4`：`apps/web/src/hooks/useTheme.ts`、`apps/web/src/styles/theme-transition.css`（由 `shadcn.css` 引入）、`apps/web/src/components/shell/TopBar.tsx`（仅主题按钮区）、`apps/web/src/pages/Workbench/shell/Topbar.tsx`（仅主题按钮区）及对应测试。
 - `PR-5`：`apps/web/package.json`、`pnpm-lock.yaml`、`apps/web/vite.config.ts`、`apps/web/.size-limit.json`、`apps/web/eslint.config.*`、`apps/web/src/styles/shadcn.css`（同步 `css-timing.mjs` 生成曲线）、`apps/web/src/components/shell/{AppShell.tsx,Sidebar.tsx,TopBar.tsx,NotificationsPopover.tsx}`、`apps/web/src/components/ui/{CopyButton.tsx,CopyValueButton.tsx,SelectionBar.tsx}`、`apps/web/src/components/animate-ui/icons/*` 及对应测试。
@@ -128,25 +128,25 @@ flowchart LR
 
 ### PR-2：`@ui-sdk/react` 弹层、对话框、抽屉与命令面板动效统一
 
-- [ ] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌。
-- [ ] **允许编辑文件**：见上方文件独占边界 `PR-2` 列表。
-- [ ] **单一核心变更**：
-  1. 修复 `popover.tsx`、`tooltip.tsx`、`select.tsx`：移除 `tw-animate-css` 的 `data-closed:animate-out`，改为 `@ui-sdk/react` 原生 `data-starting-style:` 与 `data-ending-style:` 配合 `origin-(--transform-origin)` 与对应令牌缩放（Popover `0.92`/`0.8` 随令牌、Tooltip `0.85`/`0.7`、Select `0.9` + `--sc-duration-menu`）。
+- [x] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-2` 列表。
+- [x] **单一核心变更**：
+  1. 在 `apps/web/src/styles/motion-overlays.css`（由 `shadcn.css` 引入）定义 `Springy` 弹簧 `linear()` 曲线（`--sc-spring-pop` `390ms`、`--sc-spring-dialog` `680ms`）与 `@property --sc-backdrop-progress`；修复 `popover.tsx`、`tooltip.tsx`、`select.tsx`：移除 `tw-animate-css` 的 `data-closed:animate-out`，改为 `@ui-sdk/react` 原生 `data-starting-style:` 与 `data-ending-style:` 配合 `origin-(--transform-origin)` 与对应令牌缩放（Popover `0.8` + `spring.pop`、Tooltip `0.7` + `spring.pop`、Select `0.9` + `--sc-duration-menu`），并兼容直调 `@ui-sdk/react` 的 `[data-slot="menu-content" | "select-content" | "popover-content" | "tooltip-content"]`（排除自带 FLIP 动效的 `[data-workbench-context-toolbar]`）。
   2. 为 `dropdown-menu.tsx`（含 `DropdownMenuSubContent`）与 `ShellPopover.tsx`（通知与后台任务浮层）补齐 `origin-(--transform-origin)`、`data-starting-style`、`data-ending-style` 进退场过渡与 `overscroll-behavior: contain`。
-  3. 改造 `ui/Tooltip.tsx` + `TooltipPanel.tsx` 与 `ui/DropdownMenu.tsx` + `OpenMenuSurface.tsx` + `DropdownFormPanel.tsx`：保持首击同步且冷启动懒加载边界不变，同时改用 `@ui-sdk/react` 的 `onOpenChangeComplete` 在退场动画结束后再卸载，并增加模块级 300ms Tooltip 预热分组状态（连续悬停相邻触发器即时切换无重复入场，遵循 A14）。
-  4. 升级 `dialog.tsx`、`alert-dialog.tsx`、`dialog-surface.ts`、`Modal.tsx`：分离入场与快速退场时序（按操作者确认的平面微缩或 3D 俯仰选项落地）；遮罩层改过渡 `background-color` 与 `backdrop-filter`（或自定义 `@property` 进度变量），禁止在 `backdrop-blur` 上直接做 `opacity` 淡入淡出（遵循 B7）。
-  5. 为 `Modal` / `DialogContent` 增加 `surfaceRole="modal" | "palette"`，`CommandPalette.tsx` 使用 `"palette"`，采用无等待快捷面板节奏（`scale.menu` + `transition.menu`，退场不慢于入场，结果列表不 stagger，遵循 `recipes/palette.md`）。
-  6. 核对 `sheet.tsx` 与 `SidebarDrawer.tsx`，让 `@ui-sdk/react/drawer` 统一接管滑入/拖拽/减动效淡入淡出，移除与其冲突的定位或遮罩硬切样式。
-- [ ] **可见结果**：所有 Popover、Tooltip、Select、DropdownMenu、通知/任务浮层均从触发器方向自然生长并完整播放退场；相邻 Tooltip 移动时即时切换；`Ctrl/⌘ K` 命令面板秒开无拖沓；Modal 与 AlertDialog 入场沉稳、关闭利落，遮罩模糊从 0 平滑展开。
-- [ ] **验证（Unit / Static）**：
-  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
-  - [ ] 跑通 `Modal.test.tsx`、`decisionDialog.test.tsx`、`Tooltip.test.tsx`、`DropdownMenu.test.tsx`、`dropdown-menu.test.tsx`、`select.test.tsx`、`ShellPopover.test.tsx`、`DeferredPopup.test.tsx`；补测 Tooltip 300ms 预热切换与 `onOpenChangeComplete` 退场后焦点归还。
-- [ ] **验证（Live 真实浏览器）**：
-  - [ ] 在独立 worktree 用 `agent-browser` 覆盖：TopBar 通知/任务浮层、表格行菜单与子菜单、表单 Select、侧栏相邻 Tooltip 连续滑动、`Ctrl/⌘ K` 命令面板、新建/确认弹窗、移动端窄视口 `SidebarDrawer` 滑动与返回。
-  - [ ] 10% 慢放断言：锚定弹层 `transform-origin` 指向触发器；关闭弹层完整播放退场且不提前闪断；快速连按两次开关时无缝重定目标不重头闪烁；键盘（Tab / Enter / Arrow / Escape）与鼠标动画一致且关闭后焦点准确回到触发器；`reducedMotion: "reduce"` 下仅淡入淡出无位移。
-- [ ] **验证（Perf / Bundle）**：
-  - [ ] 对比 trunk 生产构建 `manifest` 与 `pnpm --filter web size`：`/login` 零新增请求，主包增量 <= 3 KB gzip，工作台冷启动不新增静态 chunk。
-- [ ] **操作者 UI 复审**：合并前由操作者复核弹层原点、弹窗节奏与命令面板手感。
+  3. 改造 `ui/Tooltip.tsx` + `TooltipPanel.tsx` 与 `ui/DropdownMenu.tsx` + `OpenMenuSurface.tsx` + `DropdownFormPanel.tsx`：保持首击同步且冷启动懒加载边界不变，改用 `@ui-sdk/react` 的 `onOpenChangeComplete` 在退场动画结束后再卸载，并增加模块级 300ms Tooltip 预热分组状态（连续悬停相邻触发器即时切换无重复入场，离开后 300ms 冷却复位，遵循 A14）。
+  4. 升级 `dialog.tsx`、`alert-dialog.tsx`、`dialog-surface.ts`、`Modal.tsx`：落地 `Springy` 3D 俯仰入场（`perspective(500px) rotateX(-16deg) scale(0.84)` + `blur(4px)`，`opacity` 340ms `ease.soft` 先行，形变与清晰度 `680ms spring.dialog` 落位，关闭 `200ms ease.away` 加速退场）；遮罩层通过 `@property --sc-backdrop-progress` 同步展开色值与 `backdrop-filter: blur(...)`，禁止在 `backdrop-blur` 上直接做 `opacity` 淡入淡出（遵循 B7）。
+  5. 为 `Modal` / `DialogContent` 增加 `surfaceRole="modal" | "palette"`，`CommandPalette.tsx` 使用 `"palette"` 与本地 `open` + `onOpenChangeComplete` 生命周期（退场时立即中止防抖搜索），采用平面无等待快捷面板节奏（`scale(0.9)` + `220ms ease.soft` 入场、`170ms ease.out` 退场，结果列表不 stagger，遵循 `recipes/palette.md`）。
+  6. 核对 `sheet.tsx` 与 `SidebarDrawer.tsx`：解耦 `DRAWER_BACKDROP_CLASS` 避免与 `@ui-sdk/core` `sheet-effects` 争抢遮罩透明度，移除 `SidebarDrawer` `DrawerContent` 与 `drawer-viewport` 冲突的 `fixed inset-y-0 start-0`，统一配置 `SHEET_PHYSICS`（`response: 0.38, dampingRatio: 0.84, momentumDampingRatio: 0.78`）。
+- [x] **可见结果**：所有 Popover、Tooltip、Select、DropdownMenu、通知/任务浮层均从触发器方向自然生长并完整播放退场；相邻 Tooltip 移动时即时切换且零重叠；`Ctrl/⌘ K` 命令面板平面秒开、退出利落；Modal 与 AlertDialog 3D 俯仰入场沉稳、关闭利落，遮罩模糊从 0 平滑展开。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm lint:comments`、`prettier --check`、`git diff --check` 全部通过；`@animate-ui/cli audit` 触及文件 0 缺陷。
+  - [x] 14 个受影响 Vitest 测试文件（115 用例）全部通过，含新增的 Tooltip 300ms 预热/冷却与退场等待用例、`DropdownMenu` `onOpenChangeComplete` 退场聚焦与中途重开重定目标用例、`Modal` `surfaceRole="palette"` 与退场完成回调用例。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在命名 `agent-browser` 会话 `pr2-motion-verify` 中实测 `/login`（0 懒加载弹层脚本）、`/overview`（`ShellPopover`、`AccountMenu`、`CommandPalette`、`WhatsNew` Modal、亮/暗主题截屏）、`/projects`（`FilterPanel` Popover、行菜单）、`/model-market`（`Sheet`）、项目数据管理（`Select`）、2D 工作台（相邻 `ToolDock` Tooltip 预热/即时切换/150ms 退场/冷却复原、`WorkbenchSettingsDialog`）与 375px 移动端 `SidebarDrawer` 滑动和返回。
+  - [x] 实测断言：锚定弹层 `transform-origin` 指向触发器；关闭弹层保留 `data-ending-style` 与 `inert` 完整播放退场；快速连按两次 `Jobs` 浮层无缝重定目标；遮罩 `--sc-backdrop-progress` 真实插值 `0 <-> 1` 且 `opacity` 恒为 `1`；键盘关闭后焦点准确归还；`reducedMotion: "reduce"` 下所有弹层仅 `opacity` `150ms` 淡入淡出、`transform: none`、`filter: none`；控制台报错 `0`。
+- [x] **验证（Perf / Bundle）**：
+  - [x] 对比 PR-1 生产构建与 `pnpm --filter web size`：`/login` 零新增请求，主包 JS `394.87 kB`（`127.98 kB` gzip，增量 `+0.00 kB` gzip），主包 CSS `205.18 kB -> 211.76 kB`（`+0.71 kB` gzip，远低于 `<= 3 KB gzip` 阈值），4 项体积预算全部通过。
+- [x] **操作者 UI 复审**：操作者已确认提交 PR-2，并指定以方式 2（移除 `<TooltipArrow>`）跟进修复既有侧边栏提示气泡菱形残影。
 
 ---
 

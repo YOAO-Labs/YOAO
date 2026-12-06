@@ -43,3 +43,44 @@
 - `/overview`（深色 + 切浅色）：BugReportFAB 悬停 `transform: none`（原 `scale(1.08)` 已移除），按下 `matrix(0.97, 0, 0, 0.97, 0, 0)`；TopBar 刷新按钮悬停 `none`，按下 `matrix(0.97, 0, 0, 0.97, 0, 0)`；禁用态后退按钮按下 `transform: none`。
 - 工作台（3D 与 2D 项目画布）：全页有效 `transition: all` 计数为 `0`；`[data-testid="tool-gesture-hint-pill"]` 为 `background-color, border-color, color, opacity`（`0.15s`）；`[data-testid="issue-fab"]` 正常动效下为 `background-color, border-color, color, translate, transform, opacity`（`0.3s`，验证 `:where(.sc-press)` 未覆盖显式工具类），减动效下收敛为 `background-color, border-color, color, opacity`；放大 2D 画布呼出 Minimap 后，`.viewportRect` 定位 `top: 0px; left: 0px`，过渡属性为 `transform`（`0.08s`），减动效下为 `none`；控制台页面错误为 `0`。
 - 验收结束后已还原测试账号主题并关闭 `agent-browser` 会话。
+
+---
+
+## 2026-12-06 PR-2 验收汇总（分支 `dev`，提交 `4ffa1ecab`，`Springy` 方案）
+
+### 变更范围（19 个前端源码文件 + 3 个测试文件）
+
+- 弹层动效令牌与遮罩进度样式：`apps/web/src/styles/motion-overlays.css`、`apps/web/src/styles/shadcn.css`
+- `shadcn/ui` 基础原语：`apps/web/src/components/shadcn/ui/{dialog-surface.ts,dialog.tsx,alert-dialog.tsx,sheet.tsx,popover.tsx,tooltip.tsx,select.tsx,dropdown-menu.tsx}`
+- 业务弹层包装与生命周期：`apps/web/src/components/ui/{Modal.tsx,Tooltip.tsx,TooltipPanel.tsx,DropdownMenu.tsx,OpenMenuSurface.tsx,DropdownFormPanel.tsx}`、`apps/web/src/components/shell/{ShellPopover.tsx,SidebarDrawer.tsx}`、`apps/web/src/components/CommandPalette.tsx`
+- 补充单元测试：`apps/web/src/components/ui/{Modal.test.tsx,Tooltip.test.tsx,DropdownMenu.test.tsx}`
+
+### 静态、审计与体积测量
+
+| 检查项                                                         | PR-1 基线                       | PR-2 实测结果                                 | 结论            |
+| -------------------------------------------------------------- | ------------------------------- | --------------------------------------------- | --------------- |
+| `pnpm --filter web typecheck`                                  | 退出码 0                        | 退出码 0                                      | 通过            |
+| `pnpm --filter web lint`（含 `check-tw-tokens`、4 项结构检查） | 退出码 0                        | 退出码 0（0 errors，触及文件 0 warnings）     | 通过            |
+| `pnpm lint:comments`                                           | 0 新增                          | 0 新增                                        | 通过            |
+| `@animate-ui/cli audit`（PR-2 触及文件）                       | —                               | 0 缺陷（全合成层 `opacity/transform/filter`） | 通过            |
+| `prettier --check` + `git diff --check`                        | 退出码 0                        | 退出码 0                                      | 通过            |
+| 主入口 JS（`dist/assets/index-*.js`）                          | `394.87 kB`（`127.98 kB` gzip） | `394.87 kB`（`127.98 kB` gzip）               | `+0.00 kB` gzip |
+| 主入口 CSS（`dist/assets/index-*.css`）                        | `205.18 kB`（`34.27 kB` gzip）  | `211.76 kB`（`34.98 kB` gzip）                | `+0.71 kB` gzip |
+| `pnpm --filter web size`（4 项预算）                           | 全部 OK                         | 全部 OK                                       | 通过            |
+
+### 单元测试（Vitest）
+
+- 14 个受影响测试文件共 115 个用例全部通过：`Modal.test.tsx`（14）、`decisionDialog.test.tsx`（19）、`Tooltip.test.tsx`（3）、`DropdownMenu.test.tsx`（5）、`dropdown-menu.test.tsx`（1）、`select.test.tsx`（1）、`ShellPopover.test.tsx`（9）、`DeferredPopup.test.tsx`（1）、`WorkbenchSettingsDialog.test.tsx`（20）、`HotkeyCheatSheet.test.tsx`（21）、`GuidePanel.test.tsx`（6）、`MaskRepairSheet.test.tsx`（6）、`TaskMatchesSheet.test.tsx`（1）、`SensorCalibrationSheet.test.tsx`（8）。
+
+### 真实浏览器验证（`agent-browser` 会话 `pr2-motion-verify`，服务 `http://localhost:3000`）
+
+- 冷启动 `/login`：懒加载弹层脚本（`TooltipPanel`、`ActionMenuPanel`、`DropdownFormPanel`、`CommandPalette`、`vendor-motion`）加载数 `0`，`:root` 读取 `--sc-duration-spring-pop: 390ms`、`--sc-duration-spring-dialog: 680ms`、`--sc-duration-overlay: 400ms`。
+- `ShellPopover`（通知 / 后台任务）：`transformOrigin: "0px 480px"`、`overscrollBehavior: "contain"`，入场 `opacity 180ms` + `transform/filter 390ms linear(...)`；Escape 退场保留 `data-ending-style` 与 `inert`、`pointerEvents: "none"` 跑完 `160ms` 后卸载并归还焦点；`Jobs` 浮层退场中途再次点击无缝重定目标回到打开态。
+- `AccountMenu` 与 `/projects` 行操作菜单：入场 `220ms`（`origin` 指向触发器，`overscroll: contain`），退场 `150ms` 并归还焦点。
+- `CommandPalette`（`surfaceRole="palette"`）：入场为平面缩放（`is3D: false`），聚焦搜索框；Escape 退场 `170ms`（含遮罩 `--sc-backdrop-progress: 1 -> 0`、`backdropFilter` 实时插值 `blur(1.30px)` 且遮罩 `opacity` 恒为 `1`），结束后卸载并归还焦点。
+- `Modal`（`WhatsNew` 与 `WorkbenchSettingsDialog`，`surfaceRole="modal"`）：入场 `opacity 340ms` 先行，`transform/filter 680ms linear(...)` 伴随真实 3D `matrix3d(...)` 俯仰落位，静息态 `filter: none`；关闭 `200ms` 加速退场、遮罩 `--sc-backdrop-progress` `400ms` 缓慢清场（`260ms` 采样仍处于退场且 `pointerEvents: "none"`），全部结束后卸载并归还焦点。
+- `FilterPanel` Popover、`Select`（项目数据管理）、`Sheet`（模型市场协议详情）：各自命中 `390ms/160ms`、`220ms/150ms` 与 `driver="pointer"` + `DRAWER_BACKDROP_CLASS`（无 `sc-dialog-backdrop` 冲突），键盘 Escape 关闭并归还焦点。
+- 2D 工作台相邻 `ToolDock` Tooltip：冷悬停后进入 300ms 预热窗口，直接移到相邻工具按钮在 `30ms` 内即时切换（`data-tooltip-instant=""`、`transitionDuration: 0s`、同时仅 1 个 tooltip 无重叠）；离开空白处播放完整 `150ms` 退场；冷却超过 `300ms` 后恢复 `390ms` `spring.pop` 入场。
+- 375px 移动端 `SidebarDrawer`：移除 `fixed` 冲突后由 `[data-slot="drawer-viewport"]` 统一承载定位，`left: 0, width: 320, height: 812`，内部切入通知子页 -> 返回导航 -> Escape 完整滑出卸载并归还焦点至汉堡按钮。
+- 减动效（`prefers-reduced-motion: reduce`）：Modal、CommandPalette、ShellPopover、AccountMenu 全部收敛为 `transitionProperty: "opacity"`（`0.15s`）、`transform: "none"`、`filter: "none"`，遮罩 `0.15s` 淡出。
+- 亮/暗主题视觉截屏复核通过（`ShellPopover`、`CommandPalette`、`Sheet`、亮色 `Modal`、375px 移动抽屉），控制台与页面报错均为 `0`。
