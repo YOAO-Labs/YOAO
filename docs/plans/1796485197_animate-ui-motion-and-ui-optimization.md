@@ -1,6 +1,6 @@
 # 使用 Animate UI 规范优化 Web 动效与 UI 规划
 
-状态：PR-1（`ca45fab24`）与 PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-3 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）与 PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-4 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
 
 ## 变更概览与架构判定
 
@@ -152,25 +152,24 @@ flowchart LR
 
 ### PR-3：共享控件、滑动指示器与合成层进度条
 
-- [ ] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌；与 `PR-2`、`PR-4` 互不冲突可并行。
-- [ ] **允许编辑文件**：见上方文件独占边界 `PR-3` 列表。
-- [ ] **单一核心变更**：
-  1. `shadcn/ui/tabs.tsx` 与 `PageTabs.tsx`：在 `TabsList` 内接入 `@ui-sdk/react/tabs` 的 `TabsIndicator`（基于 `--active-tab-*` 变量滑动，首次渲染 `data-activation-direction="none"` 禁止过渡避免初次飞入，`not([data-visible])` 隐藏，减动效即时跳转；保持垂直页签与 RTL 兼容）。
-  2. `shadcn/ui/toggle-group.tsx`：在 `SegmentedControl` 内接入 `SegmentedControlIndicator`（隔离层 `isolation: isolate`、指示器位于选项文字下层、选项文字 `relative z-1` 避免滑动遮字，遵循 `recipes/indicator.md`）。
-  3. `shadcn/ui/switch.tsx` 与 `switch-appearance.ts`：为滑块应用 Animate UI `spring.thumb` 的 CSS 曲线并添加 `motion-reduce:transition-none`。
-  4. `shadcn/ui/checkbox.tsx`：点击首帧立即响应背景填充变化（A5），对 `CheckIcon` / `MinusIcon` 应用 SVG `stroke-dashoffset` 描边绘入（`--sc-ease-draw`，减动效直接显现）。
-  5. 重构 `ui/ProgressBar.tsx`、`JobsBell.tsx`（`L194,366`）、`ConfidenceBar.tsx`（`L32`）、`TrainingDatasetCharts.tsx`（`L219,227`）：将 `transition-[width]` 替换为裁切容器内的 `transform: scaleX(...)` / `translateX(...)`（保留多段 `inProgressValue` + `aiValue` + `value` 正确叠层与百分比定位，遵循 A8、B9）。
-- [ ] **可见结果**：所有管理页页签与分段控件（如通知筛选、设置分组、模型市场、训练页签）切换时指示器顺滑滑动，键盘方向键与鼠标体验一致；开关与复选框交互即时且清晰；进度条更新全程运行在 GPU 合成层。
-- [ ] **验证（Unit / Static）**：
-  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
-  - [ ] 跑通 `form-controls.test.tsx`、`JobsBell.test.tsx`、`NotificationsPopover.test.tsx`；补测 Tabs/SegmentedControl 首次渲染无指示器位移动画、键盘切换更新选中态。
-  - [ ] 重跑 `@animate-ui/cli audit`，确认目标进度条文件的 `width(layout)` 告警清零。
-- [ ] **验证（Live 真实浏览器）**：
-  - [ ] 在独立 worktree 用 `agent-browser` 验收设置页/项目管理页 `PageTabs`、通知浮层 `SegmentedControl`、表单 `Switch`/`Checkbox`、任务队列 `ProgressBar` 与工作台 `ConfidenceBar`。
-  - [ ] 10% 慢放断言：指示器滑动过程中从不遮挡相邻标签文字；快速连续点击多个页签时指示器从当前位置平滑转向不跳回起点；`reducedMotion: "reduce"` 下指示器瞬时切换无滑动。
-- [ ] **验证（Perf / Bundle）**：
-  - [ ] 对比 trunk 基线：`pnpm --filter web size` 增幅 <= 2 KB gzip；高频进度刷新场景（模拟 10Hz 进度更新）Layout 阶段耗时为 0ms 增量。
-- [ ] **操作者 UI 复审**：合并前由操作者复核页签与分段滑动效果及复选框绘入节奏。
+- [x] **依赖**：依赖 `PR-1` 提供的 `--sc-motion-*` 令牌；与 `PR-2`、`PR-4` 互不冲突可并行。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-3` 列表（新增 `apps/web/src/styles/motion-controls.css` 并由 `shadcn.css` 引入）。
+- [x] **单一核心变更（操作者选定 `Springy` 方案 + 视觉细化）**：
+  1. `shadcn/ui/tabs.tsx`、`shadcn.css` 与 `motion-controls.css`：在 `TabsList`（含 `PageTabsList`）内接入 `@ui-sdk/react/tabs` 的 `TabsIndicator`，采用 `430ms` `spring.thumb` 曲线与 `data-activation-direction="none"` 首帧零位移；横向指示条以 `::after` 渲染 `50%` 固定比例居中圆角底线（支持单行与 `flex-wrap` 换行），垂直指示条以 `::after` 渲染 `1em` 与字高齐平的垂直居中圆角竖条；自动避让 `.border-0` 胶囊型 `TabsList`（如 `SettingsFieldControl`）；`TabsPanel` 仅在非首帧方向切换时触发 `260ms` 轻量方向位移并采用 `backwards` 填充避免残留 `transform` 包含块。
+  2. `shadcn/ui/toggle-group.tsx`：升级为 Animate UI Highlight 紧凑胶囊造型（`rounded-[18px] border border-border bg-card p-0.5`，单行呈全圆角胶囊、多行网格保持同心圆角；选项 `h-7 px-2.5 rounded-full` 仅点击跟随），接入 `SegmentedControlIndicator`（`isolation: isolate`、`z-index: 0` 位于文字下层、双 rAF `data-indicator-ready` 抑制首次飞入、点击按压 `var(--sc-scale-press)`、`430ms` `spring.thumb` 弹性跟随）。
+  3. `shadcn/ui/switch-appearance.ts` 与 `motion-controls.css`：同步覆盖 `shadcn/ui/switch.tsx` 与 `WorkbenchSwitch.tsx`，滑块采用 `430ms` `spring.thumb` 曲线，按压时 `default`（16px -> 20px）/ `sm`（12px -> 15px）液态拉伸并锚定轨道边缘、整体按压 `scale(0.96)`，兼容 RTL 与减动效瞬时切换。
+  4. `shadcn/ui/checkbox.tsx`：补齐半选态 `data-indeterminate` 填充，点击首帧立即响应背景填色（A5），依托 `@ui-sdk/core` 原生 `data-starting-style` / `data-ending-style`（仅用户交互变更后触发，首屏挂载零误播）实现 `430ms` `spring.checkPop` 模糊弹入与 `120ms` 利落退场。
+  5. 重构 `ui/ProgressBar.tsx`、`JobsBell.tsx`（`L180-196`、`L363-376`）、`ConfidenceBar.tsx`、`TrainingDatasetCharts.tsx`（`L215-248`）：全部消除 `transition-[width]`，统一通过 `.sc-progress-fill` / `.sc-progress-indicator` 在裁切容器内使用 GPU `scaleX(...)` / `translateX(...)` 与 `430ms` `spring.thumb` 驱动（保留多段 `inProgressValue` + `aiValue` + `value` 与训练/验证堆叠柱状图精准对齐）。
+- [x] **可见结果**：所有管理页页签与工作台垂直设置页签均呈现居中比例/字高指示条与弹性跟手滑动；通知筛选、任务筛选、概览统计窗口等分段器统一为紧凑全圆角胶囊滑块；开关按压拉伸与复选框弹跳即时清晰；全站目标进度条全程运行在 GPU 合成层。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm lint:comments`、`prettier --check`、`git diff --check` 全部通过。
+  - [x] 7 个受影响 Vitest 测试文件共 87 用例全部通过（含新增的 `form-controls.test.tsx` Tabs/SegmentedControl 首帧抑制与键盘切换用例，以及 `ProgressBar.test.tsx` 合成层 `scaleX` 叠层与边界裁剪用例）。
+  - [x] 重跑 `@animate-ui/cli audit`，目标进度条文件 `width(layout)` 与 `no-reduced-motion` 告警全部清零。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在命名 `agent-browser` 会话 `pr3-live-verify` 中实测 `/overview`（`ProgressBar`、`NotificationsPopover` 2 行同心圆角 `SegmentedControl`、`JobsBell` 单行胶囊 `SegmentedControl`）、`/model-market`（`PageTabsList` 横向 50% 居中指示条与中途快速重定目标）、2D 工作台 `WorkbenchSettingsDialog`（垂直 `13px` 字高指示条、`Switch` 实机按压拉伸 `20px` 不越界、`SettingsFieldControl` 胶囊页签自动隐藏下划线）与 `prefers-reduced-motion: reduce`（指示条/滑块/进度条全部 `transition: none`），控制台报错 `0`。
+- [x] **验证（Perf / Bundle）**：
+  - [x] 对比 PR-2 生产构建与 `pnpm --filter web size`：主包 JS `394.87 kB`（`127.98 kB` gzip，增量 `+0.00 kB` gzip），主包 CSS `211.76 kB -> 220.31 kB`（`+1.22 kB` gzip，低于 `<= 2 KB gzip` 阈值），4 项预算全部通过；10 次连续 `scaleX` 进度步进耗时 `0.1ms`、零布局重排。
+- [x] **操作者 UI 复审**：操作者经 `/variant` 实机微调并选定 `Springy` 方案后已确认提交（`f0d784d8b`）。
 
 ---
 

@@ -84,3 +84,38 @@
 - 375px 移动端 `SidebarDrawer`：移除 `fixed` 冲突后由 `[data-slot="drawer-viewport"]` 统一承载定位，`left: 0, width: 320, height: 812`，内部切入通知子页 -> 返回导航 -> Escape 完整滑出卸载并归还焦点至汉堡按钮。
 - 减动效（`prefers-reduced-motion: reduce`）：Modal、CommandPalette、ShellPopover、AccountMenu 全部收敛为 `transitionProperty: "opacity"`（`0.15s`）、`transform: "none"`、`filter: "none"`，遮罩 `0.15s` 淡出。
 - 亮/暗主题视觉截屏复核通过（`ShellPopover`、`CommandPalette`、`Sheet`、亮色 `Modal`、375px 移动抽屉），控制台与页面报错均为 `0`。
+
+---
+
+## 2026-12-07 PR-3 验收汇总（分支 `dev`，提交 `f0d784d8b`，`Springy` 方案）
+
+### 变更范围（10 个前端源码文件 + 2 个测试文件）
+
+- 控件动效令牌与样式：`apps/web/src/styles/motion-controls.css`、`apps/web/src/styles/shadcn.css`
+- `shadcn/ui` 共享控件：`apps/web/src/components/shadcn/ui/{tabs.tsx,toggle-group.tsx,switch-appearance.ts,checkbox.tsx}`
+- GPU 合成层进度条重构：`apps/web/src/components/ui/ProgressBar.tsx`、`apps/web/src/components/shell/JobsBell.tsx`、`apps/web/src/pages/Workbench/shell/selectionCard/ConfidenceBar.tsx`、`apps/web/src/pages/Projects/TrainingDatasetCharts.tsx`
+- 单元测试：`apps/web/src/components/shadcn/ui/form-controls.test.tsx`、`apps/web/src/components/ui/ProgressBar.test.tsx`
+
+### 静态、审计与体积测量
+
+| 检查项                                                         | PR-2 基线                       | PR-3 实测结果                                  | 结论            |
+| -------------------------------------------------------------- | ------------------------------- | ---------------------------------------------- | --------------- |
+| `pnpm --filter web typecheck`                                  | 退出码 0                        | 退出码 0                                       | 通过            |
+| `pnpm --filter web lint`（含 `check-tw-tokens`、4 项结构检查） | 退出码 0                        | 退出码 0（0 errors，触及文件 0 warnings）      | 通过            |
+| `pnpm lint:comments`                                           | 0 新增                          | 0 新增                                         | 通过            |
+| `@animate-ui/cli audit`（目标 4 个进度条文件）                 | 6 处 `width(layout)`            | 0 处 `width(layout)`、0 处 `no-reduced-motion` | 清零            |
+| `prettier --check` + `git diff --check`                        | 退出码 0                        | 退出码 0                                       | 通过            |
+| 主入口 JS（`dist/assets/index-*.js`）                          | `394.87 kB`（`127.98 kB` gzip） | `394.87 kB`（`127.98 kB` gzip）                | `+0.00 kB` gzip |
+| 主入口 CSS（`dist/assets/index-*.css`）                        | `211.76 kB`（`34.98 kB` gzip）  | `220.31 kB`（`36.20 kB` gzip）                 | `+1.22 kB` gzip |
+| `pnpm --filter web size`（4 项预算）                           | 全部 OK                         | 全部 OK                                        | 通过            |
+
+### 单元测试（Vitest）
+
+- 7 个受影响测试文件共 87 个用例全部通过：`form-controls.test.tsx`（5）、`ProgressBar.test.tsx`（2）、`JobsBell.test.tsx`（27）、`NotificationsPopover.test.tsx`（9）、`TrainingDatasetCharts.test.tsx`（3）、`WorkbenchSettingsDialog.test.tsx`（20）、`HotkeyCheatSheet.test.tsx`（21）。
+
+### 真实浏览器验证（`agent-browser` 会话 `pr3-live-verify`，服务 `http://localhost:3000`）
+
+- `/overview`：项目列表 `ProgressBar` 全部采用 `transform: scaleX(...)`（`transitionProperty: "transform"`, `0.43s`, `width: ""`），10 次连续 `scaleX` 更新耗时 `0.1ms`、无布局属性变更；`NotificationsPopover` 8 项双行网格分段器保持 `borderRadius: 18px` 同心圆角，跨行点击「导出」对齐误差 `0px`（`zIndex: 0 < 1` 不遮字）；`JobsBell` 单行分段器高 `34px` 全圆角胶囊，点击「进行中」对齐误差 `0px`；概览页「近 7 天 / 近 30 天」与「关键变更 / 全部事件」同步升级。
+- `/model-market`：`PageTabsList` 首帧 `data-activation-direction="none"`、`transitionProperty: "none"`，横向 `::after` 居中宽 `46px / 92px`（精确 `50%`、`borderRadius: 9999px`），`zIndex: 0 < 1`；点击第 3 项并在 `120ms`（`translate3d(161.182px, 33.5px, 0)`）中途快速改点第 2 项平滑转向 `direction: "left"`，落点对齐误差 `0px`。
+- 2D 工作台 `WorkbenchSettingsDialog`：垂直页签指示条首帧 `direction: "none"`，`::after` 高 `13px`（与工作台 `text-sm` 字高一致）、宽 `2.5px` 圆角竖条，切换「标注显示」后 `direction: "down"` 且对齐误差 `0px`；内容区 `SettingsFieldControl`（`.border-0` 胶囊页签）自动隐藏下划线（`display: "none"`）；`Switch` 真实按住（`mouse down`）触发 `matrix(0.96, 0, 0, 0.96, 0, 0)` 与滑块液态拉长 `20px` 且完全位于轨道内（`insideTrack: true`）。
+- 减动效（`prefers-reduced-motion: reduce`）：垂直 `TabsIndicator`、`SegmentedControlIndicator`、`SwitchThumb`、`ProgressBar` 全部收敛为 `transitionProperty: "none"`，控制台报错为 `0`。
