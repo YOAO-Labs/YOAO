@@ -47,7 +47,7 @@ export function ShellPopover({
         aria-label={label}
         data-shell-popover={id}
         initialFocus="content"
-        className="z-notification flex h-[min(480px,var(--available-height))] w-[min(420px,var(--available-width))] min-w-0 flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg outline-none"
+        className="z-notification flex h-[min(480px,var(--available-height))] w-[min(420px,var(--available-width))] min-w-0 origin-(--transform-origin) flex-col overflow-hidden overscroll-contain rounded-md border border-border bg-popover text-popover-foreground shadow-lg outline-none sc-popover-surface"
       >
         {children}
       </PopoverContent>

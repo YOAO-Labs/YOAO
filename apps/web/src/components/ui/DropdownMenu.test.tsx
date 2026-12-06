@@ -1,7 +1,22 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DropdownMenu, type DropdownItem } from "./DropdownMenu";
+
+function createPendingAnimation(duration = 250) {
+  let resolve!: () => void;
+  const finished = new Promise<void>((res) => {
+    resolve = res;
+  });
+  const animation = {
+    finished,
+    timeline: null,
+    effect: { getComputedTiming: () => ({ endTime: duration, localTime: 0 }) },
+    cancel: vi.fn(),
+    finish: vi.fn(),
+  } as unknown as Animation;
+  return { animation, resolve };
+}
 
 const items: DropdownItem[] = [
   { id: "one", label: "One" },
@@ -103,5 +118,51 @@ describe("DropdownMenu", () => {
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it("keeps the menu mounted through exit animation, returns focus, and retargets cleanly if reopened mid-exit", async () => {
+    const user = userEvent.setup();
+    render(<Actions />);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu");
+    const firstExit = createPendingAnimation(250);
+    const originalGetAnimations = menu.getAnimations;
+    menu.getAnimations = () => [firstExit.animation];
+
+    try {
+      await user.keyboard("{Escape}");
+      expect(trigger).toHaveFocus();
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(menu).toBeInTheDocument();
+      expect(menu).toHaveAttribute("data-ending-style", "");
+      expect(menu).toHaveAttribute("inert", "");
+
+      await user.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("menu")).toBe(menu);
+
+      await act(async () => {
+        firstExit.resolve();
+        await firstExit.animation.finished;
+      });
+      expect(screen.getByRole("menu")).toBe(menu);
+
+      const secondExit = createPendingAnimation(250);
+      menu.getAnimations = () => [secondExit.animation];
+      await user.keyboard("{Escape}");
+      expect(trigger).toHaveFocus();
+      expect(menu).toHaveAttribute("data-ending-style", "");
+
+      await act(async () => {
+        secondExit.resolve();
+        await secondExit.animation.finished;
+      });
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(trigger).toHaveFocus();
+    } finally {
+      menu.getAnimations = originalGetAnimations;
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useRef, type ReactNode, type RefObject } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/shadcn/ui/dialog";
+import type { DialogSurfaceRole } from "@/components/shadcn/ui/dialog-surface";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 import { useElementStyle } from "./useElementStyle";
@@ -8,6 +9,8 @@ import { useElementStyle } from "./useElementStyle";
 interface ModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  surfaceRole?: DialogSurfaceRole;
   title?: ReactNode;
   width?: number;
   backdropBlur?: boolean;
@@ -23,6 +26,8 @@ interface ModalProps {
 export function Modal({
   open,
   onClose,
+  onOpenChangeComplete,
+  surfaceRole = "modal",
   title,
   width = 560,
   backdropBlur = true,
@@ -42,6 +47,7 @@ export function Modal({
     <Dialog
       open={open}
       container={portalContainer}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(next, details) => {
         if (next) return;
         if (details.reason === "escape-key" && stopEscapePropagation) {
@@ -63,6 +69,7 @@ export function Modal({
       <DialogContent
         ref={contentRef}
         showCloseButton={false}
+        surfaceRole={surfaceRole}
         initialFocus={initialFocusRef && (() => initialFocusRef.current)}
         finalFocus={returnFocusRef && (() => returnFocusRef.current)}
         overlayProps={{

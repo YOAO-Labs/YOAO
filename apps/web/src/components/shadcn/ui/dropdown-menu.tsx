@@ -18,7 +18,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const PANEL =
-  "z-dropdown max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-hidden";
+  "z-dropdown max-h-(--available-height) min-w-32 origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-hidden sc-menu-surface";
 const ITEM =
   "relative flex w-full cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-disabled:opacity-50 [&_svg]:shrink-0";
 

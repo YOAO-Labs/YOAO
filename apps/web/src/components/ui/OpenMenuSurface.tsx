@@ -1,21 +1,47 @@
-import { useLayoutEffect, useRef, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { DropdownMenu, DropdownMenuContent } from "@/components/shadcn/ui/dropdown-menu";
 
 type Props = ComponentProps<typeof DropdownMenuContent> & {
   trigger: HTMLElement | null;
+  open?: boolean;
   onClose: () => void;
+  onCloseComplete?: () => void;
+  onMountedChange?: (mounted: boolean) => void;
   initialFocus?: "first" | "last";
 };
 
 export function OpenMenuSurface({
   trigger,
   anchor,
+  open,
   onClose,
+  onCloseComplete,
+  onMountedChange,
   initialFocus = "first",
   ...props
 }: Props) {
+  const [selfOpen, setSelfOpen] = useState(true);
+  const controlled = open !== undefined;
+  const isOpen = controlled ? open : selfOpen;
   const panel = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(isOpen);
+
   useLayoutEffect(() => {
+    onMountedChange?.(true);
+    return () => onMountedChange?.(false);
+  }, [onMountedChange]);
+
+  useEffect(() => {
+    if (isOpen) {
+      wasOpen.current = true;
+    } else if (!wasOpen.current) {
+      if (!controlled) onClose();
+      onCloseComplete?.();
+    }
+  }, [controlled, isOpen, onClose, onCloseComplete]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
     const node = panel.current;
     if (!node) return;
     const items = node.querySelectorAll<HTMLElement>(
@@ -27,11 +53,11 @@ export function OpenMenuSurface({
         : (node.querySelector<HTMLElement>('[data-active]:not([aria-disabled="true"])') ??
           items[0]);
     (target ?? node).focus({ preventScroll: true });
-  }, [initialFocus]);
+  }, [initialFocus, isOpen]);
 
   return (
     <DropdownMenu
-      open
+      open={isOpen}
       modal={false}
       onOpenChange={(next, details) => {
         if (next) return;
@@ -58,7 +84,13 @@ export function OpenMenuSurface({
         ) {
           trigger?.focus({ preventScroll: true });
         }
-        onClose();
+        if (controlled) onClose();
+        else setSelfOpen(false);
+      }}
+      onOpenChangeComplete={(next) => {
+        if (next) return;
+        if (!controlled) onClose();
+        onCloseComplete?.();
       }}
     >
       <DropdownMenuContent

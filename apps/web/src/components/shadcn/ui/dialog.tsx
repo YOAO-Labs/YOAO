@@ -12,7 +12,7 @@ import {
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/shadcn/ui/button";
-import { dialogContainer, DIALOG_BACKDROP_CLASS } from "./dialog-surface";
+import { dialogContainer, DIALOG_BACKDROP_CLASS, type DialogSurfaceRole } from "./dialog-surface";
 
 function Dialog({ container, ...props }: ComponentProps<typeof DialogRoot>) {
   return <DialogRoot container={dialogContainer(container)} {...props} />;
@@ -22,24 +22,28 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  surfaceRole = "modal",
   overlayProps,
   ...props
 }: ComponentProps<typeof Content> & {
   className?: string;
   children?: ReactNode;
   showCloseButton?: boolean;
+  surfaceRole?: DialogSurfaceRole;
   overlayProps?: ComponentProps<"div"> & { [key: `data-${string}`]: string };
 }) {
   return (
     <>
       <DialogBackdrop
         {...overlayProps}
+        data-surface-role={surfaceRole}
         className={cn(DIALOG_BACKDROP_CLASS, overlayProps?.className)}
       />
       <Content
         data-modal=""
+        data-surface-role={surfaceRole}
         className={cn(
-          "fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg outline-none motion-safe:transition-[opacity,scale] motion-safe:duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-safe:data-starting-style:scale-95 motion-safe:data-ending-style:scale-95 sm:max-w-lg",
+          "fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg outline-none sc-dialog-surface sm:max-w-lg",
           className,
         )}
         {...props}

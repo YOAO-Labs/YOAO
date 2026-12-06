@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Modal } from "./Modal";
 import { useRef, useState } from "react";
 import userEvent from "@testing-library/user-event";
@@ -83,6 +83,41 @@ describe("<Modal />", () => {
     expect(screen.getByTestId("modal-overlay")).not.toHaveClass("backdrop-blur-overlay");
     expect(screen.getByTestId("modal-overlay")).toHaveClass("bg-black/40");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("propagates surfaceRole to both dialog and backdrop and invokes onOpenChangeComplete on close", async () => {
+    const onComplete = vi.fn();
+    const { rerender } = render(
+      <Modal
+        open
+        surfaceRole="palette"
+        onClose={() => {}}
+        onOpenChangeComplete={onComplete}
+        title="快捷搜索"
+      >
+        <p>palette</p>
+      </Modal>,
+    );
+    expect(screen.getByRole("dialog", { name: "快捷搜索" })).toHaveAttribute(
+      "data-surface-role",
+      "palette",
+    );
+    expect(screen.getByTestId("modal-overlay")).toHaveAttribute("data-surface-role", "palette");
+
+    await act(async () => {
+      rerender(
+        <Modal
+          open={false}
+          surfaceRole="palette"
+          onClose={() => {}}
+          onOpenChangeComplete={onComplete}
+          title="快捷搜索"
+        >
+          <p>palette</p>
+        </Modal>,
+      );
+    });
+    expect(onComplete).toHaveBeenCalledWith(false);
   });
 
   it("点击内容不触发 onClose", () => {

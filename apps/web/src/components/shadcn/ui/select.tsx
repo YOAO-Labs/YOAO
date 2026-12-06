@@ -53,7 +53,7 @@ export function Select<T extends string>({
       <SelectContent
         render={<ScrollArea />}
         alignItemWithTrigger
-        className="z-dropdown max-h-(--available-height) min-w-[max(8rem,var(--anchor-width))] origin-(--transform-origin) overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-95 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0"
+        className="z-dropdown max-h-(--available-height) min-w-[max(8rem,var(--anchor-width))] origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md sc-menu-surface"
       >
         {items.map((item) => (
           <SelectItem

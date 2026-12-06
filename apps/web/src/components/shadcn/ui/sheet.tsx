@@ -11,10 +11,18 @@ import {
 } from "@ui-sdk/react/drawer";
 
 import { cn } from "@/lib/utils";
-import { dialogContainer, DIALOG_BACKDROP_CLASS } from "./dialog-surface";
+import { dialogContainer, DRAWER_BACKDROP_CLASS, SHEET_PHYSICS } from "./dialog-surface";
 
-function Sheet({ container, side = "right", ...props }: ComponentProps<typeof Drawer>) {
-  return <Drawer container={dialogContainer(container)} side={side} driver="pointer" {...props} />;
+function Sheet({ container, side = "right", physics, ...props }: ComponentProps<typeof Drawer>) {
+  return (
+    <Drawer
+      container={dialogContainer(container)}
+      side={side}
+      driver="pointer"
+      physics={physics ?? SHEET_PHYSICS}
+      {...props}
+    />
+  );
 }
 
 function SheetContent({
@@ -33,7 +41,7 @@ function SheetContent({
 }) {
   return (
     <>
-      <DrawerBackdrop className={DIALOG_BACKDROP_CLASS} />
+      <DrawerBackdrop className={DRAWER_BACKDROP_CLASS} />
       <DrawerContent
         data-modal=""
         data-drawer-no-drag=""

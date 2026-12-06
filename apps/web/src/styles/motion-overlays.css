@@ -1,0 +1,320 @@
+@property --sc-backdrop-progress {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+:root {
+  --sc-spring-pop: linear(
+    0,
+    0.0339,
+    0.1177,
+    0.2297,
+    0.3533,
+    0.4769,
+    0.5926,
+    0.6957,
+    0.7838,
+    0.8564,
+    0.9139,
+    0.9578,
+    0.9898,
+    1.0118,
+    1.0257,
+    1.0334,
+    1.0364,
+    1.0361,
+    1.0336,
+    1.0298,
+    1.0254,
+    1.0208,
+    1.0165,
+    1.0125,
+    1.0091,
+    1.0062,
+    1.0039,
+    1.0021,
+    1
+  );
+  --sc-duration-spring-pop: 390ms;
+  --sc-spring-dialog: linear(
+    0,
+    0.0362,
+    0.1194,
+    0.2227,
+    0.3302,
+    0.4328,
+    0.5261,
+    0.6081,
+    0.6786,
+    0.7382,
+    0.7879,
+    0.8289,
+    0.8625,
+    0.8899,
+    0.9121,
+    0.9299,
+    0.9443,
+    0.9558,
+    0.9649,
+    0.9722,
+    0.9781,
+    0.9827,
+    0.9863,
+    0.9892,
+    0.9915,
+    0.9933,
+    0.9947,
+    0.9958,
+    1
+  );
+  --sc-duration-spring-dialog: 680ms;
+  --sc-duration-dialog-fade: 340ms;
+  --sc-duration-pop-fade: 180ms;
+  --sc-duration-pop-exit: 160ms;
+  --sc-duration-tooltip-exit: 150ms;
+  --sc-duration-menu-exit: 150ms;
+  --sc-duration-palette-exit: 170ms;
+  --sc-scale-popover: 0.8;
+  --sc-scale-tooltip: 0.7;
+  --sc-scale-menu: 0.9;
+  --sc-scale-dialog: 0.84;
+  --sc-blur-surface: 4px;
+  --sc-blur-popup: 2px;
+}
+
+@layer utilities {
+  .sc-dialog-backdrop[data-slot] {
+    --sc-backdrop-progress: 1;
+    --sc-backdrop-tint: rgb(0 0 0 / 50%);
+    background-color: color-mix(
+      in srgb,
+      var(--sc-backdrop-tint) calc(var(--sc-backdrop-progress) * 100%),
+      transparent
+    );
+    transition-property: --sc-backdrop-progress;
+    transition-duration: var(--sc-duration-overlay);
+    transition-timing-function: var(--sc-ease-soft);
+  }
+
+  .sc-dialog-backdrop[data-slot].bg-black\/40 {
+    --sc-backdrop-tint: rgb(0 0 0 / 40%);
+  }
+
+  .sc-dialog-backdrop[data-slot].bg-black\/25 {
+    --sc-backdrop-tint: rgb(0 0 0 / 25%);
+  }
+
+  .sc-dialog-backdrop[data-slot].backdrop-blur-overlay {
+    -webkit-backdrop-filter: blur(calc(var(--sc-overlay-blur) * var(--sc-backdrop-progress)));
+    backdrop-filter: blur(calc(var(--sc-overlay-blur) * var(--sc-backdrop-progress)));
+  }
+
+  .sc-dialog-backdrop[data-slot][data-starting-style],
+  .sc-dialog-backdrop[data-slot][data-ending-style] {
+    --sc-backdrop-progress: 0;
+  }
+
+  .sc-dialog-backdrop[data-slot][data-ending-style] {
+    pointer-events: none;
+  }
+
+  .sc-dialog-backdrop[data-slot][data-surface-role="palette"] {
+    transition-duration: var(--sc-duration-menu);
+  }
+
+  .sc-dialog-backdrop[data-slot][data-surface-role="palette"][data-ending-style] {
+    transition-duration: var(--sc-duration-palette-exit);
+    transition-timing-function: var(--sc-ease-out);
+  }
+
+  .sc-dialog-surface {
+    opacity: 1;
+    filter: none;
+    transform: perspective(500px) rotateX(0deg) scale(1);
+    transition-property: opacity, transform, filter;
+    transition-duration:
+      var(--sc-duration-dialog-fade), var(--sc-duration-spring-dialog),
+      var(--sc-duration-spring-dialog);
+    transition-timing-function:
+      var(--sc-ease-soft), var(--sc-spring-dialog), var(--sc-spring-dialog);
+  }
+
+  .sc-dialog-surface[data-starting-style],
+  .sc-dialog-surface[data-ending-style] {
+    opacity: 0;
+    filter: blur(var(--sc-blur-surface));
+    transform: perspective(500px) rotateX(-16deg) scale(var(--sc-scale-dialog));
+  }
+
+  .sc-dialog-surface[data-ending-style] {
+    pointer-events: none;
+    transition-duration: var(--sc-duration-dismiss);
+    transition-timing-function: var(--sc-ease-away);
+  }
+
+  .sc-dialog-surface[data-surface-role="palette"] {
+    transform: scale(1);
+    transition-duration: var(--sc-duration-menu);
+    transition-timing-function: var(--sc-ease-soft);
+  }
+
+  .sc-dialog-surface[data-surface-role="palette"][data-starting-style],
+  .sc-dialog-surface[data-surface-role="palette"][data-ending-style] {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(var(--sc-scale-menu));
+  }
+
+  .sc-dialog-surface[data-surface-role="palette"][data-ending-style] {
+    pointer-events: none;
+    transition-duration: var(--sc-duration-palette-exit);
+    transition-timing-function: var(--sc-ease-out);
+  }
+
+  .sc-popover-surface:not([data-workbench-context-toolbar]),
+  :where([data-slot="popover-content"]:not([data-workbench-context-toolbar])) {
+    transform-origin: var(--transform-origin);
+    opacity: 1;
+    filter: none;
+    transform: scale(1);
+    transition-property: opacity, transform, filter;
+    transition-duration:
+      var(--sc-duration-pop-fade), var(--sc-duration-spring-pop), var(--sc-duration-spring-pop);
+    transition-timing-function: var(--sc-ease-out), var(--sc-spring-pop), var(--sc-spring-pop);
+  }
+
+  .sc-popover-surface:not([data-workbench-context-toolbar])[data-starting-style],
+  .sc-popover-surface:not([data-workbench-context-toolbar])[data-ending-style],
+  :where([data-slot="popover-content"]:not([data-workbench-context-toolbar]))[data-starting-style],
+  :where([data-slot="popover-content"]:not([data-workbench-context-toolbar]))[data-ending-style] {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(var(--sc-scale-popover));
+  }
+
+  .sc-popover-surface:not([data-workbench-context-toolbar])[data-ending-style],
+  :where([data-slot="popover-content"]:not([data-workbench-context-toolbar]))[data-ending-style] {
+    pointer-events: none;
+    transition-duration: var(--sc-duration-pop-exit);
+    transition-timing-function: var(--sc-ease-out);
+  }
+
+  .sc-tooltip-surface,
+  :where([data-slot="tooltip-content"]) {
+    transform-origin: var(--transform-origin);
+    opacity: 1;
+    filter: none;
+    transform: scale(1);
+    transition-property: opacity, transform, filter;
+    transition-duration:
+      var(--sc-duration-pop-fade), var(--sc-duration-spring-pop), var(--sc-duration-spring-pop);
+    transition-timing-function: var(--sc-ease-out), var(--sc-spring-pop), var(--sc-spring-pop);
+  }
+
+  .sc-tooltip-surface:not([data-instant], [data-tooltip-instant])[data-starting-style],
+  :where([data-slot="tooltip-content"]):not(
+      [data-instant],
+      [data-tooltip-instant]
+    )[data-starting-style] {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(var(--sc-scale-tooltip));
+  }
+
+  .sc-tooltip-surface[data-ending-style],
+  :where([data-slot="tooltip-content"])[data-ending-style] {
+    pointer-events: none;
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(var(--sc-scale-tooltip));
+    transition-duration: var(--sc-duration-tooltip-exit);
+    transition-timing-function: var(--sc-ease-out);
+  }
+
+  .sc-tooltip-surface:is([data-instant], [data-tooltip-instant]),
+  :where([data-slot="tooltip-content"]):is([data-instant], [data-tooltip-instant]) {
+    transition-duration: 0ms;
+  }
+
+  .sc-menu-surface,
+  :where([data-slot="menu-content"], [data-slot="select-content"]) {
+    transform-origin: var(--transform-origin);
+    overscroll-behavior: contain;
+    opacity: 1;
+    filter: none;
+    transform: scale(1);
+    transition-property: opacity, transform, filter;
+    transition-duration: var(--sc-duration-menu);
+    transition-timing-function: var(--sc-ease-soft);
+  }
+
+  .sc-menu-surface[data-starting-style],
+  .sc-menu-surface[data-ending-style],
+  :where([data-slot="menu-content"], [data-slot="select-content"])[data-starting-style],
+  :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+    opacity: 0;
+    filter: blur(var(--sc-blur-popup));
+    transform: scale(var(--sc-scale-menu));
+  }
+
+  .sc-menu-surface[data-ending-style],
+  :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+    pointer-events: none;
+    transition-duration: var(--sc-duration-menu-exit);
+    transition-timing-function: var(--sc-ease-out);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sc-dialog-backdrop[data-slot] {
+      transition-duration: var(--sc-duration-swap);
+      transition-timing-function: var(--sc-ease-out);
+    }
+
+    .sc-dialog-surface,
+    .sc-dialog-surface[data-surface-role="palette"],
+    .sc-popover-surface:not([data-workbench-context-toolbar]),
+    :where([data-slot="popover-content"]:not([data-workbench-context-toolbar])),
+    .sc-tooltip-surface,
+    :where([data-slot="tooltip-content"]),
+    .sc-menu-surface,
+    :where([data-slot="menu-content"], [data-slot="select-content"]) {
+      filter: none;
+      transform: none;
+      transition-property: opacity;
+      transition-duration: var(--sc-duration-swap);
+      transition-timing-function: var(--sc-ease-out);
+    }
+
+    .sc-dialog-surface[data-starting-style],
+    .sc-dialog-surface[data-ending-style],
+    .sc-dialog-surface[data-surface-role="palette"][data-starting-style],
+    .sc-dialog-surface[data-surface-role="palette"][data-ending-style],
+    .sc-popover-surface:not([data-workbench-context-toolbar])[data-starting-style],
+    .sc-popover-surface:not([data-workbench-context-toolbar])[data-ending-style],
+    :where(
+      [data-slot="popover-content"]:not([data-workbench-context-toolbar])
+    )[data-starting-style],
+    :where([data-slot="popover-content"]:not([data-workbench-context-toolbar]))[data-ending-style],
+    .sc-tooltip-surface:not([data-instant], [data-tooltip-instant])[data-starting-style],
+    :where([data-slot="tooltip-content"]):not(
+        [data-instant],
+        [data-tooltip-instant]
+      )[data-starting-style],
+    .sc-tooltip-surface[data-ending-style],
+    :where([data-slot="tooltip-content"])[data-ending-style],
+    .sc-menu-surface[data-starting-style],
+    .sc-menu-surface[data-ending-style],
+    :where([data-slot="menu-content"], [data-slot="select-content"])[data-starting-style],
+    :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+      opacity: 0;
+      filter: none;
+      transform: none;
+    }
+
+    .sc-tooltip-surface:is([data-instant], [data-tooltip-instant]),
+    :where([data-slot="tooltip-content"]):is([data-instant], [data-tooltip-instant]) {
+      transition-duration: 0ms;
+    }
+  }
+}

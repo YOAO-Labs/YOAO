@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { PopoverClose } from "@ui-sdk/react/popover";
-import { useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Popover, PopoverContent } from "@/components/shadcn/ui/popover";
 import { cn } from "@/lib/utils";
 import type { DropdownItem } from "./DropdownMenu";
@@ -13,7 +13,10 @@ interface Props {
   anchor: HTMLElement | null;
   align?: "start" | "end";
   className?: string;
+  open?: boolean;
   onClose: () => void;
+  onCloseComplete?: () => void;
+  onMountedChange?: (mounted: boolean) => void;
   content?: (ctx: { close: () => void; Close: typeof PopoverClose }) => ReactNode;
   items?: DropdownItem[];
   footer?: ReactNode;
@@ -26,19 +29,47 @@ export default function DropdownFormPanel({
   anchor,
   align = "end",
   className,
+  open,
   onClose,
+  onCloseComplete,
+  onMountedChange,
   content,
   items,
   footer,
 }: Props) {
+  const [selfOpen, setSelfOpen] = useState(true);
+  const controlled = open !== undefined;
+  const isOpen = controlled ? open : selfOpen;
   const panel = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(isOpen);
+
+  useLayoutEffect(() => {
+    onMountedChange?.(true);
+    return () => onMountedChange?.(false);
+  }, [onMountedChange]);
+
+  useEffect(() => {
+    if (isOpen) {
+      wasOpen.current = true;
+    } else if (!wasOpen.current) {
+      if (!controlled) onClose();
+      onCloseComplete?.();
+    }
+  }, [controlled, isOpen, onClose, onCloseComplete]);
+
+  const requestClose = () => {
+    if (controlled) onClose();
+    else setSelfOpen(false);
+  };
+
   const close = () => {
     if (panel.current?.contains(document.activeElement)) anchor?.focus({ preventScroll: true });
-    onClose();
+    requestClose();
   };
+
   return (
     <Popover
-      open
+      open={isOpen}
       modal={false}
       onOpenChange={(next, details) => {
         if (next) return;
@@ -57,7 +88,12 @@ export default function DropdownFormPanel({
           return;
         }
         if (details.reason === "escape-key" || details.reason === "close-press") close();
-        else onClose();
+        else requestClose();
+      }}
+      onOpenChangeComplete={(next) => {
+        if (next) return;
+        if (!controlled) onClose();
+        onCloseComplete?.();
       }}
     >
       <PopoverContent

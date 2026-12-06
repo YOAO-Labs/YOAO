@@ -24,8 +24,10 @@ interface Props {
 export function CommandPalette({ opener, onClose }: Props) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(true);
   const [query, setQuery] = useState("");
-  const { data, isLoading } = useGlobalSearch(query);
+  const { data, isLoading } = useGlobalSearch(open ? query : "");
+  const requestClose = () => setOpen(false);
   const groups = useMemo(
     () => [
       {
@@ -67,8 +69,12 @@ export function CommandPalette({ opener, onClose }: Props) {
 
   return (
     <Modal
-      open
-      onClose={onClose}
+      open={open}
+      surfaceRole="palette"
+      onClose={requestClose}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
       title="全局搜索"
       initialFocusRef={inputRef}
       returnFocusRef={{ current: opener }}
@@ -86,7 +92,7 @@ export function CommandPalette({ opener, onClose }: Props) {
         status={isLoading ? "loading" : "idle"}
         onQueryChange={(text, { composing, reason }) => {
           if (composing) return;
-          if (reason === "escape-key") onClose();
+          if (reason === "escape-key") requestClose();
           else setQuery(text);
         }}
         onAction={(href) => {

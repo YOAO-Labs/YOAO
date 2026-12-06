@@ -21,16 +21,19 @@ function Tooltip(props: ComponentProps<typeof SdkTooltip>) {
 
 function TooltipContent({
   className,
+  instant = false,
   children,
   ...props
 }: Omit<ComponentProps<typeof SdkTooltipContent>, "className" | "children"> & {
   className?: string;
+  instant?: boolean;
   children: ReactNode;
 }) {
   return (
     <SdkTooltipContent
+      data-tooltip-instant={instant ? "" : undefined}
       className={cn(
-        "z-tooltip w-fit max-w-[min(24rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-popover px-3 py-1.5 text-xs text-balance text-popover-foreground shadow-md motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-95 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
+        "z-tooltip w-fit max-w-[min(24rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-popover px-3 py-1.5 text-xs text-balance text-popover-foreground shadow-md sc-tooltip-surface",
         className,
       )}
       {...props}
