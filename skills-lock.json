@@ -14,6 +14,13 @@
       "source": "vercel-labs/agent-browser",
       "sourceType": "github"
     },
+    "animate-ui": {
+      "commit": "a8782891b34d92d9fdfbbecfb5f3ae735d84644b",
+      "computedHash": "710bd3633fad70b19a4071744d6f677354ffdc28e44f1a1b633f5dcb8447608e",
+      "skillPath": "skills/animate-ui/SKILL.md",
+      "source": "imskyleen/animate-ui",
+      "sourceType": "github"
+    },
     "better-accessibility": {
       "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",
       "computedHash": "1da0d428695e5bc317101ee09624fea07d56a72db6ca9eee9fe166b57de6c52d",
