@@ -5,6 +5,8 @@ Each phase uses a newly created, ownership-tagged database:
 1. ``fresh`` - execute the complete base-to-head upgrade and inspect its schema.
 2. ``forward`` - seed authentic pre-0174 rows, check their role conversion, then
    upgrade to head and verify that historical facts and access semantics survive.
+3. ``snapshot_repair`` - repair missing installation state at bo0540 and
+   verify that existing key material and named grants survive.
 
 Schema downgrades are not a Beta acceptance requirement; revisit downgrade
 qualification for stable release. Current-head dump/restore, quarantine and
@@ -14,7 +16,7 @@ a database, or reports an omitted check as passed. Forward refusal guards and
 transactional failure atomicity remain mandatory in migration-specific live tests.
 
 Safety: the base database's schema is never modified. Only ownership-tagged
-``<base>__mv_{fresh,forward}`` databases are created and removed, including on
+``<base>__mv_{fresh,forward,repair}`` databases are created and removed, including on
 failure. Non-local, shared, unowned and production targets are refused.
 
 Run through the owned-worktree launcher from apps/api::
@@ -481,6 +483,35 @@ def _host_pg_common(anchor: Anchor) -> list[str]:
     ]
 
 
+async def assert_installation_state(anchor: Anchor, database: str) -> None:
+    checks = await fetch_all(
+        anchor,
+        database,
+        """
+        SELECT
+            yoao_labeling_v1.begin_mask_content_write(jsonb_build_object(
+                'object_keys', ARRAY['raster-masks/sha256/ab/ab/' || repeat('ab', 32) || '.json']
+            )) ->> 'ok' = 'true' AS mask_write,
+            (SELECT bool_and(relispopulated) FROM pg_class
+             WHERE oid IN ('public.mv_user_perf_daily'::regclass,
+                           'public.mv_audit_bi_daily'::regclass)) AS daily_views,
+            NOT EXISTS (
+                SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
+                    LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+                WHERE (n.nspname = 'public' OR left(n.nspname, 5) = 'yoao_')
+                  AND p.prosecdef AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+            ) AS private_routines,
+            (SELECT bool_and(to_regclass(format('public.audit_logs_y%s',
+                to_char(date_trunc('month', now() AT TIME ZONE 'UTC') + n * interval '1 month',
+                        'YYYY"m"MM'))) IS NOT NULL)
+             FROM generate_series(0, 3) n) AS audit_partitions
+        """,
+    )
+    failed = [name for name, ok in checks[0].items() if ok is not True]
+    if failed:
+        raise ValidationError(f"installation checks failed: {', '.join(failed)}")
+
+
 async def phase_fresh(anchor: Anchor, state: RunState) -> None:
     database = derived_database(anchor, "fresh")
     policy = graph_policy()
@@ -490,12 +521,50 @@ async def phase_fresh(anchor: Anchor, state: RunState) -> None:
     if current != [policy.head]:
         raise ValidationError(f"fresh database not at head: {current}")
     await assert_sentinel_columns(anchor, database)
+    await assert_installation_state(anchor, database)
     default = await column_default(anchor, database, "users", "role")
     if default is None or HEAD_DEFAULT not in default:
         raise ValidationError(
             f"users.role default is not {HEAD_DEFAULT!r}: {default!r}"
         )
     state.phases.append(f"fresh:{database}@base->{policy.head}")
+
+
+async def phase_snapshot_repair(anchor: Anchor, state: RunState) -> None:
+    database = derived_database(anchor, "repair")
+    await create_owned_database(anchor, state, database)
+    run_alembic(anchor, database, "upgrade", "bo0540")
+    original_key = "SELECT md5(secret) FROM yoao_assets_v1.embedded_media_claim_key"
+    previous_key = await fetch_scalar(anchor, database, original_key)
+    signature = "public.image_export_scope_matches(uuid,uuid)"
+    await execute_statements(
+        anchor,
+        database,
+        [
+            ("DELETE FROM public.mask_gc_write_permit_secrets", {}),
+            ("DELETE FROM yoao_jobs_v1.video_execution_checkpoint_restore", {}),
+            ("REFRESH MATERIALIZED VIEW public.mv_audit_bi_daily WITH NO DATA", {}),
+            ("REFRESH MATERIALIZED VIEW public.mv_user_perf_daily WITH NO DATA", {}),
+            (f"GRANT EXECUTE ON FUNCTION {signature} TO PUBLIC, pg_read_all_stats", {}),
+        ],
+    )
+    run_alembic(anchor, database, "upgrade", "bo0541")
+    await assert_installation_state(anchor, database)
+    retained_grant = await fetch_scalar(
+        anchor,
+        database,
+        "SELECT has_function_privilege('pg_read_all_stats', :signature, 'EXECUTE')",
+        {"signature": signature},
+    )
+    if (
+        not retained_grant
+        or not previous_key
+        or previous_key != await fetch_scalar(anchor, database, original_key)
+    ):
+        raise ValidationError(
+            "baseline repair changed an existing grant or signing key"
+        )
+    state.phases.append(f"snapshot_repair:{database}@bo0540->bo0541")
 
 
 async def seed_legacy_rows(anchor: Anchor, database: str) -> dict:
@@ -758,10 +827,10 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(phase_fresh(anchor, state))
         if arguments.fail_after == "fresh":
             raise ValidationError("injected failure after fresh")
-        if LEGACY_REVISION in policy.upgrade_path:
-            asyncio.run(phase_forward(anchor, state))
+        asyncio.run(phase_forward(anchor, state))
         if arguments.fail_after == "forward":
             raise ValidationError("injected failure after forward")
+        asyncio.run(phase_snapshot_repair(anchor, state))
         summary.update(
             {
                 "head": policy.head,
