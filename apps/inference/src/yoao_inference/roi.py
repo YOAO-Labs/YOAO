@@ -393,19 +393,6 @@ def collect_geometry_shapes(seg_results: list, boxes: list[Mapping]) -> list[Map
     return out
 
 
-def compose_transforms(outer: dict, inner: dict) -> dict:
-    """链式 crop 变换合成 (depth-3): inner 相对 outer crop, 返回 inner 相对原图的变换。
-
-    归一化图像空间下: ``inner`` 的偏移先按 ``outer`` 缩放再叠加 ``outer`` 偏移, 缩放相乘。
-    """
-    return {
-        "ox": outer["ox"] + inner["ox"] * outer["sx"],
-        "oy": outer["oy"] + inner["oy"] * outer["sy"],
-        "sx": outer["sx"] * inner["sx"],
-        "sy": outer["sy"] * inner["sy"],
-    }
-
-
 def _crop_coord_scale(values: list[float]) -> float:
     """crop 上检出几何的坐标口径: 返回把它归一化到 [0,1] 的除数。
 

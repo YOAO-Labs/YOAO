@@ -16,16 +16,6 @@ export function useBatches(projectId: string, status?: string) {
   });
 }
 
-export function useCreateBatch(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: BatchCreatePayload) => batchesApi.create(projectId, payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["batches", projectId] });
-    },
-  });
-}
-
 export function useDeleteBatch(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -94,17 +84,6 @@ export function useBulkDeleteBatches(projectId: string) {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["unclassified-count", projectId] });
-    },
-  });
-}
-
-export function useBulkReassignBatches(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: BulkBatchReassignPayload) => batchesApi.bulkReassign(projectId, payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["batches", projectId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 }

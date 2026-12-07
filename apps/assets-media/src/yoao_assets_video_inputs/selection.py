@@ -152,28 +152,6 @@ def _validate_selection_scope(selection: VideoSelection) -> None:
         raise ValueError("workbench selection requires one Task and no batch")
 
 
-def parse_cursor_row(raw):
-    """Validate a single bounded row fetched from an opened PostgreSQL cursor."""
-
-    try:
-        if isinstance(raw, str):
-            if len(raw.encode("utf-8")) > REPLY_BYTES:
-                raise ValueError("oversized video selection cursor row")
-            raw = json.loads(raw)
-        if not isinstance(raw, dict) or len(json_bytes(raw)) > REPLY_BYTES:
-            raise ValueError("invalid video selection cursor row")
-        kind = raw.get("kind")
-        if kind == "header":
-            return SelectionCursorHeader.model_validate(raw)
-        if kind == "member":
-            return SelectionCursorMember.model_validate(raw)
-        if kind == "error":
-            return SelectionCursorError.model_validate(raw)
-        raise ValueError("unknown video selection cursor row")
-    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
-        raise SelectionFailure("invalid_response") from None
-
-
 def parse_native(operation: str, request: Value, raw) -> Value:
     definition = OPERATIONS.get(operation)
     if definition is None or type(request) is not definition.request:

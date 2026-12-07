@@ -108,25 +108,5 @@ def merge_chapter_metadata(
     return merged
 
 
-def snap_chapter_to_grid(
-    start_frame: int, end_frame: int, step: int
-) -> tuple[int, int]:
-    """把章节 [start_frame, end_frame] 对齐到采样网格 (锚定 0 的 step 倍数)。
-
-    - start 向下取整到 step 的倍数: floor(start / step) * step
-    - end 向下贴到 <= end 的最近网格点: floor(end / step) * step
-      (即「向上对齐到网格点且不超过 end」: 不允许越过原 end, 故取其下的网格点)
-    step <= 1 时网格即全部帧, 原样返回。结果保证 start <= end。
-    """
-    step = max(1, int(step))
-    if step == 1:
-        return start_frame, end_frame
-    aligned_start = (start_frame // step) * step
-    aligned_end = (end_frame // step) * step
-    if aligned_end < aligned_start:
-        aligned_end = aligned_start
-    return aligned_start, aligned_end
-
-
 class VideoChapterList(BaseModel):
     chapters: list[VideoChapterOut] = Field(default_factory=list)

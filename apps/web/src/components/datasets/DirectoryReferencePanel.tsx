@@ -37,26 +37,6 @@ const scanStatus: Record<string, string> = {
 const field =
   "min-w-0 max-w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
 
-export function ReferenceImagePreview({ itemId, sha256 }: { itemId: string; sha256: string }) {
-  const image = useVerifiedImage(`/dataset-items/${itemId}/content?sha256=${sha256}`);
-  const receipt = image.error ? formatVerifiedContentErrorReceipt(image.errorReceipt) : null;
-  return (
-    <div className="mt-2 rounded-md border border-border p-2">
-      {image.url ? (
-        <img src={image.url} alt="已核验原图" className="max-h-56 max-w-full object-contain" />
-      ) : (
-        <div role="status" className="text-xs text-muted-foreground">
-          <p>{image.error ?? "正在核验并读取原图…"}</p>
-          {receipt && <p className="mt-0.5 break-all text-xs text-muted-foreground">{receipt}</p>}
-        </div>
-      )}
-      <Button size="sm" onClick={image.retry}>
-        重读原图
-      </Button>
-    </div>
-  );
-}
-
 export interface DirectorySourceFocus {
   persistUrl?: boolean;
   archived?: boolean;

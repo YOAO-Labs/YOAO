@@ -49,16 +49,6 @@ export const DEFAULT_USERS: UserResponse[] = [
   createUser({ id: "u2", name: "Bob", email: "bob@example.com" }),
 ];
 
-export const INACTIVE_USER: UserResponse = createUser({
-  id: "u3",
-  name: "Emergency Bob",
-  email: "emergency@example.com",
-  is_active: false,
-  disabled_kind: "emergency_suspended",
-  disabled_at: "2026-09-08T10:00:00Z",
-  disabled_reason: "账号疑似泄露",
-});
-
 export const DEFAULT_PROJECTS: ProjectResponse[] = [
   { id: "project-1", name: "Test project", owner_id: "me-id" } as unknown as ProjectResponse,
 ];

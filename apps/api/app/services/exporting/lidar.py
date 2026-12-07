@@ -531,19 +531,6 @@ def build_kitti_lidar_frame(
     )
 
 
-def build_kitti_lidar_label_lines(
-    annotations: list[Annotation],
-    *,
-    camera: LidarCameraExportCtx,
-    axis_convention: str,
-) -> list[str]:
-    return build_kitti_lidar_frame(
-        annotations,
-        camera=camera,
-        axis_convention=axis_convention,
-    ).lines
-
-
 def build_nuscenes_frame_records(
     frames: list[LidarFrameExportCtx],
 ) -> dict[str, list[dict[str, Any]]]:

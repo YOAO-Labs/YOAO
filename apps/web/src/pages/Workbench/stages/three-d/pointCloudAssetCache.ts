@@ -266,9 +266,6 @@ function bufferRequest(
     lane,
   );
 }
-export function loadPointCloudBuffer(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-  return bufferRequest(stateForOwner(), url, signal).promise;
-}
 function frameRequest(
   state: OwnerCache,
   url: string,

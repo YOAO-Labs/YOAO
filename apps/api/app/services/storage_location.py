@@ -61,16 +61,6 @@ async def register_connection(db, connection):
     )
 
 
-async def location_is_referenced(db, location_id):
-    if db.autoflush:
-        await db.flush()
-    return bool(
-        await db.scalar(
-            select(func.yoao_assets_storage_v1.location_storage_referenced(location_id))
-        )
-    )
-
-
 def visible_clause(actor):
     if actor.role == UserRole.SUPER_ADMIN:
         return True

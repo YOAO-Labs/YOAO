@@ -116,12 +116,6 @@ function runSerializedGuideSave(
   return request;
 }
 
-export function resetRetainedGuideDraftsForTests() {
-  retainedGuideDrafts.clear();
-  guideSaveChains.clear();
-  guideOwnerGenerations.clear();
-}
-
 function getSaveErrorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "网络或权限错误";
 }

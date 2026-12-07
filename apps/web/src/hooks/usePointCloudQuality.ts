@@ -136,26 +136,6 @@ export function usePointCloudQualityEvaluations(projectId: string, enabled = tru
   });
 }
 
-export function useInfinitePointCloudQualityEvaluations(
-  projectId: string,
-  enabled = true,
-  limit = 20,
-) {
-  return useInfiniteQuery({
-    queryKey: ["point-cloud-quality-evaluations", projectId, "infinite", limit],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) =>
-      pointCloudQualityApi.evaluations(projectId, signal, {
-        limit,
-        ...(pageParam ? { cursor: pageParam } : {}),
-      }),
-    getNextPageParam: (lastPage) =>
-      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
-    enabled: enabled && !!projectId,
-    staleTime: 5_000,
-  });
-}
-
 export function useCreatePointCloudQualityEvaluation(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({

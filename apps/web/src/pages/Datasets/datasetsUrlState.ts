@@ -13,11 +13,6 @@ export interface DatasetsUrlState {
   data_type?: DatasetDataType;
   location_id?: string;
 }
-export const EMPTY_DATASETS_URL_STATE: DatasetsUrlState = {
-  query: "",
-  state: "active",
-};
-export const DATASET_FILTER_KEYS = ["q", "state", "data_type", "location_id"] as const;
 export const availabilityLabels: Record<DatasetAvailabilityState, string> = {
   verified: "已核验（读取时复核）",
   missing: "文件缺失",

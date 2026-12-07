@@ -50,7 +50,6 @@ from app.core.cursor import (
 
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
-from app.db.models.task_event import TaskEvent
 from app.services.labeling_core_read_relations import (
     annotation_row,
     batch_row,
@@ -622,70 +621,6 @@ def _union_minutes(intervals: list[tuple[datetime, datetime]]) -> float:
         merged_start, merged_end = start, end
     total_seconds += (merged_end - merged_start).total_seconds()
     return total_seconds / 60
-
-
-def _qualified_time(events: list[TaskEvent], scope: ResolvedScope) -> QualifiedTime:
-    """Clip and union qualified sessions independently per member and kind."""
-    all_intervals: dict[tuple[UUID, str], list[tuple[datetime, datetime]]] = (
-        defaultdict(list)
-    )
-    qualified_intervals: dict[tuple[UUID, str], list[tuple[datetime, datetime]]] = (
-        defaultdict(list)
-    )
-    users_by_kind: dict[str, set[UUID]] = defaultdict(set)
-    for event in events:
-        if event.kind not in {"annotate", "review"}:
-            continue
-        start = max(event.started_at, scope.start)
-        end = min(event.ended_at, scope.end)
-        if end <= start:
-            continue
-        key = (event.user_id, event.kind)
-        all_intervals[key].append((start, end))
-        users_by_kind[event.kind].add(event.user_id)
-        if (
-            event.collection_source == "session"
-            and event.collection_coverage == "qualified"
-        ):
-            qualified_intervals[key].append((start, end))
-
-    minutes: dict[UUID, dict[str, float]] = defaultdict(dict)
-    coverage: dict[UUID, dict[str, str]] = defaultdict(dict)
-    total_minutes: dict[str, float] = {}
-    total_coverage: dict[str, str] = {}
-    for kind in {"annotate", "review"}:
-        kind_total = 0.0
-        kind_has_qualified = False
-        kind_has_unverified = False
-        for user_id in users_by_kind[kind]:
-            key = (user_id, kind)
-            qualified = qualified_intervals.get(key, [])
-            kind_has_unverified = kind_has_unverified or (
-                len(all_intervals[key]) != len(qualified)
-            )
-            if qualified:
-                kind_has_qualified = True
-                value = _union_minutes(qualified)
-                minutes[user_id][kind] = round(value, 1)
-                coverage[user_id][kind] = (
-                    "partial"
-                    if len(all_intervals[key]) != len(qualified)
-                    else "complete"
-                )
-                kind_total += value
-            else:
-                coverage[user_id][kind] = "unknown"
-        if kind_has_qualified:
-            total_minutes[kind] = round(kind_total, 1)
-            total_coverage[kind] = "partial" if kind_has_unverified else "complete"
-        else:
-            total_coverage[kind] = "unknown"
-    return QualifiedTime(
-        minutes=dict(minutes),
-        coverage=dict(coverage),
-        total_minutes=total_minutes,
-        total_coverage=total_coverage,
-    )
 
 
 async def _build_roster(

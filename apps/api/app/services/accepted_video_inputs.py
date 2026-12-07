@@ -277,12 +277,6 @@ async def lock_video_input_source(db, request: c.LockVideoInputRequest):
     ).call("lock_accepted_video_input", request)
 
 
-async def lock_video_frame_source(db, request: c.LockVideoFrameRequest):
-    return await SqlAlchemyVideoInputDatabase(
-        db, commit=False, allowed_roles={"labeling"}
-    ).call("lock_accepted_video_frame", request)
-
-
 async def lock_video_input_pin(db, *, task_id, project_id, evidence, actor_id):
     request = e.LockVideoInputPinRequest(
         task_id=task_id, project_id=project_id, evidence=evidence, actor_id=actor_id

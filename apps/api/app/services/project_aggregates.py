@@ -30,7 +30,6 @@ from app.db.enums import (
 )
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
-from app.db.models.task import Task
 from app.modules.identity.read_relation_contract import AccountProfile
 from yoao_workspace_contract.access import platform_role_is_manager
 from app.services.identity_contracts import IdentityActorFacts, IdentityActorStatus
@@ -38,7 +37,6 @@ from app.services.identity_read_relations import account_profiles
 from app.services.workspace_read_relations import (
     actor_project_memberships,
     project_facts,
-    project_member_facts,
     project_search_scope,
 )
 
@@ -90,25 +88,6 @@ def membership_project_ids(
         select(membership.project_id.label("project_id"))
         .select_from(facts.join(account_profiles, account_profiles.c.id == user.id))
         .where(*_valid_membership_conditions(membership.role))
-    )
-    if project_roles:
-        stmt = stmt.where(membership.role.in_(list(project_roles)))
-    return stmt
-
-
-def member_user_ids(project_id, *project_roles: str) -> Select[tuple[object]]:
-    """User IDs holding a valid membership in ``project_id``, optionally role-filtered."""
-
-    member_facts = project_member_facts()
-    membership = aliased(ProjectMember, member_facts, adapt_on_names=True)
-    stmt = (
-        select(membership.user_id)
-        .select_from(membership)
-        .join(account_profiles, account_profiles.c.id == membership.user_id)
-        .where(
-            membership.project_id == project_id,
-            *_valid_membership_conditions(membership.role),
-        )
     )
     if project_roles:
         stmt = stmt.where(membership.role.in_(list(project_roles)))
@@ -185,11 +164,3 @@ async def count_visible_projects_by_primary_pool(
     if scope is not None:
         query = query.where(scope)
     return {pool: count for pool, count in await db.execute(query)}
-
-
-def task_project_scope(
-    user: AccountProfile | IdentityActorFacts | IdentityActorStatus, *, project_roles=()
-):
-    """``project_scope_clause`` bound to ``Task.project_id``."""
-
-    return project_scope_clause(user, Task.project_id, project_roles=project_roles)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import JSONB
 from yoao_task_contract import VISUAL_TASK_VALUES
 
 from app.services import training_dataset_data as data
@@ -15,16 +14,6 @@ TASK_TO_TOOL_UNITS = {
     "pose": ("keypoint",),
     "obb": ("rotated_bbox",),
 }
-
-
-def recognized_task_expression(snapshot):
-    return func.yoao_learning_v1.training_dataset_task(snapshot)
-
-
-def contract_profile_expression(snapshot):
-    return func.yoao_learning_v1.training_dataset_profile(
-        snapshot, recognized_task_expression(snapshot), type_=JSONB
-    )
 
 
 async def lock_project(db, project_id):

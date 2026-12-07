@@ -117,36 +117,6 @@ export function useDiscussionDraftStore(): DiscussionDraftStore | null {
   return useContext(DiscussionDraftContext);
 }
 
-export function useDiscussionDraft(
-  target: DiscussionTarget | null | undefined,
-): DiscussionDraft | undefined {
-  const store = useDiscussionDraftStore();
-  const targetKey = target ? discussionTargetKey(target) : null;
-  const subscribe = useCallback(
-    (listener: () => void) => store?.subscribe(listener) ?? (() => undefined),
-    [store],
-  );
-  const getDraft = useCallback(
-    () => (store && target ? store.getDraft(target) : undefined),
-    [store, target],
-  );
-
-  const draft = useSyncExternalStore(subscribe, getDraft, getDraft);
-
-  useEffect(() => {
-    if (store && target && !store.getDraft(target)) {
-      try {
-        store.ensureDraft(target);
-      } catch {
-        // Auth lease replacement can retire the store between render and the
-        // effect. The next authenticated provider owns the new draft scope.
-      }
-    }
-  }, [store, target, targetKey]);
-
-  return draft;
-}
-
 export function useDiscussionDraftSnapshot(): DiscussionDraftStoreSnapshot | null {
   const store = useDiscussionDraftStore();
   const subscribe = useCallback(

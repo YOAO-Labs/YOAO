@@ -4,12 +4,6 @@ import type { FilterFieldDefinition, FilterExpression, FilterPath } from "@/lib/
 
 export type DataManagerFilterExpression = FilterExpression | Record<string, unknown>;
 
-export interface EditableDataManagerRule {
-  field: string;
-  op: TaskFilterOp;
-  value: string;
-}
-
 export const TASK_FILTER_OPERATORS: TaskFilterOp[] = [
   "eq",
   "ne",

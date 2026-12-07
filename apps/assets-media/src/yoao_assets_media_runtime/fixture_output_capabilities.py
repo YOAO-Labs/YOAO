@@ -97,23 +97,6 @@ def issue_ready(run_id, expires_in, origin, *, run_key):
     return f"{origin}/v1/fixture-native-output-ready/{run_id}?{urlencode({'expires': expires, 'signature': signature})}"
 
 
-def verify_ready(run_id, expires, signature):
-    if (
-        not isinstance(run_id, uuid.UUID)
-        or type(expires) is not int
-        or not isinstance(signature, str)
-        or len(signature) != 64
-        or expires <= int(time.time())
-        or expires > int(time.time()) + _MAX_SECONDS
-    ):
-        return False
-    key = _key("AAP_PRIVATE_FIXTURE_MEDIA_PROXY_VERIFY_KEY_FILE", exact_length=32)
-    expected = hmac.new(
-        key, _READY_DOMAIN + run_id.bytes + expires.to_bytes(8, "big"), hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(expected, signature)
-
-
 def verify(run_id, write_id, expires, signature):
     if (
         not isinstance(run_id, uuid.UUID)
