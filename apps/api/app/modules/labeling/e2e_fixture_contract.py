@@ -1,6 +1,7 @@
 """Closed, test-database-only Labeling fixture write protocol."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -377,19 +378,6 @@ def e2e_fixture_schema() -> dict[str, Any]:
             "caller": "the original E2E seed Session and outer transaction",
         },
     }
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def decode_fixture_write_reply(

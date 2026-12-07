@@ -1,6 +1,7 @@
 """Closed commands for compact video bounding-box annotation writes."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -221,19 +222,6 @@ def _json_bytes(value: object) -> bytes:
         raw = json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
     json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     return raw
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def decode_video_bbox_editing_command(value: object) -> VideoBBoxEditingCommand:

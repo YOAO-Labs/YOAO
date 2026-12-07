@@ -6,6 +6,7 @@ store implementation.
 """
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import hashlib
 import json
@@ -412,19 +413,6 @@ _DATA_ARGUMENT_MODELS = {
     "read_publication": VideoWriterPublicationArguments,
     "read_window": VideoWriterReadWindowArguments,
 }
-
-
-def _reject_constant(_value: str) -> None:
-    raise ValueError("non-finite JSON number")
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
 
 
 def _json_ready(value: Any) -> Any:

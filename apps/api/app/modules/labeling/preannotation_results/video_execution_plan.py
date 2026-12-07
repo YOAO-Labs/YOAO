@@ -7,6 +7,7 @@ an interrupted span is replayed from its first frozen window.
 """
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import hashlib
 import json
@@ -127,19 +128,6 @@ def _tracker_geometry_digest(geometry: Mapping[str, Any], outside: bool) -> str:
     except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError):
         raise VideoExecutionContractFailure("invalid_frame_result") from None
     return _SHA256_PREFIXED + hashlib.sha256(raw).hexdigest()
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(_value: str) -> None:
-    raise ValueError("non-finite JSON number")
 
 
 def _decode_json_object(value: Any, *, max_bytes: int) -> dict[str, Any]:

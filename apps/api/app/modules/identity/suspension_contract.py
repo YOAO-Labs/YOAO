@@ -1,6 +1,7 @@
 """Closed wire/native contracts for administrator suspension and reactivation."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -77,19 +78,6 @@ _ALREADY_ACTIVE = "账号当前已启用"
 _NOT_REACTIVATABLE = "该停用状态不可恢复"
 _ACCOUNT_BUSY = "账号正在更新，请刷新后重试"
 _MANAGER_ROLES = {"super_admin", "project_admin"}
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_ready(value: object) -> object:

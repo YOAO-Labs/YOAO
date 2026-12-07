@@ -1,6 +1,7 @@
 """Closed portable contract for hydrating an already admitted account."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import math
@@ -20,19 +21,6 @@ ACTOR_PROTOCOL = "aap-identity-actor/v1"
 ActorRole: TypeAlias = Literal["super_admin", "project_admin", "employee", "viewer"]
 ActorFailureCode: TypeAlias = Literal["invalid_request", "credential_invalid"]
 Int32: TypeAlias = Annotated[int, Field(strict=True, ge=-(2**31), le=2**31 - 1)]
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_ready(value: object) -> object:

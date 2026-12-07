@@ -1,6 +1,7 @@
 """Closed public and native contracts for Identity invitation ownership."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import base64
 import json
@@ -62,19 +63,6 @@ MailFailureCode: TypeAlias = Literal[
 ]
 _HEX_64 = r"^[0-9a-f]{64}$"
 _BCRYPT12 = r"^\$2[aby]\$12\$[./A-Za-z0-9]{53}$"
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("Duplicate JSON field")
-        value[key] = item
-    return value
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _assert_finite(value: object) -> None:

@@ -1,6 +1,7 @@
 """Closed protocol for the isolated Notifications Redis publisher."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import math
@@ -39,19 +40,6 @@ class NotificationDeliveryUnavailable(RuntimeError):
 def _reject_protocol_alias(value: object) -> None:
     if isinstance(value, dict) and "protocol" in value:
         raise ValueError("Use only the declared wire field schema")
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    value: dict[str, object] = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("Duplicate JSON field")
-        value[key] = item
-    return value
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _assert_finite(value: object) -> None:

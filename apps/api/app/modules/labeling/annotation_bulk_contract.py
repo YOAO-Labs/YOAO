@@ -1,6 +1,7 @@
 """Closed Labeling command for task-scoped bulk Annotation updates."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -88,19 +89,6 @@ class AnnotationBulkUnavailable(RuntimeError):
 
 _COMMAND_ADAPTER = TypeAdapter(AnnotationBulkCommand)
 _REPLY_ADAPTER = TypeAdapter(AnnotationBulkReply)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_bytes(value: object) -> bytes:

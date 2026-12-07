@@ -1,6 +1,7 @@
 """Closed Labeling task lifecycle and contributor-evidence commands."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -204,19 +205,6 @@ class TaskWorkflowUnavailable(Exception):
 
 _COMMAND_ADAPTER = TypeAdapter(TaskWorkflowCommand)
 _REPLY_ADAPTER = TypeAdapter(TaskWorkflowReply)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_bytes(value: object) -> bytes:

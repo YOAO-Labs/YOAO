@@ -1,6 +1,7 @@
 """Portable closed DTOs and native-call validation for durable batch results."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -824,10 +825,6 @@ class _ErrorEnvelope(Value):
     schema_: Literal["aap-preannotation-results/v1"] = Field(alias="schema")
     ok: Literal[False]
     error: _Error
-
-
-def _reject_constant(_value: str):
-    raise ValueError("non-finite JSON number")
 
 
 def _reject_duplicate_keys(pairs):

@@ -1,6 +1,7 @@
 """Strict private request/reply contract for Labeling class usage."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -64,19 +65,6 @@ class LabelingClassQueryInvalidRequest(ValueError):
 _REQUEST_ADAPTER = TypeAdapter(LabelingClassQueryRequest)
 _POLICY_ADAPTER = TypeAdapter(LabelingClassQueryPolicy)
 _REPLY_ADAPTER = TypeAdapter(LabelingClassQueryReply)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_ready(value: object) -> object:

@@ -1,6 +1,7 @@
 """Closed private wire contracts for Workspace configuration ownership."""
 
 from __future__ import annotations
+from app.modules._wire import _unique_object
 
 import json
 import math
@@ -366,15 +367,6 @@ class ConfigurationInvalidRequest(ValueError):
 
     def __init__(self):
         super().__init__("Invalid Workspace configuration request")
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    value: dict[str, object] = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("Duplicate JSON field")
-        value[key] = item
-    return value
 
 
 def _allow_json_constant(value: str) -> float:

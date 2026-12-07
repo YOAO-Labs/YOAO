@@ -1,6 +1,7 @@
 """Closed, language-neutral requests for Labeling task edit locks."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 from collections.abc import Mapping
@@ -152,19 +153,6 @@ def _json_ready(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_json_ready(child) for child in value]
     return value
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_object(payload: object) -> dict[str, object]:

@@ -1,6 +1,7 @@
 """Closed wire/native contracts for Identity-owned login and session commands."""
 
 from __future__ import annotations
+from app.modules._wire import _unique_object
 
 import base64
 import ipaddress
@@ -55,15 +56,6 @@ def _json_bytes(payload: dict | bytes) -> bytes:
         return payload
     _reject_protocol_alias(payload)
     return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("Duplicate JSON field")
-        value[key] = item
-    return value
 
 
 class SessionAuditContext(ClosedModel):

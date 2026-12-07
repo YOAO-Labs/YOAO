@@ -1,6 +1,7 @@
 """Closed wire and native contracts for Identity group commands."""
 
 from __future__ import annotations
+from app.modules._wire import _reject_constant, _unique_object
 
 import json
 import uuid
@@ -171,19 +172,6 @@ GroupRequest: TypeAlias = Annotated[
     Field(discriminator="operation"),
 ]
 _GROUP_REQUESTS = TypeAdapter(GroupRequest)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON field")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str):
-    raise ValueError(f"Invalid JSON number: {value}")
 
 
 def _json_bytes(payload: dict | bytes | ClosedModel) -> bytes:
