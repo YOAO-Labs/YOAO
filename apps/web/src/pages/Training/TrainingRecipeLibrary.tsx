@@ -267,7 +267,6 @@ export function TrainingRecipeSave({
             )}
             <fieldset disabled={busy || !!request.current} className="space-y-3">
               <div className="block space-y-1">
-                <span>保存位置</span>
                 <AsyncPaginatedCombobox
                   label="配方保存位置"
                   value={target || null}

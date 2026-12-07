@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_jobs.async_job_list_query_contract import AsyncJobListQuery
 from app.application.async_job_contracts import AsyncJobOperationFailure
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.enums import PlatformRole
 from app.services.project_access import get_workspace_project
 from app.db.models.async_job import AsyncJob
@@ -57,6 +68,9 @@ async def _to_async_job_out(
     )
 
 
+_ASYNC_JOB_CURSOR_ORDER = (CursorSortField("created_at", "desc"),)
+
+
 class SqlAsyncJobReadAdapter:
     """Bind the read port to the request session and keep ORM rows private."""
 
@@ -72,13 +86,34 @@ class SqlAsyncJobReadAdapter:
         project_id: uuid.UUID | None,
         search: str | None,
         limit: int,
-        offset: int,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         api_key_id: uuid.UUID | None = None,
         api_key_scopes: tuple[str, ...] | None = None,
     ) -> AsyncJobListResponse:
+        cursor_created_at: datetime | None = None
+        cursor_id: uuid.UUID | None = None
+        if cursor is not None:
+            try:
+                decoded = decode_cursor_raw(
+                    cursor, expected_order=_ASYNC_JOB_CURSOR_ORDER
+                )
+                cursor_created_at = parse_cursor_datetime(
+                    decoded.values.get("created_at")
+                )
+                cursor_id = parse_cursor_uuid(decoded.tie_id)
+            except InvalidCursorError as exc:
+                raise AsyncJobOperationFailure(422, str(exc)) from exc
+
+        need_total = should_include_total(cursor, include_total)
         user = await IdentityAccountLockData(self._db).read_actor_status(actor_id)
         if user is None or not user.is_active:
-            return AsyncJobListResponse(items=[], total=0)
+            return AsyncJobListResponse(
+                items=[],
+                next_cursor=None,
+                has_more=False,
+                total=0 if need_total else None,
+            )
 
         include_platform_storage = False
         if user.role == PlatformRole.SUPER_ADMIN.value:
@@ -119,25 +154,44 @@ class SqlAsyncJobReadAdapter:
             project_id=project_id,
             search_pattern=f"%{search_text}%" if search_text else None,
             limit=limit,
-            offset=offset,
+            offset=0,
         )
         query_data = JobsListQueryPostgresData(self._db, AsyncJob)
-        rows = await query_data.page(
+        rows = await query_data.page_cursor(
             request,
+            limit=limit + 1,
+            cursor_created_at=cursor_created_at,
+            cursor_id=cursor_id,
             include_platform_storage=include_platform_storage,
             include_dataset_jobs=include_dataset_jobs,
         )
-        total = await query_data.total(
-            request,
-            include_platform_storage=include_platform_storage,
-            include_dataset_jobs=include_dataset_jobs,
+        sliced = slice_cursor_page(
+            rows,
+            limit,
+            lambda row: encode_cursor(
+                order=_ASYNC_JOB_CURSOR_ORDER,
+                values={"created_at": row.created_at},
+                tie_id=row.id,
+            ),
+        )
+        total = (
+            await query_data.total(
+                request,
+                include_platform_storage=include_platform_storage,
+                include_dataset_jobs=include_dataset_jobs,
+            )
+            if need_total
+            else None
         )
         project_cache: dict[uuid.UUID, Project | None] = {}
 
         return AsyncJobListResponse(
             items=[
-                await _to_async_job_out(self._db, row, project_cache) for row in rows
+                await _to_async_job_out(self._db, row, project_cache)
+                for row in sliced.items
             ],
+            next_cursor=sliced.next_cursor,
+            has_more=sliced.has_more,
             total=total,
         )
 

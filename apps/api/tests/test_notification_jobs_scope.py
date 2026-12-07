@@ -183,10 +183,10 @@ async def test_inbox_fails_closed_for_missing_and_unknown_job_kinds(
     await db_session.flush()
 
     service = NotificationService(db_session)
-    page, total, unread = await service.list_for_user(user.id)
+    inbox = await service.list_for_user(user.id)
 
-    assert total == unread == 1
-    assert [row.target_id for row in page] == [global_job.id]
+    assert inbox.total == inbox.unread == 1
+    assert [row.target_id for row in inbox.items] == [global_job.id]
     assert await service.notification_deliverable(notifications[0].id, user.id)
     assert not await service.notification_deliverable(notifications[1].id, user.id)
     assert not await service.notification_deliverable(notifications[2].id, user.id)

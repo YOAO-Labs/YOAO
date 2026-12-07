@@ -24,9 +24,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/api/tasks", () => ({ tasksApi: { get: mocks.task } }));
 vi.mock("@/api/batches", () => ({ batchesApi: { get: mocks.batch } }));
 vi.mock("@/api/projects", () => ({ projectsApi: { getAccess: mocks.access } }));
-vi.mock("@/api/asyncJobs", () => ({ asyncJobsApi: { get: mocks.job } }));
+vi.mock("@/api/asyncJobs", () => ({
+  CANCELLABLE_ASYNC_JOB_KINDS: new Set(),
+  asyncJobsApi: {
+    get: mocks.job,
+    list: vi.fn().mockResolvedValue({ items: [], total: 0, has_more: false, next_cursor: null }),
+  },
+}));
 vi.mock("@/api/discussionTargets", () => ({
   resolveActiveDiscussionAnnotation: vi.fn(),
+}));
+vi.mock("@/hooks/useGlobalPreannotationJobs", () => ({
+  useGlobalPreannotationJobs: () => ({ runningJobs: [], byProject: {}, connected: false }),
 }));
 vi.mock("./NotificationsPopover.navigation", () => ({
   DiscussionNotificationError: class DiscussionNotificationError extends Error {},
@@ -175,8 +184,7 @@ describe("通知直达当前目标", () => {
   it("一次点击按服务端当前任务项目导航，包含具体任务、批次与返回入口", async () => {
     renderUI();
     fireEvent.click(screen.getByTitle("通知，1 条未读"));
-    expect(await screen.findByText("仅显示已加载通知")).toBeInTheDocument();
-    expect(await screen.findByText('"请修正边框"')).toBeInTheDocument();
+    expect(await screen.findByText("请修正边框")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "打开通知：退回了任务 T-1" }));
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(

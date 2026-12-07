@@ -803,7 +803,7 @@ async def test_refresh_guards_release_after_exception_and_map_training_statuses(
 
         app._render_jobs(
             JobPage(items=[_job("running")], total=1),
-            offset=app._jobs_offset,
+            page_index=app._jobs_page_index,
             request=app._jobs_slot.request_id,
         )
         await _settle(app, pilot)

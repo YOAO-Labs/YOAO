@@ -5,7 +5,7 @@ import { FilterGroup, FilterSelect, FilterToggle } from "./FilterControls";
 import { ActiveFilterChip } from "./ActiveFilterChip";
 
 describe("inline filter controls", () => {
-  it("labels the group with one funnel and exposes pressed filter options", async () => {
+  it("labels the group with one filter icon and exposes pressed filter options", async () => {
     const onClick = vi.fn();
     render(
       <FilterGroup label="任务状态" compact>
@@ -18,13 +18,13 @@ describe("inline filter controls", () => {
       </FilterGroup>,
     );
     const group = screen.getByRole("group", { name: "任务状态" });
-    expect(group.querySelectorAll(".lucide-funnel")).toHaveLength(1);
+    expect(group.querySelectorAll(".lucide-sliders-horizontal")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("button", { name: "全部" }));
     expect(onClick).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "已完成" })).toBeDisabled();
   });
-  it("can drop the decorative funnel label while keeping the group name", () => {
+  it("can drop the decorative filter icon label while keeping the group name", () => {
     render(
       <FilterGroup label="通知类型筛选" hideLabel compact>
         <FilterToggle active={false} onClick={vi.fn()}>
@@ -33,7 +33,7 @@ describe("inline filter controls", () => {
       </FilterGroup>,
     );
     const group = screen.getByRole("group", { name: "通知类型筛选" });
-    expect(group.querySelectorAll(".lucide-funnel")).toHaveLength(0);
+    expect(group.querySelectorAll(".lucide-sliders-horizontal")).toHaveLength(0);
     expect(screen.queryByText("通知类型筛选")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "全部" })).toBeInTheDocument();
   });

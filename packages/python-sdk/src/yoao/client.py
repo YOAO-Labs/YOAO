@@ -1129,11 +1129,16 @@ class Jobs:
         kind: str | Sequence[str] | None = None,
         project_id: IdLike | None = None,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
         *,
         search: str | None = None,
+        include_total: bool | None = None,
     ) -> JobPage:
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        params: dict[str, Any] = {"limit": limit}
+        if cursor is not None:
+            params["cursor"] = cursor
+        if include_total is not None:
+            params["include_total"] = include_total
         if status is not None:
             params["status"] = [status] if isinstance(status, str) else list(status)
         if kind is not None:

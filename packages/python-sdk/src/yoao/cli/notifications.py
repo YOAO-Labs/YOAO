@@ -22,14 +22,20 @@ app = typer.Typer(help="通知与通知偏好。", no_args_is_help=True)
 def list_(
     unread_only: bool = typer.Option(False, "--unread-only", help="只列出未读通知"),
     limit: int = typer.Option(30, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出当前账号的通知。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.notifications.list(
-                unread_only=unread_only, limit=limit, offset=offset
+                unread_only=unread_only,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)
 

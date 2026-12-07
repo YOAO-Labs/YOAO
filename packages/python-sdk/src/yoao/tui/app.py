@@ -1294,8 +1294,11 @@ class ProjectDetailScreen(Screen[None]):
         self._batches: dict[str, Batch] = {}
         self._backends: dict[str, MLBackend] = {}
         self._cursor: dict[str, str] = {}
-        self._job_offset = 0
-        self._job_total = 0
+        self._job_cursors: list[str | None] = [None]
+        self._job_page_index = 0
+        self._job_next_cursor: str | None = None
+        self._job_has_more = False
+        self._job_total: int | None = 0
         self._job_filter = ("", "")
         self._job_request = 0
 
@@ -1408,7 +1411,8 @@ class ProjectDetailScreen(Screen[None]):
             self.run_worker(loader, thread=True, exclusive=True, group=group)
 
     def _refresh_jobs(self) -> None:
-        offset = self._job_offset
+        page_index = self._job_page_index
+        cursor = self._job_cursors[page_index]
         raw_status = str(self.query_one("#pd-job-status", Select).value or "")
         raw_kind = str(self.query_one("#pd-job-kind", Select).value or "")
         self._job_filter = (raw_status, raw_kind)
@@ -1418,14 +1422,19 @@ class ProjectDetailScreen(Screen[None]):
         request = self._job_request
         self.query_one("#pd-jobs", TabPane).loading = True
         self.run_worker(
-            lambda: self._load_jobs(status, kind, offset, request),
+            lambda: self._load_jobs(status, kind, cursor, page_index, request),
             thread=True,
             exclusive=True,
             group="pd-jobs",
         )
 
     def _load_jobs(
-        self, status: str | None, kind: str | None, offset: int, request: int
+        self,
+        status: str | None,
+        kind: str | None,
+        cursor: str | None,
+        page_index: int,
+        request: int,
     ) -> None:
         try:
             page = self._client.jobs.list(
@@ -1433,12 +1442,12 @@ class ProjectDetailScreen(Screen[None]):
                 status=status,
                 kind=kind,
                 limit=_PAGE_SIZE,
-                offset=offset,
+                cursor=cursor,
             )
         except Exception as exc:  # noqa: BLE001
             self.app.call_from_thread(self._job_error, exc, request)
             return
-        self.app.call_from_thread(self._render_jobs, page, offset, request)
+        self.app.call_from_thread(self._render_jobs, page, page_index, request)
 
     def _job_error(self, exc: Exception, request: int) -> None:
         if request == self._job_request:
@@ -1490,8 +1499,8 @@ class ProjectDetailScreen(Screen[None]):
         self.query_one(f"#{table_id.removesuffix('-table')}", TabPane).loading = False
         table.border_title = f"{label} · ⚠ {exc}"
 
-    def _render_jobs(self, page: Any, offset: int, request: int) -> None:
-        if offset != self._job_offset or request != self._job_request:
+    def _render_jobs(self, page: Any, page_index: int, request: int) -> None:
+        if page_index != self._job_page_index or request != self._job_request:
             return
         jobs = page.items
         self._jobs = {str(j.id): j for j in jobs}
@@ -1516,8 +1525,11 @@ class ProjectDetailScreen(Screen[None]):
             jt.move_cursor(row=row, animate=False)
         jt.loading = False
         self.query_one("#pd-jobs", TabPane).loading = False
-        self._job_total = page.total
-        self._update_job_page()
+        if page.total is not None:
+            self._job_total = page.total
+        self._job_next_cursor = getattr(page, "next_cursor", None)
+        self._job_has_more = bool(getattr(page, "has_more", False))
+        self._update_job_page(len(jobs))
 
     def _render_backends(self, backends: list[MLBackend]) -> None:
         self._backends = {str(b.id): b for b in backends}
@@ -1595,15 +1607,16 @@ class ProjectDetailScreen(Screen[None]):
         table.loading = False
         self.query_one("#pd-pools", TabPane).loading = False
 
-    def _update_job_page(self) -> None:
-        start = self._job_offset + 1 if self._job_total else 0
-        end = min(self._job_offset + _PAGE_SIZE, self._job_total)
+    def _update_job_page(self, item_count: int = 0) -> None:
+        start = self._job_page_index * _PAGE_SIZE + 1 if item_count else 0
+        end = self._job_page_index * _PAGE_SIZE + item_count
+        total_suffix = f" / {self._job_total}" if self._job_total is not None else ""
         self.query_one("#pd-jobs-page", Static).update(
-            f"第 {start}–{end} 条 / {self._job_total}"
+            f"第 {start}–{end} 条{total_suffix}"
         )
-        self.query_one("#pd-jobs-prev", Button).disabled = self._job_offset == 0
-        self.query_one("#pd-jobs-next", Button).disabled = (
-            self._job_offset + _PAGE_SIZE >= self._job_total
+        self.query_one("#pd-jobs-prev", Button).disabled = self._job_page_index == 0
+        self.query_one("#pd-jobs-next", Button).disabled = not (
+            self._job_has_more and self._job_next_cursor
         )
 
     def action_back(self) -> None:
@@ -1625,17 +1638,23 @@ class ProjectDetailScreen(Screen[None]):
     def action_previous_page(self) -> None:
         if (
             self.query_one("#pd-tabs", TabbedContent).active == "pd-jobs"
-            and self._job_offset
+            and self._job_page_index > 0
         ):
-            self._job_offset = max(0, self._job_offset - _PAGE_SIZE)
+            self._job_page_index -= 1
             self._refresh_jobs()
 
     def action_next_page(self) -> None:
         if (
             self.query_one("#pd-tabs", TabbedContent).active == "pd-jobs"
-            and self._job_offset + _PAGE_SIZE < self._job_total
+            and self._job_has_more
+            and self._job_next_cursor
         ):
-            self._job_offset += _PAGE_SIZE
+            next_index = self._job_page_index + 1
+            if next_index < len(self._job_cursors):
+                self._job_cursors[next_index] = self._job_next_cursor
+            else:
+                self._job_cursors.append(self._job_next_cursor)
+            self._job_page_index = next_index
             self._refresh_jobs()
 
     def action_export(self) -> None:
@@ -1662,7 +1681,10 @@ class ProjectDetailScreen(Screen[None]):
             )
             if current == self._job_filter:
                 return
-            self._job_offset = 0
+            self._job_cursors = [None]
+            self._job_page_index = 0
+            self._job_next_cursor = None
+            self._job_has_more = False
             self._refresh_jobs()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -2096,8 +2118,11 @@ class TuiApp(App[None]):
         self._view_errors: dict[str, str] = {}
         self._dataset_offset = 0
         self._dataset_total = 0
-        self._jobs_offset = 0
-        self._jobs_total = 0
+        self._jobs_cursors: list[str | None] = [None]
+        self._jobs_page_index = 0
+        self._jobs_next_cursor: str | None = None
+        self._jobs_has_more = False
+        self._jobs_total: int | None = 0
         self._ml_rows: list[tuple[MLBackend, list[Project]]] = []
         self._filter_timer: Any = None
         self._dataset_filter = ("", "")
@@ -2450,7 +2475,10 @@ class TuiApp(App[None]):
         elif active == "tab-jobs":
             self.query_one("#jobs-status", Select).value = ""
             self.query_one("#jobs-kind", Select).value = ""
-            self._jobs_offset = 0
+            self._jobs_cursors = [None]
+            self._jobs_page_index = 0
+            self._jobs_next_cursor = None
+            self._jobs_has_more = False
         elif active == "tab-training":
             self.query_one("#training-project", Select).value = ""
             self.query_one("#training-state", Select).value = "all"
@@ -2474,8 +2502,8 @@ class TuiApp(App[None]):
         if active == "tab-datasets" and self._dataset_offset:
             self._dataset_offset = max(0, self._dataset_offset - _PAGE_SIZE)
             self._refresh_datasets()
-        elif active == "tab-jobs" and self._jobs_offset:
-            self._jobs_offset = max(0, self._jobs_offset - _PAGE_SIZE)
+        elif active == "tab-jobs" and self._jobs_page_index > 0:
+            self._jobs_page_index -= 1
             self._refresh_jobs()
         elif active == "tab-training" and self._training_offset:
             self._training_offset = max(0, self._training_offset - _TRAINING_PAGE_SIZE)
@@ -2489,8 +2517,13 @@ class TuiApp(App[None]):
         ):
             self._dataset_offset += _PAGE_SIZE
             self._refresh_datasets()
-        elif active == "tab-jobs" and self._jobs_offset + _PAGE_SIZE < self._jobs_total:
-            self._jobs_offset += _PAGE_SIZE
+        elif active == "tab-jobs" and self._jobs_has_more and self._jobs_next_cursor:
+            next_index = self._jobs_page_index + 1
+            if next_index < len(self._jobs_cursors):
+                self._jobs_cursors[next_index] = self._jobs_next_cursor
+            else:
+                self._jobs_cursors.append(self._jobs_next_cursor)
+            self._jobs_page_index = next_index
             self._refresh_jobs()
         elif (
             active == "tab-training"
@@ -2531,7 +2564,10 @@ class TuiApp(App[None]):
             )
             if current == self._job_filter:
                 return
-            self._jobs_offset = 0
+            self._jobs_cursors = [None]
+            self._jobs_page_index = 0
+            self._jobs_next_cursor = None
+            self._jobs_has_more = False
             self._refresh_jobs()
         elif sid in {"training-project", "training-state"}:
             if self.query_one("#tabs", TabbedContent).active != "tab-training":
@@ -2604,10 +2640,11 @@ class TuiApp(App[None]):
             status = str(raw_status) if raw_status else None
             kind = str(raw_kind) if raw_kind else None
             self._job_filter = (status or "", kind or "")
-            offset = self._jobs_offset
+            page_index = self._jobs_page_index
+            cursor = self._jobs_cursors[page_index]
             self._begin_view("tab-jobs")
             worker = self.run_worker(
-                lambda: self._load_jobs(status, kind, offset, request),
+                lambda: self._load_jobs(status, kind, cursor, page_index, request),
                 thread=True,
                 exclusive=True,
                 group="jobs",
@@ -2708,7 +2745,12 @@ class TuiApp(App[None]):
         self.call_from_thread(self._render_datasets, page, offset, request)
 
     def _load_jobs(
-        self, status: str | None, kind: str | None, offset: int, request: int
+        self,
+        status: str | None,
+        kind: str | None,
+        cursor: str | None,
+        page_index: int,
+        request: int,
     ) -> None:
         dispatched = False
         try:
@@ -2717,13 +2759,13 @@ class TuiApp(App[None]):
                     status=status,
                     kind=kind,
                     limit=_PAGE_SIZE,
-                    offset=offset,
+                    cursor=cursor,
                 )
             except Exception as exc:  # noqa: BLE001
                 self.call_from_thread(self._jobs_failed, exc, request)
                 dispatched = True
                 return
-            self.call_from_thread(self._render_jobs, page, offset, request)
+            self.call_from_thread(self._render_jobs, page, page_index, request)
             dispatched = True
         finally:
             if not dispatched:
@@ -3011,9 +3053,11 @@ class TuiApp(App[None]):
         self._update_page("datasets", self._dataset_offset, self._dataset_total)
         self._mark_refreshed("tab-datasets")
 
-    def _render_jobs(self, page: Any, offset: int, request: int) -> None:
+    def _render_jobs(self, page: Any, page_index: int, request: int) -> None:
         try:
-            if offset != self._jobs_offset or not self._jobs_slot.is_current(request):
+            if page_index != self._jobs_page_index or not self._jobs_slot.is_current(
+                request
+            ):
                 return
             jobs = page.items
             table = self.query_one("#jobs-table", DataTable)
@@ -3044,8 +3088,22 @@ class TuiApp(App[None]):
                 )
             table.border_title = self._count_title("异步任务", len(jobs))
             self._restore_cursor(table, "jobs-table")
-            self._jobs_total = page.total
-            self._update_page("jobs", self._jobs_offset, self._jobs_total)
+            if page.total is not None:
+                self._jobs_total = page.total
+            self._jobs_next_cursor = getattr(page, "next_cursor", None)
+            self._jobs_has_more = bool(getattr(page, "has_more", False))
+            start = self._jobs_page_index * _PAGE_SIZE + 1 if jobs else 0
+            end = self._jobs_page_index * _PAGE_SIZE + len(jobs)
+            total_suffix = (
+                f" / {self._jobs_total}" if self._jobs_total is not None else ""
+            )
+            self.query_one("#jobs-page", Static).update(
+                f"第 {start}–{end} 条{total_suffix}"
+            )
+            self.query_one("#jobs-prev", Button).disabled = self._jobs_page_index == 0
+            self.query_one("#jobs-next", Button).disabled = not (
+                self._jobs_has_more and self._jobs_next_cursor
+            )
             self._mark_refreshed("tab-jobs")
             if self._after_jobs_refresh:
                 self._set_status(self._after_jobs_refresh)

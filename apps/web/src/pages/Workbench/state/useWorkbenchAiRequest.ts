@@ -261,18 +261,28 @@ export function useWorkbenchAiRequest({
       owner.recovery = null;
       publish(owner);
       try {
-        let scanTotal: number | null = null;
-        for (let offset = 0; ; offset += PAGE_SIZE) {
+        let cursor: string | undefined;
+        let maxPages = 20;
+        const seenCursors = new Set<string>();
+        for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
           const page = await asyncJobsApi.list({
             project_id: owner.summary.projectId,
             kind: "batch_predict",
             limit: PAGE_SIZE,
-            offset,
+            ...(cursor ? { cursor } : {}),
           });
           if (!owns(owner) || owner.status !== "running") return;
-          if (!Number.isSafeInteger(page.total) || page.total < 0)
+          if (
+            pageIndex === 0 &&
+            page.total !== undefined &&
+            page.total !== null &&
+            (!Number.isSafeInteger(page.total) || page.total < 0)
+          ) {
             throw new Error("作业列表分页响应无效");
-          scanTotal ??= page.total;
+          }
+          if (pageIndex === 0 && typeof page.total === "number") {
+            maxPages = Math.min(20, Math.max(1, Math.ceil(page.total / PAGE_SIZE)));
+          }
           const match = page.items.find(
             (job) =>
               job.celery_task_id === owner.celeryTaskId &&
@@ -283,7 +293,9 @@ export function useWorkbenchAiRequest({
             observeJob(owner, match);
             return;
           }
-          if (page.items.length < PAGE_SIZE || offset + PAGE_SIZE >= scanTotal) break;
+          if (!page.has_more || !page.next_cursor || seenCursors.has(page.next_cursor)) break;
+          seenCursors.add(page.next_cursor);
+          cursor = page.next_cursor;
         }
         const waitingForJob = owner.lookupAttempts >= LOOKUP_DIAGNOSTIC_AFTER;
         if (waitingForJob) {

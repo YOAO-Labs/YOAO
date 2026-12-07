@@ -9,7 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-export type RailUtility = "jobs" | "notifications" | "account";
+export type RailUtility = "notifications" | "account";
 
 interface RailContextValue {
   mode: "rail" | "drawer";
@@ -54,6 +54,7 @@ interface RailUtilityTriggerProps extends ComponentPropsWithRef<"button"> {
   active?: boolean;
   hasPopup?: "menu" | "dialog";
   badge?: ReactNode;
+  activityIndicator?: ReactNode;
   testId?: string;
 }
 
@@ -65,6 +66,7 @@ export function RailUtilityTrigger({
   active = false,
   hasPopup = "dialog",
   badge,
+  activityIndicator,
   testId,
   children,
   className,
@@ -83,7 +85,7 @@ export function RailUtilityTrigger({
       data-testid={testId}
       data-shell-popover-trigger={utility}
       className={cn(
-        "relative flex size-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        "sc-press relative flex size-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
         drawer && "h-auto min-h-11 w-11 py-1",
         (open || active) && "bg-selected text-foreground",
         active &&
@@ -97,12 +99,19 @@ export function RailUtilityTrigger({
       {badge && (
         <span
           aria-hidden="true"
-          data-testid={
-            utility === "notifications" ? "notifications-unread-badge" : "jobs-activity-badge"
-          }
-          className="pointer-events-none absolute end-0 top-0 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-0.5 text-xs font-semibold leading-4 text-primary-foreground tabular-nums"
+          data-testid="notifications-unread-badge"
+          className="pointer-events-none absolute -end-0.5 -top-0.5 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-muted dark:ring-background"
         >
           {badge}
+        </span>
+      )}
+      {activityIndicator && (
+        <span
+          aria-hidden="true"
+          data-testid="jobs-activity-badge"
+          className="pointer-events-none absolute bottom-1 end-1 inline-flex items-center justify-center"
+        >
+          {activityIndicator}
         </span>
       )}
       {drawer && <span className="text-xs leading-4">{shortLabel}</span>}

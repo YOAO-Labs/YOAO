@@ -252,6 +252,9 @@
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.06);
   --shadow-md: 0 2px 8px rgba(24, 24, 27, 0.08), 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow-lg: 0 16px 40px rgba(24, 24, 27, 0.1), 0 2px 6px rgba(24, 24, 27, 0.06);
+  --sc-shadow-popover:
+    0px 0px 0px 1px oklch(0 0 0 / 0.06), 0px 4px 12px -2px oklch(0 0 0 / 0.08),
+    0px 16px 36px -4px oklch(0 0 0 / 0.1);
 
   --sc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --sc-ease-soft: cubic-bezier(0.215, 0.61, 0.355, 1);
@@ -546,6 +549,7 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.46), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --sc-shadow-popover: 0px 0px 0px 1px oklch(1 0 0 / 0.1), 0px 16px 40px -4px oklch(0 0 0 / 0.54);
 }
 
 :where([data-modal], [data-bug-drawer]) {
@@ -856,6 +860,31 @@ select:has(> option[disabled][hidden]) > option:disabled {
 
   .surface-shadow-sm {
     box-shadow: var(--shadow-sm);
+  }
+
+  .surface-shadow-popover {
+    border: 1px solid transparent;
+    box-shadow: var(--sc-shadow-popover);
+  }
+
+  .sc-row-reveal-action {
+    opacity: 0.72;
+    transition-property: opacity, background-color, color;
+    transition-duration:
+      var(--sc-duration-swap), var(--sc-duration-color), var(--sc-duration-color);
+    transition-timing-function: var(--sc-ease-out), var(--sc-ease-color), var(--sc-ease-color);
+  }
+
+  @media (hover: hover) {
+    .sc-row-reveal-action {
+      opacity: 0;
+    }
+
+    .group:hover .sc-row-reveal-action,
+    .group:focus-within .sc-row-reveal-action,
+    .sc-row-reveal-action:focus-visible {
+      opacity: 1;
+    }
   }
 
   @media (hover: hover) and (pointer: fine) {

@@ -51,6 +51,23 @@ export const JOB_STATUS_LABEL: Record<AsyncJobStatus, string> = {
   cancelled: "已取消",
 };
 
+export type AsyncJobBadgeVariant = "default" | "success" | "warning" | "danger" | "accent";
+
+export function jobStatusBadgeVariant(status: AsyncJobStatus): AsyncJobBadgeVariant {
+  switch (status) {
+    case "running":
+      return "accent";
+    case "completed":
+      return "success";
+    case "failed":
+      return "danger";
+    case "pending":
+    case "cancelled":
+    default:
+      return "default";
+  }
+}
+
 export function jobNotificationVerb(
   type: string,
   kind: unknown,

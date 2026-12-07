@@ -191,13 +191,12 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         project_id=None,
         search=marker,
         limit=50,
-        offset=0,
     )
     assert pre_delete_page.total == len(pre_delete_page.items) == 4
     for recipient_id in (actor_id, owner_id):
-        rows, total, unread = await notifications.list_for_user(recipient_id)
-        assert total == unread == 4
-        assert {row.id for row in rows} == {
+        inbox = await notifications.list_for_user(recipient_id)
+        assert inbox.total == inbox.unread == 4
+        assert {row.id for row in inbox.items} == {
             notice_ids[recipient_id][job_id]
             for job_id in (
                 deleted_job_id,
@@ -226,7 +225,6 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
             project_id=None,
             search=marker,
             limit=50,
-            offset=0,
         )
         assert page.total == len(page.items) == 2
         assert {job.id for job in page.items} == {surviving_job_id, global_job_id}
@@ -240,11 +238,11 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
 
     for recipient_id in (actor_id, owner_id):
         for include_inventory in (True, False):
-            rows, total, unread = await notifications.list_for_user(
+            inbox = await notifications.list_for_user(
                 recipient_id, include_migration_inventory=include_inventory
             )
-            assert total == unread == 2
-            assert {row.id for row in rows} == {
+            assert inbox.total == inbox.unread == 2
+            assert {row.id for row in inbox.items} == {
                 notice_ids[recipient_id][surviving_job_id],
                 notice_ids[recipient_id][global_job_id],
             }
@@ -270,7 +268,6 @@ async def test_deleted_and_unresolved_project_job_scopes_stay_restricted(
         project_id=None,
         search=None,
         limit=50,
-        offset=0,
     )
     assert page.items == []
     assert page.total == 0

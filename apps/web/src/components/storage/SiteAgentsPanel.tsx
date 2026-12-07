@@ -304,7 +304,6 @@ function SiteAgentsOwner() {
         </div>
         <div className="grid gap-2 p-4 sm:max-w-md">
           <div className="grid gap-1 text-sm">
-            <span>站点筛选</span>
             <AsyncPaginatedCombobox
               label="站点筛选"
               value={siteId || null}

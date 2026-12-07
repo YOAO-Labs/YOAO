@@ -17,15 +17,26 @@ vi.mock("@/hooks/useGlobalPreannotationJobs", () => ({
 
 vi.mock("@/api/asyncJobs", () => ({
   CANCELLABLE_ASYNC_JOB_KINDS: new Set(),
-  asyncJobsApi: { list: async () => ({ items: [], total: 0 }) },
+  asyncJobsApi: {
+    list: async () => ({ items: [], total: 0, has_more: false, next_cursor: null }),
+  },
 }));
 vi.mock("@/hooks/useNotifications", () => ({
-  useNotifications: () => ({ data: { pages: [{ items: [] }] }, hasNextPage: false }),
+  useNotifications: () => ({
+    data: { pages: [{ items: [], total: 0, unread: 0, has_more: false, next_cursor: null }] },
+    hasNextPage: false,
+    isPending: false,
+    isError: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
+    refetch: vi.fn(),
+  }),
   useUnreadCount: () => ({ data: { unread: fixture.unread } }),
-  useMarkRead: () => ({ mutate: vi.fn() }),
-  useMarkAllRead: () => ({ mutate: vi.fn() }),
-  useClearReadNotifications: () => ({ mutate: vi.fn() }),
-  useDeleteNotification: () => ({ mutate: vi.fn() }),
+  useMarkRead: () => ({ mutate: vi.fn(), isPending: false }),
+  useMarkAllRead: () => ({ mutate: vi.fn(), isPending: false }),
+  useClearReadNotifications: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteNotification: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 function CurrentLocation() {
@@ -53,10 +64,7 @@ function renderPanels(compact = false) {
   return outsideClick;
 }
 
-const panels = [
-  { trigger: "后台任务", label: "后台任务" },
-  { trigger: "通知，0 条未读", label: "通知" },
-];
+const panels = [{ trigger: "通知，0 条未读", label: "通知" }];
 
 describe("管理界面一级导航", () => {
   beforeEach(() => {
@@ -111,31 +119,29 @@ describe("管理界面一级导航", () => {
     await keyboard.keyboard("{Enter}");
     const panel = await screen.findByRole("dialog", { name: label });
     await keyboard.tab();
-    expect(within(panel).getByRole("radio", { name: "全部" })).toHaveFocus();
+    expect(within(panel).getByRole("button", { name: "通知偏好设置" })).toHaveFocus();
+    await keyboard.tab();
+    expect(within(panel).getByRole("tab", { name: "通知" })).toHaveFocus();
     await keyboard.keyboard("{Escape}");
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
-  it("replaces the open jobs panel with notifications", async () => {
+  it("通知与后台任务在统一面板中以页签切换", async () => {
+    const input = userEvent.setup();
     renderPanels();
-    fireEvent.click(screen.getByRole("button", { name: "后台任务" }));
-    await screen.findByRole("dialog", { name: "后台任务" });
-    fireEvent.click(screen.getByRole("button", { name: "通知，0 条未读" }));
-    await screen.findByRole("dialog", { name: "通知" });
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "后台任务" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    await input.click(await screen.findByRole("button", { name: "通知，0 条未读" }));
+    const dialog = await screen.findByRole("dialog", { name: "通知" });
+    expect(within(dialog).getByRole("tab", { name: "通知", selected: true })).toBeVisible();
+    await input.click(within(dialog).getByRole("tab", { name: "后台任务" }));
+    expect(await within(dialog).findByText("暂无后台任务")).toBeVisible();
   });
   it("收起项目导航仍可从一级栏打开账户，顶栏没有重复的入口", async () => {
     const input = userEvent.setup();
     renderPanels();
-    const rail = within(screen.getByRole("group", { name: "任务、通知与账户" }));
+    const rail = within(screen.getByRole("group", { name: "通知与账户" }));
     await rail.findByRole("button", { name: "通知，0 条未读" });
     expect(rail.queryByTestId("notifications-unread-badge")).toBeNull();
     expect(rail.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "后台任务",
       "通知，0 条未读",
       "账户菜单，李明",
     ]);
@@ -150,7 +156,7 @@ describe("管理界面一级导航", () => {
     expect(screen.queryByRole("dialog", { name: "通知" })).toBeNull();
   });
 
-  it("窄屏任务、通知与账户共用一个抽屉，返回和 Escape 还原焦点，设置链接关闭导航", async () => {
+  it("窄屏通知与账户共用一个抽屉，可在抽屉内切换后台任务页签并还原焦点", async () => {
     fixture.unread = 128;
     const input = userEvent.setup();
     renderPanels(true);
@@ -165,13 +171,10 @@ describe("管理界面一级导航", () => {
     expect(await screen.findByRole("dialog", { name: "通知" })).toBe(navigation);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "返回导航" })).toHaveFocus();
+    await input.click(within(navigation).getByRole("tab", { name: "后台任务" }));
+    expect(await within(navigation).findByText("暂无后台任务")).toBeVisible();
     await input.keyboard("{Escape}");
     await waitFor(() => expect(notifications).toHaveFocus());
-    const jobs = within(navigation).getByRole("button", { name: "后台任务" });
-    await input.click(jobs);
-    expect(await within(navigation).findByText("暂无后台任务")).toBeVisible();
-    await input.click(screen.getByRole("button", { name: "返回导航" }));
-    expect(jobs).toHaveFocus();
     await input.keyboard("{Escape}");
     await waitFor(() => expect(hamburger).toHaveFocus());
     await input.click(hamburger);

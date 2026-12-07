@@ -68,9 +68,10 @@ async def test_notify_writes_row_and_unread_count(db_session, annotator):
     )
     assert await svc.unread_count(user.id) == 1
 
-    items, total, unread = await svc.list_for_user(user.id)
-    assert total == 1 and unread == 1
-    assert items[0].read_at is None
+    inbox = await svc.list_for_user(user.id)
+    assert inbox.total == 1 and inbox.unread == 1
+    assert inbox.has_more is False and inbox.next_cursor is None
+    assert inbox.items[0].read_at is None
 
 
 @pytest.mark.asyncio
@@ -1253,3 +1254,53 @@ async def test_preferences_are_owner_scoped(httpx_client, annotator, reviewer):
     )["task.rejected"]
     assert item_a["in_app"] is False and item_a["toast"] is False
     assert item_b["in_app"] is True and item_b["toast"] is True
+
+
+@pytest.mark.asyncio
+async def test_notifications_cursor_pagination_tie_breaker_and_invalid_cursor(
+    httpx_client, db_session, annotator
+):
+    from datetime import datetime, timezone
+
+    user, token = annotator
+    same_ts = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    ids = [uuid.UUID(int=4001), uuid.UUID(int=4002), uuid.UUID(int=4003)]
+    for notice_id in ids:
+        db_session.add(
+            Notification(
+                id=notice_id,
+                user_id=user.id,
+                type="bug_report.commented",
+                target_type="bug_report",
+                target_id=uuid.uuid4(),
+                payload={"display_id": "B-TIE"},
+                created_at=same_ts,
+            )
+        )
+    await db_session.flush()
+
+    p1 = await httpx_client.get("/api/v1/notifications?limit=2", headers=_bearer(token))
+    assert p1.status_code == 200, p1.text
+    b1 = p1.json()
+    assert [row["id"] for row in b1["items"]] == [str(ids[2]), str(ids[1])]
+    assert b1["has_more"] is True
+    assert b1["next_cursor"]
+    assert b1["total"] == 3
+    assert b1["unread"] == 3
+
+    p2 = await httpx_client.get(
+        f"/api/v1/notifications?limit=2&cursor={b1['next_cursor']}",
+        headers=_bearer(token),
+    )
+    assert p2.status_code == 200, p2.text
+    b2 = p2.json()
+    assert [row["id"] for row in b2["items"]] == [str(ids[0])]
+    assert b2["has_more"] is False
+    assert b2["next_cursor"] is None
+    assert b2["total"] is None
+    assert b2["unread"] == 3
+
+    bad = await httpx_client.get(
+        "/api/v1/notifications?cursor=not-valid", headers=_bearer(token)
+    )
+    assert bad.status_code == 422

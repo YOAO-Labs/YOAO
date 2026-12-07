@@ -40,7 +40,9 @@ async def _assert_matches_legacy_list(
     project_id=None,
     search=None,
     limit=50,
-    offset=0,
+    cursor=None,
+    include_total=True,
+    expected_offset=0,
 ):
     """Compare the retained pre-extraction SQL oracle with the Jobs owner path."""
     actor_snapshot = IdentityActorStatus(
@@ -57,7 +59,7 @@ async def _assert_matches_legacy_list(
     )
     legacy_page = (
         legacy.order_by(AsyncJob.created_at.desc(), AsyncJob.id.desc())
-        .offset(offset)
+        .offset(expected_offset)
         .limit(limit)
         .execution_options(populate_existing=True)
     )
@@ -72,10 +74,14 @@ async def _assert_matches_legacy_list(
         project_id=project_id,
         search=search,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
     )
     assert [item.id for item in actual.items] == [row.id for row in expected_rows]
-    assert actual.total == expected_total
+    if include_total or (include_total is None and cursor is None):
+        assert actual.total == expected_total
+    else:
+        assert actual.total is None
     return actual
 
 
@@ -87,7 +93,6 @@ async def _list_page(adapter, actor, **overrides):
         "project_id": None,
         "search": None,
         "limit": 50,
-        "offset": 0,
     }
     arguments.update(overrides)
     return await adapter.list_jobs(**arguments)
@@ -312,7 +317,10 @@ async def test_restricted_api_and_node_consume_jobs_list_capabilities(
                 assert project_item["project_id"] == str(world["project_id"])
                 assert project_item["project_name"]
             assert (
-                sum("yoao_jobs_v1.async_job_list_page(" in sql for sql in statements)
+                sum(
+                    "yoao_jobs_v1.async_job_list_page_cursor(" in sql
+                    for sql in statements
+                )
                 == 1
             )
             assert (
@@ -450,6 +458,8 @@ async def test_owner_page_and_total_match_legacy_filters_jsonb_search_and_ties(
     )
     assert [row.id for row in first.items] == [uuid.UUID(int=102), uuid.UUID(int=101)]
     assert first.total == 3
+    assert first.has_more is True
+    assert first.next_cursor is not None
 
     remainder = await _assert_matches_legacy_list(
         db_session,
@@ -458,22 +468,28 @@ async def test_owner_page_and_total_match_legacy_filters_jsonb_search_and_ties(
         kind=["audit_archive", "dataset_import"],
         search="bus",
         limit=2,
-        offset=2,
+        cursor=first.next_cursor,
+        include_total=True,
+        expected_offset=2,
     )
     assert [row.id for row in remainder.items] == [uuid.UUID(int=100)]
     assert remainder.total == 3
+    assert remainder.has_more is False
+    assert remainder.next_cursor is None
 
-    empty_page = await _assert_matches_legacy_list(
+    deep_page_without_total = await _assert_matches_legacy_list(
         db_session,
         actor,
         status=["completed", "failed"],
         kind=["audit_archive", "dataset_import"],
         search="bus",
         limit=2,
-        offset=50,
+        cursor=first.next_cursor,
+        include_total=None,
+        expected_offset=2,
     )
-    assert empty_page.items == []
-    assert empty_page.total == 3
+    assert [row.id for row in deep_page_without_total.items] == [uuid.UUID(int=100)]
+    assert deep_page_without_total.total is None
 
     unknown_unscoped = await _assert_matches_legacy_list(
         db_session,
@@ -670,7 +686,6 @@ async def test_owner_membership_uses_current_identity_but_keeps_preflight_role_s
             project_id=None,
             search=None,
             limit=50,
-            offset=0,
         )
 
         expected_ids = {world[name] for name in expected_scope_jobs}
@@ -724,7 +739,6 @@ async def test_owner_snapshot_manager_branch_survives_same_statement_deactivatio
             project_id=None,
             search=None,
             limit=50,
-            offset=0,
         )
 
         assert {row.id for row in expected_rows} == {world["manager_job_id"]}

@@ -47,27 +47,37 @@ async def test_legacy_notification_list_keeps_order_counts_and_dirty_identity(
     cached.payload = {"dirty": True}
 
     with db_session.no_autoflush:
-        page, total, unread = await service.list_for_user(
+        first_page = await service.list_for_user(
             user.id,
-            limit=2,
-            offset=1,
+            limit=1,
             include_migration_inventory=include_migration_inventory,
         )
-        assert [row.id for row in page] == [rows[1].id, rows[0].id]
-        assert page[0] is cached
-        assert page[0].read_at is None
-        assert page[0].payload == {"dirty": True}
-        assert (total, unread) == (3, 2)
+        assert [row.id for row in first_page.items] == [rows[2].id]
+        assert first_page.has_more is True
+        assert first_page.next_cursor is not None
+        assert (first_page.total, first_page.unread) == (3, 2)
 
-        unread_page, unread_total, unread_count = await service.list_for_user(
+        page_result = await service.list_for_user(
+            user.id,
+            limit=2,
+            cursor=first_page.next_cursor,
+            include_total=True,
+            include_migration_inventory=include_migration_inventory,
+        )
+        assert [row.id for row in page_result.items] == [rows[1].id, rows[0].id]
+        assert page_result.items[0] is cached
+        assert page_result.items[0].read_at is None
+        assert page_result.items[0].payload == {"dirty": True}
+        assert (page_result.total, page_result.unread) == (3, 2)
+
+        unread_result = await service.list_for_user(
             user.id,
             unread_only=True,
             limit=2,
-            offset=0,
             include_migration_inventory=include_migration_inventory,
         )
-        assert [row.id for row in unread_page] == [rows[2].id, rows[0].id]
-        assert (unread_total, unread_count) == (3, 2)
+        assert [row.id for row in unread_result.items] == [rows[2].id, rows[0].id]
+        assert (unread_result.total, unread_result.unread) == (3, 2)
         assert (
             await service.unread_count(
                 user.id, include_migration_inventory=include_migration_inventory
@@ -117,26 +127,26 @@ async def test_inbox_autoflush_and_counts_remain_inside_callers_rollback(
     db_session.add(second)
     row_ids = [first.id, second.id]
     with db_session.no_autoflush:
-        page, total, unread = await service.list_for_user(
+        page_result = await service.list_for_user(
             actor_id,
             unread_only=True,
             include_migration_inventory=include_migration_inventory,
         )
-        assert page == [first]
-        assert page[0] is first
-        assert page[0].read_at is not None
-        assert (total, unread) == (1, 1)
+        assert page_result.items == [first]
+        assert page_result.items[0] is first
+        assert page_result.items[0].read_at is not None
+        assert (page_result.total, page_result.unread) == (1, 1)
         assert second in db_session.new
         assert first in db_session.dirty
 
-    page, total, unread = await service.list_for_user(
+    page_result = await service.list_for_user(
         actor_id,
         unread_only=True,
         include_migration_inventory=include_migration_inventory,
     )
-    assert page == [second]
-    assert page[0] is second
-    assert (total, unread) == (2, 1)
+    assert page_result.items == [second]
+    assert page_result.items[0] is second
+    assert (page_result.total, page_result.unread) == (2, 1)
     assert first not in db_session.dirty
     assert second not in db_session.new
     await db_session.rollback()
@@ -167,13 +177,13 @@ async def test_inbox_query_preserves_native_jsonb_payload_shapes(db_session, ann
     db_session.add_all(rows)
     await db_session.flush()
 
-    page, total, unread = await NotificationService(db_session).list_for_user(
+    inbox = await NotificationService(db_session).list_for_user(
         user.id,
         limit=len(rows),
     )
 
-    assert total == unread == len(payloads)
-    assert {row.id: row.payload for row in page} == {
+    assert inbox.total == inbox.unread == len(payloads)
+    assert {row.id: row.payload for row in inbox.items} == {
         row.id: payload for row, payload in zip(rows, payloads, strict=True)
     }
 

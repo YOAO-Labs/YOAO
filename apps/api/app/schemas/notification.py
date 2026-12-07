@@ -22,7 +22,9 @@ class NotificationOut(BaseModel):
 
 class NotificationList(BaseModel):
     items: list[NotificationOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     unread: int
 
 

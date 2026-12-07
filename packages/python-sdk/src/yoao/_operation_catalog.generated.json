@@ -5191,7 +5191,7 @@
       "path": "/api/v1/async-jobs",
       "operation_id": "list_async_jobs_api_v1_async_jobs_get",
       "summary": "List Async Jobs",
-      "description": "当前用户可见 async_jobs 列表（super_admin 可见全部）。\n\n顺序：created_at DESC。前端铃铛走 polling，默认拉最近 50 行。",
+      "description": "当前用户可见 async_jobs 列表（super_admin 可见全部）。\n\n顺序：created_at DESC, id DESC。使用 keyset cursor 翻页。",
       "tags": [
         "async-jobs"
       ],
@@ -5295,14 +5295,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -12456,14 +12477,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -62940,16 +62982,23 @@
           "default": 50
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "positional_or_keyword",
-          "annotation": "int",
+          "annotation": "str | None",
           "required": false,
-          "default": 0
+          "default": null
         },
         {
           "name": "search",
           "kind": "keyword_only",
           "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
           "required": false,
           "default": null
         }
@@ -65320,11 +65369,18 @@
           "default": 30
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "positional_or_keyword",
-          "annotation": "int",
+          "annotation": "str | None",
           "required": false,
-          "default": 0
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "NotificationPage",
@@ -87695,15 +87751,26 @@
           "description": "返回条数"
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "option",
           "options": [
-            "--offset"
+            "--cursor"
           ],
           "required": false,
-          "default": 0,
-          "type": "int",
-          "description": "起始偏移"
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "json_output",
@@ -95600,15 +95667,26 @@
           "description": null
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "option",
           "options": [
-            "--offset"
+            "--cursor"
           ],
           "required": false,
-          "default": 0,
-          "type": "int",
-          "description": null
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "json_output",

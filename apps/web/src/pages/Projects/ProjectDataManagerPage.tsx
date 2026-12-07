@@ -1570,7 +1570,7 @@ function TaskDataManagerPage({
                               className="flex flex-col items-center justify-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
                             >
                               <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                <Icon name="filter" size={18} />
+                                <Icon name="slidersHorizontal" size={18} />
                               </div>
                               <div className="font-semibold text-foreground">未找到匹配任务</div>
                               <p className="mt-1 max-w-sm text-xs text-muted-foreground">
@@ -1786,7 +1786,7 @@ function TaskDataManagerPage({
                                   className="flex flex-col items-center justify-center py-4 text-center"
                                 >
                                   <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                    <Icon name="filter" size={18} />
+                                    <Icon name="slidersHorizontal" size={18} />
                                   </div>
                                   <div className="font-semibold text-foreground">
                                     未找到匹配任务

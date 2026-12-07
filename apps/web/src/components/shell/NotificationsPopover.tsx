@@ -1,52 +1,51 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { CopyableError } from "@/components/ui/CopyableError";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { clsx } from "clsx";
 import type { ComponentPropsWithRef } from "react";
 import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { Icon } from "@/components/ui/Icon";
-import type { IconName } from "@/components/ui/Icon";
+import { LazyModal } from "@/components/ui/LazyModal";
+import { Button } from "@/components/ui/Button";
+import { CopyableError } from "@/components/ui/CopyableError";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import {
-  useNotifications,
   useClearReadNotifications,
   useDeleteNotification,
   useMarkAllRead,
   useMarkRead,
+  useNotifications,
   useUnreadCount,
 } from "@/hooks/useNotifications";
 import type { NotificationItem } from "@/api/notifications";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { useBugDrawerStore } from "@/stores/bugDrawerStore";
-import { LazyModal } from "@/components/ui/LazyModal";
-import { Button } from "@/components/ui/Button";
-import { jobNotificationVerb } from "@/components/jobs/asyncJobPresentation";
 import { ApiError } from "@/api/client";
 import { tasksApi } from "@/api/tasks";
 import { batchesApi } from "@/api/batches";
 import { projectsApi } from "@/api/projects";
-import { ShellPopover, SHELL_POPOVER_HEADER_CLASS } from "./ShellPopover";
-import { RailUtilityTrigger, useRailUtility } from "./RailUtilities";
-import {
-  DiscussionNotificationError,
-  resolveDiscussionNotification,
-} from "./NotificationsPopover.navigation";
+import { cn } from "@/lib/utils";
 import {
   buildReviewWorkbenchUrl,
   buildWorkbenchUrl,
   currentWorkbenchReturnTo,
   type GuardedNavigate,
 } from "@/utils/workbenchNavigation";
+import { settingsSectionPath } from "./navigation";
+import { ShellPopover, SHELL_POPOVER_HEADER_CLASS } from "./ShellPopover";
+import { RailUtilityTrigger, useRailUtility, type RailUtilityState } from "./RailUtilities";
 import {
-  FILTERS,
-  GROUP_LABELS,
-  GROUP_ORDER,
-  filterNotificationItems,
-  groupNotificationItems,
-  notificationPayloadRecord,
-  type NotificationFilter,
-} from "./NotificationsPopover.helpers";
+  DiscussionNotificationError,
+  resolveDiscussionNotification,
+} from "./NotificationsPopover.navigation";
+import { notificationPayloadRecord, type NotificationFilter } from "./NotificationsPopover.helpers";
+import {
+  NotificationInboxTab,
+  jobSnippet,
+  type NotificationReadFilter,
+} from "./NotificationInboxTab";
+import { BackgroundJobsTab } from "./BackgroundJobsTab";
+import { useBackgroundJobsFeed, useBackgroundJobsOwnerKey } from "./useBackgroundJobsFeed";
+
+export { jobSnippet };
 
 const AsyncJobDetailModal = lazy(() =>
   import("@/components/jobs/AsyncJobDetailModal").then((module) => ({
@@ -54,56 +53,16 @@ const AsyncJobDetailModal = lazy(() =>
   })),
 );
 
-type NotificationTone = "default" | "danger" | "success" | "ai" | "accent";
+type NotificationCenterTab = "notifications" | "jobs";
 
 type NotificationTargetState = {
   item: NotificationItem;
   error: string | null;
 };
 
-const TONE_CLASS: Record<NotificationTone, string> = {
-  default: "bg-muted text-muted-foreground",
-  danger: "bg-status-danger-soft text-status-danger",
-  success: "bg-status-positive-soft text-status-positive",
-  ai: "bg-status-info-soft text-status-info",
-  accent: "bg-status-info-alt-soft text-status-info-alt",
-};
-
-function relativeTime(iso: string): string {
-  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
-}
-
-const TYPE_LABEL: Record<string, string> = {
-  "bug_report.commented": "评论了反馈",
-  "bug_report.status_changed": "更新了反馈状态",
-  "bug_report.reopened": "重新打开了反馈",
-  "feedback.reply_created": "回复了问题",
-  "feedback.status_changed": "更新了问题状态",
-  "feedback.comment_mentioned": "在任务留言中提到了你",
-  "annotation.comment_mentioned": "在标注评论中提到了你",
-  "batch.rejected": "驳回了批次",
-  "batch.review_reopened": "重新打开了批次审核",
-  "batch.admin_locked": "锁定了批次",
-  "batch.admin_unlocked": "解锁了批次",
-  "batch.unarchived": "取消归档了批次",
-  "task.approved": "通过了任务",
-  "task.rejected": "退回了任务",
-  "task.reopened": "重新打开了任务",
-  "feedback.reconcile_drift": "反馈双写对账发现不一致",
-  "failed_prediction.retry.started": "开始重试失败预测",
-  "failed_prediction.retry.succeeded": "失败预测重试成功",
-  "failed_prediction.retry.failed": "失败预测重试失败",
-  "export.ready": "导出完成",
-  "export.failed": "导出失败",
-  "job.completed": "后台任务完成",
-  "job.failed": "后台任务失败",
-  "job.cancelled": "后台任务已取消",
-  "user.deactivation_requested": "申请注销账号",
-  "user.deactivation_completed": "账号注销完成",
+type SelectedJobState = {
+  id: string;
+  source: "notification" | "jobs";
 };
 
 function stringValue(value: unknown): string {
@@ -120,225 +79,13 @@ export function chooseWorkMode(capabilities: ReadonlySet<string>, status?: strin
   return "annotate";
 }
 
-function jobTitle(item: NotificationItem): string {
-  const payload = notificationPayloadRecord(item.payload);
-  const kind = stringValue(payload.kind);
-  if (kind === "batch_predict") {
-    return stringValue(payload.ml_backend_name);
-  }
-  if (kind === "video_tracker") {
-    return stringValue(payload.model_key);
-  }
-  if (kind === "predictions_import") {
-    return stringValue(payload.format).toUpperCase();
-  }
-  if (kind === "prediction_retry") {
-    return stringValue(payload.ml_backend_name);
-  }
-  if (kind === "dataset_import") {
-    return stringValue(payload.dataset_name);
-  }
-  if (kind === "mask_format_import") {
-    return stringValue(payload.format).toUpperCase();
-  }
-  return "";
-}
-
-export function jobSnippet(item: NotificationItem): string {
-  const payload = notificationPayloadRecord(item.payload);
-  const error = stringValue(payload.error_message);
-  if (error) return error;
-
-  const reason = stringValue(payload.reason);
-  if (reason === "all_predicted") {
-    const skippedCount = payload.skipped_count;
-    return `已全部预标，跳过 ${skippedCount ?? 0} 个`;
-  }
-
-  const success = payload.success_count;
-  const failed = payload.failed_count;
-  if (success !== undefined || failed !== undefined) {
-    return `成功 ${success ?? 0} / 失败 ${failed ?? 0}`;
-  }
-
-  const imported = payload.imported;
-  const skipped = payload.skipped;
-  const errorCount = payload.error_count;
-  if (imported !== undefined || skipped !== undefined || errorCount !== undefined) {
-    return `导入 ${imported ?? 0} / 跳过 ${skipped ?? 0} / 错误 ${errorCount ?? 0}`;
-  }
-
-  return "";
-}
-
-function notificationVisual(item: NotificationItem): {
-  icon: IconName;
-  tone: NotificationTone;
-} {
-  if (
-    item.type === "task.rejected" ||
-    item.type.endsWith(".failed") ||
-    item.type === "export.failed"
-  ) {
-    return { icon: "warning", tone: "danger" };
-  }
-  if (
-    item.type === "task.approved" ||
-    item.type.endsWith(".succeeded") ||
-    item.type.endsWith(".completed") ||
-    item.type === "export.ready"
-  ) {
-    return { icon: "checkCircle", tone: "success" };
-  }
-  if (item.type.startsWith("job.") || item.type.startsWith("failed_prediction.")) {
-    return { icon: "cpu", tone: "ai" };
-  }
-  if (item.type.startsWith("bug_report.")) {
-    return { icon: "messageCircle", tone: "accent" };
-  }
-  if (item.type.startsWith("feedback.") || item.target_type === "annotation_comment") {
-    return { icon: "messageCircle", tone: "accent" };
-  }
-  if (item.type.startsWith("batch.")) {
-    return { icon: "layers", tone: "default" };
-  }
-  return { icon: "bell", tone: "default" };
-}
-
-interface NotifRowProps {
-  item: NotificationItem;
-  onClick: () => void;
-  onDelete: () => void;
-  deletePending: boolean;
-}
-
-function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
-  const isUnread = item.read_at === null;
-  const visual = notificationVisual(item);
-  const payload = notificationPayloadRecord(item.payload);
-  const actorName = (payload.actor_name as string | undefined) || "系统";
-  const fromStatus = payload.from_status as string | undefined;
-  const toStatus = payload.to_status as string | undefined;
-  const reopen = Boolean(payload.reopen as boolean | undefined);
-
-  const isBatchRejected = item.type === "batch.rejected";
-  const isExport = item.target_type === "export";
-  const isJob = item.target_type === "async_job";
-  const displayId = isBatchRejected
-    ? (payload.batch_display_id as string | undefined) || ""
-    : isExport
-      ? (payload.project_display_id as string | undefined) || ""
-      : isJob
-        ? stringValue(
-            payload.batch_display_id || payload.task_display_id || payload.project_display_id,
-          )
-        : stringValue(payload.task_display_id) || stringValue(payload.display_id);
-  const title = isBatchRejected
-    ? (payload.batch_name as string | undefined) || ""
-    : isExport
-      ? ((payload.format as string | undefined) || "").toUpperCase()
-      : isJob
-        ? jobTitle(item)
-        : (payload.title as string | undefined) || "";
-  const snippet = isBatchRejected
-    ? (payload.feedback as string | undefined) || ""
-    : isExport
-      ? (payload.error as string | undefined) || ""
-      : isJob
-        ? jobSnippet(item)
-        : stringValue(payload.reject_reason) || stringValue(payload.snippet);
-
-  const verb =
-    jobNotificationVerb(item.type, payload.kind, payload) ??
-    (reopen
-      ? "重新打开了反馈"
-      : item.type === "bug_report.status_changed" || item.type === "feedback.status_changed"
-        ? fromStatus || toStatus
-          ? `状态 ${fromStatus ?? ""} → ${toStatus ?? ""}`
-          : TYPE_LABEL[item.type] || item.type
-        : TYPE_LABEL[item.type] || item.type);
-
-  return (
-    <div
-      className={clsx(
-        "group flex items-start gap-2.5 border-b border-border px-3.5 py-2.5",
-        isUnread && "bg-selected",
-      )}
-    >
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={`打开通知：${verb}${displayId ? ` ${displayId}` : ""}`}
-        className="flex min-w-0 flex-1 cursor-pointer appearance-none items-start gap-2.5 border-0 bg-transparent p-0 text-left"
-      >
-        <div
-          className={clsx(
-            "relative mt-px inline-flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md border",
-            TONE_CLASS[visual.tone],
-            isUnread ? "border-strong" : "border-border",
-          )}
-        >
-          <Icon name={visual.icon} size={14} />
-          {isUnread && (
-            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full border border-popover bg-foreground" />
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm">
-            <span className="font-medium">{actorName}</span>{" "}
-            <span className="text-muted-foreground">{verb}</span>
-            {displayId && (
-              <>
-                {" "}
-                <span className="text-muted-foreground">· {displayId}</span>
-              </>
-            )}
-          </div>
-          {title && (
-            <div className="mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-foreground">
-              {title}
-            </div>
-          )}
-          {snippet && (
-            <div className="mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-              "{snippet}"
-            </div>
-          )}
-          <div className="mt-0.5 text-xs text-muted-foreground">
-            {relativeTime(item.created_at)}
-          </div>
-        </div>
-      </button>
-      {(stringValue(payload.error) || stringValue(payload.error_message)) && (
-        <CopyableError
-          message={stringValue(payload.error) || stringValue(payload.error_message)}
-          iconOnly
-          label="复制通知错误详情"
-        />
-      )}
-      <button
-        type="button"
-        className="-mt-0.5 inline-flex h-[22px] w-[22px] flex-shrink-0 cursor-pointer appearance-none items-center justify-center rounded-sm border border-transparent bg-transparent text-muted-foreground opacity-0 hover:bg-status-danger-soft hover:text-status-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
-        title="删除通知"
-        aria-label="删除通知"
-        disabled={deletePending}
-        onClick={(event) => {
-          event.stopPropagation();
-          onDelete();
-        }}
-      >
-        <Icon name="x" size={12} />
-      </button>
-    </div>
-  );
-}
-
 interface NotificationsBellTriggerProps extends Omit<ComponentPropsWithRef<"button">, "children"> {
   surface: "standalone" | "rail" | "drawer";
   compact: boolean;
   open: boolean;
   triggerLabel: string;
   badgeText: string | null;
+  hasActiveJobs: boolean;
 }
 
 function NotificationsBellTrigger({
@@ -347,6 +94,7 @@ function NotificationsBellTrigger({
   open,
   triggerLabel,
   badgeText,
+  hasActiveJobs,
   ...buttonProps
 }: NotificationsBellTriggerProps) {
   const appMotion = useAppMotion();
@@ -357,6 +105,16 @@ function NotificationsBellTrigger({
     <Icon name="bell" size={iconSize} />
   );
 
+  const activityDot = hasActiveJobs ? (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "block size-2 rounded-full bg-status-positive motion-safe:animate-pulse ring-2",
+        surface === "standalone" ? "ring-card" : "ring-muted dark:ring-background",
+      )}
+    />
+  ) : undefined;
+
   const triggerNode =
     surface === "standalone" ? (
       <button
@@ -365,10 +123,10 @@ function NotificationsBellTrigger({
         aria-label={triggerLabel}
         data-shell-popover-trigger="notifications"
         data-testid="notifications-trigger"
-        className={clsx(
-          "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
-          compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
-          open && "bg-muted",
+        className={cn(
+          "sc-press relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+          compact ? "size-7" : "size-8",
+          open && "bg-selected text-foreground",
         )}
         {...buttonProps}
       >
@@ -377,9 +135,18 @@ function NotificationsBellTrigger({
           <span
             data-testid="notifications-unread-badge"
             aria-hidden="true"
-            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
+            className="pointer-events-none absolute -end-1 -top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-center text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-card"
           >
             {badgeText}
+          </span>
+        )}
+        {activityDot && (
+          <span
+            data-testid="jobs-activity-badge"
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0.5 end-0.5 inline-flex items-center justify-center"
+          >
+            {activityDot}
           </span>
         )}
       </button>
@@ -390,6 +157,7 @@ function NotificationsBellTrigger({
         shortLabel="通知"
         open={open}
         badge={badgeText ?? undefined}
+        activityIndicator={activityDot}
         testId="notifications-trigger"
         {...buttonProps}
       >
@@ -413,22 +181,64 @@ export function NotificationsPopover({
   navigate?: GuardedNavigate;
   compact?: boolean;
 }) {
+  const { ownerKey, userId, signedIn } = useBackgroundJobsOwnerKey();
+  const utility = useRailUtility("notifications");
+  const previousOwnerKey = useRef(ownerKey);
+  const { setOpen } = utility;
+
+  useEffect(() => {
+    if (previousOwnerKey.current === ownerKey) return;
+    previousOwnerKey.current = ownerKey;
+    setOpen(false);
+  }, [ownerKey, setOpen]);
+
+  return (
+    <OwnerNotificationsShell
+      key={ownerKey}
+      ownerKey={ownerKey}
+      userId={userId}
+      signedIn={signedIn}
+      compact={compact}
+      utility={utility}
+      navigateExternal={navigateExternal}
+    />
+  );
+}
+
+function OwnerNotificationsShell({
+  ownerKey,
+  userId,
+  signedIn,
+  compact,
+  utility: { mode: surface, open, setOpen, dismissNavigation },
+  navigateExternal,
+}: {
+  ownerKey: string;
+  userId: string | null;
+  signedIn: boolean;
+  compact: boolean;
+  utility: RailUtilityState;
+  navigateExternal?: GuardedNavigate;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const role = useAuthStore((s) => s.user?.role);
   const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
   const unreadQ = useUnreadCount();
   const unread = unreadQ.data?.unread ?? null;
-  const { mode: surface, open, setOpen, dismissNavigation } = useRailUtility("notifications");
+
+  const [activeTab, setActiveTab] = useState<NotificationCenterTab>("notifications");
+  const [readFilter, setReadFilter] = useState<NotificationReadFilter>("all");
+  const [typeFilter, setTypeFilter] = useState<NotificationFilter>("all");
+  const [selectedJob, setSelectedJob] = useState<SelectedJobState | null>(null);
+  const [target, setTarget] = useState<NotificationTargetState | null>(null);
+  const navigationRequest = useRef(0);
+  const navigationAbort = useRef<AbortController | null>(null);
+
   const go = useCallback(
     (to: string) => (navigateExternal ? navigateExternal(to) : navigate(to)),
     [navigateExternal, navigate],
   );
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-  const [target, setTarget] = useState<NotificationTargetState | null>(null);
-  const navigationRequest = useRef(0);
-  const navigationAbort = useRef<AbortController | null>(null);
-  const userId = useAuthStore((state) => state.user?.id);
 
   const cancelNavigation = useCallback(() => {
     navigationRequest.current += 1;
@@ -436,15 +246,35 @@ export function NotificationsPopover({
     navigationAbort.current = null;
   }, []);
 
-  useEffect(() => {
-    cancelNavigation();
-    setOpen(false);
-    setTarget(null);
-    setSelectedJobId(null);
-    return () => {
-      cancelNavigation();
-    };
-  }, [cancelNavigation, setOpen, userId]);
+  useEffect(() => () => cancelNavigation(), [cancelNavigation]);
+
+  const notificationsQ = useNotifications(open, 30, readFilter === "unread");
+  const clearRead = useClearReadNotifications();
+  const deleteNotification = useDeleteNotification();
+  const markAllRead = useMarkAllRead();
+  const markRead = useMarkRead();
+
+  const notificationItems = useMemo(
+    () => [
+      ...new Map(
+        notificationsQ.data?.pages.flatMap((page) => page.items).map((item) => [item.id, item]) ??
+          [],
+      ).values(),
+    ],
+    [notificationsQ.data],
+  );
+  const hasReadNotifications = useMemo(
+    () => notificationItems.some((item) => item.read_at !== null),
+    [notificationItems],
+  );
+
+  const jobsFeed = useBackgroundJobsFeed({
+    ownerKey,
+    userId,
+    signedIn,
+    open,
+    trackInBackground: surface !== "standalone",
+  });
 
   const openNotificationTarget = async (item: NotificationItem) => {
     const request = ++navigationRequest.current;
@@ -536,8 +366,75 @@ export function NotificationsPopover({
     }
   };
 
+  const handleNotificationItemClick = (item: NotificationItem) => {
+    if (item.read_at === null) markRead.mutate(item.id);
+    dismissNavigation();
+    if (item.target_type === "bug_report") {
+      if (role === "super_admin" || role === "project_admin") {
+        void go("/bugs");
+      } else {
+        openBugDrawer(item.target_id);
+      }
+    } else if (
+      item.target_type === "task" ||
+      item.target_type === "batch" ||
+      item.target_type === "feedback" ||
+      item.target_type === "annotation_comment"
+    ) {
+      void openNotificationTarget(item);
+    } else if (item.target_type === "export" || item.target_type === "async_job") {
+      setSelectedJob({ id: item.target_id, source: "notification" });
+    }
+  };
+
+  const handleOpenSettings = () => {
+    dismissNavigation();
+    void go(settingsSectionPath("notifications"));
+  };
+
+  const unreadNumber = unread ?? 0;
   const badgeText = unread === null || unread <= 0 ? null : unread > 99 ? "99+" : String(unread);
-  const triggerLabel = unread === null ? "通知，未读数暂不可用" : `通知，${unread} 条未读`;
+  const baseLabel = unread === null ? "通知，未读数暂不可用" : `通知，${unread} 条未读`;
+  const triggerLabel = jobsFeed.hasActiveJobs
+    ? `${baseLabel}，有 ${jobsFeed.activeJobsCount} 个后台任务进行中`
+    : baseLabel;
+
+  const headerActions = (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {activeTab === "notifications" && unreadNumber > 0 && (
+        <button
+          type="button"
+          onClick={() => markAllRead.mutate()}
+          disabled={markAllRead.isPending}
+          className="inline-flex h-(--sc-ctrl-h-xs) cursor-pointer appearance-none items-center rounded-sm border-0 bg-transparent px-1.5 text-xs font-medium leading-none text-secondary-foreground enabled:hover:bg-accent enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          全部已读
+        </button>
+      )}
+      {activeTab === "notifications" && hasReadNotifications && (
+        <button
+          type="button"
+          onClick={() => clearRead.mutate()}
+          disabled={clearRead.isPending}
+          className="inline-flex h-(--sc-ctrl-h-xs) cursor-pointer appearance-none items-center rounded-sm border-0 bg-transparent px-1.5 text-xs font-medium leading-none text-secondary-foreground enabled:hover:bg-accent enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          清空已读
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={handleOpenSettings}
+        aria-label="通知偏好设置"
+        title="通知偏好设置"
+        className="inline-flex size-7 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Icon name="settings" size={14} />
+      </button>
+    </div>
+  );
+
+  const showSelectedJobModal =
+    selectedJob !== null && (selectedJob.source !== "jobs" || !jobsFeed.denied);
 
   return (
     <>
@@ -553,43 +450,103 @@ export function NotificationsPopover({
             open={open}
             triggerLabel={triggerLabel}
             badgeText={badgeText}
+            hasActiveJobs={jobsFeed.hasActiveJobs}
           />
         }
       >
-        <NotificationsPanel
-          unread={unread ?? 0}
-          inDrawer={surface === "drawer"}
-          onItemClick={(item) => {
-            dismissNavigation();
-            if (item.target_type === "bug_report") {
-              if (role === "super_admin" || role === "project_admin") {
-                go("/bugs");
-              } else {
-                openBugDrawer(item.target_id);
-              }
-            } else if (item.target_type === "task" || item.target_type === "batch") {
-              void openNotificationTarget(item);
-            } else if (
-              item.target_type === "feedback" ||
-              item.target_type === "annotation_comment"
-            ) {
-              void openNotificationTarget(item);
-            } else if (item.target_type === "export" || item.target_type === "async_job") {
-              setSelectedJobId(item.target_id);
-            }
-          }}
-        />
+        {open && (
+          <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+            {surface !== "drawer" && (
+              <div className={`${SHELL_POPOVER_HEADER_CLASS} justify-between`}>
+                <h2 className="m-0 text-sm font-semibold text-foreground">通知</h2>
+                {headerActions}
+              </div>
+            )}
+
+            <Tabs
+              value={activeTab}
+              onValueChange={setActiveTab}
+              className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel)">
+                <TabsList
+                  aria-label="通知与任务视图"
+                  className="gap-4 border-b-0 bg-transparent p-0"
+                >
+                  <TabsTrigger
+                    value="notifications"
+                    data-testid="notifications-tab-inbox"
+                    className="h-9 px-0.5"
+                  >
+                    <span>通知</span>
+                    {unreadNumber > 0 && (
+                      <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-muted px-1.5 text-xs font-medium leading-4 text-foreground tabular-nums">
+                        {unreadNumber > 99 ? "99+" : unreadNumber}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="jobs"
+                    data-testid="notifications-tab-jobs"
+                    className="h-9 px-0.5"
+                  >
+                    {jobsFeed.hasActiveJobs && (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-status-positive motion-safe:animate-pulse"
+                      />
+                    )}
+                    <span>后台任务</span>
+                    {jobsFeed.activeJobsCount > 0 && (
+                      <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-status-positive-soft px-1.5 text-xs font-medium leading-4 text-status-positive tabular-nums">
+                        {jobsFeed.activeJobsCount > 99 ? "99+" : jobsFeed.activeJobsCount}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
+                {surface === "drawer" && headerActions}
+              </div>
+
+              <TabsContent
+                value="notifications"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              >
+                <NotificationInboxTab
+                  query={notificationsQ}
+                  items={notificationItems}
+                  readFilter={readFilter}
+                  onReadFilterChange={setReadFilter}
+                  typeFilter={typeFilter}
+                  onTypeFilterChange={setTypeFilter}
+                  onRowClick={handleNotificationItemClick}
+                  onDelete={(id) => deleteNotification.mutate(id)}
+                  deletePending={deleteNotification.isPending}
+                />
+              </TabsContent>
+
+              <TabsContent value="jobs" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <BackgroundJobsTab
+                  feed={jobsFeed}
+                  onSelectJob={(jobId) => setSelectedJob({ id: jobId, source: "jobs" })}
+                  onNavigate={dismissNavigation}
+                />
+              </TabsContent>
+            </Tabs>
+          </div>
+        )}
       </ShellPopover>
-      {selectedJobId && (
+
+      {showSelectedJobModal && (
         <Suspense fallback={null}>
           <AsyncJobDetailModal
-            key={selectedJobId}
-            jobId={selectedJobId}
+            key={selectedJob.id}
+            jobId={selectedJob.id}
             navigate={go}
-            onClose={() => setSelectedJobId(null)}
+            onClose={() => setSelectedJob(null)}
           />
         </Suspense>
       )}
+
       {target && (
         <LazyModal
           open
@@ -610,7 +567,7 @@ export function NotificationsPopover({
                   onClick={() => {
                     cancelNavigation();
                     setTarget(null);
-                    go("/dashboard");
+                    void go("/dashboard");
                   }}
                 >
                   查看当前任务
@@ -625,158 +582,5 @@ export function NotificationsPopover({
         </LazyModal>
       )}
     </>
-  );
-}
-
-function NotificationsPanel({
-  unread,
-  inDrawer,
-  onItemClick,
-}: {
-  unread: number;
-  inDrawer: boolean;
-  onItemClick: (item: NotificationItem) => void;
-}) {
-  const notificationsQ = useNotifications(true);
-  const clearRead = useClearReadNotifications();
-  const deleteNotification = useDeleteNotification();
-  const markAllRead = useMarkAllRead();
-  const markRead = useMarkRead();
-  const [activeFilter, setActiveFilter] = useState<NotificationFilter>("all");
-  const items = useMemo(
-    () => notificationsQ.data?.pages.flatMap((page) => page.items) ?? [],
-    [notificationsQ.data],
-  );
-  const filteredItems = useMemo(
-    () => filterNotificationItems(items, activeFilter),
-    [items, activeFilter],
-  );
-  const groupedItems = useMemo(() => groupNotificationItems(filteredItems), [filteredItems]);
-  const hasRead = items.some((item) => item.read_at !== null);
-  const isEmpty = items.length === 0;
-  const isFilteredEmpty = !isEmpty && filteredItems.length === 0;
-
-  const handleRowClick = (item: NotificationItem) => {
-    if (item.read_at === null) markRead.mutate(item.id);
-    onItemClick(item);
-  };
-
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div
-        className={`${SHELL_POPOVER_HEADER_CLASS} h-auto min-h-11 flex-wrap justify-between gap-y-1 py-2`}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-          {(!inDrawer || unread > 0) && (
-            <span className="font-semibold">
-              {inDrawer ? `${unread} 未读` : unread > 0 ? `通知 · ${unread} 未读` : "通知"}
-            </span>
-          )}
-          <span className="text-xs font-normal text-muted-foreground">仅显示已加载通知</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          {hasRead && (
-            <button
-              type="button"
-              onClick={() => clearRead.mutate()}
-              disabled={clearRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs workbench:text-sm text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              清空已读
-            </button>
-          )}
-          {unread > 0 && (
-            <button
-              type="button"
-              onClick={() => markAllRead.mutate()}
-              disabled={markAllRead.isPending}
-              className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs workbench:text-sm text-secondary-foreground enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              全部已读
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="shrink-0 border-b border-border px-3.5 py-2.5">
-        <SegmentedControl
-          aria-label="通知类型筛选"
-          value={activeFilter}
-          onValueChange={(next) => {
-            if (next !== null) setActiveFilter(next);
-          }}
-          className="grid w-full grid-cols-3 sm:grid-cols-6"
-        >
-          {FILTERS.map((filter) => (
-            <SegmentedControlItem
-              key={filter.key}
-              value={filter.key}
-              className="px-1"
-              data-testid={`notification-filter-${filter.key}`}
-            >
-              {filter.label}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-      </div>
-
-      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
-        {notificationsQ.isPending ? (
-          <div className="flex h-full items-center justify-center px-3.5 py-6 text-center text-sm text-muted-foreground">
-            正在加载通知…
-          </div>
-        ) : notificationsQ.isError ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-3.5 py-6 text-center text-sm text-muted-foreground">
-            <Icon name="bell" size={22} className="mb-1.5 opacity-25" />
-            <div role="alert">通知加载失败，请检查网络后重试</div>
-            <button
-              type="button"
-              onClick={() => void notificationsQ.refetch()}
-              className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) text-xs leading-none workbench:text-sm text-secondary-foreground hover:bg-accent"
-            >
-              重试
-            </button>
-          </div>
-        ) : isEmpty || isFilteredEmpty ? (
-          <div className="flex h-full flex-col items-center justify-center px-3.5 py-6 text-center text-sm text-muted-foreground">
-            <Icon name="bell" size={22} className="mb-1.5 opacity-25" />
-            <div>{isFilteredEmpty ? "暂无此类型通知" : "暂无通知"}</div>
-          </div>
-        ) : (
-          GROUP_ORDER.map((groupKey) => {
-            const groupItems = groupedItems[groupKey];
-            if (groupItems.length === 0) return null;
-            return (
-              <section key={groupKey} className="border-b border-border last:border-b-0">
-                <div className="sticky top-0 z-local-1 border-b border-border bg-popover px-3.5 py-1.5 text-xs workbench:text-sm font-semibold text-muted-foreground">
-                  {GROUP_LABELS[groupKey]}
-                </div>
-                {groupItems.map((item) => (
-                  <NotifRow
-                    key={item.id}
-                    item={item}
-                    onClick={() => handleRowClick(item)}
-                    onDelete={() => deleteNotification.mutate(item.id)}
-                    deletePending={deleteNotification.isPending}
-                  />
-                ))}
-              </section>
-            );
-          })
-        )}
-      </ScrollArea>
-      {notificationsQ.hasNextPage && (
-        <div className="shrink-0 border-t border-border px-3.5 py-2.5">
-          <button
-            type="button"
-            className="inline-flex h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) text-xs leading-none workbench:text-sm text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
-            disabled={notificationsQ.isFetchingNextPage}
-            onClick={() => notificationsQ.fetchNextPage()}
-          >
-            {notificationsQ.isFetchingNextPage ? "加载中…" : "加载更多"}
-          </button>
-        </div>
-      )}
-    </div>
   );
 }

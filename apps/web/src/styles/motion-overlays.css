@@ -238,7 +238,7 @@
   }
 
   .sc-menu-surface,
-  :where([data-slot="menu-content"], [data-slot="select-content"]) {
+  :where([data-slot="menu-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
     transform-origin: var(--transform-origin);
     overscroll-behavior: contain;
     opacity: 1;
@@ -251,15 +251,27 @@
 
   .sc-menu-surface[data-starting-style],
   .sc-menu-surface[data-ending-style],
-  :where([data-slot="menu-content"], [data-slot="select-content"])[data-starting-style],
-  :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+  :where(
+    [data-slot="menu-content"],
+    [data-slot="select-content"],
+    [data-slot="combobox-content"]
+  )[data-starting-style],
+  :where(
+    [data-slot="menu-content"],
+    [data-slot="select-content"],
+    [data-slot="combobox-content"]
+  )[data-ending-style] {
     opacity: 0;
     filter: blur(var(--sc-blur-popup));
     transform: scale(var(--sc-scale-menu));
   }
 
   .sc-menu-surface[data-ending-style],
-  :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+  :where(
+    [data-slot="menu-content"],
+    [data-slot="select-content"],
+    [data-slot="combobox-content"]
+  )[data-ending-style] {
     pointer-events: none;
     transition-duration: var(--sc-duration-menu-exit);
     transition-timing-function: var(--sc-ease-out);
@@ -278,7 +290,11 @@
     .sc-tooltip-surface,
     :where([data-slot="tooltip-content"]),
     .sc-menu-surface,
-    :where([data-slot="menu-content"], [data-slot="select-content"]) {
+    :where(
+      [data-slot="menu-content"],
+      [data-slot="select-content"],
+      [data-slot="combobox-content"]
+    ) {
       filter: none;
       transform: none;
       transition-property: opacity;
@@ -305,8 +321,16 @@
     :where([data-slot="tooltip-content"])[data-ending-style],
     .sc-menu-surface[data-starting-style],
     .sc-menu-surface[data-ending-style],
-    :where([data-slot="menu-content"], [data-slot="select-content"])[data-starting-style],
-    :where([data-slot="menu-content"], [data-slot="select-content"])[data-ending-style] {
+    :where(
+      [data-slot="menu-content"],
+      [data-slot="select-content"],
+      [data-slot="combobox-content"]
+    )[data-starting-style],
+    :where(
+      [data-slot="menu-content"],
+      [data-slot="select-content"],
+      [data-slot="combobox-content"]
+    )[data-ending-style] {
       opacity: 0;
       filter: none;
       transform: none;

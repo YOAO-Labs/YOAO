@@ -348,7 +348,7 @@ export function Sidebar({
         {utilities && (
           <div
             role="group"
-            aria-label="任务、通知与账户"
+            aria-label="通知与账户"
             className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
           >
             <div aria-hidden="true" className="mb-1 h-px w-7 bg-border" />

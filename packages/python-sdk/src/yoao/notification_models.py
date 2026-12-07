@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
-from yoao.models import _SDKModel
+from yoao.models import CursorPage, _SDKModel
 
 
 class Notification(_SDKModel):
@@ -21,9 +21,7 @@ class Notification(_SDKModel):
     created_at: datetime
 
 
-class NotificationPage(_SDKModel):
-    items: list[Notification]
-    total: int
+class NotificationPage(CursorPage[Notification]):
     unread: int
 
 

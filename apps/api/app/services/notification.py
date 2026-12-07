@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -23,6 +24,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import make_transient_to_detached
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.models.notification import Notification
 from app.db.owner_orm_compat import mark_missing_identity, synchronize_owner_evaluate
 from app.services.identity_account_lock_data import IdentityAccountLockData
@@ -64,6 +74,17 @@ from app.services.notification_publication import publish_notification_request
 
 
 log = logging.getLogger(__name__)
+
+_INBOX_CURSOR_ORDER = (CursorSortField("created_at", "desc"),)
+
+
+@dataclass(frozen=True, slots=True)
+class NotificationInboxPage:
+    items: list[Notification]
+    next_cursor: str | None
+    has_more: bool
+    total: int | None
+    unread: int
 
 
 def _notification_project_id(row: Notification) -> uuid.UUID | None:
@@ -482,27 +503,58 @@ class NotificationService:
         *,
         unread_only: bool = False,
         limit: int = 30,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         include_migration_inventory: bool = True,
-    ) -> tuple[list[Notification], int, int]:
+    ) -> NotificationInboxPage:
+        cursor_created_at: datetime | None = None
+        cursor_id: uuid.UUID | None = None
+        if cursor is not None:
+            decoded = decode_cursor_raw(cursor, expected_order=_INBOX_CURSOR_ORDER)
+            cursor_created_at = parse_cursor_datetime(decoded.values.get("created_at"))
+            cursor_id = parse_cursor_uuid(decoded.tie_id)
+
+        need_total = should_include_total(cursor, include_total)
         user = await IdentityAccountLockData(self.db).read_actor_status(user_id)
         if user is None:
-            return [], 0, 0
+            return NotificationInboxPage(
+                items=[],
+                next_cursor=None,
+                has_more=False,
+                total=0 if need_total else None,
+                unread=0,
+            )
         inbox = NotificationInboxQueryPostgresData(
             self.db,
             Notification,
             include_migration_inventory=include_migration_inventory,
         )
-        items = await inbox.page(
+        rows = await inbox.page_cursor(
             user.id,
             user.role,
             unread_only=unread_only,
-            limit=limit,
-            offset=offset,
+            limit=limit + 1,
+            cursor_created_at=cursor_created_at,
+            cursor_id=cursor_id,
         )
-        total = await inbox.total_count(user.id, user.role)
+        sliced = slice_cursor_page(
+            rows,
+            limit,
+            lambda item: encode_cursor(
+                order=_INBOX_CURSOR_ORDER,
+                values={"created_at": item.created_at},
+                tie_id=item.id,
+            ),
+        )
+        total = await inbox.total_count(user.id, user.role) if need_total else None
         unread = await inbox.unread_count(user.id, user.role)
-        return items, total, unread
+        return NotificationInboxPage(
+            items=sliced.items,
+            next_cursor=sliced.next_cursor,
+            has_more=sliced.has_more,
+            total=total,
+            unread=unread,
+        )
 
     async def unread_count(
         self,

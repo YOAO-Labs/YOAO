@@ -395,15 +395,12 @@ async def test_actual_job_and_notification_lists_use_owner_scope(test_engine, ac
                 project_id=None,
                 search=None,
                 limit=20,
-                offset=0,
             )
             assert result.total == 1
             assert result.items[0].id == job_id
-            notices, total, unread = await NotificationService(db).list_for_user(
-                user_id
-            )
-            assert total == unread == 1
-            assert notices[0].id == notice_id
+            inbox = await NotificationService(db).list_for_user(user_id)
+            assert inbox.total == inbox.unread == 1
+            assert inbox.items[0].id == notice_id
             await db.rollback()
 
 

@@ -92,7 +92,9 @@ class AsyncJobOut(BaseModel):
 
 class AsyncJobListResponse(BaseModel):
     items: list[AsyncJobOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AsyncJobRetryFailedResponse(BaseModel):

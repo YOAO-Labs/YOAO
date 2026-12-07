@@ -45,7 +45,7 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
         )}
         {...props}
       >
-        <Icon name="filter" className={compact ? "size-3" : "size-3.5"} />
+        <Icon name="slidersHorizontal" className={compact ? "size-3" : "size-3.5"} />
         {children}
         {active && (
           <>

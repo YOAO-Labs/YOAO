@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Protocol
+import uuid
 
 from sqlalchemy import func, select, text
 
@@ -54,6 +56,40 @@ class NotificationInboxQueryPostgresData:
                 "unread_only": unread_only,
                 "limit": limit,
                 "offset": offset,
+            },
+        )
+        return list(result.scalars().all())
+
+    async def page_cursor(
+        self,
+        actor_id,
+        platform_role: str,
+        *,
+        unread_only: bool,
+        limit: int,
+        cursor_created_at: datetime | None = None,
+        cursor_id: uuid.UUID | None = None,
+    ) -> list[Any]:
+        statement = select(self.notification_model).from_statement(
+            text(
+                f"SELECT * FROM yoao_notifications_v1.inbox_page_cursor{self._suffix}("
+                "CAST(:actor_id AS pg_catalog.uuid), "
+                "CAST(:platform_role AS pg_catalog.text), "
+                "CAST(:unread_only AS pg_catalog.bool), "
+                "CAST(:limit AS pg_catalog.int4), "
+                "CAST(:cursor_created_at AS pg_catalog.timestamptz), "
+                "CAST(:cursor_id AS pg_catalog.uuid))"
+            )
+        )
+        result = await self.session.execute(
+            statement,
+            {
+                "actor_id": actor_id,
+                "platform_role": platform_role,
+                "unread_only": unread_only,
+                "limit": limit,
+                "cursor_created_at": cursor_created_at,
+                "cursor_id": cursor_id,
             },
         )
         return list(result.scalars().all())

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String, DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, desc, func, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,4 +29,20 @@ class Notification(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_notifications_user_created_id_desc",
+            "user_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_notifications_user_unread_created_id_desc",
+            "user_id",
+            desc("created_at"),
+            desc("id"),
+            postgresql_where=text("read_at IS NULL"),
+        ),
     )

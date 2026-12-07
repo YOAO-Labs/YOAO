@@ -6,12 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import { FilterTrigger } from "./FilterTrigger";
 
 describe("FilterTrigger", () => {
-  it("uses the canonical funnel, explicit size, and an accessible condition count", () => {
+  it("uses the canonical sliders-horizontal icon, explicit size, and an accessible condition count", () => {
     const ref = createRef<HTMLButtonElement>();
     render(<FilterTrigger ref={ref} count={2} countLabel="附加筛选条件" />);
     const button = screen.getByRole("button", { name: "筛选" });
     expect(button).toHaveAccessibleDescription("2 项附加筛选条件");
-    expect(button.querySelector("svg")).toHaveClass("lucide-funnel", "size-4");
+    expect(button.querySelector("svg")).toHaveClass("lucide-sliders-horizontal", "size-3.5");
     expect(button).toHaveAttribute("data-active", "true");
     expect(ref.current).toBe(button);
   });

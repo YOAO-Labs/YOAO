@@ -66,13 +66,14 @@ async def list_async_jobs(
     project_id: uuid.UUID | None = Query(default=None),
     search: str | None = Query(default=None, max_length=200),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     actor_id: uuid.UUID = Depends(get_current_user_id),
     read_port: AsyncJobReadPort = Depends(get_async_job_read_port),
 ) -> AsyncJobListResponse:
     """当前用户可见 async_jobs 列表（super_admin 可见全部）。
 
-    顺序：created_at DESC。前端铃铛走 polling，默认拉最近 50 行。
+    顺序：created_at DESC, id DESC。使用 keyset cursor 翻页。
     """
     api_key_id, api_key_scopes = _request_api_key_context(request)
     try:
@@ -83,7 +84,8 @@ async def list_async_jobs(
             project_id=project_id,
             search=search,
             limit=limit,
-            offset=offset,
+            cursor=cursor,
+            include_total=include_total,
             api_key_id=api_key_id,
             api_key_scopes=api_key_scopes,
         )

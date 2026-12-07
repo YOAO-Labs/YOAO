@@ -12,7 +12,6 @@ import { useLocation, useMatch } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { usePermissions } from "@/hooks/usePermissions";
 import { AccountMenu } from "./AccountMenu";
-import { JobsBell } from "./JobsBell";
 import { getVisibleNavSections, resolveSidebarRoutePanel } from "./navigation";
 import { RailContext, RailUtilityTrigger, type RailUtility } from "./RailUtilities";
 import { Sidebar } from "./Sidebar";
@@ -24,7 +23,7 @@ const NotificationsPopover = lazy(() =>
   import("./NotificationsPopover").then((module) => ({ default: module.NotificationsPopover })),
 );
 
-const PAGE_TITLE = { jobs: "后台任务", notifications: "通知", account: "账户菜单" };
+const PAGE_TITLE: Record<RailUtility, string> = { notifications: "通知", account: "账户菜单" };
 
 type NavigationSurface = { entry: string; compact: boolean; page: "navigation" | RailUtility };
 
@@ -52,7 +51,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
   if (surface && !page) setSurface(null);
   const active = page === "navigation" ? null : page;
   const drawerOpen = compact && page !== null;
-  const [jobs, setJobs] = useState<HTMLDivElement | null>(null);
   const [notifications, setNotifications] = useState<HTMLDivElement | null>(null);
   const [account, setAccount] = useState<HTMLDivElement | null>(null);
   const [drawerBody, setDrawerBody] = useState<HTMLDivElement | null>(null);
@@ -69,7 +67,7 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
     },
     [compact, key],
   );
-  const slots = { jobs, notifications, account };
+  const slots = { notifications, account };
   const back = () => {
     if (!active) return;
     returnTo.current = slots[active]?.querySelector("button") ?? null;
@@ -89,7 +87,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
       onDismiss={compact ? dismissNavigation : undefined}
       utilities={
         <>
-          <div ref={setJobs} />
           <div ref={setNotifications} />
           <div ref={setAccount} />
         </>
@@ -136,7 +133,7 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
                   onClick={back}
                   className="flex min-h-11 items-center gap-1 rounded-md px-1.5 text-sm text-secondary-foreground hover:bg-accent"
                 >
-                  <Icon name="chevLeft" size={16} />
+                  <Icon name="chevLeft" size={16} className="rtl:-scale-x-100" />
                   返回导航
                 </button>
                 <h2 className="text-sm font-semibold">{PAGE_TITLE[active]}</h2>
@@ -161,7 +158,6 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
           dismissNavigation,
         }}
       >
-        <JobsBell />
         <Suspense
           fallback={
             <RailUtilityTrigger

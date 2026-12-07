@@ -53,6 +53,15 @@ class Page(_SDKModel, Generic[T]):
     offset: int
 
 
+class CursorPage(_SDKModel, Generic[T]):
+    """通用纯游标分页响应。"""
+
+    items: list[T] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
 class Project(_SDKModel):
     point_cloud_quality_config: PointCloudQualityConfigRead | None = None
     id: UUID
@@ -512,9 +521,8 @@ class Job(_SDKModel):
     updated_at: datetime | None = None
 
 
-class JobPage(_SDKModel):
-    items: list[Job]
-    total: int
+class JobPage(CursorPage[Job]):
+    pass
 
 
 class GpuInfo(_SDKModel):

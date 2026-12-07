@@ -144,7 +144,6 @@ async def test_async_job_list_refreshes_cached_super_admin_before_scoping(
                 project_id=None,
                 search=None,
                 limit=50,
-                offset=0,
             )
 
             assert page.total == 0

@@ -420,6 +420,8 @@ describe("queued prediction job identity", () => {
     api.list
       .mockResolvedValueOnce({
         items: Array.from({ length: 200 }, (_, n) => ({ ...wrong, id: `other-${n}` })),
+        next_cursor: "cursor-page-2",
+        has_more: true,
         total: 203,
       })
       .mockResolvedValueOnce({
@@ -428,7 +430,9 @@ describe("queued prediction job identity", () => {
           job({ id: "wrong-kind", kind: "video_tracker" }),
           job(),
         ],
-        total: 203,
+        next_cursor: null,
+        has_more: false,
+        total: null,
       });
     api.get.mockResolvedValue(job());
     await act(async () => {
@@ -440,8 +444,8 @@ describe("queued prediction job identity", () => {
     });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith("async-row-a"));
     expect(api.list.mock.calls).toEqual([
-      [{ project_id: "project-a", kind: "batch_predict", limit: 200, offset: 0 }],
-      [{ project_id: "project-a", kind: "batch_predict", limit: 200, offset: 200 }],
+      [{ project_id: "project-a", kind: "batch_predict", limit: 200 }],
+      [{ project_id: "project-a", kind: "batch_predict", limit: 200, cursor: "cursor-page-2" }],
     ]);
     expect(api.get).not.toHaveBeenCalledWith("celery-task-a");
     expect(view.result.current.presentation).toMatchObject({
@@ -652,8 +656,18 @@ describe("queued prediction job identity", () => {
       job({ id: `unrelated-${index}`, celery_task_id: `unrelated-celery-${index}` }),
     );
     api.list
-      .mockResolvedValueOnce({ items: unrelated, total: 201 })
-      .mockResolvedValue({ items: unrelated, total: 10000 });
+      .mockResolvedValueOnce({
+        items: unrelated,
+        next_cursor: "cursor-2",
+        has_more: true,
+        total: 201,
+      })
+      .mockResolvedValue({
+        items: unrelated,
+        next_cursor: "cursor-3",
+        has_more: true,
+        total: 10000,
+      });
     await act(async () => {
       view.result.current.start({
         summary: summary(),
@@ -662,7 +676,10 @@ describe("queued prediction job identity", () => {
       });
     });
     expect(api.list).toHaveBeenCalledTimes(2);
-    expect(api.list.mock.calls.map(([params]) => params.offset)).toEqual([0, 200]);
+    expect(api.list.mock.calls.map(([params]) => params.cursor ?? null)).toEqual([
+      null,
+      "cursor-2",
+    ]);
     expect(api.get).not.toHaveBeenCalled();
     view.unmount();
   });

@@ -573,7 +573,7 @@ export function CapabilityCatalogPanel() {
                 )}
                 {protocolView.length === 0 ? (
                   <div className={EMPTY_STATE_CLASS}>
-                    <Icon name="filter" size={24} className="opacity-30" />
+                    <Icon name="slidersHorizontal" size={24} className="opacity-30" />
                     <div>当前过滤条件无匹配能力</div>
                     {hasActiveFilter && (
                       <button className={RETRY_BTN_CLASS} onClick={clearFilters}>
@@ -607,7 +607,7 @@ export function CapabilityCatalogPanel() {
               </>
             ) : filtered.length === 0 ? (
               <div className={EMPTY_STATE_CLASS}>
-                <Icon name="filter" size={24} className="opacity-30" />
+                <Icon name="slidersHorizontal" size={24} className="opacity-30" />
                 <div>
                   {hasActiveFilter || search ? "当前过滤条件无匹配模型" : "暂无可用模型条目"}
                 </div>

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Protocol
+import uuid
 
 from sqlalchemy import func, select, text
 
@@ -99,6 +101,74 @@ class JobsListQueryPostgresData:
                 include_dataset_jobs=include_dataset_jobs,
             ),
         )
+        return list(result.scalars().all())
+
+    async def page_cursor(
+        self,
+        query: AsyncJobListQuery,
+        *,
+        limit: int,
+        cursor_created_at: datetime | None = None,
+        cursor_id: uuid.UUID | None = None,
+        include_platform_storage: bool = False,
+        include_dataset_jobs: bool = False,
+    ) -> list[Any]:
+        if include_platform_storage or include_dataset_jobs:
+            page_call = (
+                "yoao_jobs_v1.async_job_list_page_cursor_v2("
+                "CAST(:actor_id AS pg_catalog.uuid), "
+                "CAST(:platform_role AS pg_catalog.text), "
+                "CAST(:statuses AS pg_catalog.text[]), "
+                "CAST(:kinds AS pg_catalog.text[]), "
+                "CAST(:project_id AS pg_catalog.uuid), "
+                "CAST(:search_pattern AS pg_catalog.text), "
+                "CAST(:limit AS pg_catalog.int4), "
+                "CAST(:cursor_created_at AS pg_catalog.timestamptz), "
+                "CAST(:cursor_id AS pg_catalog.uuid), "
+                "CAST(:include_platform_storage AS pg_catalog.bool), "
+                "CAST(:include_dataset_jobs AS pg_catalog.bool))"
+            )
+        else:
+            page_call = (
+                "yoao_jobs_v1.async_job_list_page_cursor("
+                "CAST(:actor_id AS pg_catalog.uuid), "
+                "CAST(:platform_role AS pg_catalog.text), "
+                "CAST(:statuses AS pg_catalog.text[]), "
+                "CAST(:kinds AS pg_catalog.text[]), "
+                "CAST(:project_id AS pg_catalog.uuid), "
+                "CAST(:search_pattern AS pg_catalog.text), "
+                "CAST(:limit AS pg_catalog.int4), "
+                "CAST(:cursor_created_at AS pg_catalog.timestamptz), "
+                "CAST(:cursor_id AS pg_catalog.uuid))"
+            )
+        statement = (
+            select(self.async_job_model)
+            .from_statement(
+                text(
+                    "SELECT job.*, "
+                    "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
+                    "AS execution_snapshot_id, progress.last_progress_at, "
+                    f"progress.progress_observation FROM {page_call} AS job "
+                    "CROSS JOIN LATERAL "
+                    "yoao_jobs_v1.read_job_progress(job.id) AS progress"
+                )
+            )
+            .execution_options(populate_existing=True)
+        )
+        params = self._params(
+            query,
+            include_page=False,
+            include_platform_storage=include_platform_storage,
+            include_dataset_jobs=include_dataset_jobs,
+        )
+        params.update(
+            {
+                "limit": limit,
+                "cursor_created_at": cursor_created_at,
+                "cursor_id": cursor_id,
+            }
+        )
+        result = await self.session.execute(statement, params)
         return list(result.scalars().all())
 
     async def total(

@@ -426,7 +426,6 @@ export function AuditPage() {
                 </FilterSelect>
               </label>
               <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground">操作人</span>
                 <AsyncPaginatedCombobox
                   label="审计操作人"
                   value={actorId || null}

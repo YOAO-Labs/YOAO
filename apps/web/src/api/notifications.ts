@@ -12,7 +12,9 @@ export interface NotificationItem {
 
 export interface NotificationsResponse {
   items: NotificationItem[];
-  total: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
+  total?: number | null;
   unread: number;
 }
 
@@ -39,11 +41,17 @@ export interface NotificationPreferencePatch {
 }
 
 export const notificationsApi = {
-  list: (params?: { limit?: number; offset?: number; unreadOnly?: boolean }) => {
+  list: (params?: {
+    limit?: number;
+    cursor?: string;
+    unreadOnly?: boolean;
+    includeTotal?: boolean;
+  }) => {
     const q = new URLSearchParams();
     if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.offset) q.set("offset", String(params.offset));
+    if (params?.cursor) q.set("cursor", params.cursor);
     if (params?.unreadOnly) q.set("unread_only", "true");
+    if (params?.includeTotal !== undefined) q.set("include_total", String(params.includeTotal));
     const qs = q.toString();
     return apiClient.get<NotificationsResponse>(`/notifications${qs ? `?${qs}` : ""}`);
   },

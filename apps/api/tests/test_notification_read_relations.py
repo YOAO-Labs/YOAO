@@ -152,10 +152,10 @@ async def test_application_role_reads_notifications_only_through_fixed_functions
                 user_id, "job.completed", job_id
             )
 
-            items, total, unread = await service.list_for_user(user_id)
-            assert [item.id for item in items] == [notification_id]
-            assert items[0] is loaded
-            assert (total, unread) == (1, 1)
+            inbox = await service.list_for_user(user_id)
+            assert [item.id for item in inbox.items] == [notification_id]
+            assert inbox.items[0] is loaded
+            assert (inbox.total, inbox.unread) == (1, 1)
             assert await service.unread_count(user_id) == 1
 
             with pytest.raises(DBAPIError) as denied:

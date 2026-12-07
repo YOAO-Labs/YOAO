@@ -26,8 +26,8 @@ const surfaces = [
   ["comment read scope", "pages/Workbench/shell/CommentsPanel.tsx", "FilterGroup"],
   ["mask QC", "pages/Workbench/shell/MaskQcPanel.tsx", "SegmentedControl"],
   ["point-cloud QC", "pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx", "FilterGroup"],
-  ["notifications", "components/shell/NotificationsPopover.tsx", "SegmentedControl"],
-  ["jobs center", "components/shell/JobsBell.tsx", "SegmentedControl"],
+  ["notifications", "components/shell/NotificationInboxTab.tsx", "SegmentedControl"],
+  ["jobs center", "components/shell/BackgroundJobsTab.tsx", "SegmentedControl"],
   [
     "complex expressions",
     "pages/Projects/data-manager/DataManagerExpressionEditor.tsx",

@@ -26,6 +26,7 @@ import {
   jobProgressText,
   jobResultSummary,
   jobStage,
+  jobStatusBadgeVariant,
   jobString,
 } from "./asyncJobPresentation";
 
@@ -264,13 +265,8 @@ export function AsyncJobDetailModal({
               )}
             </div>
             <Badge
-              variant={
-                job.status === "failed"
-                  ? "danger"
-                  : job.status === "completed"
-                    ? "success"
-                    : "outline"
-              }
+              variant={jobStatusBadgeVariant(job.status)}
+              dot={job.status === "running" || job.status === "pending"}
             >
               {JOB_STATUS_LABEL[job.status]}
             </Badge>

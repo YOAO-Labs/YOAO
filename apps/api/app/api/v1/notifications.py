@@ -1,6 +1,6 @@
 """通知中心 REST。
 
-- GET /notifications        list（unread_only / limit / offset）
+- GET /notifications        list（unread_only / limit / cursor / include_total）
 - GET /notifications/unread-count  TopBar 角标
 - POST /notifications/{id}/read    标记单条
 - POST /notifications/mark-all-read 批量
@@ -26,6 +26,7 @@ from yoao_notifications.preferences import (
 )
 from yoao_notifications.preferences_contract import NotificationPreferenceChannelError
 from yoao_notifications.preferences_postgres import NotificationPreferencesPostgresData
+from app.core.cursor import InvalidCursorError
 from app.deps import get_db, get_current_user
 from app.schemas.notification import NotificationList, NotificationOut, UnreadCount
 from app.services.notification import NotificationService
@@ -82,22 +83,29 @@ async def list_notifications(
     request: Request,
     unread_only: bool = Query(False),
     limit: int = Query(30, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: IdentityActorFacts = Depends(get_current_user),
 ):
     svc = NotificationService(db)
-    items, total, unread = await svc.list_for_user(
-        user.id,
-        unread_only=unread_only,
-        limit=limit,
-        offset=offset,
-        include_migration_inventory=_inventory_scope(request),
-    )
+    try:
+        page = await svc.list_for_user(
+            user.id,
+            unread_only=unread_only,
+            limit=limit,
+            cursor=cursor,
+            include_total=include_total,
+            include_migration_inventory=_inventory_scope(request),
+        )
+    except InvalidCursorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return NotificationList(
-        items=[NotificationOut.model_validate(i) for i in items],
-        total=total,
-        unread=unread,
+        items=[NotificationOut.model_validate(i) for i in page.items],
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=page.total,
+        unread=page.unread,
     )
 
 

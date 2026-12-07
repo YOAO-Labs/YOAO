@@ -28,7 +28,7 @@ export function FilterGroup({
     >
       {!hideLabel && (
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground workbench:text-sm">
-          <Icon name="filter" className={compact ? "size-3" : "size-4"} />
+          <Icon name="slidersHorizontal" className={compact ? "size-3" : "size-4"} />
           {label}
         </span>
       )}

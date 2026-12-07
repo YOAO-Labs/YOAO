@@ -21,7 +21,7 @@ export interface GlobalJobProgress {
 
 const REMOVE_AFTER_DONE_MS = 1500;
 
-export function useGlobalPreannotationJobs(): {
+export function useGlobalPreannotationJobs(enabled = true): {
   runningJobs: GlobalJobProgress[];
   byProject: Record<string, GlobalJobProgress>;
   connected: boolean;
@@ -34,9 +34,9 @@ export function useGlobalPreannotationJobs(): {
   const removalTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const url = useMemo(() => {
-    if (!token || !isAdmin) return null;
+    if (!enabled || !token || !isAdmin) return null;
     return buildWsUrl("/ws/prediction-jobs", { token });
-  }, [token, isAdmin]);
+  }, [enabled, token, isAdmin]);
 
   const onMessage = useCallback((e: MessageEvent) => {
     let payload: GlobalJobProgress | null = null;

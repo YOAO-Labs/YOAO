@@ -33,7 +33,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  Filter,
   Flag,
   Film,
   Flame,
@@ -176,7 +175,6 @@ const ICON_MAP = {
   eye: Eye,
   eyeOff: EyeOff,
   film: Film,
-  filter: Filter,
   flag: Flag,
   flame: Flame,
   folder: Folder,
@@ -257,12 +255,13 @@ interface IconProps {
   name: IconName;
   size?: number;
   stroke?: number;
+  absoluteStrokeWidth?: boolean;
   style?: React.CSSProperties;
   className?: string;
 }
 
 export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
-  { name, size = 16, stroke = 1.6, style, className },
+  { name, size = 16, stroke = 1.6, absoluteStrokeWidth, style, className },
   ref,
 ) {
   const styleRef = useElementStyle(style, ref);
@@ -274,6 +273,7 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
       width={size}
       height={size}
       strokeWidth={stroke}
+      absoluteStrokeWidth={absoluteStrokeWidth}
       className={cn("shrink-0", className)}
       aria-hidden="true"
     />

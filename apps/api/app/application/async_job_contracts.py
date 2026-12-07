@@ -70,7 +70,8 @@ class AsyncJobReadPort(Protocol):
         project_id: UUID | None,
         search: str | None,
         limit: int,
-        offset: int,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         api_key_id: UUID | None = None,
         api_key_scopes: tuple[str, ...] | None = None,
     ) -> AsyncJobListResponse: ...

@@ -181,10 +181,8 @@ async def test_actual_job_kind_wins_over_stale_notification_payload(
     actor.role = "project_admin"
     await db_session.flush()
     svc = NotificationService(db_session)
-    items, total, unread = await svc.list_for_user(
-        actor.id, include_migration_inventory=False
-    )
-    assert total == 3 and unread == 2 and protected in items
+    inbox = await svc.list_for_user(actor.id, include_migration_inventory=False)
+    assert inbox.total == 3 and inbox.unread == 2 and protected in inbox.items
     assert await svc.notification_deliverable(
         protected.id, actor.id, include_migration_inventory=False
     )
@@ -197,9 +195,9 @@ async def test_inactive_super_keeps_unrelated_inbox_but_not_private_migration(
     protected, _, unrelated = await notices(db_session, actor)
     actor.is_active = False
     await db_session.flush()
-    items, total, unread = await NotificationService(db_session).list_for_user(actor.id)
-    assert (total, unread) == (1, 1)
-    assert [item.id for item in items] == [unrelated.id]
+    inbox = await NotificationService(db_session).list_for_user(actor.id)
+    assert (inbox.total, inbox.unread) == (1, 1)
+    assert [item.id for item in inbox.items] == [unrelated.id]
     assert not await NotificationService(db_session).notification_deliverable(
         protected.id, actor.id
     )

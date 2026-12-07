@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -165,6 +166,13 @@ class AsyncJob(Base):
         Index("ix_async_jobs_user_status_created", "user_id", "status", "created_at"),
         Index("ix_async_jobs_project_kind_status", "project_id", "kind", "status"),
         Index("ix_async_jobs_celery_task", "celery_task_id"),
+        Index("ix_async_jobs_created_id_desc", desc("created_at"), desc("id")),
+        Index(
+            "ix_async_jobs_user_created_id_desc",
+            "user_id",
+            desc("created_at"),
+            desc("id"),
+        ),
     )
 
 

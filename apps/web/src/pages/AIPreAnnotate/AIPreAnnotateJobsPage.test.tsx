@@ -214,8 +214,13 @@ describe("AIPreAnnotateJobsPage", () => {
 
   it("方向键只移动焦点；确认后才读取另一面板，后退恢复原深链接", async () => {
     const user = userEvent.setup();
-    const filters = "project_id=p9&status=failed&q=car&page=2&video_status=pending_review";
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 41 });
+    const filters = "project_id=p9&status=failed&q=car&video_status=pending_review";
+    mockAsyncJobsList.mockResolvedValue({
+      items: [],
+      total: 41,
+      has_more: false,
+      next_cursor: null,
+    });
     renderUI(`/ai-pre/jobs?tab=video&${filters}`);
 
     const video = screen.getByRole("tab", { name: "视频", selected: true });
@@ -235,7 +240,7 @@ describe("AIPreAnnotateJobsPage", () => {
     );
     expect(screen.getByTestId("location-search")).toHaveTextContent(`?tab=image&${filters}`);
     expect(mockAsyncJobsList).toHaveBeenCalledWith(
-      expect.objectContaining({ project_id: "p9", status: "failed", search: "car", offset: 20 }),
+      expect.objectContaining({ project_id: "p9", status: "failed", search: "car", limit: 30 }),
       { signal: expect.any(AbortSignal) },
     );
 
@@ -245,38 +250,47 @@ describe("AIPreAnnotateJobsPage", () => {
     expect(screen.getByRole("tabpanel", { name: "视频" })).toBeVisible();
   });
 
-  it("从 URL 恢复图像项目、状态、q 和 one-based page", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 41 });
+  it("从 URL 恢复图像项目、状态和 q 并清理遗留 page 参数", async () => {
+    mockAsyncJobsList.mockResolvedValue({
+      items: [],
+      total: 41,
+      has_more: false,
+      next_cursor: null,
+    });
     renderUI("/ai-pre/jobs?tab=image&project_id=p9&status=failed&q=%20car%20&page=2");
 
     await screen.findByText("暂无图片预标任务");
     expect(screen.getByDisplayValue("car")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("location-search")).toHaveTextContent("q=car"));
+    await waitFor(() =>
+      expect(screen.getByTestId("location-search")).not.toHaveTextContent("page="),
+    );
     expect(mockAsyncJobsList).toHaveBeenCalledWith(
       expect.objectContaining({
         project_id: "p9",
         status: "failed",
         search: "car",
-        offset: 20,
+        limit: 30,
       }),
       { signal: expect.any(AbortSignal) },
     );
   });
 
-  it("图像关键字与第一页在防抖后原子写回可恢复 URL", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 61 });
-    renderUI("/ai-pre/jobs?tab=image&q=old&page=3");
+  it("图像关键字防抖后写回可恢复 URL 并同步状态筛选", async () => {
+    mockAsyncJobsList.mockResolvedValue({
+      items: [],
+      total: 61,
+      has_more: false,
+      next_cursor: null,
+    });
+    renderUI("/ai-pre/jobs?tab=image&q=old");
     await screen.findByText("暂无图片预标任务");
 
     fireEvent.change(screen.getByPlaceholderText("搜索提示词..."), {
       target: { value: "  bus  " },
     });
     expect(screen.getByTestId("location-search")).toHaveTextContent("q=old");
-    expect(screen.getByTestId("location-search")).toHaveTextContent("page=3");
     await waitFor(() => expect(screen.getByTestId("location-search")).toHaveTextContent("q=bus"));
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search")).not.toHaveTextContent("page="),
-    );
 
     fireEvent.change(screen.getByRole("combobox", { name: "预标任务状态" }), {
       target: { value: "failed" },
@@ -284,9 +298,14 @@ describe("AIPreAnnotateJobsPage", () => {
     expect(screen.getByTestId("location-search")).toHaveTextContent("status=failed");
   });
 
-  it("图像关键字从第二页防抖后与页码原子切换", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 41 });
-    renderUI("/ai-pre/jobs?tab=image&page=2");
+  it("图像关键字防抖后触发新的游标首页请求", async () => {
+    mockAsyncJobsList.mockResolvedValue({
+      items: [],
+      total: 41,
+      has_more: false,
+      next_cursor: null,
+    });
+    renderUI("/ai-pre/jobs?tab=image");
     await screen.findByText("暂无图片预标任务");
     mockAsyncJobsList.mockClear();
 
@@ -294,28 +313,24 @@ describe("AIPreAnnotateJobsPage", () => {
       target: { value: "bus" },
     });
     expect(screen.getByTestId("location-search")).not.toHaveTextContent("q=bus");
-    expect(screen.getByTestId("location-search")).toHaveTextContent("page=2");
     expect(mockAsyncJobsList).not.toHaveBeenCalled();
 
     await waitFor(() =>
       expect(mockAsyncJobsList).toHaveBeenCalledWith(
-        expect.objectContaining({ search: "bus", offset: 0 }),
+        expect.objectContaining({ search: "bus", limit: 30 }),
         { signal: expect.any(AbortSignal) },
       ),
     );
-    expect(
-      mockAsyncJobsList.mock.calls.some(
-        ([params]) => (params as { offset?: number }).offset === 20,
-      ),
-    ).toBe(false);
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search")).not.toHaveTextContent("page="),
-    );
   });
 
-  it("图像未应用草稿在重新加载时仍恢复已应用页码和关键字", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 61 });
-    const rendered = renderUI("/ai-pre/jobs?tab=image&q=old&page=3");
+  it("图像未应用草稿在重新加载时仍恢复已应用关键字", async () => {
+    mockAsyncJobsList.mockResolvedValue({
+      items: [],
+      total: 61,
+      has_more: false,
+      next_cursor: null,
+    });
+    const rendered = renderUI("/ai-pre/jobs?tab=image&q=old");
     await screen.findByText("暂无图片预标任务");
     mockAsyncJobsList.mockClear();
 
@@ -324,7 +339,6 @@ describe("AIPreAnnotateJobsPage", () => {
     });
     const reloadSearch = screen.getByTestId("location-search").textContent ?? "";
     expect(reloadSearch).toContain("q=old");
-    expect(reloadSearch).toContain("page=3");
 
     rendered.unmount();
     mockAsyncJobsList.mockClear();
@@ -332,13 +346,13 @@ describe("AIPreAnnotateJobsPage", () => {
     await screen.findByText("暂无图片预标任务");
     expect(screen.getByDisplayValue("old")).toBeInTheDocument();
     expect(mockAsyncJobsList).toHaveBeenCalledWith(
-      expect.objectContaining({ search: "old", offset: 40 }),
+      expect.objectContaining({ search: "old", limit: 30 }),
       { signal: expect.any(AbortSignal) },
     );
   });
 
   it("外部 URL 导航以新图像筛选原子替换草稿", async () => {
-    renderUI("/ai-pre/jobs?tab=image&project_id=p1&status=failed&q=old&page=2");
+    renderUI("/ai-pre/jobs?tab=image&project_id=p1&status=failed&q=old");
     await screen.findByText("暂无图片预标任务");
     mockAsyncJobsList.mockClear();
 
@@ -354,7 +368,7 @@ describe("AIPreAnnotateJobsPage", () => {
           project_id: "p8",
           status: "pending",
           search: "server",
-          offset: 0,
+          limit: 30,
         }),
         { signal: expect.any(AbortSignal) },
       ),
@@ -397,14 +411,14 @@ describe("AIPreAnnotateJobsPage", () => {
 
     act(() => useAuthStore.getState().setAuth("image-token-2", user));
     await waitFor(() => expect(mockAsyncJobsList).toHaveBeenCalledTimes(1));
-    expect(mockAsyncJobsList).toHaveBeenCalledWith(expect.objectContaining({ offset: 0 }), {
+    expect(mockAsyncJobsList).toHaveBeenCalledWith(expect.objectContaining({ limit: 30 }), {
       signal: expect.any(AbortSignal),
     });
   });
 
   it("关键字防抖期间切换状态先使用已应用关键字", async () => {
     mockAsyncJobsList.mockResolvedValue({ items: [], total: 0 });
-    renderUI("/ai-pre/jobs?tab=image&page=3&q=old");
+    renderUI("/ai-pre/jobs?tab=image&q=old");
     await screen.findByText("暂无图片预标任务");
     mockAsyncJobsList.mockClear();
 
@@ -417,13 +431,13 @@ describe("AIPreAnnotateJobsPage", () => {
 
     await waitFor(() =>
       expect(mockAsyncJobsList).toHaveBeenCalledWith(
-        expect.objectContaining({ search: "old", status: "failed", offset: 0 }),
+        expect.objectContaining({ search: "old", status: "failed", limit: 30 }),
         { signal: expect.any(AbortSignal) },
       ),
     );
     await waitFor(() =>
       expect(mockAsyncJobsList).toHaveBeenCalledWith(
-        expect.objectContaining({ search: "new", status: "failed", offset: 0 }),
+        expect.objectContaining({ search: "new", status: "failed", limit: 30 }),
         { signal: expect.any(AbortSignal) },
       ),
     );
@@ -493,67 +507,15 @@ describe("AIPreAnnotateJobsPage", () => {
       expect(mockAsyncJobsRetryFailed).toHaveBeenCalledWith("job-1");
     });
   });
-  it("切换每页行数原子重置服务端 offset 并保留图片筛选", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 61 });
-    renderUI("/ai-pre/jobs?tab=image&page=2&status=failed&q=car");
-    await screen.findByText("暂无图片预标任务");
-    await waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "每页图片预标任务数" })).toBeEnabled(),
-    );
-    fireEvent.change(screen.getByRole("combobox", { name: "每页图片预标任务数" }), {
-      target: { value: "50" },
+  it("有下一页游标时展示虚拟列表计数尾部", async () => {
+    mockAsyncJobsList.mockResolvedValue({
+      items: [makeJob({ id: "job-1" })],
+      next_cursor: "cursor-page-2",
+      has_more: true,
+      total: 42,
     });
-    await waitFor(() =>
-      expect(mockAsyncJobsList).toHaveBeenLastCalledWith(
-        expect.objectContaining({ limit: 50, offset: 0, status: "failed", search: "car" }),
-        expect.anything(),
-      ),
-    );
-    expect(screen.getByTestId("location-search").textContent).toContain("page_size=50");
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
-  });
-
-  it("远端结果缩水后回到最后一个有效页", async () => {
-    mockAsyncJobsList.mockResolvedValue({ items: [], total: 1 });
-    renderUI("/ai-pre/jobs?tab=image&page=3");
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search").textContent).not.toContain("page="),
-    );
-    expect(mockAsyncJobsList).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0 }),
-      expect.anything(),
-    );
-  });
-
-  it("越界页兜底让位给未应用的搜索草稿", async () => {
-    let resolveList: ((value: { items: never[]; total: number }) => void) | undefined;
-    mockAsyncJobsList.mockReturnValue(
-      new Promise<{ items: never[]; total: number }>((resolve) => {
-        resolveList = resolve;
-      }),
-    );
-    renderUI("/ai-pre/jobs?tab=image&page=2");
-    fireEvent.change(screen.getByPlaceholderText("搜索提示词..."), {
-      target: { value: "bus" },
-    });
-    mockAsyncJobsList.mockClear();
-
-    act(() => resolveList?.({ items: [], total: 1 }));
-
-    await waitFor(() =>
-      expect(mockAsyncJobsList).toHaveBeenCalledWith(
-        expect.objectContaining({ search: "bus", offset: 0 }),
-        expect.anything(),
-      ),
-    );
-    expect(
-      mockAsyncJobsList.mock.calls.some(([params]) => {
-        const call = params as { offset?: number; search?: string };
-        return call.offset === 0 && !call.search;
-      }),
-    ).toBe(false);
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search")).not.toHaveTextContent("page="),
-    );
+    renderUI("/ai-pre/jobs?tab=image");
+    await screen.findByText("Demo Project");
+    expect(screen.getByText("已加载 1 / 共 42 条")).toBeInTheDocument();
   });
 });

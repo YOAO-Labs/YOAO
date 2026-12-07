@@ -1,11 +1,12 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 
@@ -35,10 +36,7 @@ const STATUS_LABEL: Record<AsyncJobStatus, string> = {
   cancelled: "已取消",
 };
 
-function parsePage(raw: string | null): number {
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 1 ? value : 1;
-}
+const IMAGE_JOBS_PAGE_SIZE = 30;
 
 export default function AIPreAnnotateJobsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -87,9 +85,6 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
     : ("" as StatusFilter);
   const rawSearch = searchParams.get("q");
   const search = (rawSearch ?? "").trim();
-  const rawPage = searchParams.get("page");
-  const page = parsePage(rawPage);
-  const pageSize = listPageSize(searchParams.get("page_size"));
   const [searchDraft, setSearchDraft] = useState(search);
   const lastUrlSearch = useRef(search);
   const syncingSearchDraft = useRef(false);
@@ -121,12 +116,13 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
         const next = new URLSearchParams(current);
         if (nextSearch) next.set("q", nextSearch);
         else next.delete("q");
-        if (page > 1) next.delete("page");
+        next.delete("page");
+        next.delete("page_size");
         return next;
       },
       { replace: true },
     );
-  }, [debouncedSearch, page, search, searchDraft, setSearchParams]);
+  }, [debouncedSearch, search, searchDraft, setSearchParams]);
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams);
@@ -142,17 +138,19 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
       else next.delete("status");
       changed = true;
     }
-    const normalizedPage = page > 1 ? String(page) : null;
-    if (rawPage !== null && rawPage !== normalizedPage) {
-      if (normalizedPage) next.set("page", normalizedPage);
-      else next.delete("page");
+    if (next.has("page")) {
+      next.delete("page");
+      changed = true;
+    }
+    if (next.has("page_size")) {
+      next.delete("page_size");
       changed = true;
     }
     if (changed) setSearchParams(next, { replace: true });
-  }, [page, rawPage, rawSearch, rawStatus, search, searchParams, setSearchParams, statusFilter]);
+  }, [rawSearch, rawStatus, search, searchParams, setSearchParams, statusFilter]);
 
   const updateImageUrl = (
-    patch: { status?: StatusFilter; page?: number; pageSize?: number },
+    patch: { status?: StatusFilter },
     options: { replace?: boolean } = {},
   ) => {
     setSearchParams(
@@ -162,43 +160,31 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           if (patch.status) next.set("status", patch.status);
           else next.delete("status");
         }
-        if (patch.pageSize !== undefined) {
-          if (patch.pageSize !== 20) next.set("page_size", String(patch.pageSize));
-          else next.delete("page_size");
-        }
-        if (patch.page !== undefined) {
-          if (patch.page > 1) next.set("page", String(patch.page));
-          else next.delete("page");
-        }
+        next.delete("page");
+        next.delete("page_size");
         return next;
       },
       { replace: options.replace ?? true },
     );
   };
 
-  const jobsQ = useQuery({
-    queryKey: [
-      "async-jobs",
-      "image",
-      authOwnerKey,
-      projectId,
-      search,
-      statusFilter,
-      page,
-      pageSize,
-    ],
-    queryFn: ({ signal }) =>
+  const jobsQ = useInfiniteQuery({
+    queryKey: ["async-jobs", "image", authOwnerKey, projectId, search, statusFilter],
+    queryFn: ({ pageParam, signal }) =>
       asyncJobsApi.list(
         {
           kind: IMAGE_JOB_KINDS,
           project_id: projectId || undefined,
           search: search || undefined,
           status: statusFilter || undefined,
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
+          limit: IMAGE_JOBS_PAGE_SIZE,
+          ...(pageParam ? { cursor: pageParam } : {}),
         },
         { signal },
       ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     staleTime: 1000 * 30,
   });
   const cancelMut = useMutation({
@@ -209,26 +195,27 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
     onSettled: () => setCancelingId(null),
   });
 
-  const items = jobsQ.data?.items ?? [];
-  const total = jobsQ.data?.total ?? 0;
-  const offset = (page - 1) * pageSize;
-  const hasNext = offset + pageSize < total;
-  const lastPage = Math.max(1, Math.ceil(total / pageSize));
-  const searchDraftPending = searchDraft.trim() !== search;
-  useEffect(() => {
-    if (searchDraftPending) return;
-    if (jobsQ.data && page > lastPage) {
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (lastPage > 1) next.set("page", String(lastPage));
-          else next.delete("page");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [jobsQ.data, lastPage, page, searchDraftPending, setSearchParams]);
+  const items = useMemo(
+    () => [
+      ...new Map(
+        jobsQ.data?.pages.flatMap((page) => page.items).map((job) => [job.id, job]) ?? [],
+      ).values(),
+    ],
+    [jobsQ.data],
+  );
+  const firstPageTotal = jobsQ.data?.pages[0]?.total;
+  const total = typeof firstPageTotal === "number" ? firstPageTotal : items.length;
+  const scrollElementRef = useRef<HTMLDivElement | null>(null);
+  const infiniteList = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(jobsQ.hasNextPage),
+    isFetchingNextPage: jobsQ.isFetchingNextPage,
+    isFetchNextPageError: jobsQ.isFetchNextPageError,
+    fetchNextPage: () => jobsQ.fetchNextPage(),
+    resetKey: `${authOwnerKey}:${projectId ?? ""}:${search}:${statusFilter}`,
+    scrollElementRef,
+  });
 
   return (
     <section aria-label="图像任务历史" className={listStyles.pane}>
@@ -240,10 +227,7 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
             aria-label="预标任务状态"
             value={statusFilter}
             onChange={(e) => {
-              updateImageUrl(
-                { status: e.target.value as StatusFilter, page: 1 },
-                { replace: false },
-              );
+              updateImageUrl({ status: e.target.value as StatusFilter }, { replace: false });
             }}
           >
             <option value="">全部状态</option>
@@ -265,63 +249,68 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
           />
         </FilterGroup>
       </div>
-      <ScrollArea className={`${listStyles.viewport} px-4`}>
+      <div className={`${listStyles.viewport} flex min-h-0 flex-1 flex-col px-4`}>
         {jobsQ.isLoading ? (
           <div className={styles.message}>加载中…</div>
         ) : items.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className={listStyles.surface}>
-            <ScrollArea className={listStyles.scroll}>
-              <table className={listStyles.table}>
-                <thead>
-                  <tr className={styles.headerRow}>
-                    <th className={styles.tableHeaderCell}>项目</th>
-                    <th className={styles.tableHeaderCell}>批次 / 任务</th>
-                    <th className={styles.tableHeaderCell}>提示词 / 错误</th>
-                    <th className={styles.tableHeaderCell}>模型 / 模式</th>
-                    <th className={styles.tableHeaderCell}>状态</th>
-                    <th className={styles.tableHeaderCell}>进度</th>
-                    <th className={styles.tableHeaderCell}>总数</th>
-                    <th className={styles.tableHeaderCell}>失败</th>
-                    <th className={styles.tableHeaderCell}>成本</th>
-                    <th className={styles.tableHeaderCell}>运行时长</th>
-                    <th className={styles.tableHeaderCell}>开始</th>
-                    <th className={styles.tableHeaderCell}>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((it) => (
-                    <JobRow
-                      key={it.id}
-                      job={it}
-                      navigate={navigate}
-                      returnTo={currentWorkbenchReturnTo(location)}
-                      cancelPending={cancelingId === it.id && cancelMut.isPending}
-                      onOpenDetail={(jobId) => setSelectedJobId(jobId)}
-                      onCancel={(jobId) => {
-                        setCancelingId(jobId);
-                        cancelMut.mutate(jobId);
-                      }}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
+          <div className={`${listStyles.surface} flex min-h-0 flex-1 flex-col`}>
+            <VirtualTableViewport
+              items={items}
+              getItemKey={(job) => job.id}
+              columnCount={12}
+              estimateSize={48}
+              className={listStyles.scroll}
+              tableClassName={listStyles.table}
+              scrollElementRef={scrollElementRef}
+              sentinelRef={infiniteList.sentinelRef}
+              onVisibleRangeChange={infiniteList.handleVisibleRange}
+              header={
+                <tr className={styles.headerRow}>
+                  <th className={styles.tableHeaderCell}>项目</th>
+                  <th className={styles.tableHeaderCell}>批次 / 任务</th>
+                  <th className={styles.tableHeaderCell}>提示词 / 错误</th>
+                  <th className={styles.tableHeaderCell}>模型 / 模式</th>
+                  <th className={styles.tableHeaderCell}>状态</th>
+                  <th className={styles.tableHeaderCell}>进度</th>
+                  <th className={styles.tableHeaderCell}>总数</th>
+                  <th className={styles.tableHeaderCell}>失败</th>
+                  <th className={styles.tableHeaderCell}>成本</th>
+                  <th className={styles.tableHeaderCell}>运行时长</th>
+                  <th className={styles.tableHeaderCell}>开始</th>
+                  <th className={styles.tableHeaderCell}>操作</th>
+                </tr>
+              }
+              renderRow={(it) => (
+                <JobRow
+                  key={it.id}
+                  job={it}
+                  navigate={navigate}
+                  returnTo={currentWorkbenchReturnTo(location)}
+                  cancelPending={cancelingId === it.id && cancelMut.isPending}
+                  onOpenDetail={(jobId) => setSelectedJobId(jobId)}
+                  onCancel={(jobId) => {
+                    setCancelingId(jobId);
+                    cancelMut.mutate(jobId);
+                  }}
+                />
+              )}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={typeof firstPageTotal === "number" ? firstPageTotal : null}
+                  hasNextPage={Boolean(jobsQ.hasNextPage)}
+                  isFetchingNextPage={jobsQ.isFetchingNextPage}
+                  isFetchNextPageError={jobsQ.isFetchNextPageError}
+                  onRetryNextPage={() => void jobsQ.fetchNextPage()}
+                />
+              }
+            />
           </div>
         )}
-      </ScrollArea>
+      </div>
 
-      <ListPagination
-        label="图片预标任务"
-        page={page - 1}
-        pageSize={pageSize}
-        total={total}
-        hasNext={hasNext}
-        loading={jobsQ.isFetching}
-        onPageChange={(next) => updateImageUrl({ page: next + 1 }, { replace: false })}
-        onPageSizeChange={(size) => updateImageUrl({ page: 1, pageSize: size }, { replace: false })}
-      />
       {selectedJobId && (
         <AsyncJobDetailModal
           key={selectedJobId}

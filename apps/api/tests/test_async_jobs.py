@@ -323,17 +323,18 @@ class TestAsyncJobTerminalNotifications:
         await notify_job_terminal(db_session, job_id=cancelled.id)
 
         rows = await self._notification_rows(db_session, user.id)
-        assert [row.type for row in rows] == [
+        by_type = {row.type: row for row in rows}
+        assert set(by_type) == {
             "job.completed",
             "job.failed",
             "job.cancelled",
-        ]
-        assert rows[0].target_type == "async_job"
-        assert rows[0].target_id == completed.id
-        assert rows[0].payload["kind"] == "batch_predict"
-        assert rows[0].payload["batch_display_id"] == "BATCH-1"
-        assert rows[0].payload["success_count"] == 2
-        assert rows[1].payload["error_message"] == "tracker failed"
+        }
+        assert by_type["job.completed"].target_type == "async_job"
+        assert by_type["job.completed"].target_id == completed.id
+        assert by_type["job.completed"].payload["kind"] == "batch_predict"
+        assert by_type["job.completed"].payload["batch_display_id"] == "BATCH-1"
+        assert by_type["job.completed"].payload["success_count"] == 2
+        assert by_type["job.failed"].payload["error_message"] == "tracker failed"
 
     async def test_terminal_notification_skips_export_and_system_jobs(
         self, db_session, annotator
@@ -909,3 +910,55 @@ async def test_domain_cancellation_keeps_pending_and_running_semantics_on_revoke
         assert job.status == ledger.status == "running"
         assert job.payload["cancel_requested"] is True
         assert notices == []
+
+
+@pytest.mark.asyncio
+async def test_async_jobs_cursor_pagination_and_invalid_cursor(
+    httpx_client, db_session, annotator
+):
+    from datetime import datetime, timezone
+    import uuid
+
+    user, token = annotator
+    same_ts = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    ids = [uuid.UUID(int=3001), uuid.UUID(int=3002), uuid.UUID(int=3003)]
+    for job_id in ids:
+        db_session.add(
+            AsyncJob(
+                id=job_id,
+                kind="audit_archive",
+                user_id=user.id,
+                status="pending",
+                payload={"prompt": "cursor-tie"},
+                result={},
+                created_at=same_ts,
+                updated_at=same_ts,
+            )
+        )
+    await db_session.flush()
+
+    p1 = await httpx_client.get(
+        "/api/v1/async-jobs?limit=2&search=cursor-tie", headers=_bearer(token)
+    )
+    assert p1.status_code == 200, p1.text
+    b1 = p1.json()
+    assert [row["id"] for row in b1["items"]] == [str(ids[2]), str(ids[1])]
+    assert b1["has_more"] is True
+    assert b1["next_cursor"]
+    assert b1["total"] == 3
+
+    p2 = await httpx_client.get(
+        f"/api/v1/async-jobs?limit=2&search=cursor-tie&cursor={b1['next_cursor']}",
+        headers=_bearer(token),
+    )
+    assert p2.status_code == 200, p2.text
+    b2 = p2.json()
+    assert [row["id"] for row in b2["items"]] == [str(ids[0])]
+    assert b2["has_more"] is False
+    assert b2["next_cursor"] is None
+    assert b2["total"] is None
+
+    bad = await httpx_client.get(
+        "/api/v1/async-jobs?cursor=bad-cursor", headers=_bearer(token)
+    )
+    assert bad.status_code == 422

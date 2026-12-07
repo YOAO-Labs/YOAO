@@ -10,17 +10,19 @@ function useNotificationOwner() {
   return { userId, superAdmin, revision };
 }
 
-export function useNotifications(enabled = true, limit = 30) {
+export function useNotifications(enabled = true, limit = 30, unreadOnly = false) {
   const owner = useNotificationOwner();
   return useInfiniteQuery({
-    queryKey: ["notifications", "list", { limit }, owner],
-    queryFn: ({ pageParam }: { pageParam: number }) =>
-      notificationsApi.list({ limit, offset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, _allPages, lastPageParam: number) => {
-      const nextOffset = lastPageParam + limit;
-      return nextOffset < lastPage.total ? nextOffset : undefined;
-    },
+    queryKey: ["notifications", "list", { limit, unreadOnly }, owner],
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
+      notificationsApi.list({
+        limit,
+        ...(pageParam ? { cursor: pageParam } : {}),
+        ...(unreadOnly ? { unreadOnly: true } : {}),
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     refetchInterval: enabled ? 30_000 : false,
     refetchOnWindowFocus: enabled,
     refetchOnReconnect: enabled,

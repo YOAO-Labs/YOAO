@@ -215,10 +215,11 @@ export function AsyncPaginatedCombobox({
           {trailing}
         </div>
         <ComboboxContent
+          data-slot="combobox-content"
           anchor={anchorEl ?? undefined}
           sideOffset={4}
           collisionPadding={8}
-          className="z-popover flex max-h-[min(320px,var(--available-height))] w-[var(--anchor-width)] flex-col overflow-hidden rounded-md border border-border bg-popover p-1 shadow-md"
+          className="z-popover flex max-h-[min(320px,var(--available-height))] w-[var(--anchor-width)] origin-(--transform-origin) flex-col overflow-hidden overscroll-contain rounded-md border border-border bg-popover p-1 shadow-md sc-menu-surface"
         >
           <ComboboxStatus className="px-2 py-1 text-xs text-muted-foreground">
             {loading ? "正在加载选项…" : loadingMore ? "正在加载更多…" : null}

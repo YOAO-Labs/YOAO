@@ -83,7 +83,9 @@ export type AsyncJobOut = AsyncJob;
 
 export interface AsyncJobListResponse {
   items: AsyncJob[];
-  total: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
+  total?: number | null;
 }
 
 export interface AsyncJobRetryFailedResponse {
@@ -99,7 +101,8 @@ export interface AsyncJobListParams {
   project_id?: string;
   search?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string;
+  include_total?: boolean;
   signal?: AbortSignal;
 }
 
@@ -133,7 +136,10 @@ export const asyncJobsApi = {
     if (queryParams.project_id) q.set("project_id", queryParams.project_id);
     if (queryParams.search) q.set("search", queryParams.search);
     if (queryParams.limit !== undefined) q.set("limit", String(queryParams.limit));
-    if (queryParams.offset !== undefined) q.set("offset", String(queryParams.offset));
+    if (queryParams.cursor) q.set("cursor", queryParams.cursor);
+    if (queryParams.include_total !== undefined) {
+      q.set("include_total", String(queryParams.include_total));
+    }
     const qs = q.toString();
     const path = `/async-jobs${qs ? `?${qs}` : ""}`;
     if (init) {

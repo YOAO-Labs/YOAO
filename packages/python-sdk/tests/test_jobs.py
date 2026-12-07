@@ -30,15 +30,33 @@ def _job(status: str, **extra) -> dict:
 
 def test_list_jobs(client, respx_mock):
     route = respx_mock.get(f"{API}/async-jobs").mock(
-        return_value=httpx.Response(200, json={"items": [_job("running")], "total": 1})
+        return_value=httpx.Response(
+            200,
+            json={
+                "items": [_job("running")],
+                "next_cursor": "cur-2",
+                "has_more": True,
+                "total": 1,
+            },
+        )
     )
-    page = client.jobs.list(status=["pending", "running"], kind="export", limit=10)
+    page = client.jobs.list(
+        status=["pending", "running"],
+        kind="export",
+        limit=10,
+        cursor="cur-1",
+        include_total=True,
+    )
     req = route.calls.last.request
     assert req.url.params.get_list("status") == ["pending", "running"]
     assert req.url.params.get_list("kind") == ["export"]
     assert req.url.params["limit"] == "10"
+    assert req.url.params["cursor"] == "cur-1"
+    assert req.url.params["include_total"] == "true"
     assert isinstance(page, JobPage)
     assert page.total == 1
+    assert page.has_more is True
+    assert page.next_cursor == "cur-2"
 
 
 def test_get_job(client, respx_mock):

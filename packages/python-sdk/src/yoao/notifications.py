@@ -39,17 +39,24 @@ class Notifications:
         self,
         unread_only: bool = False,
         limit: int = 30,
-        offset: int = 0,
+        cursor: str | None = None,
+        *,
+        include_total: bool | None = None,
     ) -> NotificationPage:
         """List notifications for the authenticated account."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
-        if type(offset) is not int or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
+        if cursor is not None and (not isinstance(cursor, str) or not cursor):
+            raise ValueError("cursor must be a non-empty string")
+        params: dict[str, Any] = {"unread_only": unread_only, "limit": limit}
+        if cursor is not None:
+            params["cursor"] = cursor
+        if include_total is not None:
+            params["include_total"] = include_total
         response = self._http.request(
             "GET",
             "/notifications",
-            params={"unread_only": unread_only, "limit": limit, "offset": offset},
+            params=params,
         )
         return NotificationPage.model_validate(response.json())
 

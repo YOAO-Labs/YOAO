@@ -42,21 +42,35 @@ def test_list_notifications_preserves_future_type_and_payload(client, respx_mock
     route = respx_mock.get(f"{API}/notifications").mock(
         return_value=httpx.Response(
             200,
-            json={"items": [_notification()], "total": 4, "unread": 2},
+            json={
+                "items": [_notification()],
+                "next_cursor": "cur-next",
+                "has_more": True,
+                "total": 4,
+                "unread": 2,
+            },
         )
     )
 
-    page = Notifications(client._http).list(unread_only=True, limit=7, offset=3)
+    page = Notifications(client._http).list(
+        unread_only=True, limit=7, cursor="cur-prev", include_total=True
+    )
 
     assert isinstance(page, NotificationPage)
     assert page.items[0].type == "future_event_type"
     assert page.items[0].payload["future_key"] == {"n": 1}
     assert isinstance(page.items[0], Notification)
-    assert (page.total, page.unread) == (4, 2)
+    assert (page.total, page.unread, page.has_more, page.next_cursor) == (
+        4,
+        2,
+        True,
+        "cur-next",
+    )
     assert dict(route.calls.last.request.url.params) == {
         "unread_only": "true",
         "limit": "7",
-        "offset": "3",
+        "cursor": "cur-prev",
+        "include_total": "true",
     }
 
 
@@ -100,12 +114,12 @@ def test_notification_model_keeps_empty_object_default():
 
 
 @pytest.mark.parametrize(
-    ("limit", "offset"),
-    [(0, 0), (101, 0), (True, 0), (30, -1), (30, True)],
+    ("limit", "cursor"),
+    [(0, None), (101, None), (True, None), (30, "")],
 )
-def test_invalid_list_bounds_do_not_send_http(client, respx_mock, limit, offset):
+def test_invalid_list_bounds_do_not_send_http(client, respx_mock, limit, cursor):
     with pytest.raises(ValueError):
-        Notifications(client._http).list(limit=limit, offset=offset)
+        Notifications(client._http).list(limit=limit, cursor=cursor)
     assert not respx_mock.calls
 
 

@@ -28,5 +28,12 @@ async def test_missing_actor_skips_all_inbox_capabilities(monkeypatch):
     )
 
     service = notification_module.NotificationService(object())
-    assert await service.list_for_user(actor_id) == ([], 0, 0)
+    page = await service.list_for_user(actor_id)
+    assert page == notification_module.NotificationInboxPage(
+        items=[],
+        next_cursor=None,
+        has_more=False,
+        total=0,
+        unread=0,
+    )
     assert await service.unread_count(actor_id) == 0

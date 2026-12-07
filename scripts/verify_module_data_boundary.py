@@ -1419,6 +1419,15 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_diagnostics_v1.delete_bug_report(uuid,uuid)",
         )
     },
+    **{
+        signature: "0535_notifications_jobs_cursor_pagination.sql"
+        for signature in (
+            "yoao_notifications_v1.inbox_page_cursor(uuid,text,boolean,integer,timestamptz,uuid)",
+            "yoao_notifications_v1.inbox_page_cursor_scoped(uuid,text,boolean,integer,timestamptz,uuid)",
+            "yoao_jobs_v1.async_job_list_page_cursor(uuid,text,text[],text[],uuid,text,integer,timestamptz,uuid)",
+            "yoao_jobs_v1.async_job_list_page_cursor_v2(uuid,text,text[],text[],uuid,text,integer,timestamptz,uuid,boolean,boolean)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2104,6 +2113,7 @@ CURRENT_NAMESPACE_SQL = (
     "0532_ism_video_tracker_orthogonal_states.sql",
     "0533_ism_media_leases_and_cache_quarantine.sql",
     "0534_ism_phase3_boundary_contracts.sql",
+    "0535_notifications_jobs_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

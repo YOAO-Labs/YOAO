@@ -4057,6 +4057,10 @@ ALTER FUNCTION yoao_jobs_v1.async_job_list_page_scoped(uuid,text,text[],text[],u
     OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.async_job_list_page_v2(uuid,text,text[],text[],uuid,text,integer,integer,boolean,boolean)
     OWNER TO :"jobs_owner";
+ALTER FUNCTION yoao_jobs_v1.async_job_list_page_cursor(uuid,text,text[],text[],uuid,text,integer,timestamptz,uuid)
+    OWNER TO :"jobs_owner";
+ALTER FUNCTION yoao_jobs_v1.async_job_list_page_cursor_v2(uuid,text,text[],text[],uuid,text,integer,timestamptz,uuid,boolean,boolean)
+    OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.async_job_list_total(uuid,text,text[],text[],uuid,text)
     OWNER TO :"jobs_owner";
 ALTER FUNCTION yoao_jobs_v1.async_job_list_total_scoped(uuid,text,text[],text[],uuid,text,boolean)
@@ -4319,6 +4323,8 @@ ALTER FUNCTION yoao_notifications_v1._visible_inbox_rows_scoped(uuid,text) OWNER
 ALTER FUNCTION yoao_notifications_v1.read_state_command_scoped(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.delete_command_scoped(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.inbox_page_scoped(uuid,text,boolean,integer,integer) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.inbox_page_cursor(uuid,text,boolean,integer,timestamptz,uuid) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.inbox_page_cursor_scoped(uuid,text,boolean,integer,timestamptz,uuid) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.inbox_total_count_scoped(uuid,text) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.inbox_unread_count_scoped(uuid,text) OWNER TO :"notifications_owner";
 REVOKE CREATE ON SCHEMA yoao_notifications_v1 FROM :"notifications_owner";
