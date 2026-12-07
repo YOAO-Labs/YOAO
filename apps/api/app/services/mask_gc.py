@@ -5,39 +5,17 @@ from __future__ import annotations
 from contextlib import nullcontext
 from collections.abc import Iterable, Mapping
 
-from typing import Any
-
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.mask_gc_core import contract as c
+from app.services.mask_gc_core.native import (
+    GC_OPERATIONS,
+    prepare_native_call,
+    validate_native_result,
+)
 from app.services.raster_mask_contract import RasterMaskContractError
-
-
-def prepare_native_call(
-    operation: str,
-    request: BaseModel,
-) -> tuple[str, tuple[Any, ...]]:
-    definition = c.OPERATIONS.get(operation)
-    if definition is None or type(request) is not definition.request:
-        raise TypeError("invalid Labeling Mask GC operation/request pair")
-    payload = c.json_bytes(request)
-    if len(payload) > c.MAX_REQUEST_BYTES:
-        raise c.MaskGcFailure("invalid_request")
-    return (
-        f"SELECT yoao_labeling_v1.{operation}($1::jsonb)",
-        (payload.decode("utf-8"),),
-    )
-
-
-def validate_native_result(operation: str, request: BaseModel, raw: Any) -> BaseModel:
-    try:
-        return c.decode_reply(operation, request, raw)
-    except c.MaskGcFailure:
-        raise
-    except (TypeError, ValueError):
-        raise c.MaskGcFailure("invalid_response") from None
 
 
 _WRITE_OPERATIONS = frozenset(
@@ -46,16 +24,6 @@ _WRITE_OPERATIONS = frozenset(
         "begin_mask_content_write",
         "lock_mask_write_epochs",
         "register_tracker_running_mask_root",
-    }
-)
-_GC_OPERATIONS = frozenset(
-    {
-        "claim_mask_gc_sweep",
-        "stage_mask_gc_page",
-        "claim_mask_gc_deletes",
-        "finish_mask_gc_delete",
-        "read_mask_gc_progress",
-        "inspect_mask_gc_page",
     }
 )
 
@@ -99,7 +67,7 @@ class SqlAlchemyMaskGcDatabase:
     def __init__(self, db, *, commit: bool, write: bool = False):
         self.db = db
         self.commit = commit
-        self.allowed = _WRITE_OPERATIONS if write else _GC_OPERATIONS
+        self.allowed = _WRITE_OPERATIONS if write else GC_OPERATIONS
 
     async def call(self, operation: str, request: BaseModel) -> BaseModel:
         if operation not in self.allowed:
