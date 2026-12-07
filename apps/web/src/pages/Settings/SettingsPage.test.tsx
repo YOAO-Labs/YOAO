@@ -171,7 +171,7 @@ import { Sidebar } from "@/components/shell/Sidebar";
 import { SettingsPage } from "./SettingsPage";
 
 function settingsNavLink(name: string | RegExp) {
-  return within(screen.getByRole("navigation", { name: "设置" })).getByRole("link", { name });
+  return within(screen.getByRole("navigation", { name: /设置/ })).getByRole("link", { name });
 }
 
 function renderUI(initialEntry = "/settings") {
@@ -339,26 +339,26 @@ describe("SettingsPage", () => {
     expect(mockLogoutAll.mutate).toHaveBeenCalledWith(undefined, expect.any(Object));
   });
 
-  it("点击「系统设置」导航 → 显示系统设置表单（super_admin 才可见）", () => {
+  it("点击「高级设置」导航 → 显示系统设置表单（super_admin 才可见）", () => {
     renderUI();
-    fireEvent.click(settingsNavLink(/系统设置/));
-    expect(settingsNavLink("系统设置")).toHaveAttribute("aria-current", "page");
+    fireEvent.click(settingsNavLink(/高级设置/));
+    expect(settingsNavLink("高级设置")).toHaveAttribute("aria-current", "page");
     expect(screen.getByLabelText(/已关闭.*仅邀请注册/)).toBeInTheDocument();
     expect(screen.getByText(/SMTP 邮件/)).toBeInTheDocument();
     expect(screen.getByText("连接器主机白名单")).toBeInTheDocument();
     expect(screen.getByText("ML 服务认证与维护")).toBeInTheDocument();
   });
 
-  it("系统设置 - 系统设置分区加载中状态", () => {
+  it("高级设置 - 系统设置分区加载中状态", () => {
     mockUseSystemSettings.mockReturnValue({ data: undefined, isLoading: true, error: null });
     renderUI();
-    fireEvent.click(settingsNavLink(/系统设置/));
+    fireEvent.click(settingsNavLink(/高级设置/));
     expect(screen.getByText("加载中...")).toBeInTheDocument();
   });
 
-  it("系统设置 - 修改 open registration 后保存触发 mutation", () => {
+  it("高级设置 - 修改 open registration 后保存触发 mutation", () => {
     renderUI();
-    fireEvent.click(settingsNavLink(/系统设置/));
+    fireEvent.click(settingsNavLink(/高级设置/));
     const checkbox = screen.getByLabelText(/已关闭.*仅邀请注册/);
     fireEvent.click(checkbox);
     fireEvent.submit(checkbox.closest("form")!);

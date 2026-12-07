@@ -54,7 +54,7 @@ import { UsersPage } from "./UsersPage";
 const ACTOR_ID = "me-id";
 
 function usersNavLink(name: string | RegExp) {
-  return within(screen.getByRole("navigation", { name: "用户与权限" })).getByRole("link", { name });
+  return within(screen.getByRole("navigation", { name: "系统与设置" })).getByRole("link", { name });
 }
 
 function LocationProbe() {

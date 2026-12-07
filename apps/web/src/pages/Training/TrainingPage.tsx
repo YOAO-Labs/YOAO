@@ -1,29 +1,24 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowRight,
-  Boxes,
-  Database,
-  FlaskConical,
-  FolderOpen,
-  ListStart,
-  Search,
-  Server,
-} from "lucide-react";
+import { ArrowRight, Database, FolderOpen, Search, Server } from "lucide-react";
 import { trainingHubApi, type QueueState } from "@/api/trainingHub";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Tabs, TabsPanel } from "@ui-sdk/react/tabs";
-import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { TrainingWarehouseCards } from "./TrainingWarehouseCards";
 import { TrainingQueuePanel } from "./TrainingQueuePanel";
 import { TrainingError, TrainingLoading } from "./TrainingFeedback";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+
+const TRAINING_TAB_LABELS: Record<string, string> = {
+  start: "开始训练",
+  queue: "队列与历史",
+  warehouses: "训练仓库",
+};
 
 export function TrainingPage() {
   const [params, setParams] = useSearchParams();
@@ -91,60 +86,42 @@ export function TrainingPage() {
         title={NAV.training.label}
         description="选择项目开始实验，跟进共享 GPU 上的训练。"
         meta={
-          <Badge
-            dot
-            className="bg-transparent px-0 py-0"
-            variant={
-              catalog.isError
-                ? "danger"
-                : catalog.data?.enabled && catalog.data.online
-                  ? catalog.data.busy
-                    ? "warning"
-                    : "success"
-                  : "default"
-            }
-          >
-            <Server aria-hidden="true" className="size-3.5" />
-            {catalog.isLoading
-              ? "正在连接执行器…"
-              : catalog.isError
-                ? "执行器状态读取失败"
-                : !catalog.data?.enabled
-                  ? "训练未启用"
-                  : catalog.data.online
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{TRAINING_TAB_LABELS[tab] ?? "开始训练"}</Badge>
+            <Badge
+              dot
+              className="bg-transparent px-0 py-0"
+              variant={
+                catalog.isError
+                  ? "danger"
+                  : catalog.data?.enabled && catalog.data.online
                     ? catalog.data.busy
-                      ? "共享 GPU 正忙"
-                      : "共享 GPU 空闲"
-                    : "执行器离线"}
-          </Badge>
+                      ? "warning"
+                      : "success"
+                    : "default"
+              }
+            >
+              <Server aria-hidden="true" className="size-3.5" />
+              {catalog.isLoading
+                ? "正在连接执行器…"
+                : catalog.isError
+                  ? "执行器状态读取失败"
+                  : !catalog.data?.enabled
+                    ? "训练未启用"
+                    : catalog.data.online
+                      ? catalog.data.busy
+                        ? "共享 GPU 正忙"
+                        : "共享 GPU 空闲"
+                      : "执行器离线"}
+            </Badge>
+          </span>
         }
       />
-      <Tabs
-        className={tab === "queue" ? listStyles.pane : "min-w-0 shrink-0"}
-        value={tab}
-        activation="manual"
-        onValueChange={(value) => {
-          if (value !== null) patch({ tab: value });
-        }}
-      >
-        <PageTabsList aria-label="训练队列视图">
-          <PageTab value="start">
-            <FlaskConical className="size-3.5" />
-            开始训练
-          </PageTab>
-          <PageTab value="queue">
-            <ListStart className="size-3.5" />
-            队列与历史
-          </PageTab>
-          <PageTab value="warehouses">
-            <Boxes className="size-3.5" />
-            训练仓库
-          </PageTab>
-        </PageTabsList>
+      <div className={tab === "queue" ? listStyles.pane : "min-w-0 shrink-0"}>
         {catalog.error && (
           <TrainingError message={catalog.error.message} onRetry={() => void catalog.refetch()} />
         )}
-        <TabsPanel value="start">
+        {tab === "start" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <section aria-labelledby="training-projects">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -335,91 +312,95 @@ export function TrainingPage() {
               </p>
             </aside>
           </div>
-        </TabsPanel>
-        <TabsPanel value="queue" className={listStyles.pane}>
-          <TrainingQueuePanel
-            query={queue}
-            state={state}
-            framework={framework}
-            onFilter={(updates) => {
-              setQueuePage(0);
-              patch(updates);
-            }}
-            onStart={() => patch({ tab: "start" })}
-            pagination={
-              <ListPagination
-                page={queuePage}
-                total={queue.data?.total ?? 0}
-                onPageChange={setQueuePage}
-                pageSize={queuePageSize}
-                loading={queue.isFetching}
-                onPageSizeChange={(size) => {
-                  setQueuePageSize(size);
-                  setQueuePage(0);
-                }}
-                label="训练队列"
-              />
-            }
-          />
-        </TabsPanel>
-        <TabsPanel value="warehouses" className="space-y-5">
-          <div>
-            <h2 className="text-sm font-semibold">训练仓库与容器环境</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              以下是管理员配置的训练环境。多个框架可由同一容器提供，所有实验共用同一 GPU 资源。
-            </p>
+        )}
+        {tab === "queue" && (
+          <div className={listStyles.pane}>
+            <TrainingQueuePanel
+              query={queue}
+              state={state}
+              framework={framework}
+              onFilter={(updates) => {
+                setQueuePage(0);
+                patch(updates);
+              }}
+              onStart={() => patch({ tab: "start" })}
+              pagination={
+                <ListPagination
+                  page={queuePage}
+                  total={queue.data?.total ?? 0}
+                  onPageChange={setQueuePage}
+                  pageSize={queuePageSize}
+                  loading={queue.isFetching}
+                  onPageSizeChange={(size) => {
+                    setQueuePageSize(size);
+                    setQueuePage(0);
+                  }}
+                  label="训练队列"
+                />
+              }
+            />
           </div>
-          {catalog.isLoading && <TrainingLoading label="正在加载训练执行器…" />}
-          {catalog.data && (
-            <>
-              <section
-                className="rounded-xl border border-border bg-muted/40 p-5"
-                aria-label="训练执行器"
-              >
-                <div className="mb-4 flex items-center gap-2">
-                  <Server className="size-4 text-status-info" />
-                  <h3 className="text-sm font-semibold">共享训练执行器</h3>
-                </div>
-                <dl className="grid gap-4 text-xs sm:grid-cols-3">
-                  <div className="min-w-0">
-                    <dt className="text-muted-foreground">资源</dt>
-                    <dd className="mt-1 flex min-w-0 items-center gap-1 font-medium">
-                      {resourceId ? (
-                        <>
-                          <span className="min-w-0 truncate">{resourceNode || "共享 GPU"}</span>
-                          <CopyValueButton value={resourceId} kind="id" label="复制训练资源 ID" />
-                        </>
-                      ) : (
-                        "尚未配置"
-                      )}
-                    </dd>
+        )}
+        {tab === "warehouses" && (
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-sm font-semibold">训练仓库与容器环境</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                以下是管理员配置的训练环境。多个框架可由同一容器提供，所有实验共用同一 GPU 资源。
+              </p>
+            </div>
+            {catalog.isLoading && <TrainingLoading label="正在加载训练执行器…" />}
+            {catalog.data && (
+              <>
+                <section
+                  className="rounded-xl border border-border bg-muted/40 p-5"
+                  aria-label="训练执行器"
+                >
+                  <div className="mb-4 flex items-center gap-2">
+                    <Server className="size-4 text-status-info" />
+                    <h3 className="text-sm font-semibold">共享训练执行器</h3>
                   </div>
-                  <div>
-                    <dt className="text-muted-foreground">执行器</dt>
-                    <dd className="mt-1 break-all font-mono">
-                      {catalog.data.executor_id ?? "尚未连接"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">最近心跳</dt>
-                    <dd className="mt-1">
-                      {catalog.data.last_seen_at
-                        ? new Date(catalog.data.last_seen_at).toLocaleString("zh-CN")
-                        : "尚无心跳"}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-              <TrainingWarehouseCards catalog={catalog.data} />
-            </>
-          )}
-          {catalog.data?.items.length === 0 && (
-            <p className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
-              尚无可用训练仓库，请联系管理员配置。
-            </p>
-          )}
-        </TabsPanel>
-      </Tabs>
+                  <dl className="grid gap-4 text-xs sm:grid-cols-3">
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground">资源</dt>
+                      <dd className="mt-1 flex min-w-0 items-center gap-1 font-medium">
+                        {resourceId ? (
+                          <>
+                            <span className="min-w-0 truncate">{resourceNode || "共享 GPU"}</span>
+                            <CopyValueButton value={resourceId} kind="id" label="复制训练资源 ID" />
+                          </>
+                        ) : (
+                          "尚未配置"
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">执行器</dt>
+                      <dd className="mt-1 break-all font-mono">
+                        {catalog.data.executor_id ?? "尚未连接"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">最近心跳</dt>
+                      <dd className="mt-1">
+                        {catalog.data.last_seen_at
+                          ? new Date(catalog.data.last_seen_at).toLocaleString("zh-CN")
+                          : "尚无心跳"}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+                <TrainingWarehouseCards catalog={catalog.data} />
+              </>
+            )}
+            {catalog.data?.items.length === 0 && (
+              <p className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
+                尚无可用训练仓库，请联系管理员配置。
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </Page>
   );
 }

@@ -15,13 +15,16 @@ export interface AnimatedIconProps {
 
 export type AnimateIconWrapperProps =
   | {
+      animate?: boolean;
       animateOnHover?: boolean;
       asChild: true;
       children: ReactElement;
     }
   | {
+      animate?: boolean;
       animateOnHover?: boolean;
       asChild?: false;
+      className?: string;
       children: ReactNode;
     };
 
@@ -83,8 +86,14 @@ export interface EmptyEntranceMotionProps {
 
 export interface AppMotionRuntime {
   AnimateIcon: ComponentType<AnimateIconWrapperProps>;
+  ArchiveIcon: ComponentType<AnimatedIconProps>;
   BellIcon: ComponentType<AnimatedIconProps>;
+  BrainIcon: ComponentType<AnimatedIconProps>;
+  ChartPieIcon: ComponentType<AnimatedIconProps>;
+  HouseIcon: ComponentType<AnimatedIconProps>;
+  LayoutGridIcon: ComponentType<AnimatedIconProps>;
   RefreshCwIcon: ComponentType<AnimatedIconProps>;
+  SettingsIcon: ComponentType<AnimatedIconProps>;
   CheckIcon: ComponentType<AnimatedIconProps>;
   CopyFeedbackIcon: ComponentType<CopyFeedbackIconProps>;
   SelectionBarMotion: ComponentType<SelectionBarMotionProps>;

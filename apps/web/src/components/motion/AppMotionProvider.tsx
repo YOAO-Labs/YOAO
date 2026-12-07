@@ -14,10 +14,16 @@ import {
 } from "@animate-ui/react/utils/motion";
 import { cn } from "@/lib/utils";
 import { Icon } from "@/components/ui/Icon";
+import { ArchiveIcon } from "@/components/animate-ui/icons/archive";
 import { BellIcon } from "@/components/animate-ui/icons/bell";
+import { BrainIcon } from "@/components/animate-ui/icons/brain";
+import { ChartPieIcon } from "@/components/animate-ui/icons/chart-pie";
 import { CheckIcon } from "@/components/animate-ui/icons/check";
+import { HouseIcon } from "@/components/animate-ui/icons/house";
 import { AnimateIcon } from "@/components/animate-ui/icons/icon";
+import { LayoutGridIcon } from "@/components/animate-ui/icons/layout-grid";
 import { RefreshCwIcon } from "@/components/animate-ui/icons/refresh-cw";
+import { SettingsIcon } from "@/components/animate-ui/icons/settings";
 import {
   AppMotionContext,
   type AnimateIconWrapperProps,
@@ -166,6 +172,7 @@ function SelectionBarMotion({ open, ...rest }: SelectionBarMotionProps) {
 }
 
 function SidebarPanelMotion({ open, panelId, children }: SidebarPanelMotionProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const [prevOpen, setPrevOpen] = useState(open);
   const [exiting, setExiting] = useState(false);
   if (prevOpen !== open) {
@@ -175,9 +182,15 @@ function SidebarPanelMotion({ open, panelId, children }: SidebarPanelMotionProps
   const labelTransition = useTempoTransition(transition.collapseLabel);
   const reduced = useShouldReduceMotion();
   const hidden = !open && !exiting;
+  const rtl =
+    typeof document !== "undefined" &&
+    ((wrapperRef.current && getComputedStyle(wrapperRef.current).direction === "rtl") ||
+      document.documentElement.dir === "rtl");
+  const enterOffsetX = rtl ? 6 : -6;
 
   return (
     <div
+      ref={wrapperRef}
       id={panelId}
       hidden={hidden}
       inert={!open || undefined}
@@ -188,7 +201,7 @@ function SidebarPanelMotion({ open, panelId, children }: SidebarPanelMotionProps
           <m.div
             key="sidebar-panel-content"
             className="h-full min-h-0 min-w-0"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -6, filter: blur.icon }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: enterOffsetX, filter: blur.icon }}
             animate={
               reduced
                 ? { opacity: 1, transition: labelTransition }
@@ -203,7 +216,7 @@ function SidebarPanelMotion({ open, panelId, children }: SidebarPanelMotionProps
             exit={
               reduced
                 ? { opacity: 0, transition: labelTransition }
-                : { opacity: 0, x: -6, filter: blur.icon, transition: labelTransition }
+                : { opacity: 0, x: enterOffsetX, filter: blur.icon, transition: labelTransition }
             }
           >
             {children}
@@ -470,18 +483,32 @@ function EmptyEntranceMotion({ className, children }: EmptyEntranceMotionProps) 
 function AppAnimateIcon(props: AnimateIconWrapperProps) {
   if (props.asChild) {
     return (
-      <AnimateIcon animateOnHover={props.animateOnHover} asChild>
+      <AnimateIcon animate={props.animate} animateOnHover={props.animateOnHover} asChild>
         {props.children}
       </AnimateIcon>
     );
   }
-  return <AnimateIcon animateOnHover={props.animateOnHover}>{props.children}</AnimateIcon>;
+  return (
+    <AnimateIcon
+      animate={props.animate}
+      animateOnHover={props.animateOnHover}
+      className={props.className}
+    >
+      {props.children}
+    </AnimateIcon>
+  );
 }
 
 const RUNTIME: AppMotionRuntime = {
   AnimateIcon: AppAnimateIcon,
+  ArchiveIcon,
   BellIcon,
+  BrainIcon,
+  ChartPieIcon,
+  HouseIcon,
+  LayoutGridIcon,
   RefreshCwIcon,
+  SettingsIcon,
   CheckIcon,
   CopyFeedbackIcon,
   SelectionBarMotion,

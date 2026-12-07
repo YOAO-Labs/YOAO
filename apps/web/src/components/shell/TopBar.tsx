@@ -133,12 +133,13 @@ export function TopBar({
           <div className="flex shrink-0 items-center gap-2">
             <HistoryNavigation />
             {!showHamburger && sidebarToggle && (
-              <Tooltip name={sidebarToggleLabel}>
+              <Tooltip name={sidebarToggleLabel} hotkey="Ctrl/⌘ B" side="bottom">
                 <button
                   type="button"
                   aria-label={sidebarToggleLabel}
                   aria-expanded={!sidebarToggle.collapsed}
                   aria-controls={sidebarToggle.controlsId}
+                  aria-keyshortcuts="Control+B Meta+B"
                   onClick={sidebarToggle.onToggle}
                   className={ICON_BTN_CLASS}
                 >

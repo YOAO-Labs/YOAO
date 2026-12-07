@@ -1,13 +1,11 @@
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
-import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Tabs } from "@ui-sdk/react/tabs";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { NAV } from "@/components/shell/navigation";
 import { useProjects } from "@/hooks/useProjects";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -17,8 +15,14 @@ import { ReviewerDashboard } from "./ReviewerDashboard";
 
 type WorkTab = "annotate" | "review" | "browse";
 
+const WORK_MODE_LABELS: Record<WorkTab, string> = {
+  annotate: "标注工作",
+  review: "质检工作",
+  browse: "浏览项目",
+};
+
 export function EmployeeDashboard() {
-  const [chosenTab, setTab] = useState<WorkTab | null>(null);
+  const [searchParams] = useSearchParams();
   const location = useLocation();
   const projectsQuery = useProjects();
 
@@ -27,8 +31,15 @@ export function EmployeeDashboard() {
   const hasStaffWork = projects.some(
     (project) => project.my_project_role === "annotator" || project.my_project_role === "reviewer",
   );
+  const rawMode = searchParams.get("mode");
+  const requestedTab: WorkTab | null =
+    rawMode === "annotate" ||
+    rawMode === "review" ||
+    (rawMode === "browse" && viewerProjects.length > 0)
+      ? rawMode
+      : null;
   const tab: WorkTab =
-    chosenTab ?? (hasStaffWork || viewerProjects.length === 0 ? "annotate" : "browse");
+    requestedTab ?? (hasStaffWork || viewerProjects.length === 0 ? "annotate" : "browse");
 
   if (projectsQuery.isSuccess && projects.length === 0) {
     return (
@@ -49,6 +60,7 @@ export function EmployeeDashboard() {
     <Page>
       <PageHeader
         title={NAV.projects.label}
+        meta={<Badge variant="outline">{WORK_MODE_LABELS[tab]}</Badge>}
         description="查看分配的标注与质检任务"
         actions={
           <>
@@ -65,27 +77,6 @@ export function EmployeeDashboard() {
           </>
         }
       />
-      <Tabs
-        value={tab}
-        onValueChange={(next) => {
-          if (next !== null) setTab(next as WorkTab);
-        }}
-        activation="manual"
-      >
-        <PageTabsList aria-label="工作模式">
-          <PageTab value="annotate" icon="target" data-testid="employee-tab-annotate">
-            标注工作
-          </PageTab>
-          <PageTab value="review" icon="check" data-testid="employee-tab-review">
-            质检工作
-          </PageTab>
-          {viewerProjects.length > 0 && (
-            <PageTab value="browse" icon="folder" data-testid="employee-tab-browse">
-              浏览项目
-            </PageTab>
-          )}
-        </PageTabsList>
-      </Tabs>
       {tab === "annotate" ? (
         <AnnotatorDashboard />
       ) : tab === "review" ? (

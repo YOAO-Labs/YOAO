@@ -3,8 +3,6 @@ import { storageAccessDenied } from "./storageQueryState";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs } from "@ui-sdk/react/tabs";
-import { PageTabsList, PageTab } from "@/components/layout/PageTabs";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
 import type { StorageLocationOut } from "@/api/generated/types.gen";
@@ -192,22 +190,7 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
   if (!allowed) return <p className="text-sm text-muted-foreground">当前账号没有存储管理权限。</p>;
   return (
     <>
-      <Tabs
-        value={tab}
-        onValueChange={(next) => patch({ tab: next })}
-        activation="manual"
-        className="mb-4 flex flex-wrap items-center justify-between gap-2"
-      >
-        <PageTabsList aria-label="存储管理视图" className={returnTo ? "mb-0 w-auto" : undefined}>
-          <PageTab value="locations">存储位置</PageTab>
-          <PageTab value="bindings">用途映射</PageTab>
-          <PageTab value="migration">迁移准备</PageTab>
-          {role === "super_admin" && <PageTab value="agents">站点与 Agent</PageTab>}
-          {role === "super_admin" && <PageTab value="usage">平台对象占用</PageTab>}
-          <PageTab value="video-failures">视频资产失败</PageTab>
-        </PageTabsList>
-        {returnLink}
-      </Tabs>
+      {returnLink && <div className="mb-4 flex justify-end">{returnLink}</div>}
       {tab === "agents" ? (
         <SiteAgentsPanel />
       ) : tab === "migration" ? (

@@ -4,9 +4,15 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { createTestQueryClient } from "@/test/queryClient";
+import { Sidebar } from "@/components/shell/Sidebar";
+import type { PageKey, PlatformRole } from "@/types";
 import { StorageLocationsConsole } from "./StorageLocationsConsole";
 
-const state = vi.hoisted(() => ({ role: "super_admin", session: "session", revision: 1 }));
+const state = vi.hoisted(() => ({
+  role: "super_admin" as PlatformRole,
+  session: "session",
+  revision: 1,
+}));
 const api = vi.hoisted(() => ({ locationPage: vi.fn(), location: vi.fn(), probe: vi.fn() }));
 const migration = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("@/api/storageMigrationInventories", () => ({ storageMigrationInventoriesApi: migration }));
@@ -27,7 +33,7 @@ it("opens migration preparation without requesting other tab data or losing URL 
     "href",
     "/datasets?dataset=d",
   );
-  fireEvent.click(screen.getByRole("tab", { name: "存储位置" }));
+  fireEvent.click(screen.getByRole("link", { name: "存储位置" }));
   expect(screen.getByTestId("url")).toHaveTextContent("page=3");
   expect(screen.getByTestId("url")).toHaveTextContent("page_size=50");
 });
@@ -49,7 +55,7 @@ it("opens Agent management without fetching another tab and preserves existing d
   expect(api.location).not.toHaveBeenCalled();
   expect(storage.bindings).not.toHaveBeenCalled();
   expect(migration.list).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("tab", { name: "存储位置" }));
+  fireEvent.click(screen.getByRole("link", { name: "存储位置" }));
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
   expect(screen.getByTestId("url")).toHaveTextContent("page=3&page_size=50");
   expect(screen.getByTestId("url")).toHaveTextContent("returnTo=");
@@ -65,17 +71,17 @@ it("scopes platform object usage and video asset failures exclusively to their o
   expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
   expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("tab", { name: "平台对象占用" }));
+  fireEvent.click(screen.getByRole("link", { name: "平台对象占用" }));
   expect(screen.getByTestId("usage-panel")).toBeInTheDocument();
   expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
   expect(screen.getByTestId("url")).toHaveTextContent("tab=usage");
 
-  fireEvent.click(screen.getByRole("tab", { name: "视频资产失败" }));
+  fireEvent.click(screen.getByRole("link", { name: "视频资产失败" }));
   expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
   expect(screen.getByTestId("video-failures-panel")).toBeInTheDocument();
   expect(screen.getByTestId("url")).toHaveTextContent("tab=video-failures");
 
-  fireEvent.click(screen.getByRole("tab", { name: "用途映射" }));
+  fireEvent.click(screen.getByRole("link", { name: "用途映射" }));
   expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
   expect(screen.queryByTestId("video-failures-panel")).not.toBeInTheDocument();
   view.unmount();
@@ -83,8 +89,8 @@ it("scopes platform object usage and video asset failures exclusively to their o
   api.locationPage.mockClear();
   state.role = "project_admin";
   mount("/storage?tab=usage", panels);
-  expect(screen.queryByRole("tab", { name: "平台对象占用" })).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "视频资产失败" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "平台对象占用" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "视频资产失败" })).toBeInTheDocument();
   expect(screen.getByText("平台对象占用仅超级管理员可查看。")).toBeInTheDocument();
   expect(screen.queryByTestId("usage-panel")).not.toBeInTheDocument();
   expect(api.locationPage).not.toHaveBeenCalled();
@@ -101,15 +107,27 @@ const storage = vi.hoisted(() => ({
 }));
 vi.mock("@/api/datasetSources", () => ({ datasetSourcesApi: api }));
 vi.mock("@/api/storage", () => ({ storageApi: storage }));
-vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ role: state.role }) }));
+const STORAGE_PAGES: PageKey[] = ["datasets", "storage", "project-templates", "settings"];
+vi.mock("@/hooks/usePermissions", () => ({
+  usePermissions: () => ({
+    role: state.role,
+    allowedPages: STORAGE_PAGES,
+    hasAnyPermission: () => false,
+    canAccessPage: (page: PageKey) => STORAGE_PAGES.includes(page),
+  }),
+}));
 vi.mock("@/hooks/useSessionGuard", () => ({
   useSessionRevision: () => state.revision,
   useSessionGuard: () => () => () => true,
 }));
-vi.mock("@/stores/authStore", () => ({
-  useAuthStore: (select: (value: unknown) => unknown) =>
-    select({ user: { id: "user" }, sessionId: state.session }),
-}));
+vi.mock("@/stores/authStore", () => {
+  const useAuthStore = Object.assign(
+    (select: (value: unknown) => unknown) =>
+      select({ user: { id: "user" }, sessionId: state.session }),
+    { subscribe: () => () => {} },
+  );
+  return { useAuthStore };
+});
 vi.mock("./FilesystemLocationsPanel", () => ({
   FilesystemLocationsPanel: ({ locationId }: { locationId?: string }) => (
     <output data-testid="filesystem">{locationId ?? "create"}</output>
@@ -215,6 +233,7 @@ function mount(
   const tree = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
+        <Sidebar reviewCount={0} />
         <StorageLocationsConsole {...panels} />
         <RouterState />
       </MemoryRouter>
@@ -224,6 +243,7 @@ function mount(
   return { ...view, client, refresh: () => view.rerender(tree()) };
 }
 beforeEach(() => {
+  localStorage.removeItem("anno.sidebar-layout");
   vi.clearAllMocks();
   state.role = "super_admin";
   state.session = "session";

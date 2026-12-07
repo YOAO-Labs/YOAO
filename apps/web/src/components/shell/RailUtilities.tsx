@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/utils";
 
 export type RailUtility = "notifications" | "account";
@@ -74,10 +75,10 @@ export function RailUtilityTrigger({
 }: RailUtilityTriggerProps) {
   const rail = useContext(RailContext);
   const drawer = rail?.mode === "drawer";
+  const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const button = (
     <button
       type="button"
-      title={label}
       aria-label={label}
       aria-haspopup={drawer ? undefined : hasPopup}
       aria-expanded={open}
@@ -86,11 +87,12 @@ export function RailUtilityTrigger({
       data-shell-popover-trigger={utility}
       className={cn(
         "sc-press relative flex size-10 shrink-0 flex-col items-center justify-center gap-0.5 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-        drawer && "h-auto min-h-11 w-11 py-1",
+        drawer && "h-auto min-h-12 min-w-12 w-full px-1 py-1",
         (open || active) && "bg-selected text-foreground",
         active &&
-          !drawer &&
-          "before:absolute before:inset-y-2 before:-start-2 before:w-0.5 before:rounded-full before:bg-foreground",
+          (drawer
+            ? "before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground"
+            : "before:absolute before:inset-y-2 before:-start-2 before:w-0.5 before:rounded-full before:bg-foreground"),
         className,
       )}
       {...buttonProps}
@@ -114,12 +116,19 @@ export function RailUtilityTrigger({
           {activityIndicator}
         </span>
       )}
-      {drawer && <span className="text-xs leading-4">{shortLabel}</span>}
+      {drawer && <span className="text-xs leading-none">{shortLabel}</span>}
     </button>
   );
-  if (!rail) return button;
+  const triggerNode = drawer ? (
+    button
+  ) : (
+    <Tooltip name={label} side={rtl ? "left" : "right"}>
+      {button}
+    </Tooltip>
+  );
+  if (!rail) return triggerNode;
   const slot = rail.slots[utility];
-  return slot && createPortal(button, slot);
+  return slot && createPortal(triggerNode, slot);
 }
 
 export function RailDrawerPage({ children }: { children: ReactNode }) {

@@ -5,10 +5,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { trainingHubApi } from "@/api/trainingHub";
 import type { TrainingRunOut } from "@/api/trainingRuns";
+import { Sidebar } from "@/components/shell/Sidebar";
+import { useAuthStore } from "@/stores/authStore";
+import { createTestUser } from "@/test/auth";
 import { TrainingPage } from "./TrainingPage";
 
 vi.mock("@/api/trainingHub", () => ({
   trainingHubApi: { catalog: vi.fn(), projects: vi.fn(), runs: vi.fn() },
+}));
+vi.mock("@/hooks/useFailedPredictions", () => ({
+  useFailedPredictions: () => ({ data: { total: 0 } }),
+}));
+vi.mock("@/hooks/useDashboard", () => ({
+  useAdminStats: () => ({ data: { pre_annotated_batches: 0 } }),
 }));
 const clients: QueryClient[] = [];
 const catalog = {
@@ -83,6 +92,7 @@ function mount(url = "/training") {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
+        <Sidebar reviewCount={0} />
         <TrainingPage />
         <Location />
       </MemoryRouter>
@@ -90,6 +100,8 @@ function mount(url = "/training") {
   );
 }
 beforeEach(() => {
+  localStorage.removeItem("anno.sidebar-layout");
+  useAuthStore.getState().setAuth("training-token", createTestUser({ role: "super_admin" }));
   vi.clearAllMocks();
   vi.mocked(trainingHubApi.catalog).mockResolvedValue(catalog as never);
   vi.mocked(trainingHubApi.projects).mockResolvedValue({ total: 2, items: projects } as never);
@@ -274,7 +286,7 @@ describe("training entry", () => {
       expect(trainingHubApi.runs).toHaveBeenCalledWith("finished", 0, "libreyolo", 20),
     );
     expect(screen.queryByRole("heading", { name: "可训练项目" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "训练仓库" }));
+    await user.click(screen.getByRole("link", { name: "训练仓库" }));
     expect(await screen.findByRole("region", { name: "训练执行器" })).toHaveTextContent(
       "container",
     );
@@ -325,11 +337,7 @@ describe("training entry", () => {
   it("shows loading feedback without claiming the queue is empty", async () => {
     vi.mocked(trainingHubApi.runs).mockReturnValue(new Promise(() => {}));
     mount("/training?tab=queue");
-    expect(
-      await within(screen.getByRole("tabpanel", { name: "队列与历史" })).findByText(
-        "正在加载训练队列…",
-      ),
-    ).toHaveTextContent("正在加载训练队列");
+    expect(await screen.findByText("正在加载训练队列…")).toHaveTextContent("正在加载训练队列");
     expect(screen.queryByText("当前没有进行中的训练")).not.toBeInTheDocument();
   });
   it("retries a failed queue request and restores experiment links and real progress", async () => {

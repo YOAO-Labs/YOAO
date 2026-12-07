@@ -135,24 +135,26 @@ describe("管理界面一级导航", () => {
     await input.click(within(dialog).getByRole("tab", { name: "后台任务" }));
     expect(await within(dialog).findByText("暂无后台任务")).toBeVisible();
   });
-  it("收起项目导航仍可从一级栏打开账户，顶栏没有重复的入口", async () => {
+  it("收起项目导航仍可从一级栏打开设置与账户，支持 Ctrl+B 切换，顶栏没有重复入口", async () => {
     const input = userEvent.setup();
     renderPanels();
-    const rail = within(screen.getByRole("group", { name: "通知与账户" }));
+    const rail = within(screen.getByRole("group", { name: "通知、设置与账户" }));
     await rail.findByRole("button", { name: "通知，0 条未读" });
     expect(rail.queryByTestId("notifications-unread-badge")).toBeNull();
     expect(rail.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
       "通知，0 条未读",
       "账户菜单，李明",
     ]);
+    expect(rail.getByRole("link", { name: "设置" })).toHaveAttribute("href", "/settings");
     expect(
       within(screen.getByRole("banner")).queryByRole("button", { name: /账户|退出|后台任务|通知/ }),
     ).toBeNull();
-    await input.click(screen.getByRole("button", { name: "收起侧边栏" }));
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "展开侧边栏" })).toBeVisible();
     await input.click(rail.getByRole("button", { name: "通知，0 条未读" }));
     await screen.findByRole("dialog", { name: "通知" });
     await input.click(rail.getByRole("button", { name: "账户菜单，李明" }));
-    expect(await screen.findByRole("menuitem", { name: "设置" })).toBeVisible();
+    expect(await screen.findByRole("menuitem", { name: "退出登录" })).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "通知" })).toBeNull();
   });
 
@@ -181,7 +183,7 @@ describe("管理界面一级导航", () => {
     await input.click(await screen.findByRole("button", { name: "账户菜单，李明" }));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.queryByRole("menu")).toBeNull();
-    await input.click(screen.getByRole("link", { name: "设置" }));
+    await input.click(screen.getByRole("link", { name: "个人资料" }));
     expect(screen.getByLabelText("当前位置")).toHaveTextContent("/settings");
     expect(screen.queryByRole("dialog")).toBeNull();
   });

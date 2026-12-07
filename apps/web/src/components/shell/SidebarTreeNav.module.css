@@ -1,0 +1,25 @@
+.submenuPanel {
+  overflow: hidden;
+}
+
+.chevron {
+  transition: transform var(--sc-duration-color) var(--sc-ease-out);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+[dir="rtl"] .chevron {
+  transform: rotate(180deg);
+}
+
+[dir="rtl"] .chevronOpen {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}

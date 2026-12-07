@@ -113,14 +113,14 @@ describe("ProjectContextNav", () => {
       "href",
       `/projects/current/review?${new URLSearchParams({ returnTo: entry })}`,
     );
-    expect(screen.getByRole("link", { name: "所有项目" })).toHaveAttribute("href", "/projects");
+    expect(screen.getByRole("link", { name: "返回项目总览" })).toHaveAttribute("href", "/projects");
     expect(screen.queryByRole("link", { name: "打开标注工作台" })).toBeNull();
     expect(screen.queryByRole("link", { name: "训练与血缘" })).toBeNull();
     expect(screen.queryByRole("link", { name: "基本信息" })).toBeNull();
 
     const actor = userEvent.setup();
     const key = screen.getByTestId("location-key").textContent;
-    const data = screen.getByRole("link", { name: "Data Manager", current: "page" });
+    const data = screen.getByRole("link", { name: "数据浏览", current: "page" });
     expect(data).toHaveAttribute("href", entry);
     await actor.click(data);
     expect(screen.getByTestId("location-key").textContent).toBe(key);
@@ -163,11 +163,19 @@ describe("ProjectContextNav", () => {
     renderNav(entry);
 
     const actor = userEvent.setup();
-    const learning = await screen.findByRole("link", { name: "训练与血缘", current: "page" });
+    const models = await screen.findByRole("link", { name: "模型与发布", current: "page" });
     const key = screen.getByTestId("location-key").textContent;
-    expect(learning).toHaveAttribute("href", entry);
-    await actor.click(learning);
+    expect(models).toHaveAttribute("href", entry);
+    await actor.click(models);
     expect(screen.getByTestId("location-key").textContent).toBe(key);
+    expect(screen.getByRole("link", { name: "实验对比" })).toHaveAttribute(
+      "href",
+      "/projects/current/learning/compare",
+    );
+    expect(screen.getByRole("link", { name: "主动学习" })).toHaveAttribute(
+      "href",
+      "/projects/current/learning/active-learning",
+    );
 
     const trigger = screen.getByRole("button", { name: "当前项目，切换项目" });
     trigger.focus();

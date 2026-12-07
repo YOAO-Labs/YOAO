@@ -1,7 +1,8 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, it } from "vitest";
+import { Sidebar } from "@/components/shell/Sidebar";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -16,6 +17,9 @@ afterEach(() => {
 it("项目管理员仅用目录和协议的只读接口就能浏览模型，不读取超管观测", async () => {
   seedAuthUser(createTestUser({ role: "project_admin" }));
   server.use(
+    http.get("*/api/v1/admin/failed-predictions", () =>
+      HttpResponse.json({ items: [], total: 0, page: 1, page_size: 1 }),
+    ),
     http.get("*/api/v1/model-catalog", () =>
       HttpResponse.json({
         items: [],
@@ -50,16 +54,23 @@ it("项目管理员仅用目录和协议的只读接口就能浏览模型，不�
     ),
   );
   const user = userEvent.setup();
-  renderWithProviders(<ModelMarketPage />, { initialEntries: ["/model-market?tab=runtime"] });
+  renderWithProviders(
+    <>
+      <Sidebar reviewCount={0} />
+      <ModelMarketPage />
+    </>,
+    { initialEntries: ["/model-market?tab=runtime"] },
+  );
   expect(await screen.findByText(/没有匹配的模型/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "筛选" }));
   await user.click(await screen.findByRole("combobox", { name: "项目" }));
   expect(await screen.findByRole("option", { name: "仅我管理的项目" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("tab", { name: /运行时观测/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: /注册管理/ })).toBeVisible();
-  await user.click(screen.getByRole("tab", { name: /协议能力/ }));
+  const nav = within(screen.getByRole("navigation", { name: "智能与模型" }));
+  expect(nav.queryByRole("link", { name: "运行时观测" })).not.toBeInTheDocument();
+  expect(nav.getByRole("link", { name: "注册管理" })).toBeVisible();
+  await user.click(nav.getByRole("link", { name: "协议能力" }));
   expect(await screen.findByRole("heading", { name: "公开检测协议 detect" })).toBeVisible();
   expect(screen.getByRole("link", { name: "查看模型（0）" })).toHaveAttribute(
     "href",

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 export const SIDEBAR_MIN = 200;
 export const SIDEBAR_MAX = 320;
 export const SIDEBAR_COLLAPSED = 56;
-export const SIDEBAR_DEFAULT = 228;
+export const SIDEBAR_DEFAULT = 240;
 const STORAGE_KEY = "anno.sidebar-layout";
 export const clampSidebarWidth = (width: number) =>
   Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Number.isFinite(width) ? width : SIDEBAR_DEFAULT));

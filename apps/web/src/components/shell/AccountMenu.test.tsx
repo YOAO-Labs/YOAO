@@ -48,38 +48,36 @@ describe("AccountMenu", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(within(menu).getByText("张三")).toBeVisible();
     expect(within(menu).getByText("超级管理员")).toBeVisible();
-    expect(within(menu).getByRole("menuitem", { name: "用户与权限" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "个人资料" })).toHaveFocus();
     await input.keyboard("{ArrowDown}");
-    expect(within(menu).getByRole("menuitem", { name: "审计日志" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "标注偏好" })).toHaveFocus();
     await input.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
-  it.each([
-    ["super_admin", ["用户与权限", "审计日志", "系统健康", "Bug 反馈", "设置"]],
-    ["project_admin", ["用户与权限", "系统健康", "设置"]],
-    ["employee", ["设置"]],
-    ["viewer", ["设置"]],
-  ] as const)("%s 的头像只展示有权访问的管理与设置入口", async (role, labels) => {
-    const input = userEvent.setup();
-    useAuthStore.getState().setUser({ ...user, role });
-    const router = renderAccountMenu();
-    await input.click(screen.getByRole("button", { name: triggerName }));
-    const menu = await screen.findByRole("menu");
-    expect(
-      within(menu)
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent),
-    ).toEqual(labels);
-    const item = within(menu).getByRole("menuitem", { name: "设置" });
-    await input.click(item);
-    expect(createPath(router.state.location)).toBe("/settings");
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-  });
+  it.each(["super_admin", "project_admin", "employee", "viewer"] as const)(
+    "%s 的头像小卡片展示个人快捷入口与退出登录，点击个人资料进入设置",
+    async (role) => {
+      const input = userEvent.setup();
+      useAuthStore.getState().setUser({ ...user, role });
+      const router = renderAccountMenu();
+      await input.click(screen.getByRole("button", { name: triggerName }));
+      const menu = await screen.findByRole("menu");
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["个人资料", "标注偏好", "API 密钥", "我的反馈", "退出登录"]);
+      const item = within(menu).getByRole("menuitem", { name: "个人资料" });
+      await input.click(item);
+      expect(createPath(router.state.location)).toBe("/settings");
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    },
+  );
 
-  it("代理可通过账户按钮的名称打开菜单", async () => {
+  it("代理可通过账户按钮的名称打开菜单并找到退出登录", async () => {
     renderAccountMenu();
 
     expect(agent.snapshot().some((entry) => !entry.offPage && entry.label === triggerName)).toBe(
@@ -89,6 +87,6 @@ describe("AccountMenu", () => {
       const result = await agent.act({ steps: [{ ref: triggerName, action: "press" }] });
       expect(result.ok, result.error?.message).toBe(true);
     });
-    expect(await screen.findByRole("menuitem", { name: "设置" })).toBeVisible();
+    expect(await screen.findByRole("menuitem", { name: "退出登录" })).toBeVisible();
   });
 });

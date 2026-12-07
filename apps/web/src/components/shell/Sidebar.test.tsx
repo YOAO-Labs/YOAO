@@ -23,6 +23,13 @@ vi.mock("@/hooks/useProjects", () => ({
     data: { items: [{ id: "project-a", name: "道路标注", owner_id: "someone-else" }] },
   }),
 }));
+vi.mock("@/hooks/useDatasets", () => ({
+  useDataset: (datasetId?: string) => ({
+    data: datasetId
+      ? { id: datasetId, name: "道路实采图集", file_count: 1280, data_type: "image" }
+      : undefined,
+  }),
+}));
 function CurrentLocation() {
   const { pathname, search } = useLocation();
   return (
@@ -91,12 +98,17 @@ describe("Sidebar layout", () => {
     localStorage.removeItem("anno.sidebar-layout");
     useAuthStore.getState().setAuth("sidebar-token", createTestUser({ role: "super_admin" }));
   });
-  it("removes the management group and shows dedicated System Health sub-nav for super_admin", () => {
+  it("promotes Settings to the primary rail and shows unified System & Settings tree for super_admin", () => {
     mount(false, "/admin/health?via=test");
     const rail = within(screen.getByRole("navigation", { name: "功能分区" }));
     expect(rail.queryByRole("link", { name: "系统管理" })).not.toBeInTheDocument();
     expect(rail.getByRole("link", { name: "工作区" })).not.toHaveAttribute("aria-current");
-    const subnav = within(screen.getByRole("navigation", { name: "系统健康" }));
+    const bottomRail = within(screen.getByRole("group", { name: "通知、设置与账户" }));
+    expect(bottomRail.getByRole("link", { name: "系统与设置", current: true })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    const subnav = within(screen.getByRole("navigation", { name: "系统与设置" }));
     expect(subnav.getByRole("link", { name: "服务健康", current: "page" })).toHaveAttribute(
       "href",
       "/admin/health?via=test",
@@ -107,20 +119,34 @@ describe("Sidebar layout", () => {
     );
   });
 
-  it("auto-collapses System Health to the rail for project_admin when only one view is permitted", () => {
+  it("keeps the unified System & Settings panel open on /admin/health for project_admin", () => {
     localStorage.setItem("anno.sidebar-layout", JSON.stringify({ width: 260, collapsed: false }));
     useAuthStore.getState().setUser(createTestUser({ role: "project_admin" }));
     mount(false, "/admin/health?tab=performance");
-    expect(sidebar()).toHaveStyle({ width: "56px" });
-    expect(screen.queryByRole("navigation", { name: "系统健康" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /侧边栏/ })).not.toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("anno.sidebar-layout") ?? "{}")).toEqual({
-      width: 260,
-      collapsed: false,
-    });
+    expect(sidebar()).toHaveStyle({ width: "316px" });
+    const subnav = within(screen.getByRole("navigation", { name: "系统与设置" }));
+    expect(subnav.getByRole("link", { name: "系统健康", current: "page" })).toBeVisible();
+    expect(subnav.getByRole("link", { name: "用户与权限" })).toBeVisible();
+    expect(subnav.getByRole("link", { name: "设置" })).toBeVisible();
   });
 
-  it.each(["/overview", "/audit", "/bugs", "/unauthorized"] as const)(
+  it.each(["/audit", "/bugs"] as const)(
+    "keeps unified System & Settings panel open on %s without collapsing",
+    (path) => {
+      localStorage.setItem("anno.sidebar-layout", JSON.stringify({ width: 260, collapsed: false }));
+      mount(false, path);
+      expect(sidebar()).toHaveStyle({ width: "316px" });
+      const subnav = within(screen.getByRole("navigation", { name: "系统与设置" }));
+      expect(
+        subnav.getByRole("link", {
+          name: path === "/audit" ? "审计日志" : "Bug 反馈",
+          current: "page",
+        }),
+      ).toBeVisible();
+    },
+  );
+
+  it.each(["/overview", "/unauthorized"] as const)(
     "auto-collapses %s without overwriting saved expanded layout and restores on domain navigation",
     (path) => {
       localStorage.setItem("anno.sidebar-layout", JSON.stringify({ width: 280, collapsed: false }));
@@ -140,9 +166,9 @@ describe("Sidebar layout", () => {
     },
   );
 
-  it("shows dedicated Settings sub-nav filtered by role and preserves query parameters", () => {
+  it("shows Settings sub-nav filtered by role, renames 高级设置, and preserves query parameters", () => {
     const view = mount(false, "/settings?section=workbench&from=test");
-    const subnav = within(screen.getByRole("navigation", { name: "设置" }));
+    const subnav = within(screen.getByRole("navigation", { name: "系统与设置" }));
     expect(subnav.getByRole("link", { name: "标注偏好", current: "page" })).toHaveAttribute(
       "href",
       "/settings?section=workbench&from=test",
@@ -151,19 +177,20 @@ describe("Sidebar layout", () => {
       "href",
       "/settings?from=test",
     );
-    expect(subnav.getByRole("link", { name: "系统设置" })).toBeVisible();
+    expect(subnav.getByRole("link", { name: "高级设置" })).toBeVisible();
+    expect(subnav.queryByRole("link", { name: "系统设置" })).not.toBeInTheDocument();
     view.unmount();
 
     useAuthStore.getState().setUser(createTestUser({ role: "employee" }));
     mount(false, "/settings");
     const employeeSubnav = within(screen.getByRole("navigation", { name: "设置" }));
     expect(employeeSubnav.getByRole("link", { name: "个人资料", current: "page" })).toBeVisible();
-    expect(employeeSubnav.queryByRole("link", { name: "系统设置" })).not.toBeInTheDocument();
+    expect(employeeSubnav.queryByRole("link", { name: "高级设置" })).not.toBeInTheDocument();
   });
 
-  it("shows dedicated Users sub-nav and preserves active filters across tabs", () => {
+  it("shows Users sub-nav inside System & Settings and preserves active filters across tabs", () => {
     mount(false, "/users?q=Alice&tab=roles");
-    const subnav = within(screen.getByRole("navigation", { name: "用户与权限" }));
+    const subnav = within(screen.getByRole("navigation", { name: "系统与设置" }));
     expect(subnav.getByRole("link", { name: "成员" })).toHaveAttribute("href", "/users?q=Alice");
     expect(subnav.getByRole("link", { name: "角色", current: "page" })).toHaveAttribute(
       "href",
@@ -179,10 +206,10 @@ describe("Sidebar layout", () => {
     );
   });
 
-  it("shows dedicated sub-nav in mobile drawer and resets browsed preview after navigation", () => {
+  it("shows System & Settings sub-nav in mobile drawer and resets browsed preview after navigation", () => {
     mount(true, "/settings?section=apikeys");
     expect(
-      within(screen.getByRole("navigation", { name: "设置" })).getByRole("link", {
+      within(screen.getByRole("navigation", { name: "系统与设置" })).getByRole("link", {
         name: "API 密钥",
         current: "page",
       }),
@@ -191,7 +218,7 @@ describe("Sidebar layout", () => {
     expect(screen.getByRole("link", { name: "存储管理" })).toBeVisible();
     fireEvent.click(screen.getByRole("link", { name: "存储管理" }));
     expect(screen.getByLabelText("当前位置")).toHaveTextContent("/storage");
-    expect(screen.getByRole("link", { name: "存储管理", current: "page" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "存储位置", current: "page" })).toBeVisible();
   });
 
   it.each(["super_admin", "project_admin", "employee", "viewer"] as const)(
@@ -234,12 +261,19 @@ describe("Sidebar layout", () => {
     expect(screen.getByRole("link", { name: /质检审核.*4 待审核/ })).toBeVisible();
   });
   it.each([false, true])(
-    "exposes review and AI counts in expanded navigation (drawer=%s)",
+    "exposes review and AI counts in expanded and collapsed navigation (drawer=%s)",
     (drawer) => {
       mount(drawer);
       expect(screen.getByRole("link", { name: /质检审核.*4 待审核/ })).toBeVisible();
       fireEvent.click(screen.getByRole(drawer ? "button" : "link", { name: "智能与模型" }));
-      expect(screen.getByRole("link", { name: /AI 预标注.*3 待接管.*2 失败/ })).toBeVisible();
+      if (drawer) {
+        expect(screen.getByRole("link", { name: /AI 预标注.*3 待接管.*2 失败/ })).toBeVisible();
+      } else {
+        expect(screen.getByRole("link", { name: /执行预标注.*3 待接管/ })).toBeVisible();
+        expect(screen.getByRole("link", { name: /图像任务历史.*2 失败/ })).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "收起 AI 预标注 子菜单" }));
+        expect(screen.getByRole("link", { name: /AI 预标注.*3 待接管.*2 失败/ })).toBeVisible();
+      }
     },
   );
   it("clamps keyboard changes and resets width on double click", () => {
@@ -251,7 +285,7 @@ describe("Sidebar layout", () => {
     fireEvent.keyDown(handle(), { key: "ArrowRight" });
     expect(handle()).toHaveAttribute("aria-valuenow", "320");
     fireEvent.doubleClick(handle());
-    expect(handle()).toHaveAttribute("aria-valuenow", "228");
+    expect(handle()).toHaveAttribute("aria-valuenow", "240");
   });
   it("clamps pointer dragging and stops on cancellation", () => {
     mount();
@@ -287,14 +321,14 @@ describe("Sidebar layout", () => {
     (saved) => {
       localStorage.setItem("anno.sidebar-layout", saved);
       mount();
-      expect(handle()).toHaveAttribute("aria-valuenow", "228");
+      expect(handle()).toHaveAttribute("aria-valuenow", "240");
     },
   );
   it("expands the current domain at its existing deep link without going to the domain landing page", () => {
     localStorage.setItem("anno.sidebar-layout", JSON.stringify({ collapsed: true, width: 235 }));
     mount(false, "/datasets/library-entry?tab=data");
     fireEvent.click(screen.getByRole("link", { name: "数据与资产", current: true }));
-    expect(screen.getByRole("link", { name: "数据集", current: "page" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "数据样本", current: "page" })).toBeVisible();
     expect(screen.getByLabelText("当前位置")).toHaveTextContent("/datasets/library-entry?tab=data");
     expect(handle()).toHaveAttribute("aria-valuenow", "235");
   });

@@ -1,9 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { Sidebar } from "@/components/shell/Sidebar";
+import { useAuthStore } from "@/stores/authStore";
+import { createTestUser } from "@/test/auth";
+import { EmployeeDashboard } from "./EmployeeDashboard";
 
 const useProjects = vi.hoisted(() => vi.fn());
-vi.mock("@/hooks/useProjects", () => ({ useProjects }));
+vi.mock("@/hooks/useProjects", () => ({
+  useProjects,
+  useProjectPage: () => ({ data: { items: [] } }),
+}));
 vi.mock("./AnnotatorDashboard", () => ({
   AnnotatorDashboard: () => <div data-testid="annotator-dashboard" />,
 }));
@@ -11,18 +19,24 @@ vi.mock("./ReviewerDashboard", () => ({
   ReviewerDashboard: () => <div data-testid="reviewer-dashboard" />,
 }));
 
-import { EmployeeDashboard } from "./EmployeeDashboard";
-
-function renderDashboard() {
+function renderDashboard(initialUrl = "/dashboard") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <EmployeeDashboard />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialUrl]}>
+        <Sidebar reviewCount={0} />
+        <EmployeeDashboard />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("EmployeeDashboard", () => {
-  beforeEach(() => useProjects.mockReset());
+  beforeEach(() => {
+    localStorage.removeItem("anno.sidebar-layout");
+    useAuthStore.getState().setAuth("emp-token", createTestUser({ role: "employee" }));
+    useProjects.mockReset();
+  });
 
   it("无项目时展示等待分配项目", () => {
     useProjects.mockReturnValue({ isSuccess: true, data: [] });
@@ -31,7 +45,7 @@ describe("EmployeeDashboard", () => {
     expect(screen.queryByTestId("annotator-dashboard")).not.toBeInTheDocument();
   });
 
-  it("默认展示标注工作，可切换到质检工作", () => {
+  it("默认展示标注工作，可通过二级边栏切换到质检工作", () => {
     useProjects.mockReturnValue({ isSuccess: true, data: [{ id: "p1" }] });
     renderDashboard();
     expect(screen.getByRole("link", { name: "查看标注批次" })).toHaveAttribute("href", "/annotate");
@@ -39,7 +53,8 @@ describe("EmployeeDashboard", () => {
     expect(screen.getByTestId("annotator-dashboard")).toBeInTheDocument();
     expect(screen.queryByTestId("reviewer-dashboard")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("employee-tab-review"));
+    const nav = within(screen.getByRole("navigation", { name: "工作区" }));
+    fireEvent.click(nav.getByRole("link", { name: "质检工作" }));
     expect(screen.getByTestId("reviewer-dashboard")).toBeInTheDocument();
     expect(screen.queryByTestId("annotator-dashboard")).not.toBeInTheDocument();
   });
@@ -50,13 +65,12 @@ describe("EmployeeDashboard", () => {
       data: [{ id: "p1", name: "只读项目", my_project_role: "viewer" }],
     });
     renderDashboard();
-    expect(screen.getByTestId("employee-tab-browse")).toBeInTheDocument();
     expect(screen.getByTestId("viewer-project-card")).toBeInTheDocument();
     expect(screen.getByText("只读项目")).toBeInTheDocument();
     expect(screen.queryByTestId("annotator-dashboard")).not.toBeInTheDocument();
   });
 
-  it("混合职责员工保留工作 tab，并可切换到浏览项目", () => {
+  it("混合职责员工可通过二级边栏切换到浏览项目", () => {
     useProjects.mockReturnValue({
       isSuccess: true,
       data: [
@@ -67,7 +81,8 @@ describe("EmployeeDashboard", () => {
     renderDashboard();
     expect(screen.getByTestId("annotator-dashboard")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("employee-tab-browse"));
+    const nav = within(screen.getByRole("navigation", { name: "工作区" }));
+    fireEvent.click(nav.getByRole("link", { name: "浏览项目" }));
     expect(screen.getByTestId("viewer-project-card")).toBeInTheDocument();
     expect(screen.getByText("观察项目")).toBeInTheDocument();
   });

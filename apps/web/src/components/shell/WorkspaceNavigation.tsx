@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -9,8 +10,12 @@ import {
   useState,
 } from "react";
 import { useLocation, useMatch } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { dashboardApi } from "@/api/dashboard";
 import { Icon } from "@/components/ui/Icon";
+import { useAdminStats } from "@/hooks/useDashboard";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useAuthStore } from "@/stores/authStore";
 import { AccountMenu } from "./AccountMenu";
 import { getVisibleNavSections, resolveSidebarRoutePanel } from "./navigation";
 import { RailContext, RailUtilityTrigger, type RailUtility } from "./RailUtilities";
@@ -25,16 +30,23 @@ const NotificationsPopover = lazy(() =>
 
 const PAGE_TITLE: Record<RailUtility, string> = { notifications: "通知", account: "账户菜单" };
 
+const EDITABLE_SELECTOR =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]';
+
 type NavigationSurface = { entry: string; compact: boolean; page: "navigation" | RailUtility };
 
 export function WorkspaceNavigation({ compact }: { compact: boolean }) {
   const { key, pathname, search } = useLocation();
   const projectRoute = useMatch("/projects/:id/*");
-  const { role, allowedPages } = usePermissions();
+  const { role, allowedPages, canAccessPage } = usePermissions();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const authenticated = useAuthStore(
+    (s) => s.session.status === "authenticated" && !s.session.loggingOut,
+  );
   const sidebarLayout = useSidebarLayout();
   const sidebarPanelId = useId();
   const sections = useMemo(() => getVisibleNavSections(role, allowedPages), [allowedPages, role]);
-  const hasSidebarPanel = useMemo(
+  const routePanel = useMemo(
     () =>
       resolveSidebarRoutePanel({
         pathname,
@@ -43,9 +55,28 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
         allowedPages,
         sections,
         projectId: projectRoute?.params.id,
-      }).kind !== "none",
+      }),
     [allowedPages, pathname, projectRoute?.params.id, role, search, sections],
   );
+  const hasSidebarPanel = routePanel.kind !== "none";
+  const showWorkspaceReviewBadge =
+    authenticated &&
+    canAccessPage("review") &&
+    !sidebarLayout.collapsed &&
+    routePanel.kind === "section" &&
+    routePanel.section.id === "workspace";
+  const adminReviewQ = useAdminStats(showWorkspaceReviewBadge && role === "super_admin");
+  const reviewerCountQ = useQuery({
+    queryKey: ["dashboard", "reviewer-pending-count", userId],
+    queryFn: ({ signal }) => dashboardApi.getReviewerStats(signal),
+    enabled: showWorkspaceReviewBadge && role !== "super_admin",
+    staleTime: 30_000,
+  });
+  const reviewCount =
+    role === "super_admin"
+      ? (adminReviewQ.data?.projects_pending_review ?? 0)
+      : (reviewerCountQ.data?.pending_review_count ?? 0);
+
   const [surface, setSurface] = useState<NavigationSurface | null>(null);
   const page = surface?.entry === key && surface.compact === compact ? surface.page : null;
   if (surface && !page) setSurface(null);
@@ -79,18 +110,44 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
     returnTo.current = null;
   }, [active, drawerOpen]);
 
+  const toggleSidebarCollapsed = useCallback(() => {
+    sidebarLayout.setLayout((previous) => ({
+      ...previous,
+      collapsed: !previous.collapsed,
+    }));
+  }, [sidebarLayout]);
+
+  useEffect(() => {
+    if (compact || !hasSidebarPanel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "b"
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Element && target.closest(EDITABLE_SELECTOR)) return;
+      if (document.activeElement?.closest(EDITABLE_SELECTOR)) return;
+      event.preventDefault();
+      toggleSidebarCollapsed();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [compact, hasSidebarPanel, toggleSidebarCollapsed]);
+
   const sidebar = (
     <Sidebar
-      reviewCount={0}
+      reviewCount={reviewCount}
       layout={sidebarLayout}
       panelId={sidebarPanelId}
       onDismiss={compact ? dismissNavigation : undefined}
-      utilities={
-        <>
-          <div ref={setNotifications} />
-          <div ref={setAccount} />
-        </>
-      }
+      notificationsSlot={<div ref={setNotifications} />}
+      accountSlot={<div ref={setAccount} />}
     />
   );
 
@@ -105,11 +162,7 @@ export function WorkspaceNavigation({ compact }: { compact: boolean }) {
             ? {
                 collapsed: sidebarLayout.collapsed,
                 controlsId: sidebarPanelId,
-                onToggle: () =>
-                  sidebarLayout.setLayout((previous) => ({
-                    ...previous,
-                    collapsed: !previous.collapsed,
-                  })),
+                onToggle: toggleSidebarCollapsed,
               }
             : undefined
         }

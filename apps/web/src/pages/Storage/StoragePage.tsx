@@ -3,6 +3,7 @@ import { StorageUsagePanel } from "./StorageUsagePanel";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -221,8 +222,20 @@ export function StoragePage() {
   return <StoragePageOwner key={revision} />;
 }
 
+const STORAGE_TAB_LABELS: Record<string, string> = {
+  locations: "存储位置",
+  bindings: "用途映射",
+  migration: "迁移准备",
+  agents: "站点与 Agent",
+  usage: "平台对象占用",
+  "video-failures": "视频资产失败",
+};
+
 function StoragePageOwner() {
   const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const rawTab = params.get("tab") ?? "locations";
+  const tabLabel = STORAGE_TAB_LABELS[rawTab] ?? STORAGE_TAB_LABELS.locations;
   const handleRefresh = () => {
     for (const key of [
       "storage-buckets",
@@ -249,6 +262,7 @@ function StoragePageOwner() {
     <Page>
       <PageHeader
         title={NAV.storage.label}
+        meta={<Badge variant="outline">{tabLabel}</Badge>}
         description="维护存储位置与平台用途，查看节点能力和关联来源。"
         actions={
           <Button onClick={handleRefresh}>

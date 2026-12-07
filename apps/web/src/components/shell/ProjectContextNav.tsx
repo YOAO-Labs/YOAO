@@ -1,15 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link, Navigate, matchPath, useLocation } from "react-router-dom";
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  ChevronsUpDown,
-  ClipboardCheck,
-  Database,
-  GitBranch,
-  Target,
-} from "lucide-react";
-
 import type { ProjectResponse } from "@/api/projects";
 import { Button } from "@/components/shadcn/ui/button";
 import { Input } from "@/components/shadcn/ui/input";
@@ -19,65 +9,32 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/shadcn/ui/popover";
+import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useProject, useProjectsInfinite } from "@/hooks/useProjects";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { cn } from "@/lib/utils";
+import { parseDataManagerUrl } from "@/pages/Projects/data-manager/dataManagerUrlState";
 import {
   getProjectSettingsNavigation,
   projectSettingsSectionUrl,
   projectWorkbenchEntries,
 } from "@/pages/Projects/projectSettingsNavigation";
 import { currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
+import {
+  SidebarHighlightScope,
+  SidebarTreeNav,
+  useSidebarExpandedGroups,
+  type SidebarTreeItem,
+} from "./SidebarTreeNav";
 
-const rowClass =
-  "relative flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground";
-const groupLabelClass = "px-2 pb-1 text-xs font-medium text-muted-foreground";
-
-function ContextLink({
-  to,
-  children,
-  active,
-  replace,
-  testId,
-}: {
-  to: string;
-  children: ReactNode;
-  active?: boolean;
-  replace?: boolean;
-  testId?: string;
-}) {
-  return (
-    <Link
-      to={to}
-      replace={replace}
-      aria-current={active ? "page" : undefined}
-      data-testid={testId}
-      onClick={(event) => {
-        if (
-          active &&
-          event.button === 0 &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.shiftKey
-        ) {
-          event.preventDefault();
-        }
-      }}
-      className={cn(
-        rowClass,
-        active &&
-          "bg-selected font-medium text-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground",
-      )}
-    >
-      {children}
-    </Link>
-  );
-}
+const PICKER_ROW_CLASS =
+  "flex min-h-(--sc-ctrl-h-md) w-full min-w-0 flex-col items-start rounded-md px-2 py-1 text-start text-sm text-secondary-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: string }) {
   const searchInput = useRef<HTMLInputElement>(null);
@@ -173,13 +130,13 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
                 <li key={item.id}>
                   <button
                     type="button"
-                    className={cn(rowClass, "w-full flex-col items-start gap-0 text-start")}
+                    className={PICKER_ROW_CLASS}
                     onClick={() => setTarget(item.id)}
                   >
-                    <span className="max-w-full wrap-anywhere text-foreground">{item.name}</span>
-                    <span className="max-w-full wrap-anywhere font-mono text-xs">
+                    <bdi className="block w-full truncate text-foreground">{item.name}</bdi>
+                    <bdi className="block w-full truncate font-mono text-xs text-muted-foreground">
                       {item.display_id}
-                    </span>
+                    </bdi>
                   </button>
                 </li>
               ))}
@@ -208,25 +165,37 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
   );
 }
 
-function ProjectSwitcher({ project, area }: { project: ProjectResponse; area?: string }) {
+function ProjectSwitcher({
+  project,
+  area,
+  rtl,
+}: {
+  project: ProjectResponse;
+  area?: string;
+  rtl: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        aria-label={`${project.name}，切换项目`}
-        className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-start hover:bg-accent"
-      >
-        <span className="min-w-0">
-          <bdi className="block wrap-anywhere text-sm font-semibold">{project.name}</bdi>
-          <span className="mt-0.5 block wrap-anywhere font-mono text-xs text-muted-foreground">
-            {project.display_id}
+      <Tooltip name={project.name} desc={project.display_id} side={rtl ? "left" : "right"}>
+        <PopoverTrigger
+          aria-label={`${project.name}，切换项目`}
+          className="sc-press flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span className="min-w-0 flex-1">
+            <bdi className="block truncate text-sm font-semibold text-foreground">
+              {project.name}
+            </bdi>
+            <bdi className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
+              {project.display_id}
+            </bdi>
           </span>
-        </span>
-        <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      </PopoverTrigger>
+          <Icon name="chevDown" size={14} className="shrink-0 text-muted-foreground" />
+        </PopoverTrigger>
+      </Tooltip>
       <PopoverContent
         align="start"
-        className="max-h-(--available-height) w-(--anchor-width) space-y-1.5 overflow-auto p-2"
+        className="max-h-(--available-height) w-(--anchor-width) space-y-1.5 overflow-auto overscroll-contain p-2"
       >
         <PopoverTitle className="text-sm">切换项目</PopoverTitle>
         {open && <ProjectSwitchOptions projectId={project.id} area={area} />}
@@ -235,8 +204,18 @@ function ProjectSwitcher({ project, area }: { project: ProjectResponse; area?: s
   );
 }
 
-export function ProjectContextNav({ projectId }: { projectId: string }) {
+export function ProjectContextNav({
+  projectId,
+  onDismiss,
+}: {
+  projectId: string;
+  onDismiss?: () => void;
+}) {
   const location = useLocation();
+  const workbenchHeadingId = useId();
+  const featureHeadingId = useId();
+  const { role } = usePermissions();
+  const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const area = matchPath("/projects/:id/:area/*", location.pathname)?.params.area;
   const projectQuery = useProject(projectId);
   const { access, capabilities, hasCapability, isPending } = useProjectAccess(projectId);
@@ -252,98 +231,249 @@ export function ProjectContextNav({ projectId }: { projectId: string }) {
           location.search,
         )
       : undefined;
-  const workbenches = project ? projectWorkbenchEntries(project, capabilities, location) : [];
   const current = currentWorkbenchReturnTo(location);
   const base = `/projects/${projectId}`;
 
+  const workbenchItems = useMemo<SidebarTreeItem[]>(() => {
+    const entries = project ? projectWorkbenchEntries(project, capabilities, location) : [];
+    return entries.map(({ role: wbRole, label, to }) => ({
+      id: `wb-${wbRole}`,
+      label,
+      icon: wbRole === "reviewer" ? "clipboardCheck" : "target",
+      to,
+      active: false,
+      external: true,
+    }));
+  }, [capabilities, location, project]);
+
+  const featureItems = useMemo<SidebarTreeItem[]>(() => {
+    if (!project) return [];
+    const items: SidebarTreeItem[] = [];
+
+    if (canRead) {
+      const dmState = area === "data-manager" ? parseDataManagerUrl(location.search) : null;
+      const dmSection = dmState?.section ?? "data";
+      const onDm = area === "data-manager";
+      items.push({
+        id: "proj-dm",
+        label: "Data Manager",
+        icon: "dataManager",
+        to: onDm ? current : `${base}/data-manager`,
+        active: onDm,
+        children: [
+          {
+            id: "dm-overview",
+            label: "项目概览",
+            to:
+              onDm && dmSection === "overview" ? current : `${base}/data-manager?section=overview`,
+            active: onDm && dmSection === "overview",
+          },
+          {
+            id: "dm-data",
+            label: "数据浏览",
+            to: onDm && dmSection === "data" ? current : `${base}/data-manager`,
+            active: onDm && dmSection === "data",
+          },
+          ...(canManage
+            ? [
+                {
+                  id: "dm-members",
+                  label: "成员绩效",
+                  to:
+                    onDm && dmSection === "members"
+                      ? current
+                      : `${base}/data-manager?section=members`,
+                  active: onDm && dmSection === "members",
+                },
+              ]
+            : []),
+        ],
+      });
+    }
+
+    if (canManage) {
+      const onLearning = area === "learning";
+      const pathname = location.pathname;
+      const params = new URLSearchParams(location.search);
+      const rawTab = params.get("tab");
+      const onCompare = pathname.startsWith(`${base}/learning/compare`);
+      const onEval = pathname.startsWith(`${base}/learning/evaluations`);
+      const onActiveLearning = pathname.startsWith(`${base}/learning/active-learning`);
+      const onExperiment = pathname.startsWith(`${base}/learning/experiments/`);
+      const onDataDetail = pathname.startsWith(`${base}/learning/data/`);
+      const onModelsDetail =
+        pathname.startsWith(`${base}/learning/models/`) ||
+        pathname.startsWith(`${base}/learning/lineage/`);
+      const isIndexLearning =
+        onLearning &&
+        !onCompare &&
+        !onEval &&
+        !onActiveLearning &&
+        !onExperiment &&
+        !onDataDetail &&
+        !onModelsDetail;
+
+      const activeTab =
+        rawTab === "data" || rawTab === "models" || rawTab === "automation" ? rawTab : "training";
+
+      items.push({
+        id: "proj-learning",
+        label: "训练与血缘",
+        icon: "spline",
+        to: onLearning ? current : `${base}/learning?tab=training`,
+        active: onLearning,
+        children: [
+          {
+            id: "learn-training",
+            label: "训练实验",
+            to:
+              onExperiment || (isIndexLearning && activeTab === "training")
+                ? current
+                : `${base}/learning?tab=training`,
+            active: onExperiment || (isIndexLearning && activeTab === "training"),
+          },
+          {
+            id: "learn-data",
+            label: "训练数据",
+            to:
+              onDataDetail || (isIndexLearning && activeTab === "data")
+                ? current
+                : `${base}/learning?tab=data`,
+            active: onDataDetail || (isIndexLearning && activeTab === "data"),
+          },
+          {
+            id: "learn-models",
+            label: "模型与发布",
+            to:
+              onModelsDetail || (isIndexLearning && activeTab === "models")
+                ? current
+                : `${base}/learning?tab=models`,
+            active: onModelsDetail || (isIndexLearning && activeTab === "models"),
+          },
+          {
+            id: "learn-automation",
+            label: "自动训练",
+            to:
+              isIndexLearning && activeTab === "automation"
+                ? current
+                : `${base}/learning?tab=automation`,
+            active: isIndexLearning && activeTab === "automation",
+          },
+          {
+            id: "learn-compare",
+            label: "实验对比",
+            to: onCompare ? current : `${base}/learning/compare`,
+            active: onCompare,
+          },
+          {
+            id: "learn-eval",
+            label: "样本评估",
+            to: onEval ? current : `${base}/learning/evaluations`,
+            active: onEval,
+          },
+          {
+            id: "learn-al",
+            label: "主动学习",
+            to: onActiveLearning ? current : `${base}/learning/active-learning`,
+            active: onActiveLearning,
+          },
+        ],
+      });
+    }
+
+    if (settings) {
+      const onSettings = area === "settings";
+      items.push({
+        id: "proj-settings",
+        label: "项目设置",
+        icon: "settings",
+        to: onSettings ? current : `${base}/settings`,
+        active: onSettings,
+        children: settings.sections.map(({ key, label }) => {
+          const active = onSettings && key === settings.selected.key;
+          return {
+            id: `proj-set-${key}`,
+            label,
+            to: active
+              ? current
+              : projectSettingsSectionUrl(projectId, key, onSettings ? location : undefined),
+            active,
+            replace: onSettings,
+            testId: `settings-tab-${key}`,
+          };
+        }),
+      });
+    }
+
+    return items;
+  }, [area, base, canManage, canRead, current, location, project, projectId, settings]);
+
+  const { expandedIds, toggleGroup, openGroup } = useSidebarExpandedGroups(featureItems);
+  const backLabel = role === "super_admin" ? "返回项目管理" : "返回项目总览";
+
   return (
-    <nav aria-label="项目导航" className="min-w-0 space-y-4 px-2.5 pb-4">
-      <div className="space-y-2">
-        <Link to="/projects" className={cn(rowClass, "text-xs")}>
-          <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
-          所有项目
-        </Link>
-        {project ? (
-          <ProjectSwitcher key={location.pathname} project={project} area={area} />
-        ) : (
-          (isPending || projectQuery.isPending) && (
-            <p role="status" className="px-2 text-xs text-muted-foreground">
-              正在加载项目…
-            </p>
-          )
+    <SidebarHighlightScope className="h-full min-h-0">
+      <nav aria-label="项目导航" className="min-w-0 space-y-3 px-3 pt-2.5 pb-4">
+        <div className="space-y-1">
+          <div className="relative">
+            <Link
+              to="/projects"
+              data-sidebar="menu-button"
+              onClick={() => onDismiss?.()}
+              className="sc-press relative flex min-h-(--sc-ctrl-h-sm) w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground no-underline hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Icon name="arrowLeft" size={14} className="shrink-0 rtl:rotate-180" />
+              <span className="truncate">{backLabel}</span>
+            </Link>
+          </div>
+          {project ? (
+            <ProjectSwitcher key={location.pathname} project={project} area={area} rtl={rtl} />
+          ) : (
+            <div role="status" className="px-2 py-1 text-xs text-muted-foreground">
+              {isPending || projectQuery.isPending ? "正在加载项目…" : ""}
+            </div>
+          )}
+          <div aria-hidden="true" className="mx-2 pt-1.5">
+            <div className="h-px bg-border/60" />
+          </div>
+        </div>
+
+        {workbenchItems.length > 0 && (
+          <section aria-labelledby={workbenchHeadingId}>
+            <h3
+              id={workbenchHeadingId}
+              className="mb-1 px-2 text-xs font-medium text-muted-foreground"
+            >
+              工作台
+            </h3>
+            <SidebarTreeNav
+              items={workbenchItems}
+              expandedIds={expandedIds}
+              onToggleGroup={toggleGroup}
+              onOpenGroup={openGroup}
+              onDismiss={onDismiss}
+            />
+          </section>
         )}
-      </div>
-      {project && (workbenches.length > 0 || canRead || canManage) && (
-        <div>
-          <p className={groupLabelClass}>核心工作流</p>
-          <ul className="space-y-0.5">
-            {workbenches.map(({ role, label, to }) => {
-              const Icon = role === "reviewer" ? ClipboardCheck : Target;
-              return (
-                <li key={role}>
-                  <ContextLink to={to}>
-                    <Icon aria-hidden="true" className="size-4 shrink-0" />
-                    <span>{label}</span>
-                    <ArrowUpRight aria-hidden="true" className="ms-auto size-3 shrink-0" />
-                  </ContextLink>
-                </li>
-              );
-            })}
-            {canRead && (
-              <li>
-                <ContextLink
-                  to={area === "data-manager" ? current : `${base}/data-manager`}
-                  active={area === "data-manager"}
-                >
-                  <Database aria-hidden="true" className="size-4 shrink-0" />
-                  <span>Data Manager</span>
-                </ContextLink>
-              </li>
-            )}
-            {canManage && (
-              <li>
-                <ContextLink
-                  to={area === "learning" ? current : `${base}/learning`}
-                  active={area === "learning"}
-                >
-                  <GitBranch aria-hidden="true" className="size-4 shrink-0" />
-                  <span>训练与血缘</span>
-                </ContextLink>
-              </li>
-            )}
-          </ul>
-        </div>
-      )}
-      {settings && (
-        <div>
-          <p className={groupLabelClass}>项目设置</p>
-          <ul className="space-y-0.5">
-            {settings.sections.map(({ key, label }) => {
-              const active = area === "settings" && key === settings.selected.key;
-              return (
-                <li key={key}>
-                  <ContextLink
-                    to={
-                      active
-                        ? current
-                        : projectSettingsSectionUrl(
-                            projectId,
-                            key,
-                            area === "settings" ? location : undefined,
-                          )
-                    }
-                    active={active}
-                    replace={area === "settings"}
-                    testId={`settings-tab-${key}`}
-                  >
-                    {label}
-                  </ContextLink>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-    </nav>
+
+        {featureItems.length > 0 && (
+          <section aria-labelledby={featureHeadingId}>
+            <h3
+              id={featureHeadingId}
+              className="mb-1 px-2 text-xs font-medium text-muted-foreground"
+            >
+              项目功能
+            </h3>
+            <SidebarTreeNav
+              items={featureItems}
+              expandedIds={expandedIds}
+              onToggleGroup={toggleGroup}
+              onOpenGroup={openGroup}
+              onDismiss={onDismiss}
+            />
+          </section>
+        )}
+      </nav>
+    </SidebarHighlightScope>
   );
 }

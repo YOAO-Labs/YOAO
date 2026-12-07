@@ -1,6 +1,7 @@
 import { matchPath } from "react-router-dom";
 import type { IconName } from "@/components/ui/Icon";
 import type { PageKey, PlatformRole } from "@/types";
+import type { SidebarBadge, SidebarTreeItem, SidebarTreeSubItem } from "./SidebarTreeNav";
 
 export type DestinationId =
   | "overview"
@@ -193,7 +194,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   },
   {
     key: "system",
-    label: "系统设置",
+    label: "高级设置",
     icon: "settings",
     description: "管理开放注册、邮件服务、模型运维与连接器白名单",
   },
@@ -332,7 +333,7 @@ export interface SidebarSection extends Omit<NavSection, "items"> {
 export type SidebarPanel =
   | { kind: "none" }
   | { kind: "project"; projectId: string }
-  | { kind: "subnav"; nav: DedicatedSubNav }
+  | { kind: "system"; title: string; flatSettingsOnly: boolean }
   | { kind: "section"; section: SidebarSection };
 
 export function getVisibleNavSections(
@@ -347,42 +348,565 @@ export function getVisibleNavSections(
     .filter((section) => section.items.length > 0);
 }
 
+export function getVisibleSystemDestinations(
+  role: PlatformRole,
+  allowedPages: readonly PageKey[],
+): NavDestination[] {
+  return ACCOUNT_DESTINATIONS.filter(
+    ({ page }) => allowedPages.includes(page) && (page !== "bugs" || role === "super_admin"),
+  );
+}
+
+export function getSystemRailMeta(
+  role: PlatformRole,
+  allowedPages: readonly PageKey[],
+): {
+  title: string;
+  shortLabel: string;
+  defaultPath: string;
+  flatSettingsOnly: boolean;
+} | null {
+  const destinations = getVisibleSystemDestinations(role, allowedPages);
+  if (destinations.length === 0) return null;
+  const flatSettingsOnly = destinations.length === 1 && destinations[0].page === "settings";
+  return {
+    title: flatSettingsOnly ? NAV.settings.label : "系统与设置",
+    shortLabel: "设置",
+    defaultPath: destinations.some((item) => item.page === "settings")
+      ? NAV.settings.path
+      : destinations[0].path,
+    flatSettingsOnly,
+  };
+}
+
 export function resolveSidebarRoutePanel({
   pathname,
-  search,
   role,
   allowedPages,
   sections,
   projectId,
 }: {
   pathname: string;
-  search: string;
+  search?: string;
   role: PlatformRole;
   allowedPages: readonly PageKey[];
   sections: readonly SidebarSection[];
   projectId?: string;
 }): SidebarPanel {
   if (projectId) return { kind: "project", projectId };
-  if (
-    matchPath({ path: NAV.adminHealth.path, end: false }, pathname) &&
-    allowedPages.includes("admin-health")
-  ) {
-    const nav = getSystemHealthNavigation(role, search);
-    return nav.items.length > 1 ? { kind: "subnav", nav } : { kind: "none" };
-  }
-  if (
-    matchPath({ path: NAV.settings.path, end: false }, pathname) &&
-    allowedPages.includes("settings")
-  ) {
-    const nav = getSettingsNavigation(role, search);
-    return nav.items.length > 1 ? { kind: "subnav", nav } : { kind: "none" };
-  }
-  if (matchPath({ path: NAV.users.path, end: false }, pathname) && allowedPages.includes("users")) {
-    const nav = getUsersNavigation(search);
-    return nav.items.length > 1 ? { kind: "subnav", nav } : { kind: "none" };
+  const systemDestinations = getVisibleSystemDestinations(role, allowedPages);
+  if (systemDestinations.some(({ path }) => matchPath({ path, end: false }, pathname))) {
+    const meta = getSystemRailMeta(role, allowedPages);
+    if (meta) {
+      return { kind: "system", title: meta.title, flatSettingsOnly: meta.flatSettingsOnly };
+    }
   }
   const matchedSection = sections.find((section) =>
     section.items.some(({ path }) => matchPath({ path, end: false }, pathname)),
   );
   return matchedSection ? { kind: "section", section: matchedSection } : { kind: "none" };
+}
+
+export function buildSystemTreeItems({
+  pathname,
+  search,
+  role,
+  allowedPages,
+  flatSettingsOnly,
+}: {
+  pathname: string;
+  search: string;
+  role: PlatformRole;
+  allowedPages: readonly PageKey[];
+  flatSettingsOnly: boolean;
+}): SidebarTreeItem[] {
+  const onSettings = Boolean(matchPath({ path: NAV.settings.path, end: false }, pathname));
+  const settingsNav = getSettingsNavigation(role, onSettings ? search : "");
+
+  if (flatSettingsOnly) {
+    return settingsNav.items.map((item) => ({
+      id: `sys-set-${item.key}`,
+      label: item.label,
+      icon: item.icon,
+      to: item.to,
+      active: onSettings && item.active,
+      replace: item.replace,
+    }));
+  }
+
+  const destinations = getVisibleSystemDestinations(role, allowedPages);
+  const items: SidebarTreeItem[] = [];
+
+  for (const dest of destinations) {
+    if (dest.page === "users") {
+      const onUsers = Boolean(matchPath({ path: NAV.users.path, end: false }, pathname));
+      const usersNav = getUsersNavigation(onUsers ? search : "");
+      items.push({
+        id: "sys-users",
+        label: dest.label,
+        icon: dest.icon,
+        to: usersNav.items[0]?.to ?? dest.path,
+        active: onUsers,
+        children: usersNav.items.map((sub) => ({
+          id: `sys-users-${sub.key}`,
+          label: sub.label,
+          to: sub.to,
+          active: onUsers && sub.active,
+          replace: sub.replace,
+        })),
+      });
+      continue;
+    }
+
+    if (dest.page === "admin-health") {
+      const onHealth = Boolean(matchPath({ path: NAV.adminHealth.path, end: false }, pathname));
+      const healthNav = getSystemHealthNavigation(role, onHealth ? search : "");
+      items.push({
+        id: "sys-health",
+        label: dest.label,
+        icon: dest.icon,
+        to: healthNav.items[0]?.to ?? dest.path,
+        active: onHealth,
+        children:
+          healthNav.items.length > 1
+            ? healthNav.items.map((sub) => ({
+                id: `sys-health-${sub.key}`,
+                label: sub.label,
+                to: sub.to,
+                active: onHealth && sub.active,
+                replace: sub.replace,
+              }))
+            : undefined,
+      });
+      continue;
+    }
+
+    if (dest.page === "settings") {
+      items.push({
+        id: "sys-settings",
+        label: dest.label,
+        icon: dest.icon,
+        to: settingsNav.items[0]?.to ?? dest.path,
+        active: onSettings,
+        children: settingsNav.items.map((sub) => ({
+          id: `sys-set-${sub.key}`,
+          label: sub.label,
+          to: sub.to,
+          active: onSettings && sub.active,
+          replace: sub.replace,
+        })),
+      });
+      continue;
+    }
+
+    const active = Boolean(matchPath({ path: dest.path, end: false }, pathname));
+    items.push({
+      id: `sys-${dest.page}`,
+      label: dest.label,
+      icon: dest.icon,
+      to: dest.path,
+      active,
+    });
+  }
+
+  return items;
+}
+
+function withTabParam(
+  pathname: string,
+  currentSearch: string,
+  key: string,
+  value: string,
+  defaultValue?: string,
+) {
+  const params = new URLSearchParams(currentSearch);
+  if (defaultValue !== undefined && value === defaultValue) params.delete(key);
+  else params.set(key, value);
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+export function buildSectionTreeItems({
+  section,
+  pathname,
+  search,
+  role,
+  reviewCount,
+  preAnnotatedTotal,
+  failedTotal,
+  datasetId,
+}: {
+  section: SidebarSection;
+  pathname: string;
+  search: string;
+  role: PlatformRole;
+  reviewCount: number;
+  preAnnotatedTotal: number;
+  failedTotal: number;
+  datasetId?: string;
+}): SidebarTreeItem[] {
+  const params = new URLSearchParams(search);
+  const cleanPathname = pathname.replace(/\/+$/, "") || "/";
+  const isSuperAdmin = role === "super_admin";
+  const isEmployee = role === "employee";
+
+  return section.items.map((dest): SidebarTreeItem => {
+    if (dest.page === "dashboard") {
+      const onDashboard = cleanPathname === "/dashboard";
+      if (isEmployee) {
+        const rawMode = params.get("mode");
+        const mode = rawMode === "review" || rawMode === "browse" ? rawMode : "annotate";
+        const children: SidebarTreeSubItem[] = [
+          {
+            id: "emp-annotate",
+            label: "标注工作",
+            to: "/dashboard?mode=annotate",
+            active: onDashboard && mode === "annotate",
+          },
+          {
+            id: "emp-review",
+            label: "质检工作",
+            to: "/dashboard?mode=review",
+            active: onDashboard && mode === "review",
+          },
+          {
+            id: "emp-browse",
+            label: "浏览项目",
+            to: "/dashboard?mode=browse",
+            active: onDashboard && mode === "browse",
+          },
+        ];
+        return {
+          id: "nav-dashboard",
+          label: dest.label,
+          icon: dest.icon,
+          to: "/dashboard?mode=annotate",
+          active: onDashboard,
+          children,
+        };
+      }
+      return {
+        id: "nav-dashboard",
+        label: dest.label,
+        icon: dest.icon,
+        to: dest.path,
+        active: onDashboard,
+      };
+    }
+
+    if (dest.page === "annotate") {
+      const onAnnotate = Boolean(matchPath({ path: "/annotate", end: false }, cleanPathname));
+      const rejectedOnly = params.get("status") === "rejected";
+      return {
+        id: "nav-annotate",
+        label: dest.label,
+        icon: dest.icon,
+        to: dest.path,
+        active: onAnnotate,
+        children: [
+          {
+            id: "annotate-all",
+            label: "全部批次",
+            to: "/annotate",
+            active: onAnnotate && !rejectedOnly,
+          },
+          {
+            id: "annotate-rejected",
+            label: "驳回待重做",
+            to: "/annotate?status=rejected",
+            active: onAnnotate && rejectedOnly,
+          },
+        ],
+      };
+    }
+
+    if (dest.page === "review") {
+      return {
+        id: "nav-review",
+        label: dest.label,
+        icon: dest.icon,
+        to: dest.path,
+        active: Boolean(matchPath({ path: "/review", end: false }, cleanPathname)),
+        badges: reviewCount > 0 ? [{ text: `${reviewCount} 待审核`, tone: "neutral" }] : undefined,
+      };
+    }
+
+    if (dest.page === "ai-pre") {
+      const onAiPre = Boolean(matchPath({ path: "/ai-pre", end: false }, cleanPathname));
+      const onPipelines = cleanPathname === "/ai-pre/pipelines";
+      const onJobs = cleanPathname === "/ai-pre/jobs";
+      const jobsTab = params.get("tab") === "video" ? "video" : "image";
+      const collapsedBadges: SidebarBadge[] = [];
+      if (preAnnotatedTotal > 0) {
+        collapsedBadges.push({
+          text: String(preAnnotatedTotal),
+          srLabel: "待接管",
+          tone: "info",
+        });
+      }
+      if (failedTotal > 0) {
+        collapsedBadges.push({
+          text: String(failedTotal),
+          srLabel: "失败",
+          tone: "danger",
+        });
+      }
+      return {
+        id: "nav-ai-pre",
+        label: dest.label,
+        icon: dest.icon,
+        to: "/ai-pre",
+        active: onAiPre,
+        badges: collapsedBadges.length > 0 ? collapsedBadges : undefined,
+        hideBadgesWhenOpen: true,
+        children: [
+          {
+            id: "ai-pre-run",
+            label: "执行预标注",
+            to: "/ai-pre",
+            active: onAiPre && !onPipelines && !onJobs,
+            badge:
+              preAnnotatedTotal > 0
+                ? { text: `${preAnnotatedTotal} 待接管`, tone: "info" }
+                : undefined,
+          },
+          {
+            id: "ai-pre-pipelines",
+            label: "编排库",
+            to: "/ai-pre/pipelines",
+            active: onPipelines,
+          },
+          {
+            id: "ai-pre-jobs-image",
+            label: "图像任务历史",
+            to: onJobs
+              ? withTabParam("/ai-pre/jobs", search, "tab", "image")
+              : "/ai-pre/jobs?tab=image",
+            active: onJobs && jobsTab === "image",
+            badge: failedTotal > 0 ? { text: `${failedTotal} 失败`, tone: "danger" } : undefined,
+          },
+          {
+            id: "ai-pre-jobs-video",
+            label: "视频追踪历史",
+            to: onJobs
+              ? withTabParam("/ai-pre/jobs", search, "tab", "video")
+              : "/ai-pre/jobs?tab=video",
+            active: onJobs && jobsTab === "video",
+          },
+        ],
+      };
+    }
+
+    if (dest.page === "model-market") {
+      const onMarket = Boolean(matchPath({ path: "/model-market", end: false }, cleanPathname));
+      const rawTab = params.get("tab");
+      const activeTab =
+        rawTab === "protocol" || rawTab === "registry" || (rawTab === "runtime" && isSuperAdmin)
+          ? rawTab
+          : "models";
+      const children: SidebarTreeSubItem[] = [
+        {
+          id: "mm-models",
+          label: "模型目录",
+          to: "/model-market",
+          active: onMarket && activeTab === "models",
+        },
+        {
+          id: "mm-protocol",
+          label: "协议能力",
+          to: "/model-market?tab=protocol",
+          active: onMarket && activeTab === "protocol",
+        },
+        ...(isSuperAdmin
+          ? [
+              {
+                id: "mm-runtime",
+                label: "运行时观测",
+                to: "/model-market?tab=runtime",
+                active: onMarket && activeTab === "runtime",
+              },
+            ]
+          : []),
+        {
+          id: "mm-registry",
+          label: "注册管理",
+          to: "/model-market?tab=registry",
+          active: onMarket && activeTab === "registry",
+        },
+      ];
+      return {
+        id: "nav-model-market",
+        label: dest.label,
+        icon: dest.icon,
+        to: "/model-market",
+        active: onMarket,
+        children,
+      };
+    }
+
+    if (dest.page === "training") {
+      const onTraining = Boolean(matchPath({ path: "/training", end: false }, cleanPathname));
+      const rawTab = params.get("tab");
+      const activeTab = rawTab === "queue" || rawTab === "warehouses" ? rawTab : "start";
+      return {
+        id: "nav-training",
+        label: dest.label,
+        icon: dest.icon,
+        to: "/training?tab=start",
+        active: onTraining,
+        children: [
+          {
+            id: "train-start",
+            label: "开始训练",
+            to: "/training?tab=start",
+            active: onTraining && activeTab === "start",
+          },
+          {
+            id: "train-queue",
+            label: "队列与历史",
+            to: "/training?tab=queue",
+            active: onTraining && activeTab === "queue",
+          },
+          {
+            id: "train-warehouses",
+            label: "训练仓库",
+            to: "/training?tab=warehouses",
+            active: onTraining && activeTab === "warehouses",
+          },
+        ],
+      };
+    }
+
+    if (dest.page === "datasets") {
+      const onDatasets = Boolean(matchPath({ path: "/datasets", end: false }, cleanPathname));
+      if (datasetId) {
+        const rawTab = params.get("tab");
+        const activeTab =
+          rawTab === "sources" ||
+          rawTab === "quality" ||
+          rawTab === "projects" ||
+          rawTab === "versions"
+            ? rawTab
+            : "data";
+        const base = `/datasets/${datasetId}`;
+        return {
+          id: "nav-datasets",
+          label: dest.label,
+          icon: dest.icon,
+          to: "/datasets",
+          active: onDatasets,
+          children: [
+            {
+              id: "ds-data",
+              label: "数据样本",
+              to: `${base}?tab=data`,
+              active: activeTab === "data",
+            },
+            {
+              id: "ds-sources",
+              label: "来源与同步",
+              to: `${base}?tab=sources`,
+              active: activeTab === "sources",
+            },
+            {
+              id: "ds-quality",
+              label: "质量概览",
+              to: `${base}?tab=quality`,
+              active: activeTab === "quality",
+            },
+            {
+              id: "ds-projects",
+              label: "项目关联",
+              to: `${base}?tab=projects`,
+              active: activeTab === "projects",
+            },
+            {
+              id: "ds-versions",
+              label: "关联训练版本",
+              to: `${base}?tab=versions`,
+              active: activeTab === "versions",
+            },
+          ],
+        };
+      }
+      return {
+        id: "nav-datasets",
+        label: dest.label,
+        icon: dest.icon,
+        to: "/datasets",
+        active: onDatasets,
+      };
+    }
+
+    if (dest.page === "storage") {
+      const onStorage = Boolean(matchPath({ path: "/storage", end: false }, cleanPathname));
+      const rawTab = params.get("tab");
+      const activeTab =
+        rawTab === "bindings" ||
+        rawTab === "migration" ||
+        rawTab === "video-failures" ||
+        (isSuperAdmin && (rawTab === "agents" || rawTab === "usage"))
+          ? rawTab
+          : "locations";
+      const storageSearch = onStorage ? search : "";
+      const children: SidebarTreeSubItem[] = [
+        {
+          id: "storage-locations",
+          label: "存储位置",
+          to: withTabParam("/storage", storageSearch, "tab", "locations", "locations"),
+          active: onStorage && activeTab === "locations",
+        },
+        {
+          id: "storage-bindings",
+          label: "用途映射",
+          to: withTabParam("/storage", storageSearch, "tab", "bindings", "locations"),
+          active: onStorage && activeTab === "bindings",
+        },
+        {
+          id: "storage-migration",
+          label: "迁移准备",
+          to: withTabParam("/storage", storageSearch, "tab", "migration", "locations"),
+          active: onStorage && activeTab === "migration",
+        },
+        ...(isSuperAdmin
+          ? [
+              {
+                id: "storage-agents",
+                label: "站点与 Agent",
+                to: withTabParam("/storage", storageSearch, "tab", "agents", "locations"),
+                active: onStorage && activeTab === "agents",
+              },
+              {
+                id: "storage-usage",
+                label: "平台对象占用",
+                to: withTabParam("/storage", storageSearch, "tab", "usage", "locations"),
+                active: onStorage && activeTab === "usage",
+              },
+            ]
+          : []),
+        {
+          id: "storage-video-failures",
+          label: "视频资产失败",
+          to: withTabParam("/storage", storageSearch, "tab", "video-failures", "locations"),
+          active: onStorage && activeTab === "video-failures",
+        },
+      ];
+      return {
+        id: "nav-storage",
+        label: dest.label,
+        icon: dest.icon,
+        to: "/storage",
+        active: onStorage,
+        children,
+      };
+    }
+
+    return {
+      id: `nav-${dest.page}`,
+      label: dest.label,
+      icon: dest.icon,
+      to: dest.path,
+      active: Boolean(matchPath({ path: dest.path, end: false }, cleanPathname)),
+    };
+  });
 }
