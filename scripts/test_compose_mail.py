@@ -84,6 +84,7 @@ class ComposeMailTests(unittest.TestCase):
             "docker-compose.identity.yml",
             "docker-compose.notifications-publisher.yml",
             "docker-compose.assets-cleanup.yml",
+            "docker-compose.audit.yml",
         ):
             shutil.copy(ROOT / name, self.root / name)
         alert_config_dir = Path("infra/alertmanager")
@@ -405,6 +406,30 @@ class ComposeMailTests(unittest.TestCase):
                     self.assertEqual(
                         {secret["source"] for secret in service["secrets"]}, secrets
                     )
+
+    def test_audit_maintenance_has_only_its_own_credentials(self):
+        options = {
+            "variables": {"AUDIT_MAINTENANCE_DATABASE_URL_FILE": "/dev/null"},
+            "overlays": ("docker-compose.audit.yml",),
+        }
+        self.assertNotIn("audit-maintenance", self.config(**options))
+        service = self.config(profile="maintenance", **options)["audit-maintenance"]
+        self.assertEqual(service["entrypoint"], ["yoao-audit-maintenance"])
+        self.assertEqual(service["command"], ["ensure-partitions"])
+        self.assertEqual(service["build"]["dockerfile"], "infra/docker/Dockerfile.api")
+        self.assertTrue(service["read_only"])
+        self.assertNotEqual(service["user"].split(":")[0], "0")
+        self.assertTrue(
+            all(key.startswith("AUDIT_MAINTENANCE_") for key in service["environment"])
+        )
+        self.assertEqual(
+            {secret["source"] for secret in service["secrets"]},
+            {
+                "audit_maintenance_database_url",
+                "audit_archive_access_key_id",
+                "audit_archive_secret_access_key",
+            },
+        )
 
     def test_development_mailpit_and_monitoring_route(self):
         self.assertIn("mailpit", self.config())

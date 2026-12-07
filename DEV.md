@@ -11,7 +11,7 @@
 
 后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级使用迁移账号执行 `alembic upgrade head`。迁移新增函数时，按部署使用的授权清单给运行账号授予执行权限，再核验普通账号权限。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。
 
-开发环境用 `docker-compose.identity.yml` 运行凭据邮件进程，用 `docker-compose.assets-cleanup.yml` 运行派生对象清理。邮件进程使用 `IDENTITY_MAIL_NETWORK` 选择网络，清理进程使用 `ASSETS_SOURCE_NETWORK` 连接 Source 服务。
+开发环境用 `docker-compose.identity.yml` 运行凭据邮件进程，用 `docker-compose.assets-cleanup.yml` 运行派生对象清理。邮件进程使用 `IDENTITY_MAIL_NETWORK` 选择网络，清理进程使用 `ASSETS_SOURCE_NETWORK` 连接 Source 服务。需要隔离通知发布权限时，使用 `docker-compose.notifications-publisher.yml` 启用 `notifications-publisher`。手动审计维护和历史 Mask 回收分别使用 `docker-compose.audit.yml` 的 `maintenance` profile 和 `docker-compose.labeling-mask-gc.yml` 的 `mask-gc` profile。
 
 **性能监控的宿主机归属**：已上报的 GPU 或 MIG UUID 唯一匹配 `GPU_ARBITER_RESOURCES_JSON` 时，性能页使用该资源的 `node_id`。对 CPU 服务或未登记的 GPU，在 `ML_STATS_BACKEND_NODES_JSON` 填写“后端注册 UUID → 节点 ID”的 JSON 对象，格式见 [`.env.example`](.env.example)。同一端点的任一绑定都可用于声明。绑定之间或声明与观测不一致时，端点保留读数，但不归入机器。修改映射后重新创建消费 `default` 队列的 `celery-worker`。
 
