@@ -56,6 +56,11 @@ class StorageMigrationCopy(Base):
             name="ck_migration_copy_generation",
         ),
         Index("ix_migration_copy_history", "created_at", "id"),
+        Index(
+            "ix_migration_copy_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
         UniqueConstraint("parent_copy_id", name="uq_migration_copy_parent"),
     )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -181,6 +186,12 @@ class StorageMigrationCopyDelta(Base):
         CheckConstraint(
             "sequence >= 1 AND size_bytes BETWEEN 1 AND 262144",
             name="ck_migration_copy_delta_row",
+        ),
+        Index(
+            "ix_migration_copy_deltas_copy_failed_object_id",
+            "copy_id",
+            "object_id",
+            postgresql_where=text("(data ->> 'state') = 'failed'"),
         ),
     )
     copy_id: Mapped[uuid.UUID] = mapped_column(

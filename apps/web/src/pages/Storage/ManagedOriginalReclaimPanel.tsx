@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, useId, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import type {
@@ -14,8 +14,10 @@ import { storageAccessDenied } from "@/components/connections/storageQueryState"
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport, type VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import { cacheBytes } from "@/utils/cachePolicy";
 
@@ -121,8 +123,7 @@ function validHistory(data: ManagedOriginalReclaimHistory, id: string) {
     data.retirement_id === id &&
     Number.isFinite(Date.parse(data.measured_at)) &&
     typeof data.can_preview === "boolean" &&
-    Number.isSafeInteger(data.total) &&
-    data.total >= 0 &&
+    (data.total == null || (Number.isSafeInteger(data.total) && data.total >= 0)) &&
     Number.isSafeInteger(data.max_bytes) &&
     data.max_bytes > 0 &&
     Number.isFinite(data.timeout_seconds) &&
@@ -200,8 +201,6 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);
   }, []);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [actionDenied, setActionDenied] = useState(false);
@@ -221,28 +220,67 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
   const previewTrigger = useRef<HTMLElement | null>(null);
   const cancelButton = useRef<HTMLButtonElement | null>(null);
   const jobTrigger = useRef<HTMLElement | null>(null);
-  const query = useQuery({
-    queryKey: ["managed-original-reclaims", session, revision, retirementId, pageSize, page],
-    queryFn: ({ signal }) =>
-      managedOriginalReclaimsApi.history(retirementId, pageSize, page * pageSize, signal),
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const listHandle = useRef<VirtualListHandle | null>(null);
+  const query = useInfiniteQuery({
+    queryKey: ["managed-original-reclaims", session, revision, retirementId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      managedOriginalReclaimsApi.history(
+        retirementId,
+        20,
+        pageParam,
+        signal,
+        pageParam === undefined,
+      ),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (current) =>
-      visible &&
-      !actionDenied &&
-      !current.state.error &&
-      current.state.data &&
-      validHistory(current.state.data, retirementId) &&
-      current.state.data.items.some(active)
+    refetchInterval: (current) => {
+      const pages = current.state.data?.pages;
+      return visible &&
+        !actionDenied &&
+        !current.state.error &&
+        pages &&
+        pages.length > 0 &&
+        pages.every((page) => validHistory(page, retirementId)) &&
+        pages.some((page) => page.items.some(active))
         ? 5000
-        : false,
+        : false;
+    },
   });
   const denied = actionDenied || storageAccessDenied(query.error);
-  const data =
-    !denied && query.data && validHistory(query.data, retirementId) ? query.data : undefined;
-  const disabled = busy || query.isFetching || !!query.error || !data;
+  const rawPages = query.data?.pages;
+  const valid =
+    !!rawPages && rawPages.length > 0 && rawPages.every((page) => validHistory(page, retirementId));
+  const pages = !denied && valid ? rawPages : undefined;
+  const data = pages?.[0];
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ManagedOriginalReclaimItem[] = [];
+    for (const page of pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [pages]);
+  const queryError = query.error && !query.isFetchNextPageError ? query.error : null;
+  const disabled = busy || (query.isFetching && !query.isFetchingNextPage) || !!queryError || !data;
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 164,
+    hasNextPage: !!query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    scrollElementRef: scrollRef,
+    enabled: !denied && valid,
+  });
   useEffect(() => {
     if (denied) {
       setReview(null);
@@ -260,11 +298,6 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
       return () => window.clearTimeout(timer);
     }
   }, [review]);
-  useEffect(() => {
-    if (!data || query.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.total / pageSize) - 1);
-    if (page > last) setPage(last);
-  }, [data, page, pageSize, query.isFetching]);
 
   const fail = (failure: unknown) => {
     setReview(null);
@@ -280,8 +313,8 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
       client.invalidateQueries({ queryKey: ["async-jobs"] }),
     ]);
     if (!current()) return;
-    if (page > 0) setPage(0);
-    else await query.refetch({ throwOnError: true });
+    await query.refetch({ throwOnError: true });
+    listHandle.current?.scrollToTop();
   };
   const preview = async (candidate: ManagedOriginalReclaimItem | null) => {
     if (disabled || pending.current || reason.trim().length < 8) return;
@@ -407,7 +440,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
           正在读取回收资格与历史…
         </p>
       )}
-      {(denied || query.error || (query.data && !data)) && (
+      {(denied || queryError || (query.data && !data)) && (
         <p role="alert" className="text-xs leading-relaxed text-status-danger">
           {denied
             ? "当前权限或记录已失效，已隐藏回收历史。"
@@ -472,135 +505,148 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
           {!data.can_preview && (
             <p className={hint}>当前不能创建新回收；已有任务和保护要求以服务器重新核对为准。</p>
           )}
-          {data.items.length === 0 && (
+          {items.length === 0 ? (
             <p className={hint}>尚无回收任务，展开和刷新本区不会删除对象。</p>
-          )}
-          <ul className="divide-y divide-border">
-            {data.items.map((item) => {
-              const requested = !!item.cancel_requested_at || cancelRequested.has(item.id);
-              return (
-                <li key={item.id} className="min-w-0 space-y-2 py-3">
-                  <h3 className="text-sm font-medium">
-                    {item.outcome ? outcomes[item.outcome] : statuses[item.status]}
-                  </h3>
-                  <p className={hint}>
-                    任务 {item.id.slice(0, 8)} · 申请于 {date(item.requested_at)}
-                    {item.completed_at ? ` · 结束于 ${date(item.completed_at)}` : ""}
-                  </p>
-                  <p className={hint}>
-                    {item.unsettled_operation ? "实际操作收尾待确认" : phases[item.phase]} ·
-                    单个版本 {cacheBytes(item.expected_size_bytes)}
-                  </p>
-                  <details className={hint}>
-                    <summary className="cursor-pointer">
-                      准确版本{" "}
-                      {item.version_id.length > 32
-                        ? `${item.version_id.slice(0, 32)}…`
-                        : item.version_id}
-                    </summary>
-                    <dl className="mt-2 space-y-2">
-                      {[
-                        ["完整 VersionId", item.version_id],
-                        ["创建记录", item.creation_id],
-                        ["逻辑位置", item.location_id],
-                        ...(item.retry_of_id ? [["上次尝试", item.retry_of_id]] : []),
-                      ].map(([label, value]) => (
-                        <div key={label}>
-                          <dt>{label}</dt>
-                          <ScrollArea as="dd" className="mt-1 max-h-24 overflow-y-auto break-all">
-                            {value}
-                          </ScrollArea>
-                        </div>
-                      ))}
-                    </dl>
-                  </details>
-                  {item.absence_proven && (
+          ) : (
+            <VirtualListViewport
+              items={items}
+              getItemKey={(item) => item.id}
+              estimateSize={164}
+              virtualizeThreshold={20}
+              ariaLabel="准确版本回收历史"
+              className="max-h-[420px]"
+              listClassName="divide-y divide-border"
+              scrollElementRef={scrollRef}
+              sentinelRef={sentinelRef}
+              handleRef={listHandle}
+              onVisibleRangeChange={handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={data.total}
+                  hasNextPage={!!query.hasNextPage}
+                  isFetchingNextPage={query.isFetchingNextPage}
+                  isFetchNextPageError={query.isFetchNextPageError}
+                  onRetryNextPage={() => void query.fetchNextPage()}
+                  onLoadMore={() => void query.fetchNextPage()}
+                  loadMoreLabel="加载更多回收记录"
+                  className="px-0"
+                />
+              }
+            >
+              {(item) => {
+                const requested = !!item.cancel_requested_at || cancelRequested.has(item.id);
+                return (
+                  <div className="min-w-0 space-y-2 py-3">
+                    <h3 className="text-sm font-medium">
+                      {item.outcome ? outcomes[item.outcome] : statuses[item.status]}
+                    </h3>
                     <p className={hint}>
-                      已验证该准确版本缺失；相关断言不会重复累计为多次释放容量。
+                      任务 {item.id.slice(0, 8)} · 申请于 {date(item.requested_at)}
+                      {item.completed_at ? ` · 结束于 ${date(item.completed_at)}` : ""}
                     </p>
-                  )}
-                  {item.delete_started && !item.absence_proven && (
-                    <p className="text-xs leading-relaxed text-status-warning">
-                      可能已经发出 DELETE，尚未证明准确版本缺失；迟到应答和物理责任需继续保留。
+                    <p className={hint}>
+                      {item.unsettled_operation ? "实际操作收尾待确认" : phases[item.phase]} ·
+                      单个版本 {cacheBytes(item.expected_size_bytes)}
                     </p>
-                  )}
-                  {item.unsettled_operation && (
-                    <p className="text-xs leading-relaxed text-status-danger">
-                      实际操作尚未确认收尾，不能视为已经停止，也不能启动新的回收。
-                    </p>
-                  )}
-                  {requested && active(item) && (
-                    <p role="status" className={hint}>
-                      已请求取消，等待实际操作收尾；当前仍为{statuses[item.status]}。
-                    </p>
-                  )}
-                  {item.error_code && <p className={hint}>{conditionMessage(item.error_code)}</p>}
-                  <div className="flex flex-wrap gap-2">
-                    {item.status === "pending" &&
-                      item.async_job_id &&
-                      !requested &&
-                      !item.unsettled_operation && (
+                    <details className={hint}>
+                      <summary className="cursor-pointer">
+                        准确版本{" "}
+                        {item.version_id.length > 32
+                          ? `${item.version_id.slice(0, 32)}…`
+                          : item.version_id}
+                      </summary>
+                      <dl className="mt-2 space-y-2">
+                        {[
+                          ["完整 VersionId", item.version_id],
+                          ["创建记录", item.creation_id],
+                          ["逻辑位置", item.location_id],
+                          ...(item.retry_of_id ? [["上次尝试", item.retry_of_id]] : []),
+                        ].map(([label, value]) => (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <ScrollArea as="dd" className="mt-1 max-h-24 overflow-y-auto break-all">
+                              {value}
+                            </ScrollArea>
+                          </div>
+                        ))}
+                      </dl>
+                    </details>
+                    {item.absence_proven && (
+                      <p className={hint}>
+                        已验证该准确版本缺失；相关断言不会重复累计为多次释放容量。
+                      </p>
+                    )}
+                    {item.delete_started && !item.absence_proven && (
+                      <p className="text-xs leading-relaxed text-status-warning">
+                        可能已经发出 DELETE，尚未证明准确版本缺失；迟到应答和物理责任需继续保留。
+                      </p>
+                    )}
+                    {item.unsettled_operation && (
+                      <p className="text-xs leading-relaxed text-status-danger">
+                        实际操作尚未确认收尾，不能视为已经停止，也不能启动新的回收。
+                      </p>
+                    )}
+                    {requested && active(item) && (
+                      <p role="status" className={hint}>
+                        已请求取消，等待实际操作收尾；当前仍为{statuses[item.status]}。
+                      </p>
+                    )}
+                    {item.error_code && <p className={hint}>{conditionMessage(item.error_code)}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      {item.status === "pending" &&
+                        item.async_job_id &&
+                        !requested &&
+                        !item.unsettled_operation && (
+                          <Button
+                            size="sm"
+                            disabled={disabled}
+                            onClick={() => void run("redispatch", item)}
+                          >
+                            重新派发回收
+                          </Button>
+                        )}
+                      {active(item) && item.async_job_id && (
                         <Button
                           size="sm"
-                          disabled={disabled}
-                          onClick={() => void run("redispatch", item)}
+                          disabled={disabled || requested}
+                          onClick={() => void run("cancel", item)}
                         >
-                          重新派发回收
+                          {requested ? "已请求取消" : "请求取消回收"}
                         </Button>
                       )}
-                    {active(item) && item.async_job_id && (
-                      <Button
-                        size="sm"
-                        disabled={disabled || requested}
-                        onClick={() => void run("cancel", item)}
-                      >
-                        {requested ? "已请求取消" : "请求取消回收"}
-                      </Button>
-                    )}
-                    {retryable(item) && (
-                      <Button
-                        size="sm"
-                        disabled={disabled || reason.trim().length < 8}
-                        onClick={(event) => {
-                          previewTrigger.current = event.currentTarget;
-                          void preview(item);
-                        }}
-                      >
-                        预览重试此版本
-                      </Button>
-                    )}
-                    {item.async_job_id ? (
-                      <Button
-                        size="sm"
-                        disabled={denied}
-                        onClick={(event) => {
-                          jobTrigger.current = event.currentTarget;
-                          setJobId(item.async_job_id);
-                        }}
-                      >
-                        查看回收任务
-                      </Button>
-                    ) : (
-                      <p className={hint}>后台任务记录已清理，回收责任与历史仍保留。</p>
-                    )}
+                      {retryable(item) && (
+                        <Button
+                          size="sm"
+                          disabled={disabled || reason.trim().length < 8}
+                          onClick={(event) => {
+                            previewTrigger.current = event.currentTarget;
+                            void preview(item);
+                          }}
+                        >
+                          预览重试此版本
+                        </Button>
+                      )}
+                      {item.async_job_id ? (
+                        <Button
+                          size="sm"
+                          disabled={denied}
+                          onClick={(event) => {
+                            jobTrigger.current = event.currentTarget;
+                            setJobId(item.async_job_id);
+                          }}
+                        >
+                          查看回收任务
+                        </Button>
+                      ) : (
+                        <p className={hint}>后台任务记录已清理，回收责任与历史仍保留。</p>
+                      )}
+                    </div>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-          <ListPagination
-            label="准确版本回收历史"
-            page={page}
-            pageSize={pageSize}
-            total={data.total}
-            hasNext={data.has_more}
-            loading={busy || query.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPage(0);
-              setPageSize(size);
-            }}
-          />
+                );
+              }}
+            </VirtualListViewport>
+          )}
         </>
       )}
       <Modal

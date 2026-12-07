@@ -65,6 +65,11 @@ class StorageMigrationInventory(Base):
         ),
         Index("ix_migration_inventory_history", "created_at", "async_job_id"),
         Index(
+            "ix_migration_inventory_created_job_desc",
+            text("created_at DESC"),
+            text("async_job_id DESC"),
+        ),
+        Index(
             "ix_migration_inventory_lease_expires",
             "lease_expires_at",
             postgresql_where=text("status = 'running'"),

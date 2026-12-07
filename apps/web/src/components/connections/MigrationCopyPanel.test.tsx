@@ -175,13 +175,13 @@ beforeEach(() => {
       static revokeObjectURL = vi.fn();
     },
   );
-  api.list.mockResolvedValue({ items: [plan], total: 1, limit: 20, offset: 0 });
+  api.list.mockResolvedValue({ items: [plan], next_cursor: null, has_more: false, total: 1 });
   api.get.mockResolvedValue(plan);
   api.targets.mockResolvedValue({
     items: [{ location_id: TARGET, name: "登记目标", config_revision: 3 }],
+    next_cursor: "target-cur-2",
+    has_more: true,
     total: 21,
-    limit: 20,
-    offset: 0,
   });
   api.create.mockResolvedValue({
     item: { ...plan, prepared: false, status: "pending" },
@@ -194,13 +194,18 @@ beforeEach(() => {
   api.dispatch.mockResolvedValue({ item: { ...plan, status: "pending" }, reused: true });
   api.cancel.mockResolvedValue({ status: "cancel_requested", id: JOB });
   api.checkpoint.mockResolvedValue(new Blob(["private checkpoint"]));
-  api.inventories.mockResolvedValue({ items: [source], total: 1, limit: 20, offset: 0 });
-  api.failedObjects.mockImplementation((_id, offset) =>
+  api.inventories.mockResolvedValue({
+    items: [source],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
+  api.failedObjects.mockImplementation((_id, cursor) =>
     Promise.resolve({
-      items: [{ object_id: offset ? B : A, size_bytes: 123, error_code: "io_failure" }],
-      total: 21,
-      limit: 20,
-      offset,
+      items: [{ object_id: cursor ? B : A, size_bytes: 123, error_code: "io_failure" }],
+      next_cursor: cursor ? null : "fail-cur-2",
+      has_more: !cursor,
+      total: cursor ? null : 21,
     }),
   );
 });
@@ -261,17 +266,21 @@ it("requires all nine decisions and valid budgets and retains a target selected 
     expect(within(dialog).getByRole("option", { name: "登记目标" })).toBeInTheDocument(),
   );
   fireEvent.change(within(dialog).getByLabelText("已登记 S3 目标"), { target: { value: TARGET } });
-  api.targets.mockResolvedValue({
+  api.targets.mockResolvedValueOnce({
     items: [{ location_id: OTHER, name: "另一目标", config_revision: 1 }],
-    total: 21,
+    next_cursor: null,
+    has_more: false,
+    total: null,
   });
-  fireEvent.click(
-    within(within(dialog).getByRole("navigation", { name: "复制目标分页" })).getByRole("button", {
-      name: "下一页",
-    }),
-  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "加载更多复制目标" }));
   await waitFor(() =>
-    expect(api.targets).toHaveBeenCalledWith(SOURCE, 20, 20, expect.any(AbortSignal)),
+    expect(api.targets).toHaveBeenCalledWith(
+      SOURCE,
+      "target-cur-2",
+      20,
+      expect.any(AbortSignal),
+      false,
+    ),
   );
   expect(within(dialog).getByLabelText("已登记 S3 目标")).toHaveValue(TARGET);
   for (const [, label] of MIGRATION_PURPOSES)
@@ -363,11 +372,7 @@ it("retains selected failed IDs across pages and reports selected success separa
   const dialog = await review();
   fireEvent.click(await within(dialog).findByText("选择失败对象重试"));
   fireEvent.click(await within(dialog).findByRole("checkbox", { name: new RegExp(A) }));
-  fireEvent.click(
-    within(within(dialog).getByRole("navigation", { name: "失败对象分页" })).getByRole("button", {
-      name: "下一页",
-    }),
-  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "加载更多失败对象" }));
   fireEvent.click(await within(dialog).findByRole("checkbox", { name: new RegExp(B) }));
   expect(within(dialog).getByText("已选 2 项")).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "仅重试已选失败项" }));
@@ -410,23 +415,38 @@ it("zero eligible copies remain distinct from verified copies", async () => {
   expect(within(dialog).queryByText("可复制子集已核验")).not.toBeInTheDocument();
 });
 
-it("copy pagination and selected plan preserve source pagination and dataset return context", async () => {
-  api.list.mockResolvedValue({ items: [plan], total: 41 });
-  api.inventories.mockResolvedValue({ items: [source], total: 61 });
+it("copy cursor pagination and selected plan preserve dataset return context without writing legacy page params", async () => {
+  api.list
+    .mockResolvedValueOnce({
+      items: [plan],
+      next_cursor: "copy-cur-2",
+      has_more: true,
+      total: 41,
+    })
+    .mockResolvedValueOnce({
+      items: [{ ...plan, copy_id: OTHER, target_name: "二页目标" }],
+      next_cursor: null,
+      has_more: false,
+      total: null,
+    });
+  api.inventories.mockResolvedValue({
+    items: [source],
+    next_cursor: null,
+    has_more: false,
+    total: 61,
+  });
   mount(
     "/storage?tab=migration&migration_page=3&migration_copy_page=2&returnTo=%2Fdatasets%3Fdataset%3Dd&page=4",
   );
   await screen.findByRole("button", { name: "审阅复制计划" });
-  expect(api.list).toHaveBeenCalledWith(20, 20, expect.any(AbortSignal));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "复制计划分页" })).getByRole("button", {
-      name: "下一页",
-    }),
+  expect(api.list).toHaveBeenCalledWith(undefined, 20, expect.any(AbortSignal), true);
+  fireEvent.click(screen.getByRole("button", { name: "加载更多复制计划" }));
+  await waitFor(() =>
+    expect(api.list).toHaveBeenCalledWith("copy-cur-2", 20, expect.any(AbortSignal), false),
   );
-  await waitFor(() => expect(api.list).toHaveBeenCalledWith(40, 20, expect.any(AbortSignal)));
   expect(screen.getByTestId("url")).toHaveTextContent("migration_page=3");
   expect(screen.getByTestId("url")).toHaveTextContent("page=4");
-  fireEvent.click(await screen.findByRole("button", { name: "审阅复制计划" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "审阅复制计划" })[0]);
   await review();
   expect(screen.getByTestId("url")).toHaveTextContent(`migration_copy=${COPY}`);
 });
@@ -550,7 +570,7 @@ it("prepares a partial follow-up report with inherited settings, then separately
       within(within(dialog).getByLabelText("后续封存清单")).getAllByRole("option"),
     ).toHaveLength(1),
   );
-  expect(within(dialog).getAllByRole("combobox")).toHaveLength(2);
+  expect(within(dialog).getAllByRole("combobox")).toHaveLength(1);
   expect(within(dialog).queryByRole("spinbutton")).not.toBeInTheDocument();
   expect(within(dialog).getByText("目标：登记目标")).toBeInTheDocument();
   expect(within(dialog).getByText("继承的九用途处理声明（只读）")).toBeInTheDocument();
@@ -598,12 +618,12 @@ it("filters unsealed and same reports while retaining a selected partial report 
     status: "running",
   };
   const same = { ...source, job_id: "99999999-9999-9999-9999-999999999999" };
-  api.inventories.mockImplementation((offset) =>
+  api.inventories.mockImplementation((cursor) =>
     Promise.resolve({
-      items: offset ? [] : [source, nextSource, unavailable, active, same],
-      total: 21,
-      offset,
-      limit: 20,
+      items: cursor ? [] : [source, nextSource, unavailable, active, same],
+      next_cursor: cursor ? null : "gen-inv-cur-2",
+      has_more: !cursor,
+      total: cursor ? null : 21,
     }),
   );
   mount();
@@ -616,13 +636,14 @@ it("filters unsealed and same reports while retaining a selected partial report 
   fireEvent.change(within(dialog).getByLabelText("后续封存清单"), {
     target: { value: NEXT_SOURCE },
   });
-  fireEvent.click(
-    within(within(dialog).getByRole("navigation", { name: "后续清单分页" })).getByRole("button", {
-      name: "下一页",
-    }),
-  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "加载更多后续清单" }));
   await waitFor(() =>
-    expect(api.inventories).toHaveBeenCalledWith(20, 20, expect.any(AbortSignal)),
+    expect(api.inventories).toHaveBeenCalledWith(
+      "gen-inv-cur-2",
+      20,
+      expect.any(AbortSignal),
+      false,
+    ),
   );
   expect(within(dialog).getByLabelText("后续封存清单")).toHaveValue(NEXT_SOURCE);
   expect(within(dialog).getByRole("button", { name: "准备后续批次" })).toBeEnabled();
@@ -765,9 +786,9 @@ it("generation report permission refusal clears the private review and choices",
 it("successor preparation displays inherited report window without sending an override", async () => {
   api.inventories.mockResolvedValue({
     items: [{ ...nextSource, window_id: TARGET, window_revision: 7 }],
+    next_cursor: null,
+    has_more: false,
     total: 1,
-    limit: 20,
-    offset: 0,
   });
   mount();
   const dialog = await generationForm();

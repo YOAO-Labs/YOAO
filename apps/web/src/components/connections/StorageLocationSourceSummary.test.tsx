@@ -108,12 +108,16 @@ beforeEach(() => {
       { id: "location", name: "CephFS", kind: "filesystem", enabled: true },
       { id: "s3", name: "S3", kind: "s3", enabled: false },
     ],
+    next_cursor: "loc-cur-2",
+    has_more: true,
     total: 21,
   });
   api.sourceSummary.mockResolvedValue({
     usage,
     dataset_count: 2,
     total: 25,
+    next_cursor: "src-cur-2",
+    has_more: true,
     items: [
       {
         source_id: "source",
@@ -127,13 +131,15 @@ beforeEach(() => {
     ],
     jobs: {
       total: 22,
+      next_cursor: "job-cur-2",
+      has_more: true,
       items: [
         { id: "job", kind: "dataset_scan", status: "failed", created_at: "2026-10-23T00:00:00Z" },
       ],
     },
   });
 });
-it("queries one selected location, paginates sources/jobs independently and uses existing job details", async () => {
+it("queries one selected location, paginates sources/jobs independently with cursors and uses existing job details", async () => {
   mount();
   await screen.findByRole("option", { name: "CephFS · filesystem" });
   expect(api.sourceSummary).not.toHaveBeenCalled();
@@ -144,15 +150,23 @@ it("queries one selected location, paginates sources/jobs independently and uses
   expect(link).toHaveAttribute("href", "/datasets/dataset?tab=sources&source=source");
   expect(screen.getByText("关联来源 · 25")).toBeInTheDocument();
   expect(screen.getByLabelText("故障观测位置")).toHaveTextContent("location");
-  fireEvent.click(screen.getByRole("button", { name: "下一页来源" }));
+  fireEvent.click(screen.getByRole("button", { name: "加载更多来源" }));
   await waitFor(() =>
-    expect(api.sourceSummary).toHaveBeenCalledWith("location", 20, 0, expect.any(AbortSignal)),
+    expect(api.sourceSummary).toHaveBeenCalledWith(
+      "location",
+      { cursor: "src-cur-2", limit: 20, jobsLimit: 1, includeTotal: false },
+      expect.any(AbortSignal),
+    ),
   );
   fireEvent.click(await screen.findByText("关联后台任务历史 · 22"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "下一页任务" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "下一页任务" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "加载更多任务" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "加载更多任务" }));
   await waitFor(() =>
-    expect(api.sourceSummary).toHaveBeenCalledWith("location", 20, 20, expect.any(AbortSignal)),
+    expect(api.sourceSummary).toHaveBeenCalledWith(
+      "location",
+      { jobsCursor: "job-cur-2", limit: 1, jobsLimit: 20, includeTotal: false },
+      expect.any(AbortSignal),
+    ),
   );
   fireEvent.click(await screen.findByRole("button", { name: /扫描 · 失败/ }));
   expect(screen.getByTestId("job")).toHaveTextContent("job");
@@ -160,20 +174,26 @@ it("queries one selected location, paginates sources/jobs independently and uses
     target: { value: "s3" },
   });
   await waitFor(() =>
-    expect(api.sourceSummary).toHaveBeenCalledWith("s3", 0, 0, expect.any(AbortSignal)),
+    expect(api.sourceSummary).toHaveBeenCalledWith(
+      "s3",
+      { cursor: undefined, limit: 20, jobsLimit: 20, includeTotal: true },
+      expect.any(AbortSignal),
+    ),
   );
   expect(screen.queryByTestId("job")).not.toBeInTheDocument();
 });
-it("paginates all backend locations and clears selection on session change", async () => {
+it("paginates all backend locations with cursors and clears selection on session change", async () => {
   const view = mount();
   await screen.findByRole("option", { name: "S3 · s3（停用）" });
-  fireEvent.click(screen.getByRole("button", { name: "下一页位置" }));
-  await waitFor(() => expect(api.locationPage).toHaveBeenCalledWith(20, expect.any(AbortSignal)));
+  fireEvent.click(screen.getByRole("button", { name: "加载更多位置" }));
+  await waitFor(() =>
+    expect(api.locationPage).toHaveBeenCalledWith("loc-cur-2", expect.any(AbortSignal), 20, false),
+  );
   state.session = "new";
   state.revision++;
   view.refresh();
   await waitFor(() =>
-    expect(api.locationPage).toHaveBeenLastCalledWith(0, expect.any(AbortSignal)),
+    expect(api.locationPage).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal), 20, true),
   );
   expect(screen.getByRole("combobox", { name: "查看关联来源的存储位置" })).toHaveValue("");
   expect(api.sourceSummary).not.toHaveBeenCalled();

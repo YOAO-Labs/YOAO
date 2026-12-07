@@ -1,23 +1,26 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { ApiError } from "@/api/client";
 import {
   MIGRATION_PURPOSES,
   storageMigrationCopiesApi,
+  type MigrationCopyFailedObject,
   type MigrationCopyItem,
   type MigrationCopyAttemptOperation,
 } from "@/api/storageMigrationCopies";
 import type { StorageMigrationInventoryItem } from "@/api/storageMigrationInventories";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";
 import { cacheBytes } from "@/utils/cachePolicy";
 import {
@@ -56,10 +59,6 @@ function subset(item: MigrationCopyItem) {
   if (!item.prepared) return "尚无封存计划";
   if (item.decisions && (item.decisions.copy ?? 0) === 0) return "无可复制对象";
   return item.copy_subset_complete === true ? "可复制子集已核验" : "可复制子集尚未全部核验";
-}
-function pageIndex(value: string | null) {
-  const n = Number(value ?? 1);
-  return Number.isSafeInteger(n) && n > 0 && n <= 1000000 ? n - 1 : 0;
 }
 function stamp(value: string) {
   return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("zh-CN") : "时间未知";
@@ -106,13 +105,12 @@ function CopyOwner({
   revision,
 }: Props & { revision: number }) {
   const [params, setParams] = useSearchParams();
-  const page = pageIndex(params.get("migration_copy_page"));
-  const pageSize = listPageSize(params.get("migration_copy_page_size"));
   const rawId = params.get("migration_copy") ?? "";
   const copyId = UUID.test(rawId) ? rawId : "";
   const jobOpen = !!params.get("migration_job");
   const windowOpen = UUID.test(params.get("migration_window") ?? "");
   const windowTrigger = useRef<HTMLButtonElement | null>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
   const capture = useSessionGuard();
   const client = useQueryClient();
   const [error, setError] = useState("");
@@ -143,15 +141,20 @@ function CopyOwner({
       },
       { replace },
     );
-  const history = useQuery({
-    queryKey: ["storage-migration-copies", revision, page, pageSize],
-    queryFn: ({ signal }) => storageMigrationCopiesApi.list(page * pageSize, pageSize, signal),
+  const history = useInfiniteQuery({
+    queryKey: ["storage-migration-copies", revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationCopiesApi.list(pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: !forbidden,
     retry: false,
     refetchInterval: (query) =>
       !forbidden &&
       !copyAccessDenied(query.state.error) &&
-      query.state.data?.items.some((item) => ACTIVE.has(item.status ?? ""))
+      query.state.data?.pages.some((page) =>
+        page.items.some((item) => ACTIVE.has(item.status ?? "")),
+      )
         ? 5000
         : false,
   });
@@ -182,7 +185,32 @@ function CopyOwner({
     const controllers = downloads.current;
     return () => controllers.forEach((controller) => controller.abort());
   }, []);
-  const data = denied ? undefined : history.data;
+  const historyPages = denied ? undefined : history.data?.pages;
+  const copyItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationCopyItem[] = [];
+    for (const page of historyPages ?? []) {
+      for (const entry of page.items) {
+        if (seen.has(entry.copy_id)) continue;
+        seen.add(entry.copy_id);
+        list.push(entry);
+      }
+    }
+    return list;
+  }, [historyPages]);
+  const copyTotal = historyPages?.[0]?.total ?? null;
+  const historyError = history.error && !history.isFetchNextPageError ? history.error : null;
+  const { sentinelRef: historySentinelRef, handleVisibleRange: handleHistoryVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: copyItems.length,
+      estimateSize: 120,
+      hasNextPage: !!history.hasNextPage,
+      isFetchingNextPage: history.isFetchingNextPage,
+      isFetchNextPageError: history.isFetchNextPageError,
+      fetchNextPage: () => history.fetchNextPage(),
+      scrollElementRef: historyScrollRef,
+      enabled: !denied,
+    });
   const item =
     denied ||
     (detail.error &&
@@ -197,19 +225,6 @@ function CopyOwner({
     item.prepared &&
     !ACTIVE.has(item.status ?? "") &&
     !readOnly(item);
-  useEffect(() => {
-    if (!data || history.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.total / pageSize) - 1);
-    if (page > last)
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          next.set("migration_copy_page", String(last + 1));
-          return next;
-        },
-        { replace: true },
-      );
-  }, [data, history.isFetching, page, pageSize, setParams]);
   const refresh = () =>
     Promise.all(
       [
@@ -314,77 +329,90 @@ function CopyOwner({
               刷新复制计划
             </Button>
           </div>
-          {history.isFetching && (
+          {history.isFetching && !history.isFetchingNextPage && (
             <p role="status" className="px-4 pb-3 text-xs text-muted-foreground">
               正在读取复制计划…
             </p>
           )}
-          {history.error && (
+          {historyError && (
             <p role="alert" className="px-4 pb-3 text-xs text-status-danger">
               {denied
                 ? "当前账号已无权读取复制计划。"
-                : data
+                : historyPages
                   ? "刷新失败，保留上次复制计划。"
                   : "无法读取复制计划。"}
-              {verifiedContentError(history.error)}
+              {verifiedContentError(historyError)}
             </p>
           )}
-          {data && (
+          {historyPages && (
             <>
-              {data.items.length === 0 && (
+              {copyItems.length === 0 ? (
                 <p className="px-4 pb-4 text-sm text-muted-foreground">
                   尚无复制计划。请从封存清单选择“准备初次复制”。
                 </p>
-              )}
-              <ul className="divide-y divide-border">
-                {data.items.map((entry) => (
-                  <li key={entry.copy_id} className="space-y-2 px-4 py-3 text-sm">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="font-medium">
-                          {entry.target_name ?? "已登记目标"} · {stamp(entry.created_at)}
+              ) : (
+                <VirtualListViewport
+                  items={copyItems}
+                  getItemKey={(entry) => entry.copy_id}
+                  estimateSize={120}
+                  virtualizeThreshold={20}
+                  ariaLabel="复制批次列表"
+                  className="max-h-[520px]"
+                  listClassName="divide-y divide-border"
+                  scrollElementRef={historyScrollRef}
+                  sentinelRef={historySentinelRef}
+                  onVisibleRangeChange={handleHistoryVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={copyItems.length}
+                      total={copyTotal}
+                      hasNextPage={!!history.hasNextPage}
+                      isFetchingNextPage={history.isFetchingNextPage}
+                      isFetchNextPageError={history.isFetchNextPageError}
+                      onRetryNextPage={() => void history.fetchNextPage()}
+                      onLoadMore={() => void history.fetchNextPage()}
+                      loadMoreLabel="加载更多复制计划"
+                    />
+                  }
+                >
+                  {(entry) => (
+                    <div className="space-y-2 px-4 py-3 text-sm">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="font-medium">
+                            {entry.target_name ?? "已登记目标"} · {stamp(entry.created_at)}
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            第 {entry.generation ?? 1} 批 · {subset(entry)}
+                            {entry.status
+                              ? ` · 最近任务：${JOB_STATUS_LABEL[entry.status]}`
+                              : " · 当前无关联任务"}
+                          </p>
                         </div>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          第 {entry.generation ?? 1} 批 · {subset(entry)}
-                          {entry.status
-                            ? ` · 最近任务：${JOB_STATUS_LABEL[entry.status]}`
-                            : " · 当前无关联任务"}
-                        </p>
+                        <Badge variant="outline">
+                          {readOnly(entry)
+                            ? entry.successor_copy_id
+                              ? "原批次只读"
+                              : "批次只读"
+                            : entry.prepared
+                              ? "计划已封存"
+                              : "准备计划"}
+                        </Badge>
                       </div>
-                      <Badge variant="outline">
-                        {readOnly(entry)
-                          ? entry.successor_copy_id
-                            ? "原批次只读"
-                            : "批次只读"
-                          : entry.prepared
-                            ? "计划已封存"
-                            : "准备计划"}
-                      </Badge>
+                      {entry.counts && <CopyCounts item={entry} />}
+                      <Button
+                        size="sm"
+                        onClick={(event) => {
+                          trigger.current = event.currentTarget;
+                          patch({ migration_copy: entry.copy_id, migration_job: null });
+                        }}
+                      >
+                        审阅复制计划
+                      </Button>
                     </div>
-                    {entry.counts && <CopyCounts item={entry} />}
-                    <Button
-                      size="sm"
-                      onClick={(event) => {
-                        trigger.current = event.currentTarget;
-                        patch({ migration_copy: entry.copy_id, migration_job: null });
-                      }}
-                    >
-                      审阅复制计划
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              <ListPagination
-                label="复制计划"
-                page={page}
-                pageSize={pageSize}
-                total={data.total}
-                loading={history.isFetching}
-                onPageChange={(next) => patch({ migration_copy_page: String(next + 1) })}
-                onPageSizeChange={(size) =>
-                  patch({ migration_copy_page: "1", migration_copy_page_size: String(size) })
-                }
-              />
+                  )}
+                </VirtualListViewport>
+              )}
             </>
           )}
         </section>
@@ -529,20 +557,52 @@ function CopyReview({
   const generation = item.generation ?? 1;
   const c = item.counts;
   const [failuresOpen, setFailuresOpen] = useState(false);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const failures = useQuery({
-    queryKey: ["storage-migration-copy-failures", revision, item.copy_id, page, pageSize],
-    queryFn: ({ signal }) =>
-      storageMigrationCopiesApi.failedObjects(item.copy_id, page * pageSize, pageSize, signal),
+  const failuresScrollRef = useRef<HTMLDivElement | null>(null);
+  const failures = useInfiniteQuery({
+    queryKey: ["storage-migration-copy-failures", revision, item.copy_id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationCopiesApi.failedObjects(
+        item.copy_id,
+        pageParam,
+        20,
+        signal,
+        pageParam === undefined,
+      ),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: failuresOpen && !frozen,
     retry: false,
   });
   useEffect(() => {
     if (copyAccessDenied(failures.error)) onDenied();
   }, [failures.error, onDenied]);
-  const failureData = copyAccessDenied(failures.error) ? undefined : failures.data;
+  const failurePages = copyAccessDenied(failures.error) ? undefined : failures.data?.pages;
+  const failureItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationCopyFailedObject[] = [];
+    for (const page of failurePages ?? []) {
+      for (const entry of page.items) {
+        if (seen.has(entry.object_id)) continue;
+        seen.add(entry.object_id);
+        list.push(entry);
+      }
+    }
+    return list;
+  }, [failurePages]);
+  const failureTotal = failurePages?.[0]?.total ?? null;
+  const failuresError = failures.error && !failures.isFetchNextPageError ? failures.error : null;
+  const { sentinelRef: failuresSentinelRef, handleVisibleRange: handleFailuresVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: failureItems.length,
+      estimateSize: 44,
+      hasNextPage: !!failures.hasNextPage,
+      isFetchingNextPage: failures.isFetchingNextPage,
+      isFetchNextPageError: failures.isFetchNextPageError,
+      fetchNextPage: () => failures.fetchNextPage(),
+      scrollElementRef: failuresScrollRef,
+      enabled: failuresOpen && !frozen,
+    });
   const unfinished = !!c && c.pending + c.writing + c.uncertain > 0;
   return (
     <div className="space-y-4 text-sm">
@@ -703,9 +763,9 @@ function CopyReview({
             只处理已选失败项，其他待处理与结果不明项保持。对象仅展示摘要
             ID；完整定位保存在私密检查点中。最多选择 1,000 项。
           </p>
-          {failures.error && (
+          {failuresError && (
             <p role="alert" className="mt-2 text-xs text-status-danger">
-              读取失败对象失败，保留上次结果。{verifiedContentError(failures.error)}
+              读取失败对象失败，保留上次结果。{verifiedContentError(failuresError)}
             </p>
           )}
           <Button
@@ -718,9 +778,33 @@ function CopyReview({
           >
             刷新失败对象
           </Button>
-          <ul className="mt-3 space-y-2">
-            {failureData?.items.map((entry) => (
-              <li key={entry.object_id}>
+          {failureItems.length > 0 && (
+            <VirtualListViewport
+              items={failureItems}
+              getItemKey={(entry) => entry.object_id}
+              estimateSize={44}
+              virtualizeThreshold={20}
+              ariaLabel="复制失败对象列表"
+              className="mt-3 max-h-[320px]"
+              listClassName="space-y-2"
+              scrollElementRef={failuresScrollRef}
+              sentinelRef={failuresSentinelRef}
+              onVisibleRangeChange={handleFailuresVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={failureItems.length}
+                  total={failureTotal}
+                  hasNextPage={!!failures.hasNextPage}
+                  isFetchingNextPage={failures.isFetchingNextPage}
+                  isFetchNextPageError={failures.isFetchNextPageError}
+                  onRetryNextPage={() => void failures.fetchNextPage()}
+                  onLoadMore={() => void failures.fetchNextPage()}
+                  loadMoreLabel="加载更多失败对象"
+                  className="px-0"
+                />
+              }
+            >
+              {(entry) => (
                 <label className="flex items-start gap-2 text-xs">
                   <input
                     type="checkbox"
@@ -745,29 +829,14 @@ function CopyReview({
                     </span>
                   </span>
                 </label>
-              </li>
-            ))}
-          </ul>
-          {failureData && (
-            <ListPagination
-              label="失败对象"
-              page={page}
-              pageSize={pageSize}
-              total={failureData.total}
-              loading={failures.isFetching}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPage(0);
-                setPageSize(size);
-              }}
-              className="mt-3 px-0 sm:px-0"
-            />
+              )}
+            </VirtualListViewport>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">已选 {selected.size} 项</span>
             <Button
               size="sm"
-              disabled={busy || active || selected.size === 0 || !!failures.error}
+              disabled={busy || active || selected.size === 0 || !!failuresError}
               onClick={() => onAttempt("run", true, [...selected])}
             >
               仅重试已选失败项

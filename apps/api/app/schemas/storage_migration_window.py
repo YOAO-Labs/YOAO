@@ -57,6 +57,6 @@ class StorageMigrationWindowItem(BaseModel):
 
 class StorageMigrationWindowHistory(BaseModel):
     items: list[StorageMigrationWindowItem]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

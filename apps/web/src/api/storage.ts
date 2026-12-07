@@ -123,9 +123,9 @@ export interface VideoAssetFailureItem {
 
 export interface VideoAssetFailuresResponse {
   items: VideoAssetFailureItem[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface VideoAssetRetryPayload {
@@ -145,18 +145,37 @@ export interface VideoAssetRetryResponse {
 }
 
 export const storageApi = {
-  faults: (id: string, state: StorageFaultFilter, offset: number, signal?: AbortSignal) =>
-    apiClient.get<StorageFaultList>(
-      `/storage-locations/${id}/faults?${new URLSearchParams({ state, limit: "20", offset: String(offset) })}`,
-      { signal },
-    ),
+  faults: (
+    id: string,
+    state: StorageFaultFilter,
+    cursor?: string,
+    signal?: AbortSignal,
+    limit = 20,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ state, limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<StorageFaultList>(`/storage-locations/${id}/faults?${query}`, {
+      signal,
+    });
+  },
   bindings: (signal?: AbortSignal) =>
     apiClient.get<StorageBindingOut[]>("/storage-locations/bindings", { signal }),
-  avatarBindingCandidates: (offset: number, signal?: AbortSignal, limit = 20) =>
-    apiClient.get<AvatarBindingCandidates>(
-      `/storage-locations/bindings/avatars/candidates?limit=${limit}&offset=${offset}`,
+  avatarBindingCandidates: (
+    cursor?: string,
+    signal?: AbortSignal,
+    limit = 20,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<AvatarBindingCandidates>(
+      `/storage-locations/bindings/avatars/candidates?${query}`,
       { signal },
-    ),
+    );
+  },
   previewAvatarBinding: (payload: AvatarBindingChange) =>
     apiClient.post<AvatarBindingPreview>(
       "/storage-locations/bindings/avatars/change-preview",
@@ -175,16 +194,22 @@ export const storageApi = {
       | "media-cache"
       | "annotations"
       | "training",
-    offset: number,
+    cursor?: string,
     signal?: AbortSignal,
     limit = 20,
-  ) =>
-    purpose === "avatars"
-      ? storageApi.avatarBindingCandidates(offset, signal, limit)
-      : apiClient.get<AvatarBindingCandidates>(
-          `/storage-locations/bindings/${purpose}/candidates?limit=${limit}&offset=${offset}`,
-          { signal },
-        ),
+    includeTotal?: boolean,
+  ) => {
+    if (purpose === "avatars") {
+      return storageApi.avatarBindingCandidates(cursor, signal, limit, includeTotal);
+    }
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<AvatarBindingCandidates>(
+      `/storage-locations/bindings/${purpose}/candidates?${query}`,
+      { signal },
+    );
+  },
   previewBinding: (
     purpose:
       | "avatars"
@@ -234,11 +259,19 @@ export const storageApi = {
     apiClient.post<{ job_id: string; reused: boolean }>("/storage/usage-inventory"),
   saveUsageSchedule: (payload: UsageSchedulePayload) =>
     apiClient.put<UsageScheduleSummary>("/storage/usage-schedule", payload),
-  videoAssetFailures: (limit = 50, offset = 0, signal?: AbortSignal) =>
-    apiClient.get<VideoAssetFailuresResponse>(
-      `/storage/video-assets/failures?limit=${limit}&offset=${offset}`,
-      { signal },
-    ),
+  videoAssetFailures: (
+    limit = 50,
+    cursor?: string,
+    signal?: AbortSignal,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<VideoAssetFailuresResponse>(`/storage/video-assets/failures?${query}`, {
+      signal,
+    });
+  },
   retryVideoAsset: (payload: VideoAssetRetryPayload) =>
     apiClient.post<VideoAssetRetryResponse>("/storage/video-assets/retry", payload),
 };

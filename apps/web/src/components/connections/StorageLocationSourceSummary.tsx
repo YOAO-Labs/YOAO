@@ -1,12 +1,16 @@
 import { storageAccessDenied } from "./storageQueryState";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import type { StorageLocationOut, StorageSourceSummary } from "@/api/generated/types.gen";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import { SourceDiagnostics, evidenceDate, sourceHref } from "./StorageSourceDiagnostics";
 import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";
@@ -15,44 +19,8 @@ import { StorageSourceUsage } from "./StorageSourceUsage";
 import { StorageFaultsPanel } from "./StorageFaultsPanel";
 import { ExternalProtectionSummary } from "@/components/datasets/DirectorySourceProtection";
 
-function Pagination({
-  label,
-  offset,
-  total,
-  loading,
-  onChange,
-}: {
-  label: string;
-  offset: number;
-  total: number;
-  loading: boolean;
-  onChange: (offset: number) => void;
-}) {
-  return (
-    <nav
-      aria-label={`${label}分页`}
-      className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-    >
-      <Button
-        size="sm"
-        disabled={!offset || loading}
-        onClick={() => onChange(Math.max(0, offset - 20))}
-      >
-        上一页{label}
-      </Button>
-      <span>
-        第 {offset / 20 + 1} 页 · 共 {total} 条
-      </span>
-      <Button
-        size="sm"
-        disabled={loading || offset + 20 >= total}
-        onClick={() => onChange(offset + 20)}
-      >
-        下一页{label}
-      </Button>
-    </nav>
-  );
-}
+type SourceSummaryItem = StorageSourceSummary["items"][number];
+type SourceSummaryJob = StorageSourceSummary["jobs"]["items"][number];
 
 interface SummaryProps {
   locationId?: string;
@@ -68,6 +36,8 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
   const locationHint = useId();
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
+  const sourcesScrollRef = useRef<HTMLDivElement | null>(null);
+  const jobsScrollRef = useRef<HTMLDivElement | null>(null);
   const openJob = (id: string, trigger: HTMLElement) => {
     returnFocusRef.current = trigger;
     setJobId(id);
@@ -76,51 +46,170 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
   const session = useAuthStore((s) => s.sessionId);
   const actor = useAuthStore((s) => s.user?.id);
   const allowed = role === "super_admin" || role === "project_admin";
-  const [locationOffset, setLocationOffset] = useState(0);
   const [pickedLocationId, setLocationId] = useState("");
   const locationId = selectedLocationId ?? pickedLocationId;
-  const [sourceOffset, setSourceOffset] = useState(0);
-  const [jobsOffset, setJobsOffset] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [jobsMoreRequested, setJobsMoreRequested] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const locations = useQuery({
-    queryKey: ["storage-source-locations", actor, session, role, locationOffset],
-    queryFn: ({ signal }) => api.locationPage(locationOffset, signal),
+  const locations = useInfiniteQuery({
+    queryKey: ["storage-source-locations", actor, session, role],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.locationPage(pageParam, signal, 20, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: allowed && !selectedLocationId,
   });
-  const summary = useQuery({
-    queryKey: [
-      "storage-source-summary",
-      actor,
-      session,
-      role,
-      locationId,
-      sourceOffset,
-      jobsOffset,
-    ],
-    queryFn: ({ signal }) => api.sourceSummary(locationId, sourceOffset, jobsOffset, signal),
+  const summary = useInfiniteQuery({
+    queryKey: ["storage-source-summary", actor, session, role, locationId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.sourceSummary(
+        locationId,
+        {
+          cursor: pageParam,
+          limit: 20,
+          jobsLimit: pageParam === undefined ? 20 : 1,
+          includeTotal: pageParam === undefined,
+        },
+        signal,
+      ),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: allowed && !!locationId,
     refetchInterval: (query) => {
       if (storageAccessDenied(query.state.error)) return false;
-      return query.state.data?.items.some((item) =>
-        [item.diagnostics.scan.recent, item.diagnostics.preflight.recent].some(
-          (run) => run && ["pending", "running"].includes(run.status),
+      return query.state.data?.pages.some((page) =>
+        page.items.some((item) =>
+          [item.diagnostics.scan.recent, item.diagnostics.preflight.recent].some(
+            (run) => run && ["pending", "running"].includes(run.status),
+          ),
         ),
       )
         ? 5000
         : false;
     },
   });
+  const firstSummary = storageAccessDenied(summary.error) ? undefined : summary.data?.pages[0];
+  const firstJobsCursor =
+    firstSummary?.jobs.has_more && firstSummary.jobs.next_cursor
+      ? firstSummary.jobs.next_cursor
+      : undefined;
+  const extraJobs = useInfiniteQuery({
+    queryKey: ["storage-source-summary-jobs", actor, session, role, locationId, firstJobsCursor],
+    initialPageParam: firstJobsCursor,
+    queryFn: async ({ pageParam, signal }) => {
+      const response = await api.sourceSummary(
+        locationId,
+        { jobsCursor: pageParam, limit: 1, jobsLimit: 20, includeTotal: false },
+        signal,
+      );
+      return response.jobs;
+    },
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
+    enabled: allowed && !!locationId && historyOpen && jobsMoreRequested && !!firstJobsCursor,
+    retry: false,
+  });
   const denied =
     storageAccessDenied(summary.error) ||
+    storageAccessDenied(extraJobs.error) ||
     (!selectedLocationId && storageAccessDenied(locations.error));
-  const sourceData = denied ? undefined : summary.data;
-  const locationData = storageAccessDenied(locations.error) ? undefined : locations.data;
+  const sourcePages = denied ? undefined : summary.data?.pages;
+  const sourceData = sourcePages?.[0];
+  const sourceItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: SourceSummaryItem[] = [];
+    for (const page of sourcePages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.source_id)) continue;
+        seen.add(item.source_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [sourcePages]);
+  const jobItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: SourceSummaryJob[] = [];
+    for (const item of sourceData?.jobs.items ?? []) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      list.push(item);
+    }
+    if (jobsMoreRequested && !storageAccessDenied(extraJobs.error)) {
+      for (const page of extraJobs.data?.pages ?? []) {
+        for (const item of page.items) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [extraJobs.data, extraJobs.error, jobsMoreRequested, sourceData]);
+  const jobsHasMore = jobsMoreRequested ? !!extraJobs.hasNextPage : !!firstJobsCursor;
+  const jobsFetchingNext =
+    jobsMoreRequested && (extraJobs.isPending || extraJobs.isFetchingNextPage);
+  const jobsFetchError = jobsMoreRequested && extraJobs.isError;
+  const loadMoreJobs = () => {
+    if (!firstJobsCursor) return;
+    if (!jobsMoreRequested) {
+      setJobsMoreRequested(true);
+      return;
+    }
+    if (extraJobs.isError && !extraJobs.data) {
+      void extraJobs.refetch();
+      return;
+    }
+    void extraJobs.fetchNextPage();
+  };
+  const locationPages = storageAccessDenied(locations.error) ? undefined : locations.data?.pages;
+  const locationItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: StorageLocationOut[] = [];
+    for (const page of locationPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [locationPages]);
+  const { sentinelRef: sourcesSentinelRef, handleVisibleRange: handleSourcesVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: sourceItems.length,
+      estimateSize: 160,
+      hasNextPage: !!summary.hasNextPage,
+      isFetchingNextPage: summary.isFetchingNextPage,
+      isFetchNextPageError: summary.isFetchNextPageError,
+      fetchNextPage: () => summary.fetchNextPage(),
+      resetKey: locationId,
+      scrollElementRef: sourcesScrollRef,
+      enabled: allowed && !!locationId,
+    });
+  const { sentinelRef: jobsSentinelRef, handleVisibleRange: handleJobsVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: jobItems.length,
+      estimateSize: 40,
+      hasNextPage: jobsHasMore,
+      isFetchingNextPage: jobsFetchingNext,
+      isFetchNextPageError: jobsFetchError,
+      fetchNextPage: loadMoreJobs,
+      resetKey: locationId,
+      scrollElementRef: jobsScrollRef,
+      enabled: allowed && !!locationId && historyOpen,
+    });
+  const topError =
+    (locations.error && !locations.isFetchNextPageError ? locations.error : null) ||
+    (summary.error && !summary.isFetchNextPageError ? summary.error : null);
   if (!allowed) return null;
   return (
     <section
       aria-label="存储位置关联来源"
-      className="mb-5 rounded-lg border border-border bg-card p-4 text-sm"
+      className={
+        selectedLocationId
+          ? "mt-4 border-t border-border pt-4 text-sm"
+          : "mb-5 rounded-lg border border-border bg-card p-4 text-sm"
+      }
     >
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">来源诊断</h2>
@@ -130,7 +219,10 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
             size="sm"
             variant="default"
             disabled={summary.isFetching}
-            onClick={() => void summary.refetch()}
+            onClick={() => {
+              setJobsMoreRequested(false);
+              void summary.refetch();
+            }}
           >
             刷新诊断
           </Button>
@@ -150,14 +242,13 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               value={locationId}
               onChange={(event) => {
                 setLocationId(event.target.value);
-                setSourceOffset(0);
-                setJobsOffset(0);
                 setJobId(null);
                 setHistoryOpen(false);
+                setJobsMoreRequested(false);
               }}
             >
               <option value="" disabled hidden />
-              {locationData?.items.map((location) => (
+              {locationItems.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name} · {location.kind}
                   {location.enabled ? "" : "（停用）"}
@@ -168,18 +259,19 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
           <p id={locationHint} className="mt-2 text-xs leading-relaxed text-muted-foreground">
             选择位置后查看其关联来源与后台任务。
           </p>
-          <Pagination
-            label="位置"
-            offset={locationOffset}
-            total={locationData?.total ?? 0}
-            loading={locations.isFetching}
-            onChange={(offset) => {
-              setLocationOffset(offset);
-              setLocationId("");
-              setSourceOffset(0);
-              setJobsOffset(0);
-            }}
-          />
+          {locationPages && (
+            <VirtualListFooter
+              loadedCount={locationItems.length}
+              total={locationPages[0]?.total}
+              hasNextPage={!!locations.hasNextPage}
+              isFetchingNextPage={locations.isFetchingNextPage}
+              isFetchNextPageError={locations.isFetchNextPageError}
+              onRetryNextPage={() => void locations.fetchNextPage()}
+              onLoadMore={() => void locations.fetchNextPage()}
+              loadMoreLabel="加载更多位置"
+              className="mt-2 border-t-0 px-0 py-1"
+            />
+          )}
         </>
       )}
       {locationId && (
@@ -196,7 +288,9 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
             <>
               <StorageSourceUsage value={sourceData.usage} />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">关联来源 · {sourceData.total}</h3>
+                <h3 className="text-sm font-semibold">
+                  关联来源 · {sourceData.total ?? sourceItems.length}
+                </h3>
                 <Link
                   className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
                   to={`/datasets?${new URLSearchParams({ location_id: locationId, ...(returnTo ? { return: returnTo } : {}) })}`}
@@ -204,92 +298,132 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                   查看受影响数据集 · {sourceData.dataset_count}
                 </Link>
               </div>
-              {!sourceData.items.length && (
-                <p className="text-muted-foreground">此页暂无可见来源。</p>
+              {!sourceItems.length ? (
+                <p className="text-muted-foreground">暂无可见来源。</p>
+              ) : (
+                <VirtualListViewport
+                  items={sourceItems}
+                  getItemKey={(source) => source.source_id}
+                  estimateSize={160}
+                  virtualizeThreshold={20}
+                  ariaLabel="关联来源列表"
+                  className="max-h-[420px]"
+                  listClassName="divide-y divide-border"
+                  scrollElementRef={sourcesScrollRef}
+                  sentinelRef={sourcesSentinelRef}
+                  onVisibleRangeChange={handleSourcesVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={sourceItems.length}
+                      total={sourceData.total}
+                      hasNextPage={!!summary.hasNextPage}
+                      isFetchingNextPage={summary.isFetchingNextPage}
+                      isFetchNextPageError={summary.isFetchNextPageError}
+                      onRetryNextPage={() => void summary.fetchNextPage()}
+                      onLoadMore={() => void summary.fetchNextPage()}
+                      loadMoreLabel="加载更多来源"
+                      className="px-0"
+                    />
+                  }
+                >
+                  {(source) => (
+                    <article className="min-w-0 py-2 leading-relaxed">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="min-w-0 break-words text-sm font-semibold">
+                          {source.dataset_id ? (
+                            <Link
+                              className="text-foreground underline decoration-border-strong underline-offset-2"
+                              to={sourceHref(source.dataset_id, source.source_id, returnTo)}
+                            >
+                              {source.dataset_name} / {source.source_name}
+                            </Link>
+                          ) : (
+                            <span>{source.source_name}（原数据集已删除）</span>
+                          )}
+                        </h3>
+                        <span className="text-xs text-muted-foreground">
+                          {source.unregistered_at ? "已注销" : source.enabled ? "已启用" : "已停用"}
+                        </span>
+                      </div>
+                      <div className="mt-2">
+                        <ExternalProtectionSummary value={source.external_protection} />
+                      </div>
+                      <SourceDiagnostics
+                        value={source.diagnostics}
+                        datasetId={source.dataset_id}
+                        sourceId={source.source_id}
+                        showFaults={role === "super_admin"}
+                        returnTo={returnTo}
+                        onJob={openJob}
+                      />
+                    </article>
+                  )}
+                </VirtualListViewport>
               )}
-              {sourceData.items.map((source) => (
-                <article key={source.source_id} className="min-w-0 py-2 leading-relaxed">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="min-w-0 break-words text-sm font-semibold">
-                      {source.dataset_id ? (
-                        <Link
-                          className="text-foreground underline decoration-border-strong underline-offset-2"
-                          to={sourceHref(source.dataset_id, source.source_id, returnTo)}
-                        >
-                          {source.dataset_name} / {source.source_name}
-                        </Link>
-                      ) : (
-                        <span>{source.source_name}（原数据集已删除）</span>
-                      )}
-                    </h3>
-                    <span className="text-xs text-muted-foreground">
-                      {source.unregistered_at ? "已注销" : source.enabled ? "已启用" : "已停用"}
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    <ExternalProtectionSummary value={source.external_protection} />
-                  </div>
-                  <SourceDiagnostics
-                    value={source.diagnostics}
-                    datasetId={source.dataset_id}
-                    sourceId={source.source_id}
-                    showFaults={role === "super_admin"}
-                    returnTo={returnTo}
-                    onJob={openJob}
-                  />
-                </article>
-              ))}
-              <Pagination
-                label="来源"
-                offset={sourceOffset}
-                total={sourceData.total}
-                loading={summary.isFetching}
-                onChange={setSourceOffset}
-              />
               <details
                 open={historyOpen}
                 onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
                 className="pt-2"
               >
                 <summary className="cursor-pointer text-sm font-semibold">
-                  关联后台任务历史 · {sourceData.jobs.total}
+                  关联后台任务历史 · {sourceData.jobs.total ?? jobItems.length}
                 </summary>
                 <div className="mt-3 space-y-2">
-                  {!sourceData.jobs.items.length && (
-                    <p className="text-muted-foreground">此页暂无保留的任务记录。</p>
+                  {!jobItems.length ? (
+                    <p className="text-muted-foreground">暂无保留的任务记录。</p>
+                  ) : (
+                    <VirtualListViewport
+                      items={jobItems}
+                      getItemKey={(job) => job.id}
+                      estimateSize={40}
+                      virtualizeThreshold={20}
+                      ariaLabel="关联后台任务列表"
+                      className="max-h-[320px]"
+                      listClassName="space-y-1"
+                      scrollElementRef={jobsScrollRef}
+                      sentinelRef={jobsSentinelRef}
+                      onVisibleRangeChange={handleJobsVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={jobItems.length}
+                          total={sourceData.jobs.total}
+                          hasNextPage={jobsHasMore}
+                          isFetchingNextPage={jobsFetchingNext}
+                          isFetchNextPageError={jobsFetchError}
+                          onRetryNextPage={loadMoreJobs}
+                          onLoadMore={loadMoreJobs}
+                          loadMoreLabel="加载更多任务"
+                          className="px-0"
+                        />
+                      }
+                    >
+                      {(job) => (
+                        <div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-auto max-w-full whitespace-normal text-left"
+                            onClick={(event) => openJob(job.id, event.currentTarget)}
+                          >
+                            {job.kind === "dataset_scan" ? "扫描" : "预检 / 登记"} ·{" "}
+                            {JOB_STATUS_LABEL[job.status as keyof typeof JOB_STATUS_LABEL] ??
+                              job.status}{" "}
+                            · {evidenceDate(job.created_at)}
+                          </Button>
+                        </div>
+                      )}
+                    </VirtualListViewport>
                   )}
-                  {sourceData.jobs.items.map((job) => (
-                    <div key={job.id}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-auto max-w-full whitespace-normal text-left"
-                        onClick={(event) => openJob(job.id, event.currentTarget)}
-                      >
-                        {job.kind === "dataset_scan" ? "扫描" : "预检 / 登记"} ·{" "}
-                        {JOB_STATUS_LABEL[job.status as keyof typeof JOB_STATUS_LABEL] ??
-                          job.status}{" "}
-                        · {evidenceDate(job.created_at)}
-                      </Button>
-                    </div>
-                  ))}
-                  <Pagination
-                    label="任务"
-                    offset={jobsOffset}
-                    total={sourceData.jobs.total}
-                    loading={summary.isFetching}
-                    onChange={setJobsOffset}
-                  />
                 </div>
               </details>
             </>
           )}
         </div>
       )}
-      {(locations.error || summary.error) && (
+      {topError && (
         <p role="alert" className="mt-2 text-status-danger">
           {sourceData ? "诊断刷新失败，当前显示上次结果。" : ""}
-          {verifiedContentError(locations.error || summary.error)}
+          {verifiedContentError(topError)}
         </p>
       )}
       {jobId && !denied && (

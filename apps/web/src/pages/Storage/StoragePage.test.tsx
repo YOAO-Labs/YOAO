@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test/queryClient";
 import { MemoryRouter, useSearchParams } from "react-router-dom";
@@ -51,8 +51,7 @@ const mockUseStorageBuckets = vi.fn();
 const mockUseVideoAssetFailures = vi.fn();
 vi.mock("@/hooks/useStorage", () => ({
   useStorageBuckets: () => mockUseStorageBuckets(),
-  useVideoAssetFailures: (limit?: number, offset?: number) =>
-    mockUseVideoAssetFailures(limit, offset),
+  useVideoAssetFailures: (limit?: number) => mockUseVideoAssetFailures(limit),
   useRetryVideoAsset: () => ({
     mutate: mockRetryMutate,
     isPending: false,
@@ -110,6 +109,33 @@ function renderUI(initialPath = "/storage?tab=video-failures") {
   };
 }
 
+function infiniteResult(
+  overrides: {
+    pages?: Array<{
+      items: (typeof SAMPLE_VIDEO_FAILURE)[];
+      total: number | null;
+      next_cursor: string | null;
+      has_more: boolean;
+    }>;
+    isPending?: boolean;
+    isError?: boolean;
+    hasNextPage?: boolean;
+    isFetchingNextPage?: boolean;
+    isFetchNextPageError?: boolean;
+    fetchNextPage?: () => unknown;
+  } = {},
+) {
+  return {
+    data: overrides.pages ? { pages: overrides.pages, pageParams: [undefined] } : undefined,
+    isPending: overrides.isPending ?? false,
+    isError: overrides.isError ?? false,
+    hasNextPage: overrides.hasNextPage ?? false,
+    isFetchingNextPage: overrides.isFetchingNextPage ?? false,
+    isFetchNextPageError: overrides.isFetchNextPageError ?? false,
+    fetchNextPage: overrides.fetchNextPage ?? vi.fn(),
+  };
+}
+
 describe("StoragePage", () => {
   beforeEach(() => {
     vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
@@ -119,11 +145,9 @@ describe("StoragePage", () => {
     mockInvalidateQueries.mockReset().mockResolvedValue(undefined);
     mockRetryMutate.mockReset();
     mockUseDatasets.mockReturnValue({ data: { items: [], total: 0 } });
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [], total: 0, limit: 20, offset: 0 },
-      isLoading: false,
-      isError: false,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({ pages: [{ items: [], total: 0, next_cursor: null, has_more: false }] }),
+    );
   });
 
   it("renders the location console without bucket scans, video failure queries, or a duplicate dataset query", () => {
@@ -138,11 +162,11 @@ describe("StoragePage", () => {
   });
 
   it("视频资产失败列表有数据 → 渲染失败行 + 重试按钮", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [SAMPLE_VIDEO_FAILURE], total: 1, limit: 20, offset: 0 },
-      isLoading: false,
-      isError: false,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [SAMPLE_VIDEO_FAILURE], total: 1, next_cursor: null, has_more: false }],
+      }),
+    );
     renderUI();
     expect(screen.getAllByText("video.mp4").length).toBeGreaterThan(0);
     expect(screen.getByText("timeout")).toBeInTheDocument();
@@ -157,27 +181,27 @@ describe("StoragePage", () => {
   });
 
   it("a rejected initial query is unavailable rather than an empty or healthy result", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(infiniteResult({ isError: true }));
     renderUI();
     expect(screen.getByRole("status", { name: "视频资产失败查询状态" })).toHaveTextContent(
       /不可用/,
     );
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "视频资产失败分页" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多失败记录" })).not.toBeInTheDocument();
   });
 
   it("a rejected refresh marks retained results stale without losing rows, paging or diagnostics", async () => {
     const error = "ffmpeg: failed\n帧 #43 · /media/input.mp4";
-    const data = { items: [{ ...SAMPLE_VIDEO_FAILURE, error }], total: 21, limit: 20, offset: 0 };
-    mockUseVideoAssetFailures.mockReturnValue({ data, isLoading: false, isError: false });
+    const pages = [
+      { items: [{ ...SAMPLE_VIDEO_FAILURE, error }], total: 21, next_cursor: "c2", has_more: true },
+    ];
+    mockUseVideoAssetFailures.mockReturnValue(infiniteResult({ pages, hasNextPage: true }));
     const { rerender, client } = renderUI();
     expect(screen.getByRole("status", { name: "视频资产失败查询状态" })).toHaveTextContent(/21/);
 
-    mockUseVideoAssetFailures.mockReturnValue({ data, isLoading: false, isError: true });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({ pages, hasNextPage: true, isError: true }),
+    );
     rerender(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={["/storage?tab=video-failures"]}>
@@ -191,17 +215,18 @@ describe("StoragePage", () => {
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/上次查询结果.*过期/);
     expect(screen.getByText("Video Project")).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "视频资产失败分页" })).toHaveTextContent(/21/);
+    expect(screen.getByText(/共 21 条/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "复制 video.mp4 的完整错误信息" }));
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(error));
   });
 
   it("a rejected refresh does not turn a retained empty result into a healthy status", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [], total: 0, limit: 20, offset: 0 },
-      isLoading: false,
-      isError: true,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [], total: 0, next_cursor: null, has_more: false }],
+        isError: true,
+      }),
+    );
     renderUI();
     expect(screen.getByRole("status", { name: "视频资产失败查询状态" })).toHaveTextContent(
       /不可用/,
@@ -211,9 +236,18 @@ describe("StoragePage", () => {
 
   it("点击截断错误复制完整多行内容，等待复制完成后提示成功", async () => {
     const error = `ffmpeg version 5.1.9\n${"encoder diagnostics ".repeat(40)}\n编码失败: WebPAnimEncoderAssemble()`;
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [{ ...SAMPLE_VIDEO_FAILURE, error }], total: 1 },
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [
+          {
+            items: [{ ...SAMPLE_VIDEO_FAILURE, error }],
+            total: 1,
+            next_cursor: null,
+            has_more: false,
+          },
+        ],
+      }),
+    );
     let complete!: (copied: boolean) => void;
     vi.mocked(copyToClipboard).mockReturnValue(
       new Promise((resolve) => {
@@ -238,9 +272,11 @@ describe("StoragePage", () => {
   it("错误复制支持键盘触发，复制失败时提供提示", async () => {
     const user = userEvent.setup();
     vi.mocked(copyToClipboard).mockResolvedValue(false);
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [SAMPLE_VIDEO_FAILURE], total: 1 },
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [SAMPLE_VIDEO_FAILURE], total: 1, next_cursor: null, has_more: false }],
+      }),
+    );
     renderUI();
     screen.getByRole("button", { name: "复制 video.mp4 的完整错误信息" }).focus();
     await user.keyboard("{Enter}");
@@ -253,11 +289,11 @@ describe("StoragePage", () => {
   });
 
   it("点击重试按钮 → 调用 retry.mutate", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [SAMPLE_VIDEO_FAILURE], total: 1, limit: 20, offset: 0 },
-      isLoading: false,
-      isError: false,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [SAMPLE_VIDEO_FAILURE], total: 1, next_cursor: null, has_more: false }],
+      }),
+    );
     renderUI();
     fireEvent.click(screen.getByRole("button", { name: /重试/ }));
     expect(mockRetryMutate).toHaveBeenCalledTimes(1);
@@ -285,9 +321,11 @@ describe("StoragePage", () => {
   });
 
   it("重试后打开共享任务详情，关闭时刷新失败列表", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [SAMPLE_VIDEO_FAILURE], total: 1 },
-    });
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [SAMPLE_VIDEO_FAILURE], total: 1, next_cursor: null, has_more: false }],
+      }),
+    );
     mockRetryMutate.mockImplementation((_payload, options) =>
       options.onSuccess({ job_id: "retry-job" }),
     );
@@ -302,35 +340,26 @@ describe("StoragePage", () => {
   });
 
   it("an initial load does not report an empty or healthy result", () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      isError: false,
-    });
+    mockUseVideoAssetFailures.mockReturnValue(infiniteResult({ isPending: true }));
     renderUI();
     expect(screen.getByRole("status", { name: "视频资产失败查询状态" })).toHaveTextContent(
       /加载中/,
     );
   });
 
-  it("视频资产失败列表分页 → 使用 limit/offset 拉取下一页", async () => {
-    mockUseVideoAssetFailures.mockReturnValue({
-      data: { items: [SAMPLE_VIDEO_FAILURE], total: 21, limit: 20, offset: 0 },
-      isLoading: false,
-      isError: false,
-    });
-    renderUI();
-    expect(mockUseVideoAssetFailures).toHaveBeenLastCalledWith(20, 0);
-
-    fireEvent.click(
-      within(screen.getByRole("navigation", { name: "视频资产失败分页" })).getByRole("button", {
-        name: "下一页",
+  it("视频资产失败列表支持游标无限加载更多", async () => {
+    const fetchNextPage = vi.fn();
+    mockUseVideoAssetFailures.mockReturnValue(
+      infiniteResult({
+        pages: [{ items: [SAMPLE_VIDEO_FAILURE], total: 21, next_cursor: "cur-2", has_more: true }],
+        hasNextPage: true,
+        fetchNextPage,
       }),
     );
-
-    await waitFor(() => {
-      expect(mockUseVideoAssetFailures).toHaveBeenLastCalledWith(20, 20);
-    });
-    expect(screen.getByText(/第 2 \/ 2 页/)).toBeInTheDocument();
+    renderUI();
+    expect(mockUseVideoAssetFailures).toHaveBeenLastCalledWith(20);
+    expect(screen.getByText("已加载 1 / 共 21 条")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "加载更多失败记录" }));
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
   });
 });

@@ -75,6 +75,12 @@ class DatasetSource(Base):
             text("created_at DESC"),
             text("id DESC"),
         ),
+        Index(
+            "ix_dataset_sources_location_created_id_desc",
+            "location_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
 

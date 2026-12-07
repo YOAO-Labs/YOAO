@@ -257,7 +257,7 @@ METHOD_NOTES: dict[str, dict[str, Any]] = {
     },
     "storage.video_asset_failures": {
         "constraints": [
-            "Requires project_admin or super_admin. Project administrators see dataset-only assets and assets linked to projects they own. Limit/offset pages can change while generation runs."
+            "Requires project_admin or super_admin. Project administrators see dataset-only assets and assets linked to projects they own. Cursor pages reflect live generation state as jobs complete."
         ],
     },
     "storage.retry_video_asset": {

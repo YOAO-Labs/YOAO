@@ -170,6 +170,30 @@ class JobsDomainQueryPostgresData:
         )
         return list(rows.mappings())
 
+    async def directory_job_page_cursor(
+        self, actor_id, location_id, limit, *, after_created_at=None, after_id=None
+    ):
+        if self.db.autoflush:
+            await self.db.flush()
+        rows = await self.db.execute(
+            text(
+                "SELECT id, kind, status, created_at, completed_at "
+                "FROM yoao_jobs_v1.directory_job_page_cursor("
+                "CAST(:actor_id AS pg_catalog.uuid), CAST(:location_id AS pg_catalog.uuid), "
+                "CAST(:limit AS pg_catalog.int4), CAST(:after_created_at AS pg_catalog.timestamptz), "
+                "CAST(:after_id AS pg_catalog.uuid)) "
+                "ORDER BY created_at DESC, id DESC"
+            ),
+            {
+                "actor_id": actor_id,
+                "location_id": location_id,
+                "limit": limit,
+                "after_created_at": after_created_at,
+                "after_id": after_id,
+            },
+        )
+        return list(rows.mappings())
+
     async def directory_job_total(self, actor_id, location_id):
         if self.db.autoflush:
             await self.db.flush()

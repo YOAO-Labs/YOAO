@@ -569,6 +569,28 @@ class FailurePage(Value):
     offset: Count
 
 
+class FailuresCursorRequest(Value):
+    actor_id: UUID
+    limit: Annotated[StrictInt, Field(ge=1, le=200)] = 50
+    after_updated_at: AwareDatetime | None = None
+    after_asset_key: (
+        Annotated[StrictStr, Field(min_length=1, max_length=256)] | None
+    ) = None
+    include_total: StrictBool = False
+
+    @model_validator(mode="after")
+    def _validate_cursor(self) -> FailuresCursorRequest:
+        if self.after_updated_at is not None and self.after_asset_key is None:
+            raise ValueError("after_updated_at requires after_asset_key")
+        return self
+
+
+class FailureCursorPage(Value):
+    items: Annotated[list[FailureItem], Field(max_length=200)]
+    has_more: StrictBool
+    total: Count | None = None
+
+
 class RetrySpec(Value):
     asset_type: Literal["probe", "poster", "frame_timetable", "chunk", "frame"]
     dataset_item_id: UUID
@@ -1031,6 +1053,19 @@ OPERATIONS = {
         ("uuid", "integer", "bigint"),
         "control",
     ),
+    "read_video_failures_cursor": NativeOperation(
+        FailuresCursorRequest,
+        FailureCursorPage,
+        (
+            "actor_id",
+            "limit",
+            "after_updated_at",
+            "after_asset_key",
+            "include_total",
+        ),
+        ("uuid", "integer", "timestamptz", "text", "boolean"),
+        "control",
+    ),
     "retry_video_media": NativeOperation(
         RetryRequest,
         AcceptedWork,
@@ -1341,6 +1376,9 @@ def require_scope(request: BaseModel, result: BaseModel) -> None:
             )
         ):
             raise ValueError("invalid sample page progress")
+    if isinstance(result, FailureCursorPage):
+        if len(result.items) > request.limit:
+            raise ValueError("failure page exceeded requested limit")
     if isinstance(result, BackfillPage):
         ids = [item.dataset_item_id for item in result.items]
         if (

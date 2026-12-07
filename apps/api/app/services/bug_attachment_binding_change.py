@@ -34,21 +34,10 @@ def binding_facts(binding):
     }
 
 
-async def candidates(db, *, limit, offset):
-    rows, total = await storage_registry_data.list_binding_candidates(
-        db, limit=limit, offset=offset
+async def candidates(db, *, limit, cursor=None, include_total=None):
+    return await storage_registry_data.binding_candidates_page(
+        db, limit=limit, cursor=cursor, include_total=include_total
     )
-    return {
-        "items": [
-            {
-                "location_id": row.id,
-                "name": row.display_name,
-                "config_revision": row.config_revision,
-            }
-            for row in rows
-        ],
-        "total": total,
-    }
 
 
 async def history(db, actor_id):

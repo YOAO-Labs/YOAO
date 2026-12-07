@@ -173,7 +173,12 @@ async function expandSelector() {
 beforeEach(() => {
   vi.clearAllMocks();
   login();
-  api.windows.mockResolvedValue({ items: [item], total: 21, limit: 20, offset: 0 });
+  api.windows.mockResolvedValue({
+    items: [item],
+    next_cursor: "win-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.window.mockResolvedValue(item);
   api.create.mockResolvedValue(item);
   api.transition.mockImplementation(async (_id, action) => ({
@@ -182,9 +187,14 @@ beforeEach(() => {
     state: action === "stop" ? "stopped" : "closed",
     registered_access_drained: true,
   }));
-  api.copies.mockResolvedValue({ items: [copy], total: 21, limit: 20, offset: 0 });
+  api.copies.mockResolvedValue({
+    items: [copy],
+    next_cursor: "parent-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.copy.mockResolvedValue(copy);
-  api.inventories.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 });
+  api.inventories.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
   api.start.mockResolvedValue({ item: { job_id: JOB, status: "pending" }, reused: false });
 });
 afterEach(() => {
@@ -205,9 +215,11 @@ it("keeps window history disclosed, paginated and linked without reserving a det
   expect(screen.getByTestId("url")).toHaveTextContent("other=keep");
   fireEvent.click(screen.getByRole("button", { name: "返回原页面" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  fireEvent.click(within(section).getByRole("button", { name: "下一页" }));
-  await waitFor(() => expect(api.windows).toHaveBeenCalledWith(20, 20, expect.any(AbortSignal)));
-  expect(screen.getByTestId("url")).toHaveTextContent("migration_window_page=2");
+  fireEvent.click(within(section).getByRole("button", { name: "加载更多迁移窗口" }));
+  await waitFor(() =>
+    expect(api.windows).toHaveBeenCalledWith("win-cur-2", 20, expect.any(AbortSignal), false),
+  );
+  expect(screen.getByTestId("url")).not.toHaveTextContent("migration_window_page=");
 });
 it("requires an eligible parent and explicit impact acknowledgement with blank select and external muted hint", async () => {
   api.copies.mockResolvedValue({
@@ -238,12 +250,14 @@ it("requires an eligible parent and explicit impact acknowledgement with blank s
   expect(await screen.findByRole("dialog", { name: "迁移窗口详情" })).toBeInTheDocument();
   expect(api.create).toHaveBeenCalledWith(COPY);
 });
-it("pages parent choices independently and preserves selected parent on another page", async () => {
+it("pages parent choices with cursors and preserves selected parent across loads", async () => {
   mount();
   const dialog = await openCreate();
   await chooseParent();
-  fireEvent.click(within(dialog).getByRole("button", { name: "下一页" }));
-  await waitFor(() => expect(api.copies).toHaveBeenCalledWith(20, 20, expect.any(AbortSignal)));
+  fireEvent.click(within(dialog).getByRole("button", { name: "加载更多父复制批次" }));
+  await waitFor(() =>
+    expect(api.copies).toHaveBeenCalledWith("parent-cur-2", 20, expect.any(AbortSignal), false),
+  );
   expect(screen.getByLabelText("父复制批次")).toHaveValue(COPY);
 });
 it("invalidates a parent that becomes active on refresh rather than opening it", async () => {

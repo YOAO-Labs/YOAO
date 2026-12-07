@@ -48,9 +48,9 @@ export interface StorageMigrationInventoryItem {
 
 export interface StorageMigrationInventoryHistory {
   items: StorageMigrationInventoryItem[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface StorageMigrationInventoryStart {
@@ -61,10 +61,14 @@ export interface StorageMigrationInventoryStart {
 const PATH = "/storage/migration-inventories";
 
 export const storageMigrationInventoriesApi = {
-  list: (offset: number, limit = 20, signal?: AbortSignal) =>
-    apiClient.get<StorageMigrationInventoryHistory>(`${PATH}?limit=${limit}&offset=${offset}`, {
+  list: (cursor?: string, limit = 20, signal?: AbortSignal, includeTotal?: boolean) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<StorageMigrationInventoryHistory>(`${PATH}?${query}`, {
       signal,
-    }),
+    });
+  },
   start: (limits: StorageMigrationInventoryLimits, windowId?: string) =>
     apiClient.post<StorageMigrationInventoryStart>(PATH, {
       limits,

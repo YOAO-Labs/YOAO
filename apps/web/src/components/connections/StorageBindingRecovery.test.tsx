@@ -55,7 +55,9 @@ function serveBinding(
   const applications: unknown[] = [];
   const onApplied = vi.fn().mockResolvedValue(undefined);
   server.use(
-    http.get(`${route}/candidates`, () => HttpResponse.json({ items: [replacement], total: 1 })),
+    http.get(`${route}/candidates`, () =>
+      HttpResponse.json({ items: [replacement], next_cursor: null, has_more: false, total: 1 }),
+    ),
     http.post(`${route}/change-preview`, async ({ request }) => {
       reviews.push(await request.json());
       return HttpResponse.json({
@@ -143,9 +145,11 @@ it.each([
       history,
     );
     server.use(
-      http.get(`${route}/candidates`, () => HttpResponse.json({ items: [removed], total: 1 }), {
-        once: true,
-      }),
+      http.get(
+        `${route}/candidates`,
+        () => HttpResponse.json({ items: [removed], next_cursor: null, has_more: false, total: 1 }),
+        { once: true },
+      ),
       http.post(
         `${route}/change-preview`,
         async ({ request }) => {

@@ -47,7 +47,6 @@ class ManagedOriginalVerificationHistory(BaseModel):
     max_bytes: int
     timeout_seconds: int
     items: list[ManagedOriginalVerificationItem]
-    total: int
-    limit: int
-    offset: int
-    has_more: bool
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

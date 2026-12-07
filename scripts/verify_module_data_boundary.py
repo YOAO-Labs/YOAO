@@ -1468,6 +1468,26 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_assets_v1.dataset_quality_review_member_page_cursor(uuid,uuid,uuid,integer,uuid,boolean)",
         )
     },
+    **{
+        signature: "0539_storage_migration_reclamation_agents_cursor_pagination.sql"
+        for signature in (
+            "yoao_assets_v1.read_video_failures_cursor(uuid,integer,timestamptz,text,boolean)",
+            "yoao_assets_v1.storage_fault_page_cursor(uuid,uuid,text,integer,timestamptz,uuid,boolean)",
+            "yoao_jobs_v1.directory_job_page_cursor(uuid,uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.observe_original_reclamation_cursor(uuid,text,text,text,jsonb,integer,timestamptz,uuid)",
+            "yoao_assets_v1.observe_original_retention_cursor(uuid,uuid,integer,boolean,timestamptz,uuid)",
+            "yoao_assets_v1.original_verification_history_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.reclaim_history_page_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_inventory_history_cursor(integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_copy_target_candidates_cursor(integer,text,uuid)",
+            "yoao_assets_v1.migration_copy_target_candidates_count()",
+            "yoao_assets_v1.migration_copy_history_cursor(integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_copy_history_count()",
+            "yoao_assets_v1.migration_copy_failed_objects_cursor(uuid,integer,text)",
+            "yoao_assets_v1.migration_copy_failed_objects_count(uuid)",
+            "yoao_assets_v1.migration_window_history_cursor(integer,timestamptz,uuid)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2157,6 +2177,7 @@ CURRENT_NAMESPACE_SQL = (
     "0536_identity_workspace_audit_cursor_pagination.sql",
     "0537_tasks_dm_bugs_perf_cursor_pagination.sql",
     "0538_datasets_sources_replicas_quality_cursor_pagination.sql",
+    "0539_storage_migration_reclamation_agents_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

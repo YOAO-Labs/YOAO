@@ -113,9 +113,9 @@ export interface MigrationCopyFailedObject {
 }
 export interface MigrationCopyPage<T> {
   items: T[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 export interface MigrationCopyCreate {
   inventory_job_id: string;
@@ -125,20 +125,37 @@ export interface MigrationCopyCreate {
 }
 const PATH = "/storage/migration-copies";
 export const storageMigrationCopiesApi = {
-  targets: (inventoryJobId: string, offset: number, limit: number, signal?: AbortSignal) =>
-    apiClient.get<MigrationCopyPage<MigrationCopyTarget>>(
-      `/storage/migration-copy-targets?${new URLSearchParams({ inventory_job_id: inventoryJobId, limit: String(limit), offset: String(offset) })}`,
+  targets: (
+    inventoryJobId: string,
+    cursor?: string,
+    limit = 20,
+    signal?: AbortSignal,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({
+      inventory_job_id: inventoryJobId,
+      limit: String(limit),
+    });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<MigrationCopyPage<MigrationCopyTarget>>(
+      `/storage/migration-copy-targets?${query}`,
       { signal },
-    ),
+    );
+  },
   create: (body: MigrationCopyCreate) => apiClient.post<MigrationCopyStart>(PATH, body),
   generation: (parentId: string, inventoryJobId: string) =>
     apiClient.post<MigrationCopyStart>(`${PATH}/${encodeURIComponent(parentId)}/generations`, {
       inventory_job_id: inventoryJobId,
     }),
-  list: (offset: number, limit: number, signal?: AbortSignal) =>
-    apiClient.get<MigrationCopyPage<MigrationCopyItem>>(`${PATH}?limit=${limit}&offset=${offset}`, {
+  list: (cursor?: string, limit = 20, signal?: AbortSignal, includeTotal?: boolean) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<MigrationCopyPage<MigrationCopyItem>>(`${PATH}?${query}`, {
       signal,
-    }),
+    });
+  },
   get: (id: string, signal?: AbortSignal) =>
     apiClient.get<MigrationCopyItem>(`${PATH}/${encodeURIComponent(id)}`, { signal }),
   attempt: (
@@ -156,11 +173,21 @@ export const storageMigrationCopiesApi = {
           }
         : {}),
     }),
-  failedObjects: (id: string, offset: number, limit: number, signal?: AbortSignal) =>
-    apiClient.get<MigrationCopyPage<MigrationCopyFailedObject>>(
-      `${PATH}/${encodeURIComponent(id)}/failed-objects?limit=${limit}&offset=${offset}`,
+  failedObjects: (
+    id: string,
+    cursor?: string,
+    limit = 20,
+    signal?: AbortSignal,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<MigrationCopyPage<MigrationCopyFailedObject>>(
+      `${PATH}/${encodeURIComponent(id)}/failed-objects?${query}`,
       { signal },
-    ),
+    );
+  },
   dispatch: (id: string) =>
     apiClient.post<MigrationCopyStart>(`${PATH}/${encodeURIComponent(id)}/dispatch`),
   checkpoint: (id: string, signal?: AbortSignal) =>

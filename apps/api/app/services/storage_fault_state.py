@@ -7,10 +7,20 @@ import logging
 import uuid
 from dataclasses import dataclass
 
+from datetime import timezone
+
 from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+)
 from app.services import storage_access
 from app.services.storage_fault_audit import append_observation
 
@@ -31,9 +41,12 @@ _RECORD = text(
     ":sequence, :seal, :location_id, :source_id, :operation, :node_id, "
     ":scopes, :evidence, :failure_category)"
 ).bindparams(bindparam("scopes", type_=JSONB), bindparam("evidence", type_=JSONB))
+_FAULT_ORDER = (CursorSortField("last_failed_at", "desc"),)
 _PAGE = text(
-    "SELECT * FROM yoao_assets_v1.storage_fault_page("
-    ":actor_id, :location_id, :state, :limit, :offset)"
+    "SELECT * FROM yoao_assets_v1.storage_fault_page_cursor("
+    "CAST(:actor_id AS uuid), CAST(:location_id AS uuid), CAST(:state AS text), "
+    "CAST(:limit AS integer), CAST(:after_last_failed_at AS timestamptz), "
+    "CAST(:after_id AS uuid), CAST(:include_total AS boolean))"
 )
 _VISIBLE_LOCATION = text(
     "SELECT yoao_assets_v1.storage_fault_location_visible(:actor_id, :location_id)"
@@ -371,9 +384,28 @@ async def require_visible_location(db, location_id, actor_id):
         raise HTTPException(404, "Storage location not found")
 
 
-async def visible_page(db, location_id, actor, *, state, limit, offset):
+async def visible_page(
+    db, location_id, actor, *, state, limit, cursor=None, include_total=None
+):
     if db.autoflush:
         await db.flush()
+    after_last_failed_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_FAULT_ORDER)
+            ts = parse_cursor_datetime(
+                decoded.values.get("last_failed_at"), field_name="last_failed_at"
+            )
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            after_last_failed_at = ts.astimezone(timezone.utc)
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+    want_total = (cursor is None) if include_total is None else include_total
     page = (
         await db.execute(
             _PAGE,
@@ -382,7 +414,9 @@ async def visible_page(db, location_id, actor, *, state, limit, offset):
                 "location_id": location_id,
                 "state": state,
                 "limit": limit,
-                "offset": offset,
+                "after_last_failed_at": after_last_failed_at,
+                "after_id": after_id,
+                "include_total": want_total,
             },
         )
     ).one_or_none()
@@ -397,9 +431,24 @@ async def visible_page(db, location_id, actor, *, state, limit, offset):
             else "dataset_admin"
         )
         item["responsible_user_id"] = None
+    next_cursor = (
+        encode_cursor(
+            order=_FAULT_ORDER,
+            values={"last_failed_at": page.items[-1]["last_failed_at"]},
+            tie_id=page.items[-1]["id"],
+        )
+        if page.has_more and page.items
+        else None
+    )
     return {
         "items": page.items,
-        "total": sum(counts.values()) if state == "all" else counts[state],
+        "next_cursor": next_cursor,
+        "has_more": page.has_more,
+        "total": (
+            (sum(counts.values()) if state == "all" else counts[state])
+            if want_total
+            else None
+        ),
         "counts": counts,
         "observation_only": True,
     }

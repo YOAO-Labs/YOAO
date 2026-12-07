@@ -68,8 +68,7 @@ function result(): ManagedOriginalRetentionState {
     },
     holds: [],
     total_holds: 0,
-    limit: 20,
-    offset: 0,
+    next_cursor: null,
     has_more: false,
     coverage: "declared_requirements_only",
     execution_permission: false,
@@ -156,7 +155,7 @@ it("loads bounded history only on disclosure and does not describe empty declara
   expect(api.get).not.toHaveBeenCalled();
   await expand();
   expect(api.get).toHaveBeenCalledWith(
-    `/storage/managed-original-retirements/${id}/retention?limit=20&offset=0`,
+    `/storage/managed-original-retirements/${id}/retention?limit=20`,
     { signal: expect.any(AbortSignal) },
   );
   expect(screen.getByText(/未登记备份或迁移的覆盖仍未知/)).toBeInTheDocument();
@@ -437,17 +436,31 @@ it("prevents confirmation of an expired preview", async () => {
   expect(within(dialog).getByText(/预览已过期/)).toBeInTheDocument();
 });
 
-it("uses real bounded history pagination instead of downloading all declarations", async () => {
+it("uses real bounded cursor pagination without resetting an active retention edit", async () => {
+  state.holds = [hold()];
   state.total_holds = 21;
+  state.next_cursor = "hold-cur-2";
   state.has_more = true;
+  const nextPage = clone(state);
+  nextPage.holds = [
+    hold({
+      id: "55555555-5555-4555-8555-555555555555",
+      reference_code: "backup-page-2",
+    }),
+  ];
+  nextPage.next_cursor = null;
+  nextPage.has_more = false;
+  api.get.mockResolvedValueOnce(clone(state)).mockResolvedValueOnce(nextPage);
   mount();
   await expand();
-  const pager = screen.getByRole("navigation", { name: "原件保留要求历史分页" });
-  fireEvent.click(within(pager).getByRole("button", { name: "下一页" }));
-  await waitFor(() =>
-    expect(api.get).toHaveBeenLastCalledWith(
-      expect.stringContaining("limit=20&offset=20"),
-      expect.anything(),
-    ),
+  policy();
+  fireEvent.click(screen.getByRole("button", { name: "加载更多保留要求" }));
+  await screen.findByText("备份保留 · backup-page-2");
+  expect(api.get).toHaveBeenLastCalledWith(
+    expect.stringContaining("limit=20&cursor=hold-cur-2"),
+    expect.anything(),
+  );
+  expect(screen.getByRole("textbox", { name: /^变更原因/ })).toHaveValue(
+    "An explicit reviewed retention decision",
   );
 });

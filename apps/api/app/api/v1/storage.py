@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -8,10 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from yoao_assets_media.contract import (
-    FailuresRequest,
+    FailuresCursorRequest,
     MediaFailure,
     RetryRequest as MediaRetryRequest,
     RetrySpec,
+)
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
 )
 
 from app.deps import (
@@ -119,11 +127,14 @@ class VideoAssetFailureItem(BaseModel):
     format: str | None = None
 
 
+_VIDEO_FAILURE_ORDER = (CursorSortField("updated_at", "desc", nulls_last=True),)
+
+
 class VideoAssetFailuresResponse(BaseModel):
     items: list[VideoAssetFailureItem]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class VideoAssetRetryRequest(BaseModel):
@@ -145,26 +156,59 @@ class VideoAssetRetryResponse(BaseModel):
 @router.get("/video-assets/failures", response_model=VideoAssetFailuresResponse)
 async def list_video_asset_failures(
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(require_roles(*_MEDIA_MANAGERS)),
 ):
+    after_updated_at: datetime | None = None
+    after_asset_key: str | None = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_VIDEO_FAILURE_ORDER)
+            raw_updated_at = decoded.values.get("updated_at")
+            if raw_updated_at is not None:
+                parsed = parse_cursor_datetime(raw_updated_at, field_name="updated_at")
+                if parsed.utcoffset() is None:
+                    raise InvalidCursorError("cursor datetime missing timezone")
+                after_updated_at = parsed.astimezone(timezone.utc)
+            after_asset_key = decoded.tie_id
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+    want_total = (cursor is None) if include_total is None else include_total
     try:
         async with media_gateway(db) as gateway:
             page = await gateway.call(
-                "read_video_failures",
-                FailuresRequest(actor_id=current_user.id, limit=limit, offset=offset),
+                "read_video_failures_cursor",
+                FailuresCursorRequest(
+                    actor_id=current_user.id,
+                    limit=limit,
+                    after_updated_at=after_updated_at,
+                    after_asset_key=after_asset_key,
+                    include_total=want_total,
+                ),
             )
     except MediaFailure as exc:
         raise media_http_error(exc) from None
+    items = [
+        VideoAssetFailureItem.model_validate(item.model_dump()) for item in page.items
+    ]
+    next_cursor = (
+        encode_cursor(
+            order=_VIDEO_FAILURE_ORDER,
+            values={"updated_at": items[-1].updated_at},
+            tie_id=items[-1].asset_key,
+        )
+        if page.has_more and items
+        else None
+    )
     return VideoAssetFailuresResponse(
-        items=[
-            VideoAssetFailureItem.model_validate(item.model_dump())
-            for item in page.items
-        ],
+        items=items,
+        next_cursor=next_cursor,
+        has_more=page.has_more,
         total=page.total,
-        limit=page.limit,
-        offset=page.offset,
     )
 
 

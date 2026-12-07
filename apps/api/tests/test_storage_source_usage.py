@@ -206,8 +206,12 @@ async def test_two_datasets_share_one_file_with_one_sql_and_no_source_io(
     first = (
         await httpx_client.get(url + "?limit=1", headers=headers(super_admin))
     ).json()
+    assert first["has_more"] is True and first["next_cursor"]
     second = (
-        await httpx_client.get(url + "?limit=1&offset=1", headers=headers(super_admin))
+        await httpx_client.get(
+            url + f"?limit=1&cursor={first['next_cursor']}",
+            headers=headers(super_admin),
+        )
     ).json()
     assert first["items"][0]["source_id"] != second["items"][0]["source_id"]
     for key in (

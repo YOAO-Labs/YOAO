@@ -10,6 +10,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+)
 from app.schemas.managed_original_retention import (
     ManagedOriginalRetentionPreview,
     ManagedOriginalRetentionState,
@@ -27,12 +35,24 @@ AUDIENCE = "managed-original-retention-change"
 PREVIEW_TTL = timedelta(minutes=5)
 
 _CONFIGURATION = text("SELECT yoao_assets_v1.legacy_original_registry_snapshot()")
+_RETENTION_HOLD_ORDER = (
+    CursorSortField("active", "desc"),
+    CursorSortField("created_at", "desc"),
+)
 _OBSERVATION = text("""
 SELECT measured_at, anchor, configuration, peer_fingerprint, hold_fingerprint,
     before_state AS before, after_state AS after, total_holds, history, selected_hold, duplicate_reference
 FROM yoao_assets_v1.observe_original_retention(
     :retirement_id, :platform_id, :action, :retain_until, :hold_id, :hold_kind,
     :reference_code, :limit, :offset
+)
+""")
+_OBSERVATION_CURSOR = text("""
+SELECT measured_at, anchor, configuration, peer_fingerprint, hold_fingerprint,
+    before_state AS before, after_state AS after, total_holds, history, has_more
+FROM yoao_assets_v1.observe_original_retention_cursor(
+    CAST(:retirement_id AS uuid), CAST(:platform_id AS uuid), CAST(:limit AS integer),
+    CAST(:after_active AS boolean), CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid)
 )
 """)
 
@@ -94,6 +114,38 @@ async def _observe(db, retirement_id, payload=None, *, limit=20, offset=0):
     return row
 
 
+async def _observe_cursor(
+    db,
+    retirement_id,
+    *,
+    limit=20,
+    after_active=None,
+    after_created_at=None,
+    after_id=None,
+):
+    with db.no_autoflush:
+        row = (
+            (
+                await db.execute(
+                    _OBSERVATION_CURSOR,
+                    {
+                        "retirement_id": retirement_id,
+                        "platform_id": LEGACY_LOCATION_ID,
+                        "limit": limit,
+                        "after_active": after_active,
+                        "after_created_at": after_created_at,
+                        "after_id": after_id,
+                    },
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+    if row is None:
+        raise HTTPException(404, "Retirement assertion not found")
+    return row
+
+
 async def _recheck(db, actor, api_key_id, proof, configured, configuration):
     current, current_proof = await _authority(db, actor, api_key_id)
     if proof != current_proof:
@@ -104,27 +156,68 @@ async def _recheck(db, actor, api_key_id, proof, configured, configuration):
     return current
 
 
-def _state(row, limit, offset):
+def _state(row):
+    holds = row["history"]
+    has_more = bool(row["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_RETENTION_HOLD_ORDER,
+            values={
+                "active": holds[-1]["released_at"] is None,
+                "created_at": holds[-1]["created_at"],
+            },
+            tie_id=holds[-1]["id"],
+        )
+        if has_more and holds
+        else None
+    )
     return ManagedOriginalRetentionState(
         retirement_id=row["anchor"]["id"],
         policy_revision=row["anchor"]["policy_revision"],
         measured_at=row["measured_at"],
         summary=row["before"],
-        holds=row["history"],
+        holds=holds,
         total_holds=row["total_holds"],
-        limit=limit,
-        offset=offset,
-        has_more=offset + len(row["history"]) < row["total_holds"],
+        next_cursor=next_cursor,
+        has_more=has_more,
     )
 
 
-async def state(db, retirement_id, actor, *, api_key_id=None, limit=20, offset=0):
+async def state(db, retirement_id, actor, *, api_key_id=None, limit=20, cursor=None):
+    after_active = None
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_RETENTION_HOLD_ORDER)
+            raw_active = decoded.values.get("active")
+            if not isinstance(raw_active, bool):
+                raise InvalidCursorError("cursor missing active boolean")
+            ts = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            after_active = raw_active
+            after_created_at = ts.astimezone(timezone.utc)
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
     with db.no_autoflush:
         actor, proof = await _authority(db, actor, api_key_id)
         configured = configured_identity()
-        row = await _observe(db, retirement_id, limit=limit, offset=offset)
+        row = await _observe_cursor(
+            db,
+            retirement_id,
+            limit=limit,
+            after_active=after_active,
+            after_created_at=after_created_at,
+            after_id=after_id,
+        )
         await _recheck(db, actor, api_key_id, proof, configured, row["configuration"])
-    return _state(row, limit, offset)
+    return _state(row)
 
 
 def _validate_candidate(row, payload, *, applying=False):

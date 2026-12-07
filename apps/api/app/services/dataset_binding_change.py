@@ -34,8 +34,10 @@ def binding_facts(binding):
     }
 
 
-async def candidates(db, *, limit, offset):
-    return await registry.binding_candidates_page(db, limit=limit, offset=offset)
+async def candidates(db, *, limit, cursor=None, include_total=None):
+    return await registry.binding_candidates_page(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 async def history(db):

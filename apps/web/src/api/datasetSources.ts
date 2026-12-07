@@ -59,15 +59,38 @@ export const datasetSourcesApi = {
     apiClient.post<SourceSyncScheduleOut>(`/dataset-sources/${id}/sync-schedule/continue`, payload),
   locations: (signal?: AbortSignal) =>
     apiClient.get<StorageLocationList>("/storage-locations?limit=200", { signal }),
-  locationPage: (offset: number, signal?: AbortSignal, limit = 20) =>
-    apiClient.get<StorageLocationList>(`/storage-locations?limit=${limit}&offset=${offset}`, {
+  locationPage: (cursor?: string, signal?: AbortSignal, limit = 20, includeTotal?: boolean) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<StorageLocationList>(`/storage-locations?${query}`, {
       signal,
-    }),
-  sourceSummary: (id: string, offset: number, jobsOffset: number, signal?: AbortSignal) =>
-    apiClient.get<StorageSourceSummary>(
-      `/storage-locations/${id}/source-summary?limit=20&offset=${offset}&jobs_limit=20&jobs_offset=${jobsOffset}`,
-      { signal },
-    ),
+    });
+  },
+  sourceSummary: (
+    id: string,
+    options: {
+      cursor?: string;
+      jobsCursor?: string;
+      limit?: number;
+      jobsLimit?: number;
+      includeTotal?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({
+      limit: String(options.limit ?? 20),
+      jobs_limit: String(options.jobsLimit ?? 20),
+    });
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.jobsCursor) query.set("jobs_cursor", options.jobsCursor);
+    if (options.includeTotal !== undefined) {
+      query.set("include_total", String(options.includeTotal));
+    }
+    return apiClient.get<StorageSourceSummary>(`/storage-locations/${id}/source-summary?${query}`, {
+      signal,
+    });
+  },
   source: (id: string, signal?: AbortSignal) =>
     apiClient.get<DatasetSourceOut>(`/dataset-sources/${id}`, { signal }),
   scan: (id: string, signal?: AbortSignal) =>

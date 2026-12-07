@@ -25,7 +25,7 @@ vi.mock("@/components/jobs/AsyncJobDetailModal", () => ({ AsyncJobDetailModal: (
 it("opens migration preparation without requesting other tab data or losing URL context", async () => {
   mount("/storage?tab=migration&page=3&page_size=50&returnTo=%2Fdatasets%3Fdataset%3Dd");
   expect(await screen.findByText("尚无迁移清单，建立后可在此查看结果。")).toBeInTheDocument();
-  expect(migration.list).toHaveBeenCalledWith(0, 20, expect.any(AbortSignal));
+  expect(migration.list).toHaveBeenCalledWith(undefined, 20, expect.any(AbortSignal), true);
   expect(api.locationPage).not.toHaveBeenCalled();
   expect(api.location).not.toHaveBeenCalled();
   expect(storage.bindings).not.toHaveBeenCalled();
@@ -248,8 +248,13 @@ beforeEach(() => {
   state.role = "super_admin";
   state.session = "session";
   state.revision = 1;
-  migration.list.mockResolvedValue({ items: [], total: 0 });
-  api.locationPage.mockResolvedValue({ items: [listItem], total: 21 });
+  migration.list.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
+  api.locationPage.mockResolvedValue({
+    items: [listItem],
+    next_cursor: "loc-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.location.mockResolvedValue(location);
   storage.probes.mockResolvedValue([
     {
@@ -305,13 +310,14 @@ it("loads exact URL detail, separates disabled state from expired node health an
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByTestId("url")).not.toHaveTextContent("location=");
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "存储位置分页" })).getByRole("button", {
-      name: "下一页",
-    }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "加载更多存储位置" }));
   await waitFor(() =>
-    expect(api.locationPage).toHaveBeenLastCalledWith(20, expect.any(AbortSignal), 20),
+    expect(api.locationPage).toHaveBeenLastCalledWith(
+      "loc-cur-2",
+      expect.any(AbortSignal),
+      20,
+      false,
+    ),
   );
 });
 it("shows all nine purposes, keeps shared buckets separate and identifies missing/mismatched bindings", async () => {
@@ -360,7 +366,12 @@ it("offers only the controlled avatar action and refreshes mapping, locations an
     config_revision: 2,
   };
   storage.bindings.mockResolvedValue([binding, { ...binding, purpose: "datasets" }]);
-  storage.avatarBindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.avatarBindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   storage.previewAvatarBinding.mockResolvedValue({
     purpose: "avatars",
     previous: binding,
@@ -482,12 +493,14 @@ it("does not publish a previous session's late list summaries into the new sessi
   api.locationPage.mockImplementationOnce(() => new Promise((done) => (resolve = done)));
   const view = mount("/storage");
   await waitFor(() => expect(api.locationPage).toHaveBeenCalledTimes(1));
-  api.locationPage.mockResolvedValue({ items: [], total: 0 });
+  api.locationPage.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
   state.session = "new-list-session";
   state.revision++;
   view.refresh();
   await screen.findByText("暂无获授权的存储位置。");
-  await act(async () => resolve({ items: [listItem], total: 1 }));
+  await act(async () =>
+    resolve({ items: [listItem], next_cursor: null, has_more: false, total: 1 }),
+  );
   expect(screen.queryByText("Company archive")).not.toBeInTheDocument();
   expect(screen.queryByText("226 B")).not.toBeInTheDocument();
 });
@@ -604,7 +617,12 @@ it("exposes export switching only for the reviewed export policy", async () => {
     binding,
     { ...binding, purpose: "training", change_policy: "legacy_mapping_locked" },
   ]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换导出位置" });
   expect(
@@ -612,7 +630,13 @@ it("exposes export switching only for the reviewed export policy", async () => {
   ).not.toBeInTheDocument();
   fireEvent.click(button);
   await screen.findByRole("option", { name: target.name });
-  expect(storage.bindingCandidates).toHaveBeenCalledWith("export", 0, expect.any(AbortSignal), 20);
+  expect(storage.bindingCandidates).toHaveBeenCalledWith(
+    "export",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });
 
@@ -642,7 +666,12 @@ it("opens reviewed import switching while the other four storage purposes stay l
       change_policy: "legacy_mapping_locked",
     })),
   ]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换导入暂存位置" });
   for (const name of [/标注文件/, /托管数据集/, /派生媒体缓存/, /冻结训练数据/]) {
@@ -650,7 +679,13 @@ it("opens reviewed import switching while the other four storage purposes stay l
   }
   fireEvent.click(button);
   await screen.findByRole("option", { name: target.name });
-  expect(storage.bindingCandidates).toHaveBeenCalledWith("import", 0, expect.any(AbortSignal), 20);
+  expect(storage.bindingCandidates).toHaveBeenCalledWith(
+    "import",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });
 
@@ -700,7 +735,12 @@ it("opens the reviewed datasets policy and leaves the remaining three purposes l
       change_policy: "legacy_mapping_locked",
     })),
   ]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换数据集原件位置" });
   for (const name of [/标注文件/, /派生媒体缓存/, /冻结训练数据/]) {
@@ -710,9 +750,10 @@ it("opens the reviewed datasets policy and leaves the remaining three purposes l
   await screen.findByRole("option", { name: target.name });
   expect(storage.bindingCandidates).toHaveBeenCalledWith(
     "datasets",
-    0,
+    undefined,
     expect.any(AbortSignal),
     20,
+    true,
   );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });
@@ -766,7 +807,12 @@ it("opens reviewed media-cache switching while annotations and training stay loc
       change_policy: "legacy_mapping_locked",
     })),
   ]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换媒体缓存位置" });
   for (const name of [/标注文件/, /冻结训练数据/]) {
@@ -776,9 +822,10 @@ it("opens reviewed media-cache switching while annotations and training stay loc
   await screen.findByRole("option", { name: target.name });
   expect(storage.bindingCandidates).toHaveBeenCalledWith(
     "media-cache",
-    0,
+    undefined,
     expect.any(AbortSignal),
     20,
+    true,
   );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });
@@ -831,7 +878,12 @@ it("opens reviewed annotations switching while training stays locked", async () 
       change_policy: "legacy_mapping_locked",
     })),
   ]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换标注文件位置" });
   for (const name of [/冻结训练数据/]) {
@@ -841,9 +893,10 @@ it("opens reviewed annotations switching while training stays locked", async () 
   await screen.findByRole("option", { name: target.name });
   expect(storage.bindingCandidates).toHaveBeenCalledWith(
     "annotations",
-    0,
+    undefined,
     expect.any(AbortSignal),
     20,
+    true,
   );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });
@@ -889,16 +942,22 @@ it("opens reviewed training switching with its dedicated policy", async () => {
     config_revision: 2,
   };
   storage.bindings.mockResolvedValue([binding]);
-  storage.bindingCandidates.mockResolvedValue({ items: [target], total: 1 });
+  storage.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   mount("/storage?tab=bindings");
   const button = await screen.findByRole("button", { name: "切换训练文件位置" });
   fireEvent.click(button);
   await screen.findByRole("option", { name: target.name });
   expect(storage.bindingCandidates).toHaveBeenCalledWith(
     "training",
-    0,
+    undefined,
     expect.any(AbortSignal),
     20,
+    true,
   );
   expect(storage.avatarBindingCandidates).not.toHaveBeenCalled();
 });

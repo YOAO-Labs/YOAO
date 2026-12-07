@@ -66,6 +66,12 @@ class ManagedOriginalReclaimAttempt(Base):
         ),
         Index("ix_reclaim_history", "retirement_id", "requested_at", "id"),
         Index(
+            "ix_reclaim_retirement_requested_id_desc",
+            "retirement_id",
+            text("requested_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
             "uq_reclaim_active_creation",
             "creation_id",
             unique=True,

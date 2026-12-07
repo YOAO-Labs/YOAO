@@ -272,13 +272,13 @@ async def test_candidates_are_paginated_and_only_global_s3(
     connection.scope = "owner"
     await db.commit()
     result = await httpx_client.get(
-        BASE + "/candidates?limit=1&offset=0", headers=headers(super_admin)
+        BASE + "/candidates?limit=1", headers=headers(super_admin)
     )
     assert result.status_code == 200
     base_total = result.json()["total"]
     assert base_total >= 1 and len(result.json()["items"]) == 1
     owner_all = await httpx_client.get(
-        f"{BASE}/candidates?limit={base_total + 5}&offset=0",
+        f"{BASE}/candidates?limit={base_total + 5}",
         headers=headers(super_admin),
     )
     owner_ids = {item["location_id"] for item in owner_all.json()["items"]}
@@ -286,13 +286,26 @@ async def test_candidates_are_paginated_and_only_global_s3(
     assert str(target.id) not in owner_ids
     connection.scope = "global"
     await db.commit()
+    first = (
+        await httpx_client.get(
+            f"{BASE}/candidates?limit={base_total}", headers=headers(super_admin)
+        )
+    ).json()
+    assert (
+        first["total"] == base_total + 1
+        and first["has_more"] is True
+        and first["next_cursor"]
+    )
     second = await httpx_client.get(
-        f"{BASE}/candidates?limit=1&offset={base_total}", headers=headers(super_admin)
+        BASE + "/candidates",
+        params={"limit": 1, "cursor": first["next_cursor"], "include_total": "true"},
+        headers=headers(super_admin),
     )
     assert second.status_code == 200
     assert second.json()["total"] == base_total + 1 and len(second.json()["items"]) == 1
+    assert second.json()["has_more"] is False and second.json()["next_cursor"] is None
     global_all = await httpx_client.get(
-        f"{BASE}/candidates?limit={base_total + 5}&offset=0",
+        f"{BASE}/candidates?limit={base_total + 5}",
         headers=headers(super_admin),
     )
     assert str(target.id) in {

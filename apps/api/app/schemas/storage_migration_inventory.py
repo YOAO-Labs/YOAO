@@ -87,6 +87,6 @@ class StorageMigrationInventoryStart(BaseModel):
 
 class StorageMigrationInventoryHistory(BaseModel):
     items: list[StorageMigrationInventoryItem]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

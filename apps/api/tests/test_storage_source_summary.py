@@ -98,15 +98,33 @@ async def test_summary_scopes_counts_and_jobs_across_source_pages(
         key in str(result)
         for key in ["config_revision", "root_handle", "key_proof", "payload"]
     )
+    first_batch = (
+        await httpx_client.get(
+            url + "?limit=21&jobs_limit=1",
+            headers=headers(project_admin),
+        )
+    ).json()
+    assert len(first_batch["items"]) == 21 and first_batch["has_more"] is True
+    assert first_batch["next_cursor"] and first_batch["jobs"]["next_cursor"]
     page = (
         await httpx_client.get(
-            url + "?limit=1&offset=21&jobs_limit=1&jobs_offset=1",
+            url,
+            params={
+                "limit": 1,
+                "cursor": first_batch["next_cursor"],
+                "jobs_limit": 1,
+                "jobs_cursor": first_batch["jobs"]["next_cursor"],
+                "include_total": "true",
+            },
             headers=headers(project_admin),
         )
     ).json()
     assert page["items"][0]["source_id"] == str(source.id)
     assert page["items"][0]["unregistered_at"] and not page["items"][0]["enabled"]
+    assert page["has_more"] is False and page["next_cursor"] is None
     assert len(page["jobs"]["items"]) == 1 and page["jobs"]["total"] == 2
+    assert page["jobs"]["items"][0]["id"] != first_batch["jobs"]["items"][0]["id"]
+    assert page["jobs"]["has_more"] is False and page["jobs"]["next_cursor"] is None
     assert (await httpx_client.get(url, headers=headers(super_admin))).json()[
         "total"
     ] == 23
@@ -236,12 +254,15 @@ async def test_scan_filters_find_complete_and_resumed_active_outside_latest_page
         await httpx_client.get(url + "?active_only=true", headers=headers(super_admin))
     ).json()
     assert active["total"] == 1 and active["items"][0]["id"] == str(original.id)
+    assert first["has_more"] is True and first["next_cursor"]
     second = (
         await httpx_client.get(
-            url + "?limit=20&offset=20", headers=headers(super_admin)
+            url,
+            params={"limit": 20, "cursor": first["next_cursor"]},
+            headers=headers(super_admin),
         )
     ).json()
-    assert len(second["items"]) == 7
+    assert len(second["items"]) == 7 and second["has_more"] is False
 
 
 async def test_active_registration_is_source_scoped_even_after_a_newer_scan(

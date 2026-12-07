@@ -192,11 +192,12 @@ async def test_global_preview_is_read_only_bounded_and_reports_assertion_units(
         storage_service.client.meta.endpoint_url,
     ):
         assert private not in encoded
-    other = await planner.preview(db, retirement_admin, limit=1, offset=1)
+    assert result.next_cursor
+    other = await planner.preview(
+        db, retirement_admin, limit=1, cursor=result.next_cursor
+    )
     assert other.counts == result.counts and other.items[0].id != result.items[0].id
-    assert not other.has_more
-    empty = await planner.preview(db, retirement_admin, offset=10)
-    assert empty.items == [] and empty.counts.total_assertions == 2
+    assert not other.has_more and other.next_cursor is None
 
 
 @pytest.mark.parametrize(
@@ -228,7 +229,10 @@ async def test_any_indefinite_peer_protects_complete_group_across_identity_gaps(
     assert row.peer_assertions == 2 and not row.policy_candidate
     assert "related_indefinite_retention" in row.blockers
     assert "indefinite_retention" not in row.blockers
-    second = (await planner.preview(db, retirement_admin, offset=1)).items[0]
+    assert result.next_cursor
+    second = (
+        await planner.preview(db, retirement_admin, cursor=result.next_cursor)
+    ).items[0]
     assert second.id == peer.id and "indefinite_retention" in second.blockers
 
 
@@ -390,7 +394,10 @@ async def test_full_group_counts_before_maximum_page_remain_select_only_and_boun
         row.peer_assertions == 102 and row.declared_backup_holds == 1
         for row in result.items
     )
-    last = await planner.preview(db, retirement_admin, limit=100, offset=100)
+    assert result.next_cursor
+    last = await planner.preview(
+        db, retirement_admin, limit=100, cursor=result.next_cursor
+    )
     assert len(last.items) == 2 and not last.has_more
     assert result.counts == last.counts
     assert not {row.id for row in result.items}.intersection(

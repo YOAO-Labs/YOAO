@@ -50,8 +50,14 @@ const rates = (): StorageObservationRates => ({
   original_read: { success_count: 7, failure_count: 1, total_count: 8, failure_rate: 0.125 },
   preview_generate: { success_count: 1, failure_count: 3, total_count: 4, failure_rate: 0.75 },
 });
-const page = (items = [fault], total = items.length) => ({
+const page = (
+  items = [fault],
+  total: number | null = items.length,
+  nextCursor: string | null = null,
+) => ({
   items,
+  next_cursor: nextCursor,
+  has_more: !!nextCursor,
   total,
   counts: { active: 1, recovered: 2 },
   observation_only: true,
@@ -90,24 +96,48 @@ it("shows retained failure count, scope and responsible role without claiming li
   expect(screen.getByText(/处理方：平台管理员/)).toHaveTextContent("未指定个人");
   expect(screen.getByText(/没有记录不代表实时健康/)).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "未恢复", checked: true })).toBeInTheDocument();
-  expect(api.faults).toHaveBeenCalledWith("location", "active", 0, expect.any(AbortSignal));
+  expect(api.faults).toHaveBeenCalledWith(
+    "location",
+    "active",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
 });
 
-it("pages the selected status and resets pagination when the status changes", async () => {
-  api.faults.mockResolvedValue(page([fault], 21));
+it("pages the selected status with cursors and resets when the status changes", async () => {
+  api.faults
+    .mockResolvedValueOnce(page([fault], 21, "fault-cur-2"))
+    .mockResolvedValueOnce(
+      page([{ ...fault, id: "fault-2", source_name: "二页来源" }], null, null),
+    );
   mount();
   await screen.findByText("根目录不可用");
-  fireEvent.click(screen.getByRole("button", { name: "下一页故障" }));
-  await waitFor(() =>
-    expect(api.faults).toHaveBeenCalledWith("location", "active", 20, expect.any(AbortSignal)),
+  fireEvent.click(screen.getByRole("button", { name: "加载更多故障" }));
+  await screen.findByText("二页来源 · 原件读取");
+  expect(api.faults).toHaveBeenCalledWith(
+    "location",
+    "active",
+    "fault-cur-2",
+    expect.any(AbortSignal),
+    20,
+    false,
   );
   const recovered = { ...fault, state: "recovered" as const, recovered_at: "2026-10-25T01:02:00Z" };
   api.faults.mockResolvedValue(page([recovered]));
   fireEvent.click(screen.getByRole("radio", { name: "已恢复" }));
   await screen.findByText("恢复观测");
-  expect(api.faults).toHaveBeenLastCalledWith("location", "recovered", 0, expect.any(AbortSignal));
+  expect(api.faults).toHaveBeenLastCalledWith(
+    "location",
+    "recovered",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(screen.getByText("未恢复 1 · 已恢复 2")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "上一页故障" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "加载更多故障" })).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "原图不可读率" })).toHaveTextContent("12.5%");
   expect(screen.getByRole("group", { name: "预览失败率" })).toHaveTextContent(
     "成功 1 · 失败 3 · 分母 4",

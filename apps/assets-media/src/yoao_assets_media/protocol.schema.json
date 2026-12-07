@@ -2463,6 +2463,92 @@
       "title": "FailurePage",
       "type": "object"
     },
+    "FailuresCursorRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "actor_id": {
+          "format": "uuid",
+          "title": "Actor Id",
+          "type": "string"
+        },
+        "limit": {
+          "default": 50,
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "after_updated_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Updated At"
+        },
+        "after_asset_key": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Asset Key"
+        },
+        "include_total": {
+          "default": false,
+          "title": "Include Total",
+          "type": "boolean"
+        }
+      },
+      "required": ["actor_id"],
+      "title": "FailuresCursorRequest",
+      "type": "object"
+    },
+    "FailureCursorPage": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FailureItem"
+          },
+          "maxItems": 200,
+          "title": "Items",
+          "type": "array"
+        },
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        }
+      },
+      "required": ["items", "has_more"],
+      "title": "FailureCursorPage",
+      "type": "object"
+    },
     "RetrySpec": {
       "additionalProperties": false,
       "properties": {
@@ -4020,6 +4106,13 @@
       "arguments": ["actor_id", "limit", "offset"],
       "request": "FailuresRequest",
       "result": "FailurePage",
+      "role": "control"
+    },
+    "read_video_failures_cursor": {
+      "signature": "yoao_assets_v1.read_video_failures_cursor(uuid,integer,timestamptz,text,boolean)",
+      "arguments": ["actor_id", "limit", "after_updated_at", "after_asset_key", "include_total"],
+      "request": "FailuresCursorRequest",
+      "result": "FailureCursorPage",
       "role": "control"
     },
     "retry_video_media": {

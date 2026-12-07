@@ -37,7 +37,9 @@ class SiteOut(BaseModel):
 
 class SiteList(BaseModel):
     items: list[SiteOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AgentCreate(StrictInput):
@@ -71,7 +73,9 @@ class AgentOut(BaseModel):
 
 class AgentList(BaseModel):
     items: list[AgentOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AgentPairingOut(BaseModel):

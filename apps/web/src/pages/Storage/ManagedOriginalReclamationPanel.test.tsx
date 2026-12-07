@@ -89,8 +89,7 @@ function result(): ManagedOriginalReclamationPreview {
         ],
       },
     ],
-    limit: 20,
-    offset: 0,
+    next_cursor: null,
     has_more: false,
   };
 }
@@ -125,7 +124,7 @@ it("loads only after disclosure and uses read-only paginated HTTP parameters", a
   expand();
   await loaded();
   expect(api.get).toHaveBeenCalledTimes(1);
-  expect(api.get.mock.calls[0][0]).toBe("/storage/managed-original-reclamation?limit=20&offset=0");
+  expect(api.get.mock.calls[0][0]).toBe("/storage/managed-original-reclamation?limit=20");
   expect(api.get.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
   expect(screen.getByText(/大小会重复累计，不代表可释放容量/)).toBeInTheDocument();
   expect(screen.getByText(/单独核对该记录绑定的准确版本是否满足执行条件/)).toBeInTheDocument();
@@ -234,27 +233,26 @@ it.each(["scope", "permission", "capacity"])(
   },
 );
 
-it("requests the next page and resets pagination when page size changes", async () => {
-  const value = result();
-  value.counts.total_assertions = 41;
-  value.has_more = true;
-  api.get.mockResolvedValue(value);
+it("requests the next cursor page and appends loaded records", async () => {
+  const first = result();
+  first.counts.total_assertions = 41;
+  first.next_cursor = "reclaim-cur-2";
+  first.has_more = true;
+  const second = result();
+  second.counts.total_assertions = 41;
+  second.items[0].id = "99999999-9999-4999-8999-999999999999";
+  second.next_cursor = null;
+  second.has_more = false;
+  api.get.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
   mount();
   expand();
   await loaded();
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await waitFor(() =>
-    expect(api.get.mock.calls.some(([path]) => path.endsWith("limit=20&offset=20"))).toBe(true),
+  fireEvent.click(screen.getByRole("button", { name: "加载更多保留记录" }));
+  await screen.findByText("原件记录 99999999");
+  expect(api.get.mock.calls[1][0]).toBe(
+    "/storage/managed-original-reclamation?limit=20&cursor=reclaim-cur-2",
   );
-  await waitFor(() =>
-    expect(screen.getByRole("combobox", { name: "每页托管原件保留记录数" })).not.toBeDisabled(),
-  );
-  fireEvent.change(screen.getByRole("combobox", { name: "每页托管原件保留记录数" }), {
-    target: { value: "50" },
-  });
-  await waitFor(() =>
-    expect(api.get.mock.calls.some(([path]) => path.endsWith("limit=50&offset=0"))).toBe(true),
-  );
+  expect(screen.getByText("原件记录 11111111")).toBeInTheDocument();
 });
 
 it("retires the old session, including a late response", async () => {

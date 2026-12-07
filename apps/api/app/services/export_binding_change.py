@@ -34,19 +34,10 @@ def binding_facts(binding):
     }
 
 
-async def candidates(db, *, limit, offset):
-    rows, total = await registry.list_binding_candidates(db, limit=limit, offset=offset)
-    return {
-        "items": [
-            {
-                "location_id": row["id"],
-                "name": row["display_name"],
-                "config_revision": row["config_revision"],
-            }
-            for row in rows
-        ],
-        "total": total,
-    }
+async def candidates(db, *, limit, cursor=None, include_total=None):
+    return await registry.binding_candidates_page(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 async def history(db):

@@ -127,6 +127,5 @@ class ManagedOriginalReclamationPreview(BaseModel):
     counts: ManagedOriginalReclamationCounts
     reclaimable_bytes: None = None
     items: list[ManagedOriginalReclamationItem]
-    limit: int
-    offset: int
-    has_more: bool
+    next_cursor: str | None = None
+    has_more: bool = False

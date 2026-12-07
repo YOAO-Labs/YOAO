@@ -80,8 +80,7 @@ function state(): ManagedOriginalReclaimHistory {
     timeout_seconds: 60,
     items: [],
     total: 0,
-    limit: 20,
-    offset: 0,
+    next_cursor: null,
     has_more: false,
   };
 }
@@ -173,7 +172,7 @@ it("loads bounded history only after disclosure without probing or starting a re
   expect(api.get).not.toHaveBeenCalled();
   await expand();
   expect(api.get).toHaveBeenCalledWith(
-    `/storage/managed-original-retirements/${id}/reclaims?limit=20&offset=0`,
+    `/storage/managed-original-retirements/${id}/reclaims?limit=20&include_total=true`,
     { signal: expect.any(AbortSignal) },
   );
   expect(api.post).not.toHaveBeenCalled();
@@ -426,26 +425,26 @@ it.each(["status", "size"])(
   },
 );
 
-it("uses bounded history pagination and resets on page size changes", async () => {
+it("uses bounded cursor history pagination and accepts null total on continuation pages", async () => {
+  history.items = [item()];
   history.total = 41;
+  history.next_cursor = "reclaim-cur-2";
   history.has_more = true;
+  const page2 = clone(history);
+  page2.items = [item({ id: otherId })];
+  page2.total = null;
+  page2.next_cursor = null;
+  page2.has_more = false;
+  api.get.mockResolvedValueOnce(clone(history)).mockResolvedValueOnce(page2);
   mount();
   await expand();
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await waitFor(() =>
-    expect(api.get).toHaveBeenCalledWith(
-      expect.stringContaining("limit=20&offset=20"),
-      expect.anything(),
-    ),
+  fireEvent.click(screen.getByRole("button", { name: "加载更多回收记录" }));
+  await screen.findByText(/任务 22222222/);
+  expect(api.get).toHaveBeenCalledWith(
+    expect.stringContaining("limit=20&cursor=reclaim-cur-2&include_total=false"),
+    expect.anything(),
   );
-  await waitFor(() => expect(screen.getByRole("combobox")).not.toBeDisabled());
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "50" } });
-  await waitFor(() =>
-    expect(api.get).toHaveBeenCalledWith(
-      expect.stringContaining("limit=50&offset=0"),
-      expect.anything(),
-    ),
-  );
+  expect(screen.getByText(/任务 33333333/)).toBeInTheDocument();
 });
 
 it.each(["record", "session", "policy"])(

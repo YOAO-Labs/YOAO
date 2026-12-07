@@ -5,10 +5,13 @@ vi.mock("./client", () => ({ apiClient: client }));
 beforeEach(() => vi.clearAllMocks());
 it("reads bounded history and encoded details with cancellation signals", async () => {
   const signal = new AbortController().signal;
-  await storageMigrationWindowsApi.list(40, 20, signal);
-  expect(client.get).toHaveBeenCalledWith("/storage/migration-windows?limit=20&offset=40", {
-    signal,
-  });
+  await storageMigrationWindowsApi.list("cur-win", 20, signal, true);
+  expect(client.get).toHaveBeenCalledWith(
+    "/storage/migration-windows?limit=20&cursor=cur-win&include_total=true",
+    {
+      signal,
+    },
+  );
   await storageMigrationWindowsApi.get("window/one", signal);
   expect(client.get).toHaveBeenCalledWith("/storage/migration-windows/window%2Fone", { signal });
 });

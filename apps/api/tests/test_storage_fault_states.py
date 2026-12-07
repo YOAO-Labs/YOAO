@@ -232,7 +232,7 @@ async def test_scope_configuration_changes_are_historical_not_recovery(
     await events.recover(db_session, await token(db_session, world))
     assert (await saved(test_engine, world[4]))[0]["state"] == "active"
     page = await states.visible_page(
-        db_session, world[4].id, world[2], state="active", limit=20, offset=0
+        db_session, world[4].id, world[2], state="active", limit=20, cursor=None
     )
     assert page["items"][0]["scope_status"] == "historical"
 

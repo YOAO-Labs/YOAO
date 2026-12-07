@@ -32,7 +32,7 @@ router = APIRouter()
 async def managed_original_reclamation(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=1_000_000),
+    cursor: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles(PlatformRole.SUPER_ADMIN)),
 ):
@@ -49,7 +49,7 @@ async def managed_original_reclamation(
         actor,
         api_key_id=getattr(request.state, "api_key_id", None),
         limit=limit,
-        offset=offset,
+        cursor=cursor,
     )
 
 
@@ -61,7 +61,7 @@ async def managed_original_retention_state(
     retirement_id: uuid.UUID,
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=1_000_000),
+    cursor: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles(PlatformRole.SUPER_ADMIN)),
 ):
@@ -72,7 +72,7 @@ async def managed_original_retention_state(
         actor,
         api_key_id=getattr(request.state, "api_key_id", None),
         limit=limit,
-        offset=offset,
+        cursor=cursor,
     )
 
 
@@ -129,7 +129,8 @@ async def managed_original_verification_history(
     retirement_id: uuid.UUID,
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=1_000_000),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles(PlatformRole.SUPER_ADMIN)),
 ):
@@ -140,7 +141,8 @@ async def managed_original_verification_history(
         actor,
         api_key_id=getattr(request.state, "api_key_id", None),
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 
@@ -189,7 +191,8 @@ async def managed_original_reclaim_history(
     retirement_id: uuid.UUID,
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=1_000_000),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles(PlatformRole.SUPER_ADMIN)),
 ):
@@ -200,7 +203,8 @@ async def managed_original_reclaim_history(
         actor,
         api_key_id=getattr(request.state, "api_key_id", None),
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 

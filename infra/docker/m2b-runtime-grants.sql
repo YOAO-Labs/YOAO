@@ -1359,6 +1359,20 @@ GRANT EXECUTE ON FUNCTION
     yoao_assets_v1.dataset_quality_result_page_cursor(uuid, uuid, integer, text, text, text, text, uuid, boolean),
     yoao_assets_v1.dataset_quality_review_batch_page_cursor(uuid, uuid, integer, timestamptz, uuid, boolean),
     yoao_assets_v1.dataset_quality_review_member_page_cursor(uuid, uuid, uuid, integer, uuid, boolean),
+    yoao_assets_v1.read_video_failures_cursor(uuid, integer, timestamptz, text, boolean),
+    yoao_assets_v1.storage_fault_page_cursor(uuid, uuid, text, integer, timestamptz, uuid, boolean),
+    yoao_assets_v1.observe_original_reclamation_cursor(uuid, text, text, text, jsonb, integer, timestamptz, uuid),
+    yoao_assets_v1.observe_original_retention_cursor(uuid, uuid, integer, boolean, timestamptz, uuid),
+    yoao_assets_v1.original_verification_history_cursor(uuid, integer, timestamptz, uuid),
+    yoao_assets_v1.reclaim_history_page_cursor(uuid, integer, timestamptz, uuid),
+    yoao_assets_v1.migration_inventory_history_cursor(integer, timestamptz, uuid),
+    yoao_assets_v1.migration_copy_target_candidates_cursor(integer, text, uuid),
+    yoao_assets_v1.migration_copy_target_candidates_count(),
+    yoao_assets_v1.migration_copy_history_cursor(integer, timestamptz, uuid),
+    yoao_assets_v1.migration_copy_history_count(),
+    yoao_assets_v1.migration_copy_failed_objects_cursor(uuid, integer, text),
+    yoao_assets_v1.migration_copy_failed_objects_count(uuid),
+    yoao_assets_v1.migration_window_history_cursor(integer, timestamptz, uuid),
     yoao_assets_v1.finish_directory_registration(uuid, uuid, text, text, text),
     yoao_assets_v1.list_dataset_scans(uuid, uuid, boolean, boolean, integer, integer),
     yoao_assets_v1.lock_dataset_directory_source(uuid),
@@ -1724,6 +1738,7 @@ GRANT USAGE ON SCHEMA yoao_jobs_v1 TO :"platform_runtime";
 GRANT EXECUTE ON FUNCTION
     yoao_jobs_v1.dataset_job_visible(uuid,uuid),
     yoao_jobs_v1.directory_job_page(uuid,uuid,integer,integer),
+    yoao_jobs_v1.directory_job_page_cursor(uuid,uuid,integer,timestamptz,uuid),
     yoao_jobs_v1.directory_job_total(uuid,uuid),
     yoao_jobs_v1.active_storage_writer_job_counts()
     TO :"platform_runtime";

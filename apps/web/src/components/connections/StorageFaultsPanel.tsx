@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { storageApi, type StorageFaultFilter } from "@/api/storage";
 import type {
@@ -10,8 +10,11 @@ import type {
 } from "@/api/generated/types.gen";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import { storageAccessDenied } from "./storageQueryState";
 import { evidenceDate, sourceHref } from "./StorageSourceDiagnostics";
@@ -190,14 +193,41 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
   const actor = useAuthStore((s) => s.user?.id);
   const session = useAuthStore((s) => s.sessionId);
   const [state, setState] = useState<StorageFaultFilter>("active");
-  const [offset, setOffset] = useState(0);
-  const query = useQuery({
-    queryKey: ["storage-faults", actor, session, role, locationId, state, offset],
-    queryFn: ({ signal }) => storageApi.faults(locationId, state, offset, signal),
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const query = useInfiniteQuery({
+    queryKey: ["storage-faults", actor, session, role, locationId, state],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageApi.faults(locationId, state, pageParam, signal, 20, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
   const denied = storageAccessDenied(query.error);
-  const data = denied ? undefined : query.data;
+  const pages = denied ? undefined : query.data?.pages;
+  const firstPage = pages?.[0];
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const list: StorageFaultOut[] = [];
+    for (const page of pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [pages]);
+  const queryError = query.isError && !query.isFetchNextPageError;
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 152,
+    hasNextPage: !!query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey: state,
+    scrollElementRef: scrollRef,
+  });
   return (
     <section aria-label="来源故障观测" className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -209,14 +239,13 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
       <p className="text-xs leading-relaxed text-muted-foreground">
         只读已保存观测，不探测原件。没有记录不代表实时健康；恢复仅证明同一范围曾实际成功。
       </p>
-      {data && <ObservationRates value={data.rates} />}
+      {firstPage && <ObservationRates value={firstPage.rates} />}
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl
           aria-label="故障状态"
           value={state}
           onValueChange={(next) => {
             setState(next as StorageFaultFilter);
-            setOffset(0);
           }}
           className="flex-wrap"
         >
@@ -226,117 +255,120 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
-        {data && (
+        {firstPage && (
           <span className="text-xs text-muted-foreground">
-            未恢复 {data.counts.active} · 已恢复 {data.counts.recovered}
+            未恢复 {firstPage.counts.active} · 已恢复 {firstPage.counts.recovered}
           </span>
         )}
       </div>
       {query.isPending && <p role="status">正在读取故障观测…</p>}
-      {query.isError && (
+      {queryError && (
         <p role="alert" className="text-status-danger">
           {denied
             ? "无权查看此位置的故障观测。"
-            : data
+            : firstPage
               ? "故障观测刷新失败，以下保留上次结果。"
               : "故障观测读取失败，请重试。"}
         </p>
       )}
-      {data && (
+      {firstPage && (
         <>
-          {!data.items.length && (
+          {!items.length ? (
             <p className="text-muted-foreground">
-              {state === "active" ? "暂无未恢复的故障观测。" : "此页暂无匹配的故障观测。"}
+              {state === "active" ? "暂无未恢复的故障观测。" : "暂无匹配的故障观测。"}
             </p>
-          )}
-          <ul className="m-0 list-none divide-y divide-border p-0">
-            {data.items.map((fault) => (
-              <li key={fault.id} className="min-w-0 space-y-2 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-semibold">{CATEGORIES[fault.category]}</h4>
-                  <Badge variant={fault.state === "recovered" ? "success" : "warning"}>
-                    {fault.state === "recovered" ? "已恢复" : "未恢复"}
-                  </Badge>
-                </div>
-                <p className="min-w-0 break-words">
-                  {fault.source_name ?? "来源记录已删除"} · {OPERATIONS[fault.operation]}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {SCOPE_LABELS[fault.scope_status]} · 已接收失败观测 {fault.failure_count} 次
-                </p>
-                <dl className="grid min-w-0 gap-1 text-xs leading-relaxed text-muted-foreground">
-                  <div className="flex flex-wrap gap-x-2">
-                    <dt>首次失败</dt>
-                    <dd>{evidenceDate(fault.first_failed_at)}</dd>
+          ) : (
+            <VirtualListViewport
+              items={items}
+              getItemKey={(fault) => fault.id}
+              estimateSize={152}
+              virtualizeThreshold={20}
+              ariaLabel="来源故障观测列表"
+              className="max-h-[420px]"
+              listClassName="divide-y divide-border"
+              scrollElementRef={scrollRef}
+              sentinelRef={sentinelRef}
+              onVisibleRangeChange={handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={firstPage.total}
+                  hasNextPage={!!query.hasNextPage}
+                  isFetchingNextPage={query.isFetchingNextPage}
+                  isFetchNextPageError={query.isFetchNextPageError}
+                  onRetryNextPage={() => void query.fetchNextPage()}
+                  onLoadMore={() => void query.fetchNextPage()}
+                  loadMoreLabel="加载更多故障"
+                  className="px-0"
+                />
+              }
+            >
+              {(fault) => (
+                <div className="min-w-0 space-y-2 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-semibold">{CATEGORIES[fault.category]}</h4>
+                    <Badge variant={fault.state === "recovered" ? "success" : "warning"}>
+                      {fault.state === "recovered" ? "已恢复" : "未恢复"}
+                    </Badge>
                   </div>
-                  <div className="flex flex-wrap gap-x-2">
-                    <dt>最近失败</dt>
-                    <dd>{evidenceDate(fault.last_failed_at)}</dd>
-                  </div>
-                  {fault.recovered_at && (
+                  <p className="min-w-0 break-words">
+                    {fault.source_name ?? "来源记录已删除"} · {OPERATIONS[fault.operation]}
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {SCOPE_LABELS[fault.scope_status]} · 已接收失败观测 {fault.failure_count} 次
+                  </p>
+                  <dl className="grid min-w-0 gap-1 text-xs leading-relaxed text-muted-foreground">
                     <div className="flex flex-wrap gap-x-2">
-                      <dt>{fault.state === "active" ? "上次恢复观测" : "恢复观测"}</dt>
-                      <dd>{evidenceDate(fault.recovered_at)}</dd>
+                      <dt>首次失败</dt>
+                      <dd>{evidenceDate(fault.first_failed_at)}</dd>
                     </div>
-                  )}
-                </dl>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  处理方：
-                  {fault.responsible_role === "platform_admin" ? "平台管理员" : "数据集管理员"}
-                  {fault.responsible_user_id === null && " · 未指定个人"}
-                </p>
-                <div className="flex flex-wrap items-center gap-3">
-                  {fault.dataset_id && fault.source_id && (
-                    <Link
-                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
-                      to={sourceHref(fault.dataset_id, fault.source_id, returnTo)}
-                    >
-                      查看来源
-                    </Link>
-                  )}
-                  {fault.job_id && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={(event) => onJob(fault.job_id!, event.currentTarget)}
-                    >
-                      故障任务详情
-                    </Button>
-                  )}
-                  {role === "super_admin" && (
-                    <Link
-                      className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
-                      to={`/audit?${new URLSearchParams({ target_type: "storage_location", detail_key: "fault_id", detail_value: fault.id })}`}
-                    >
-                      查看故障转换记录
-                    </Link>
-                  )}
+                    <div className="flex flex-wrap gap-x-2">
+                      <dt>最近失败</dt>
+                      <dd>{evidenceDate(fault.last_failed_at)}</dd>
+                    </div>
+                    {fault.recovered_at && (
+                      <div className="flex flex-wrap gap-x-2">
+                        <dt>{fault.state === "active" ? "上次恢复观测" : "恢复观测"}</dt>
+                        <dd>{evidenceDate(fault.recovered_at)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    处理方：
+                    {fault.responsible_role === "platform_admin" ? "平台管理员" : "数据集管理员"}
+                    {fault.responsible_user_id === null && " · 未指定个人"}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {fault.dataset_id && fault.source_id && (
+                      <Link
+                        className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
+                        to={sourceHref(fault.dataset_id, fault.source_id, returnTo)}
+                      >
+                        查看来源
+                      </Link>
+                    )}
+                    {fault.job_id && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={(event) => onJob(fault.job_id!, event.currentTarget)}
+                      >
+                        故障任务详情
+                      </Button>
+                    )}
+                    {role === "super_admin" && (
+                      <Link
+                        className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
+                        to={`/audit?${new URLSearchParams({ target_type: "storage_location", detail_key: "fault_id", detail_value: fault.id })}`}
+                      >
+                        查看故障转换记录
+                      </Link>
+                    )}
+                  </div>
                 </div>
-              </li>
-            ))}
-          </ul>
-          <nav
-            aria-label="故障观测分页"
-            className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-          >
-            <Button
-              size="sm"
-              disabled={!offset || query.isFetching}
-              onClick={() => setOffset(Math.max(0, offset - 20))}
-            >
-              上一页故障
-            </Button>
-            <span>
-              第 {offset / 20 + 1} 页 · 共 {data.total} 条
-            </span>
-            <Button
-              size="sm"
-              disabled={query.isFetching || offset + 20 >= data.total}
-              onClick={() => setOffset(offset + 20)}
-            >
-              下一页故障
-            </Button>
-          </nav>
+              )}
+            </VirtualListViewport>
+          )}
         </>
       )}
     </section>

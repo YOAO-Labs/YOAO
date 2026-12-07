@@ -7,10 +7,13 @@ beforeEach(() => vi.clearAllMocks());
 
 it("uses global bounded history, explicit dispatch and authenticated binary adapter", async () => {
   const signal = new AbortController().signal;
-  await storageMigrationInventoriesApi.list(40, 20, signal);
-  expect(client.get).toHaveBeenCalledWith("/storage/migration-inventories?limit=20&offset=40", {
-    signal,
-  });
+  await storageMigrationInventoriesApi.list("cur-1", 20, signal, false);
+  expect(client.get).toHaveBeenCalledWith(
+    "/storage/migration-inventories?limit=20&cursor=cur-1&include_total=false",
+    {
+      signal,
+    },
+  );
   await storageMigrationInventoriesApi.dispatch("job/one");
   expect(client.post).toHaveBeenCalledWith("/storage/migration-inventories/job%2Fone/dispatch");
   await storageMigrationInventoriesApi.report("job/one", signal);

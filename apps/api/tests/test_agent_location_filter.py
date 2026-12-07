@@ -33,42 +33,66 @@ async def test_agent_filter_keeps_authority_and_total_before_pagination(
     )
     db.add_all([allowed, other])
     await db.flush()
-    params = {"agent_id": str(agent.id), "limit": 1, "offset": 1}
-    response = await client.get(
-        "/api/v1/storage-locations", headers=auth_headers, params=params
+    first_response = await client.get(
+        "/api/v1/storage-locations",
+        headers=auth_headers,
+        params={"agent_id": str(agent.id), "limit": 1},
     )
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 2 and len(response.json()["items"]) == 1
+    assert first_response.status_code == 200, first_response.text
+    first = first_response.json()
+    assert first["total"] == 2 and len(first["items"]) == 1
+    assert first["has_more"] is True and first["next_cursor"]
+    second_response = await client.get(
+        "/api/v1/storage-locations",
+        headers=auth_headers,
+        params={
+            "agent_id": str(agent.id),
+            "limit": 1,
+            "cursor": first["next_cursor"],
+            "include_total": "true",
+        },
+    )
+    assert second_response.status_code == 200, second_response.text
+    second = second_response.json()
+    assert second["total"] == 2 and len(second["items"]) == 1
+    assert second["has_more"] is False and second["next_cursor"] is None
+    assert second["items"][0]["id"] != first["items"][0]["id"]
     response = await client.get(
         "/api/v1/storage-locations",
-        params=params,
+        params={"agent_id": str(agent.id), "limit": 1},
         headers={"Authorization": "Bearer " + project_admin[1]},
     )
     assert response.status_code == 200, response.text
-    assert response.json()["total"] == 1 and response.json()["items"] == []
-    params["offset"] = 0
-    response = await client.get(
-        "/api/v1/storage-locations",
-        params=params,
-        headers={"Authorization": "Bearer " + project_admin[1]},
+    body = response.json()
+    assert (
+        body["total"] == 1 and body["has_more"] is False and body["next_cursor"] is None
     )
-    assert [row["id"] for row in response.json()["items"]] == [str(allowed.id)]
+    assert [row["id"] for row in body["items"]] == [str(allowed.id)]
 
 
 async def test_agent_id_filter_intersects_site_and_keeps_total(remote, auth_headers):
     _, client, agent, _, _, _, _ = remote
     path = "/api/v1/site-agents/agents"
     response = await client.get(
-        path, headers=auth_headers, params={"agent_id": str(agent.id), "offset": 1}
+        path, headers=auth_headers, params={"agent_id": str(agent.id), "limit": 1}
     )
     assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 1}
+    body = response.json()
+    assert (
+        body["total"] == 1 and body["has_more"] is False and body["next_cursor"] is None
+    )
+    assert [row["id"] for row in body["items"]] == [str(agent.id)]
     response = await client.get(
         path,
         headers=auth_headers,
         params={"agent_id": str(agent.id), "site_id": str(uuid.uuid4())},
     )
-    assert response.json() == {"items": [], "total": 0}
+    assert response.json() == {
+        "items": [],
+        "next_cursor": None,
+        "has_more": False,
+        "total": 0,
+    }
 
 
 @pytest.mark.parametrize("node_id", ["api", "separate-worker@central"])

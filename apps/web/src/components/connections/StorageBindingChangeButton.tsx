@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import type {
   AvatarBindingCandidate,
   AvatarBindingPreview,
@@ -16,8 +16,8 @@ import type {
 import { ApiError } from "@/api/client";
 import { storageApi } from "@/api/storage";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { Modal } from "@/components/ui/Modal";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { useToastStore } from "@/components/ui/Toast";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
@@ -176,8 +176,6 @@ function ChangeOwner({
   const cancel = useRef<HTMLButtonElement>(null);
   const sequence = useRef(0);
   const [open, setOpen] = useState(false);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<AvatarBindingCandidate | null>(null);
   const [preview, setPreview] = useState<
     | AvatarBindingPreview
@@ -197,7 +195,7 @@ function ChangeOwner({
   const [stale, setStale] = useState(false);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState("");
-  const candidates = useQuery({
+  const candidates = useInfiniteQuery({
     queryKey: [
       {
         avatars: "avatar-binding-candidates",
@@ -211,29 +209,38 @@ function ChangeOwner({
         "media-cache": "media-cache-binding-candidates",
       }[purpose],
       session,
-      page,
-      pageSize,
     ],
-    queryFn: ({ signal }) =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       purpose === "avatars"
-        ? storageApi.avatarBindingCandidates(page * pageSize, signal, pageSize)
-        : storageApi.bindingCandidates(purpose, page * pageSize, signal, pageSize),
+        ? storageApi.avatarBindingCandidates(pageParam, signal, 20, pageParam === undefined)
+        : storageApi.bindingCandidates(purpose, pageParam, signal, 20, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: open && !denied,
     retry: false,
   });
   const accessDenied = denied || storageAccessDenied(candidates.error);
   const candidateData = accessDenied ? undefined : candidates.data;
-  const options = candidateData?.items ?? [];
+  const options = useMemo(() => {
+    const seen = new Set<string>();
+    const list: AvatarBindingCandidate[] = [];
+    for (const page of candidateData?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.location_id)) continue;
+        seen.add(item.location_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [candidateData]);
+  const candidateTotal = candidateData?.pages[0]?.total ?? null;
+  const candidatesError =
+    candidates.error && !candidates.isFetchNextPageError ? candidates.error : null;
   const choices =
     selected && !options.some((option) => option.location_id === selected.location_id)
       ? [selected, ...options]
       : options;
   const visiblePreview = accessDenied ? null : preview;
-  useEffect(() => {
-    if (!candidateData || candidates.isFetching) return;
-    const lastPage = Math.max(0, Math.ceil(candidateData.total / pageSize) - 1);
-    if (page > lastPage) setPage(lastPage);
-  }, [candidateData, candidates.isFetching, page, pageSize]);
   useEffect(() => {
     if (!storageAccessDenied(candidates.error)) return;
     if (!applying) sequence.current += 1;
@@ -244,16 +251,14 @@ function ChangeOwner({
   }, [candidates.error, applying]);
   useEffect(() => {
     if (applying) return;
-    const updated = candidateData?.items.find(
-      (option) => option.location_id === selected?.location_id,
-    );
+    const updated = options.find((option) => option.location_id === selected?.location_id);
     if (!updated || updated.config_revision === selected?.config_revision) return;
     sequence.current += 1;
     setSelected(updated);
     setPreview(null);
     setBusy(false);
     setError("目标位置配置已变化，请重新预览。");
-  }, [candidateData, selected, applying]);
+  }, [options, selected, applying]);
   useEffect(() => {
     if (!preview) return;
     const timer = window.setTimeout(
@@ -533,15 +538,15 @@ function ChangeOwner({
                     "同时验证版本读取、删除与列举能力；目标桶须启用版本控制，外部端点须供浏览器与模型服务访问。"}
                 </p>
               </div>
-              {candidates.isFetching && (
+              {candidates.isFetching && !candidates.isFetchingNextPage && (
                 <p role="status" className="text-xs text-muted-foreground">
                   正在读取候选位置…
                 </p>
               )}
-              {candidates.error && (
+              {candidatesError && (
                 <p role="alert" className="text-xs leading-relaxed text-status-danger">
                   {candidateData ? "刷新失败，候选位置可能过期。" : "无法读取候选位置。"}
-                  {changeError(candidates.error, purpose)}{" "}
+                  {changeError(candidatesError, purpose)}{" "}
                   <Button
                     size="xs"
                     disabled={candidates.isFetching}
@@ -553,24 +558,23 @@ function ChangeOwner({
               )}
               {candidateData && (
                 <>
-                  {!candidateData.items.some(
-                    (option) => option.location_id !== binding.location_id,
-                  ) && (
+                  {!options.some((option) => option.location_id !== binding.location_id) && (
                     <p className="text-xs text-muted-foreground">
-                      本页没有其他可切换位置。请先登记全局 S3 连接，或查看其他页。
+                      {candidates.hasNextPage
+                        ? "已加载项中没有其他可切换位置，可继续加载更多候选位置。"
+                        : "没有其他可切换位置。请先登记全局 S3 连接。"}
                     </p>
                   )}
-                  <ListPagination
-                    label="候选位置"
-                    page={page}
-                    pageSize={pageSize}
-                    total={candidateData.total}
-                    loading={candidates.isFetching || applying}
-                    onPageChange={setPage}
-                    onPageSizeChange={(size) => {
-                      setPageSize(size);
-                      setPage(0);
-                    }}
+                  <VirtualListFooter
+                    loadedCount={options.length}
+                    total={candidateTotal}
+                    hasNextPage={!!candidates.hasNextPage}
+                    isFetchingNextPage={candidates.isFetchingNextPage}
+                    isFetchNextPageError={candidates.isFetchNextPageError}
+                    onRetryNextPage={() => void candidates.fetchNextPage()}
+                    onLoadMore={applying ? undefined : () => void candidates.fetchNextPage()}
+                    loadMoreLabel="加载更多候选位置"
+                    className="border-t-0 px-0 py-1"
                   />
                 </>
               )}

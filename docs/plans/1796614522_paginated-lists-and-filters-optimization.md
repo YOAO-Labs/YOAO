@@ -314,16 +314,17 @@ flowchart LR
 
 ### PR-09：存储位置、绑定、迁移、原图回收与站点代理域纯游标化及 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-08`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-08`。
+- [x] **允许修改文件**：
   - 后端与内部域包（破坏性移除 `offset`）：`apps/api/app/api/v1/storage.py`、`storage_locations.py`（含 9 个 `bindings/{purpose}/candidates` 与双列表 `source-summary` 改双游标 `cursor` + `jobs_cursor`）、`storage_reclamation.py`、`storage_migration_inventories.py`、`storage_migration_copies.py`、`storage_migration_windows.py`、`site_agents.py`、`apps/api/app/services/*binding_change.py`、`storage_source_summary.py`、`managed_original_*.py`、`site_agents.py`、`apps/assets-source/src/yoao_assets_source/`（`0495_original_capabilities.sql`、`connections_contract*`、`operator_contract*`、`database.py`）、`apps/api/alembic/sql/0486_storage_fault_owner.sql`、`0497_storage_inventory_capabilities.sql`、`0519_*.sql`、复合索引迁移。
   - Python SDK / CLI 同步：`packages/python-sdk/src/yoao/storage.py`、`cli/storage.py`、`models.py`、OpenAPI 快照、`_operation_catalog.generated.json` 与前端生成类型。
   - 前端：`StoragePage.tsx`、`StorageLocationsConsole.tsx`、`StorageBindingChangeButton.tsx`、`StorageFaultsPanel.tsx`、`StorageLocationSourceSummary.tsx`、`MigrationInventoryPanel.tsx`、`MigrationCopyPanel.tsx`、`MigrationCopyPrepareModal.tsx`、`MigrationCopyGenerationModal.tsx`、`MigrationWindowPanel.tsx`、`ManagedOriginalReclamationPanel.tsx`、`ManagedOriginalRetentionPanel.tsx`、`ManagedOriginalVerificationPanel.tsx`、`ManagedOriginalReclaimPanel.tsx`、`SiteAgentsPanel.tsx` 及关联 hooks/tests。
-- [ ] **本 PR 构建的单一变更**：将存储域 23 个列表接口（含双游标 `source-summary`）彻底升级为纯游标分页并补索引，同步更新 `apps/assets-source` 契约、SDK/CLI 与 21 处前端列表/弹窗。
-- [ ] **可见结果**：存储位置台账、故障记录、来源汇总与任务、迁移清单/复制计划/失败对象/切换窗口、原图回收与核验记录、站点与代理控制台全部取消页码，支持连续滚动加载。
-- [ ] **单元测试**：后端存储/迁移/回收/代理域 pytest、`apps/assets-source` 契约测试、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `storage` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser`）**：走通 `/storage` 各页签（存储位置、绑定变更候选弹窗、迁移计划与失败对象弹窗、原图回收与核验面板、站点代理筛选与代理列表），验证 30s 轮询不跳回顶部、深链参数保留。
-- [ ] **性能指标**：针对 `storage_migration_copy_deltas`（失败对象）与 `storage_faults` 20,000 条样本对比主干 `OFFSET 15000` 基线与新游标查询，深页查询走索引且耗时 `<= 15ms`。
+- [x] **本 PR 构建的单一变更**：将存储域 24 个列表接口（25 个逻辑列表，含双游标 `source-summary`）彻底升级为纯游标分页并补齐 18 个复合索引与 15 个 SQL 函数（`bo0539`），同步更新 `apps/assets-media` 协议契约、SDK/CLI 与 15 个组件 / 22 处前端列表与弹窗。
+- [x] **可见结果**：存储位置台账、故障记录、来源汇总与任务、迁移清单/复制计划/失败对象/切换窗口、原图回收与核验记录、站点与代理控制台、视频资产失败全部取消页码，支持连续滚动加载。
+- [x] **单元测试**：后端存储/迁移/回收/代理域主套件与次级套件全绿（`apps/assets-source` `393 passed`、`apps/assets-media` `790 passed, 4 skipped`）；Python SDK/CLI 套件 `1,881 passed, 0 failed`（含 `test_openapi_contract.py` 与 `test_storage.py`）；`pnpm openapi:check`、`pnpm lint:python`、前端 `tsc --noEmit`、变更文件 `eslint`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、生产构建与 `check-ui-sdk-routes.mjs` 及 20 个受影响 Vitest 套件（`347 passed, 0 failed`）均通过。
+- [x] **实机验证（`agent-browser` + CLI）**：在隔离环境（`yoao_live_pr09` `bo0539` + API `18000` + Vite `13000`）走通 `/storage` 全部 6 个页签及位置详情弹窗（故障观测、双游标 `source-summary` 来源/任务独立续载、迁移复制计划/清单/窗口历史、站点代理 `20 -> 35` 续载、视频资产失败 `31/31` 虚拟化），截图通过 Design Gate 检查且零控制台/页面报错；实跑 `yoao storage video-asset-failures --limit 5 --json` + `--cursor` 两页无重叠。
+- [x] **性能指标**：在 20,000+ 条 `storage_migration_copy_deltas`（失败对象）与 `storage_fault_states` 样本上对比 `OFFSET 15000` 与游标查询：部分/复合索引扫描分别仅耗时 `0.063ms`（`106x` 加速）与 `0.067ms`/`0.046ms`（`34x` 加速），`SECURITY DEFINER` SQL 函数稳态耗时 `0.882ms` / `5.232ms`（均 `<= 15ms`）。
+- **验证台账**：[pr09-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr09-evidence.md)
 
 ### PR-10：训练、模型、配方、主动学习、样本评估、模型目录与点云质检域纯游标化及 SDK 同步（交互评审门禁）
 

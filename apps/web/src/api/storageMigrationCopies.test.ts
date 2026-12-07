@@ -12,20 +12,23 @@ it("prepares a follow-up generation with only the sealed inventory reference", a
 });
 it("uses registered target and persistent copy endpoints with bounded pagination and abort signals", async () => {
   const signal = new AbortController().signal;
-  await storageMigrationCopiesApi.targets("source/id", 20, 20, signal);
+  await storageMigrationCopiesApi.targets("source/id", "cur-target", 20, signal, false);
   expect(client.get).toHaveBeenCalledWith(
-    "/storage/migration-copy-targets?inventory_job_id=source%2Fid&limit=20&offset=20",
+    "/storage/migration-copy-targets?inventory_job_id=source%2Fid&limit=20&cursor=cur-target&include_total=false",
     { signal },
   );
-  await storageMigrationCopiesApi.list(40, 20, signal);
-  expect(client.get).toHaveBeenCalledWith("/storage/migration-copies?limit=20&offset=40", {
-    signal,
-  });
+  await storageMigrationCopiesApi.list("cur-copy", 20, signal, true);
+  expect(client.get).toHaveBeenCalledWith(
+    "/storage/migration-copies?limit=20&cursor=cur-copy&include_total=true",
+    {
+      signal,
+    },
+  );
   await storageMigrationCopiesApi.get("copy/id", signal);
   expect(client.get).toHaveBeenCalledWith("/storage/migration-copies/copy%2Fid", { signal });
-  await storageMigrationCopiesApi.failedObjects("copy/id", 20, 20, signal);
+  await storageMigrationCopiesApi.failedObjects("copy/id", "cur-fail", 20, signal, false);
   expect(client.get).toHaveBeenCalledWith(
-    "/storage/migration-copies/copy%2Fid/failed-objects?limit=20&offset=20",
+    "/storage/migration-copies/copy%2Fid/failed-objects?limit=20&cursor=cur-fail&include_total=false",
     { signal },
   );
   expect(client.post).not.toHaveBeenCalled();

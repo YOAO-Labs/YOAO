@@ -365,6 +365,12 @@ class VideoChunk(Base):
             "start_frame",
             "end_frame",
         ),
+        Index(
+            "ix_video_chunks_failed_updated_id",
+            text("updated_at DESC"),
+            "id",
+            postgresql_where=text("status = 'failed' OR error IS NOT NULL"),
+        ),
     )
 
 
@@ -426,6 +432,12 @@ class VideoFrameCache(Base):
             "ix_video_frame_cache_status_accessed",
             "status",
             "last_accessed_at",
+        ),
+        Index(
+            "ix_video_frame_cache_failed_updated_id",
+            text("updated_at DESC"),
+            "id",
+            postgresql_where=text("status = 'failed' OR error IS NOT NULL"),
         ),
     )
 

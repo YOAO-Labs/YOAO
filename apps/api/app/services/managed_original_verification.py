@@ -12,6 +12,15 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    slice_cursor_page,
+)
 from app.schemas.managed_original_verification import (
     ManagedOriginalVerificationHistory,
     ManagedOriginalVerificationItem,
@@ -282,7 +291,36 @@ async def unsettled_ids(db, retirement_id):
     )
 
 
-async def history(db, retirement_id, actor, *, api_key_id=None, limit=20, offset=0):
+_VERIFICATION_ORDER = (CursorSortField("requested_at", "desc"),)
+
+
+async def history(
+    db,
+    retirement_id,
+    actor,
+    *,
+    api_key_id=None,
+    limit=20,
+    cursor=None,
+    include_total=None,
+):
+    after_requested_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_VERIFICATION_ORDER)
+            ts = parse_cursor_datetime(
+                decoded.values.get("requested_at"), field_name="requested_at"
+            )
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            after_requested_at = ts.astimezone(timezone.utc)
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+    want_total = (cursor is None) if include_total is None else include_total
     with db.no_autoflush:
         actor, proof = await authority(db, actor, api_key_id)
         context = await observe(db, retirement_id)
@@ -300,16 +338,27 @@ async def history(db, retirement_id, actor, *, api_key_id=None, limit=20, offset
                 blockers.append("verification_job_unavailable")
         if operations:
             blockers.append("physical_operation_unsettled")
-        total = await db.scalar(
-            text("SELECT yoao_assets_v1.original_verification_count(:retirement)"),
-            {"retirement": retirement_id},
+        total = (
+            await db.scalar(
+                text("SELECT yoao_assets_v1.original_verification_count(:retirement)"),
+                {"retirement": retirement_id},
+            )
+            if want_total
+            else None
         )
-        rows = (
+        raw_rows = (
             await db.execute(
                 text(
-                    "SELECT * FROM yoao_assets_v1.original_verification_history(:retirement, :limit, :offset)"
+                    "SELECT * FROM yoao_assets_v1.original_verification_history_cursor("
+                    "CAST(:retirement AS uuid), CAST(:limit AS integer), "
+                    "CAST(:after_requested_at AS timestamptz), CAST(:after_id AS uuid))"
                 ),
-                {"retirement": retirement_id, "limit": limit, "offset": offset},
+                {
+                    "retirement": retirement_id,
+                    "limit": limit,
+                    "after_requested_at": after_requested_at,
+                    "after_id": after_id,
+                },
             )
         ).all()
         _, current_proof = await authority(db, actor, api_key_id)
@@ -317,6 +366,15 @@ async def history(db, retirement_id, actor, *, api_key_id=None, limit=20, offset
             reject("verification_authority_changed", 403)
         if (await observe(db, retirement_id))["fingerprint"] != context["fingerprint"]:
             reject("verification_context_changed")
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_VERIFICATION_ORDER,
+            values={"requested_at": row.requested_at},
+            tie_id=row.id,
+        ),
+    )
     return ManagedOriginalVerificationHistory(
         retirement_id=retirement_id,
         measured_at=context["measured_at"],
@@ -347,12 +405,11 @@ async def history(db, retirement_id, actor, *, api_key_id=None, limit=20, offset
                 context_matches=context_matches(row, context),
                 unsettled_operation=row.operation_id in operations,
             )
-            for row in rows
+            for row in sliced.items
         ],
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
         total=total,
-        limit=limit,
-        offset=offset,
-        has_more=offset + len(rows) < total,
     )
 
 

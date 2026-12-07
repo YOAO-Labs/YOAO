@@ -39,13 +39,18 @@ def buckets(json_output: bool = typer.Option(False, "--json")) -> None:
 @app.command("video-asset-failures")
 def video_asset_failures(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """列出当前管理员可管理的视频资产失败记录。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.storage.video_asset_failures(limit=limit, offset=offset)
+            result = client.storage.video_asset_failures(
+                limit=limit, cursor=cursor, include_total=include_total
+            )
     print_learning_result(result, json_output)
 
 

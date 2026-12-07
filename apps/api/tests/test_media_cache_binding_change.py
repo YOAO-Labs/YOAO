@@ -276,16 +276,33 @@ async def test_candidates_are_paginated_and_only_global_s3(
     connection.scope = "owner"
     await db.commit()
     result = await httpx_client.get(
-        BASE + "/candidates?limit=1&offset=0", headers=headers(super_admin)
+        BASE + "/candidates?limit=1", headers=headers(super_admin)
     )
     assert result.status_code == 200 and result.json()["total"] == 1
+    assert result.json()["has_more"] is False and result.json()["next_cursor"] is None
     assert result.json()["items"][0]["location_id"] == str(LEGACY_LOCATION_ID)
     connection.scope = "global"
     await db.commit()
-    second = await httpx_client.get(
-        BASE + "/candidates?limit=1&offset=1", headers=headers(super_admin)
-    )
-    assert second.json()["total"] == 2 and len(second.json()["items"]) == 1
+    first = (
+        await httpx_client.get(
+            BASE + "/candidates?limit=1", headers=headers(super_admin)
+        )
+    ).json()
+    assert first["total"] == 2 and first["has_more"] is True and first["next_cursor"]
+    second = (
+        await httpx_client.get(
+            BASE + "/candidates",
+            params={
+                "limit": 1,
+                "cursor": first["next_cursor"],
+                "include_total": "true",
+            },
+            headers=headers(super_admin),
+        )
+    ).json()
+    assert second["total"] == 2 and len(second["items"]) == 1
+    assert second["has_more"] is False and second["next_cursor"] is None
+    assert second["items"][0]["location_id"] != first["items"][0]["location_id"]
 
 
 async def test_nonadministrator_cannot_probe_or_apply(

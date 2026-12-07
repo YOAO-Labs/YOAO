@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     String,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -31,6 +32,10 @@ class Site(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_sites_created_id_desc", text("created_at DESC"), text("id DESC")),
     )
 
 
@@ -78,6 +83,17 @@ class AgentRegistration(Base):
             name="ck_agent_registration_json",
         ),
         Index("ix_agent_registrations_site_created", "site_id", "created_at", "id"),
+        Index(
+            "ix_agent_registrations_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_agent_registrations_site_created_id_desc",
+            "site_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
 

@@ -8,9 +8,9 @@ beforeEach(() => vi.clearAllMocks());
 
 it("pages avatar binding candidates with cancellation and uses reviewed apply payloads", () => {
   const signal = new AbortController().signal;
-  storageApi.avatarBindingCandidates(40, signal, 20);
+  storageApi.avatarBindingCandidates("cur-1", signal, 20, true);
   expect(api.get).toHaveBeenCalledWith(
-    "/storage-locations/bindings/avatars/candidates?limit=20&offset=40",
+    "/storage-locations/bindings/avatars/candidates?limit=20&cursor=cur-1&include_total=true",
     { signal },
   );
   const payload = {
@@ -34,9 +34,9 @@ it.each(["import", "datasets", "media-cache", "annotations", "training"] as cons
   "routes %s binding review and confirmation to its own endpoints",
   (purpose) => {
     const signal = new AbortController().signal;
-    storageApi.bindingCandidates(purpose, 40, signal, 20);
+    storageApi.bindingCandidates(purpose, "cur-2", signal, 20, false);
     expect(api.get).toHaveBeenCalledWith(
-      `/storage-locations/bindings/${purpose}/candidates?limit=20&offset=40`,
+      `/storage-locations/bindings/${purpose}/candidates?limit=20&cursor=cur-2&include_total=false`,
       { signal },
     );
     const payload = {

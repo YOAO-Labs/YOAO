@@ -54,9 +54,9 @@ class VideoAssetFailure(_Response):
 
 class VideoAssetFailuresResponse(_Response):
     items: list[VideoAssetFailure]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class VideoAssetRetryRequest(BaseModel):

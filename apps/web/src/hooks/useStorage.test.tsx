@@ -4,8 +4,12 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
 import { createTestQueryClient } from "@/test/queryClient";
 import { useAuthStore } from "@/stores/authStore";
-import { useStorageBuckets, useStartStorageInventory } from "./useStorage";
-const api = vi.hoisted(() => ({ buckets: vi.fn(), startInventory: vi.fn() }));
+import { useStorageBuckets, useStartStorageInventory, useVideoAssetFailures } from "./useStorage";
+const api = vi.hoisted(() => ({
+  buckets: vi.fn(),
+  startInventory: vi.fn(),
+  videoAssetFailures: vi.fn(),
+}));
 vi.mock("@/api/storage", () => ({ storageApi: api }));
 const clients: ReturnType<typeof createTestQueryClient>[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.clear()));
@@ -66,4 +70,41 @@ it("ignores invalidation from a start belonging to a retired session", async () 
     done({ job_id: "old" });
   });
   expect(invalidate).not.toHaveBeenCalled();
+});
+it("traverses video asset failures with cursor pagination and omits total on continuation pages", async () => {
+  api.videoAssetFailures
+    .mockResolvedValueOnce({
+      items: [{ asset_key: "k1" }],
+      next_cursor: "cur-2",
+      has_more: true,
+      total: 2,
+    })
+    .mockResolvedValueOnce({
+      items: [{ asset_key: "k2" }],
+      next_cursor: null,
+      has_more: false,
+      total: null,
+    });
+  const { wrapper } = setup();
+  const hook = renderHook(() => useVideoAssetFailures(20), { wrapper });
+  await waitFor(() => expect(hook.result.current.data?.pages).toHaveLength(1));
+  expect(api.videoAssetFailures).toHaveBeenNthCalledWith(
+    1,
+    20,
+    undefined,
+    expect.any(AbortSignal),
+    true,
+  );
+  await act(async () => {
+    await hook.result.current.fetchNextPage();
+  });
+  await waitFor(() => expect(hook.result.current.data?.pages).toHaveLength(2));
+  expect(api.videoAssetFailures).toHaveBeenNthCalledWith(
+    2,
+    20,
+    "cur-2",
+    expect.any(AbortSignal),
+    false,
+  );
+  expect(hook.result.current.hasNextPage).toBe(false);
 });

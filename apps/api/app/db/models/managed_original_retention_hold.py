@@ -26,6 +26,13 @@ class ManagedOriginalRetentionHold(Base):
         ),
         Index("ix_managed_hold_anchor", "retirement_id", "created_at", "id"),
         Index(
+            "ix_managed_hold_retirement_active_created_id",
+            "retirement_id",
+            text("(released_at IS NULL) DESC"),
+            text("created_at DESC"),
+            "id",
+        ),
+        Index(
             "uq_managed_hold_active_reference",
             "retirement_id",
             "kind",

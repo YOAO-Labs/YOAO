@@ -530,7 +530,15 @@ async def test_history_paginates_only_its_stable_anchor(db_session, super_admin)
         await service.cancel(db, job.id)
     _, other, _ = await attempt(db, actor)
     first = await service.history(db, anchor.id, actor, limit=2)
-    second = await service.history(db, anchor.id, actor, limit=2, offset=2)
+    assert first.next_cursor
+    second = await service.history(
+        db,
+        anchor.id,
+        actor,
+        limit=2,
+        cursor=first.next_cursor,
+        include_total=True,
+    )
     assert first.total == second.total == 3 and first.has_more and not second.has_more
     assert {item.id for item in first.items}.isdisjoint(
         item.id for item in second.items

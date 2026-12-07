@@ -281,7 +281,8 @@ async def test_bounded_history_active_first_newest_first(db_session, super_admin
     assert (
         result.total_holds == 5 and result.has_more and result.summary.backup_holds == 3
     )
-    rest = await service.state(db, row.id, actor, limit=2, offset=2)
+    assert result.next_cursor
+    rest = await service.state(db, row.id, actor, limit=2, cursor=result.next_cursor)
     assert [h.id for h in rest.holds] == [records[0].id, records[3].id]
 
 

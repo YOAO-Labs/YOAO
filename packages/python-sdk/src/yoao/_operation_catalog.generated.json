@@ -22668,14 +22668,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -22731,14 +22752,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -22942,14 +22984,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -23053,14 +23116,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23115,14 +23199,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23177,14 +23282,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23239,14 +23365,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23301,14 +23448,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23363,14 +23531,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23425,14 +23614,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23487,14 +23697,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23549,14 +23780,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -23806,14 +24058,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24078,14 +24351,19 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -24101,14 +24379,35 @@
           }
         },
         {
-          "name": "jobs_offset",
+          "name": "jobs_cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Jobs Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Jobs Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24218,15 +24517,19 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24319,15 +24622,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24392,15 +24715,19 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24465,15 +24792,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24528,15 +24875,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24700,15 +25067,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24773,15 +25160,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24836,15 +25243,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -24949,15 +25376,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0,
-            "maximum": 1000000
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -25065,14 +25512,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -71516,11 +71984,18 @@
           "default": 50
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "keyword_only",
-          "annotation": "int",
+          "annotation": "str | None",
           "required": false,
-          "default": 0
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "VideoAssetFailuresResponse",
@@ -71537,7 +72012,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Requires project_admin or super_admin. Project administrators see dataset-only assets and assets linked to projects they own. Limit/offset pages can change while generation runs."
+        "Requires project_admin or super_admin. Project administrators see dataset-only assets and assets linked to projects they own. Cursor pages reflect live generation state as jobs complete."
       ],
       "cli_aliases": [
         "storage.video-asset-failures"
@@ -103787,14 +104262,25 @@
           "description": null
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "option",
           "options": [
-            "--offset"
+            "--cursor"
           ],
           "required": false,
-          "default": 0,
-          "type": "int",
+          "default": null,
+          "type": "str | None",
+          "description": null
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
           "description": null
         },
         {

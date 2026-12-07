@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ManagedOriginalRetentionChange,
   ManagedOriginalRetentionHold,
@@ -12,9 +12,11 @@ import { managedOriginalRetentionApi } from "@/api/managedOriginalRetention";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useToastStore } from "@/components/ui/Toast";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 
 const field =
@@ -88,27 +90,40 @@ function RetentionOwner({
 }: Props & { onNavigate: (id: string) => void }) {
   const session = useAuthStore((s) => s.sessionId);
   const revision = useSessionRevision();
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
-  const query = useQuery({
-    queryKey: ["managed-original-retention", session, revision, retirementId, pageSize, page],
-    queryFn: ({ signal }) =>
-      managedOriginalRetentionApi.state(retirementId, pageSize, page * pageSize, signal),
+  const query = useInfiniteQuery({
+    queryKey: ["managed-original-retention", session, revision, retirementId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      managedOriginalRetentionApi.state(retirementId, 20, pageParam, signal),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const denied = storageAccessDenied(query.error);
-  const data =
-    !denied && query.data && validState(query.data, retirementId) ? query.data : undefined;
+  const rawPages = query.data?.pages;
+  const valid =
+    !!rawPages && rawPages.length > 0 && rawPages.every((page) => validState(page, retirementId));
+  const pages = !denied && valid ? rawPages : undefined;
+  const data = pages?.[0];
+  const allHolds = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ManagedOriginalRetentionHold[] = [];
+    for (const page of pages ?? []) {
+      for (const hold of page.holds) {
+        if (seen.has(hold.id)) continue;
+        seen.add(hold.id);
+        list.push(hold);
+      }
+    }
+    return list;
+  }, [pages]);
+  const { fetchNextPage } = query;
+  const handleFetchNextPage = useCallback(() => fetchNextPage(), [fetchNextPage]);
+  const queryError = query.error && !query.isFetchNextPageError ? query.error : null;
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
-  useEffect(() => {
-    if (!data || query.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.total_holds / pageSize) - 1);
-    if (page > last) setPage(last);
-  }, [data, query.isFetching, page, pageSize]);
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -125,10 +140,10 @@ function RetentionOwner({
           正在读取保留设置…
         </p>
       )}
-      {(query.error || (query.data && !data)) && (
+      {(queryError || (query.data && !data)) && (
         <p role="alert" className="text-xs leading-relaxed text-status-danger">
           {denied
-            ? errorMessage(query.error)
+            ? errorMessage(queryError)
             : data
               ? "刷新失败，以下为上次观测；刷新成功前不能修改。"
               : "无法读取当前记录的保留设置。"}
@@ -141,9 +156,14 @@ function RetentionOwner({
           </p>
           <ProtectionSummary data={data.summary} />
           <RetentionControls
-            key={`${data.policy_revision}/${JSON.stringify(data.summary)}/${data.holds.map((h) => `${h.id}/${h.revision}`).join(",")}`}
+            key={`${data.policy_revision}/${JSON.stringify(data.summary)}`}
             data={data}
-            disabled={query.isFetching || !!query.error}
+            holds={allHolds}
+            hasNextPage={!!query.hasNextPage}
+            isFetchingNextPage={query.isFetchingNextPage}
+            isFetchNextPageError={query.isFetchNextPageError}
+            onFetchNextPage={handleFetchNextPage}
+            disabled={(query.isFetching && !query.isFetchingNextPage) || !!queryError}
             onDenied={onDenied}
             onNavigate={onNavigate}
             onChanged={async () => {
@@ -153,19 +173,6 @@ function RetentionOwner({
           <p className={hint}>
             相关记录按同桶同键保守归组，可能包含不同端点；一条记录的无限期、较晚期限或有效要求都会继续保护整组。
           </p>
-          <ListPagination
-            label="原件保留要求历史"
-            page={page}
-            pageSize={pageSize}
-            total={data.total_holds}
-            hasNext={data.has_more}
-            loading={query.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPage(0);
-              setPageSize(size);
-            }}
-          />
         </>
       )}
     </div>
@@ -197,49 +204,100 @@ function ProtectionSummary({ data }: { data: ManagedOriginalRetentionSummary }) 
 }
 
 function HoldHistory({
-  data,
+  retirementId,
+  holds,
+  totalHolds,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onFetchNextPage,
   disabled,
   onNavigate,
   onRelease,
 }: {
-  data: ManagedOriginalRetentionState;
+  retirementId: string;
+  holds: ManagedOriginalRetentionHold[];
+  totalHolds: number;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onFetchNextPage: () => unknown;
   disabled: boolean;
   onNavigate: (id: string) => void;
   onRelease: (hold: ManagedOriginalRetentionHold) => void;
 }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: holds.length,
+    estimateSize: 108,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage: onFetchNextPage,
+    scrollElementRef: scrollRef,
+  });
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium">相关记录的保留要求</h3>
-      {data.holds.length === 0 && (
+      {holds.length === 0 ? (
         <p className={hint}>暂无已登记要求；未登记备份或迁移的覆盖仍未知。</p>
+      ) : (
+        <VirtualListViewport
+          items={holds}
+          getItemKey={(hold) => hold.id}
+          estimateSize={108}
+          virtualizeThreshold={20}
+          ariaLabel="原件保留要求历史"
+          className="max-h-[360px]"
+          listClassName="divide-y divide-border"
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={handleVisibleRange}
+          footer={
+            <VirtualListFooter
+              loadedCount={holds.length}
+              total={totalHolds}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              isFetchNextPageError={isFetchNextPageError}
+              onRetryNextPage={onFetchNextPage}
+              onLoadMore={onFetchNextPage}
+              loadMoreLabel="加载更多保留要求"
+              className="px-0"
+            />
+          }
+        >
+          {(hold) => (
+            <div className="space-y-1 py-3">
+              <p className="break-words font-medium">
+                {kinds[hold.kind]} · {hold.reference_code}
+              </p>
+              <p className={hint}>
+                {hold.released_at ? `已解除 · ${date(hold.released_at)}` : "有效，需显式解除"} ·
+                登记记录 {hold.retirement_id.slice(0, 8)}
+              </p>
+              <p className={`${hint} break-words`}>{hold.reason}</p>
+              {hold.release_reason && (
+                <p className={`${hint} break-words`}>解除原因：{hold.release_reason}</p>
+              )}
+              {hold.retirement_id !== retirementId && (
+                <Button
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => onNavigate(hold.retirement_id)}
+                >
+                  打开登记记录
+                </Button>
+              )}
+              {hold.retirement_id === retirementId && !hold.released_at && (
+                <Button size="sm" disabled={disabled} onClick={() => onRelease(hold)}>
+                  解除 {hold.reference_code}
+                </Button>
+              )}
+            </div>
+          )}
+        </VirtualListViewport>
       )}
-      <ul className="divide-y divide-border">
-        {data.holds.map((hold) => (
-          <li key={hold.id} className="space-y-1 py-3">
-            <p className="break-words font-medium">
-              {kinds[hold.kind]} · {hold.reference_code}
-            </p>
-            <p className={hint}>
-              {hold.released_at ? `已解除 · ${date(hold.released_at)}` : "有效，需显式解除"} ·
-              登记记录 {hold.retirement_id.slice(0, 8)}
-            </p>
-            <p className={`${hint} break-words`}>{hold.reason}</p>
-            {hold.release_reason && (
-              <p className={`${hint} break-words`}>解除原因：{hold.release_reason}</p>
-            )}
-            {hold.retirement_id !== data.retirement_id && (
-              <Button size="sm" disabled={disabled} onClick={() => onNavigate(hold.retirement_id)}>
-                打开登记记录
-              </Button>
-            )}
-            {hold.retirement_id === data.retirement_id && !hold.released_at && (
-              <Button size="sm" disabled={disabled} onClick={() => onRelease(hold)}>
-                解除 {hold.reference_code}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
@@ -252,12 +310,22 @@ function localDate(value: string | null) {
 
 function RetentionControls({
   data,
+  holds,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onFetchNextPage,
   disabled,
   onChanged,
   onDenied,
   onNavigate,
 }: {
   data: ManagedOriginalRetentionState;
+  holds: ManagedOriginalRetentionHold[];
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onFetchNextPage: () => unknown;
   disabled: boolean;
   onChanged: () => Promise<unknown>;
   onDenied: () => void;
@@ -559,7 +627,18 @@ function RetentionControls({
           {error}
         </p>
       )}
-      <HoldHistory data={data} disabled={lock} onNavigate={onNavigate} onRelease={choose} />
+      <HoldHistory
+        retirementId={data.retirement_id}
+        holds={holds}
+        totalHolds={data.total_holds}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        isFetchNextPageError={isFetchNextPageError}
+        onFetchNextPage={onFetchNextPage}
+        disabled={lock}
+        onNavigate={onNavigate}
+        onRelease={choose}
+      />
       <Modal
         open={!!review}
         onClose={close}

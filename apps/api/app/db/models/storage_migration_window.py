@@ -28,6 +28,11 @@ class StorageMigrationWindow(Base):
             postgresql_where=text("state <> 'closed'"),
         ),
         Index("ix_migration_window_history", "created_at", "id"),
+        Index(
+            "ix_migration_window_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

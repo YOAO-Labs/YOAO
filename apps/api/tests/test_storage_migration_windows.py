@@ -104,7 +104,7 @@ async def test_window_routes_are_private_and_public_projection_is_closed(
             db_session, super_admin[0], Open(parent_copy_id=prepared.id)
         )
         window_id = value.window_id
-    for suffix in ("?limit=1&offset=0", f"/{window_id}"):
+    for suffix in ("?limit=1", f"/{window_id}"):
         result = await httpx_client.get(PATH + suffix, headers=headers)
         assert result.status_code == (200 if role == "super_admin" else 403)
     result = await httpx_client.post(

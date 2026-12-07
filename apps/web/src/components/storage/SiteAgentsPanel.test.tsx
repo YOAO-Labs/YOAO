@@ -102,10 +102,20 @@ beforeEach(() => {
   state.revision = 1;
   state.session = "s1";
   currentAgent = structuredClone(initialAgent);
-  api.sites.mockResolvedValue({ items: [site], total: 1 });
-  api.agents.mockImplementation(async () => ({ items: [currentAgent], total: 101 }));
+  api.sites.mockResolvedValue({ items: [site], next_cursor: null, has_more: false, total: 1 });
+  api.agents.mockImplementation(async () => ({
+    items: [currentAgent],
+    next_cursor: "agent-cur-2",
+    has_more: true,
+    total: 101,
+  }));
   api.agent.mockImplementation(async () => currentAgent);
-  api.locations.mockResolvedValue({ items: [location], total: 21 });
+  api.locations.mockResolvedValue({
+    items: [location],
+    next_cursor: "loc-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.createSite.mockResolvedValue(site);
   api.createAgent.mockResolvedValue(pairing);
   api.rotate.mockResolvedValue(pairing);
@@ -155,7 +165,7 @@ it("loads deep-linked detail independently of list pagination and preserves exis
   await detail(
     `/storage?tab=agents&agent=${AGENT}&agents_page=3&agents_page_size=50&page=4&page_size=100&returnTo=%2Fdatasets%3Fdataset%3Dd`,
   );
-  expect(api.agents).toHaveBeenCalledWith(100, 50, "", expect.any(AbortSignal));
+  expect(api.agents).toHaveBeenCalledWith(undefined, 20, "", expect.any(AbortSignal), true);
   expect(api.agent).toHaveBeenCalledWith(AGENT, expect.any(AbortSignal));
   expect(await screen.findByRole("link", { name: "车辆数据" })).toHaveAttribute(
     "href",
@@ -166,32 +176,27 @@ it("loads deep-linked detail independently of list pagination and preserves exis
     expect.stringContaining("returnTo="),
   );
   expect(screen.getByText("8 个已登记引用 · 已启用")).toBeInTheDocument();
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "Agent 关联位置分页" })).getByRole("button", {
-      name: "下一页",
-    }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "加载更多关联位置" }));
   await waitFor(() =>
-    expect(api.locations).toHaveBeenLastCalledWith(AGENT, 20, 20, expect.any(AbortSignal)),
-  );
-  await waitFor(() =>
-    expect(screen.getByRole("navigation", { name: "Agent 关联位置分页" })).toHaveTextContent(
-      "共 21 条",
+    expect(api.locations).toHaveBeenLastCalledWith(
+      AGENT,
+      "loc-cur-2",
+      20,
+      expect.any(AbortSignal),
+      false,
     ),
   );
+  expect(screen.getByText(/共 21 条/)).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByTestId("url")).toHaveTextContent("page=4&page_size=100");
   expect(screen.getByTestId("url")).not.toHaveTextContent(`agent=${AGENT}`);
 });
 
-it("uses server totals when an affected-location page is empty", async () => {
-  api.locations.mockResolvedValue({ items: [], total: 21 });
+it("shows empty state cleanly when an agent has no linked storage locations", async () => {
+  api.locations.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
   await detail();
-  expect(await screen.findByText("当前页没有位置，请返回上一页。")).toBeInTheDocument();
-  expect(screen.getByRole("navigation", { name: "Agent 关联位置分页" })).toHaveTextContent(
-    "共 21 条",
-  );
+  expect(await screen.findByText("尚未登记存储位置。")).toBeInTheDocument();
 });
 
 it("creates the first site and Agent and keeps one-time pairing data out of query caches", async () => {
@@ -340,24 +345,35 @@ it("waits for paired Agent root reports without inventing a root or disabling it
   expect(api.revoke).not.toHaveBeenCalled();
 });
 
-it("loads remaining sites outside the select and keeps select hints muted and separate", async () => {
-  api.sites.mockImplementation(async (offset) =>
-    offset === 0
-      ? { items: [site], total: 2 }
-      : { items: [{ ...site, id: LOCATION, name: "成都站点" }], total: 2 },
+it("loads remaining sites with cursors and keeps select hints muted and separate", async () => {
+  api.sites.mockImplementation(async (cursor) =>
+    cursor === undefined
+      ? { items: [site], next_cursor: "site-cur-2", has_more: true, total: 2 }
+      : {
+          items: [{ ...site, id: LOCATION, name: "成都站点" }],
+          next_cursor: null,
+          has_more: false,
+          total: null,
+        },
   );
   mount();
   const combobox = await screen.findByRole("combobox", { name: "站点筛选" });
   fireEvent.click(combobox);
   fireEvent.click(await screen.findByRole("button", { name: "加载更多站点" }));
   const chengdu = await screen.findByRole("option", { name: "成都站点" });
-  expect(api.sites).toHaveBeenCalledWith(1, expect.any(AbortSignal));
+  expect(api.sites).toHaveBeenCalledWith("site-cur-2", expect.any(AbortSignal), 200, false);
   const description = document.getElementById(combobox.getAttribute("aria-describedby")!);
   expect(description).toHaveClass("text-xs", "text-muted-foreground");
   expect(combobox).not.toContainElement(description);
   fireEvent.click(chengdu);
   await waitFor(() =>
-    expect(api.agents).toHaveBeenLastCalledWith(0, 20, LOCATION, expect.any(AbortSignal)),
+    expect(api.agents).toHaveBeenLastCalledWith(
+      undefined,
+      20,
+      LOCATION,
+      expect.any(AbortSignal),
+      true,
+    ),
   );
 });
 

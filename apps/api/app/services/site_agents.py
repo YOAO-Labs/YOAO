@@ -11,6 +11,13 @@ import uuid
 from sqlalchemy import Uuid, column, func, select, table, text
 
 from app.config import settings
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    keyset_after,
+    slice_cursor_page,
+)
 from app.db.enums import UserRole
 from app.schemas.site_agent import AgentLimits, AgentRoot
 from app.services.dataset_source_access import key_authority
@@ -233,15 +240,46 @@ async def create_site(db, payload, actor):
     return row.mappings().one()
 
 
-async def list_sites(db, *, limit=100, offset=0):
-    total = await db.scalar(select(func.count()).select_from(_SITE))
-    rows = await db.execute(
-        select(_SITE)
-        .order_by(_SITE.c.created_at.desc(), _SITE.c.id)
-        .offset(offset)
-        .limit(limit)
+async def list_sites(db, *, limit=100, cursor=None, include_total=None):
+    want_total = (cursor is None) if include_total is None else include_total
+    total = (
+        await db.scalar(select(func.count()).select_from(_SITE)) if want_total else None
     )
-    return {"items": rows.mappings().all(), "total": total}
+    query = select(_SITE)
+    if cursor is not None:
+        after_created_at, after_id = decode_created_uuid_cursor(cursor)
+        query = query.where(
+            keyset_after(
+                [(_SITE.c.created_at, after_created_at, "desc", False)],
+                _SITE.c.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
+    rows = (
+        (
+            await db.execute(
+                query.order_by(_SITE.c.created_at.desc(), _SITE.c.id.desc()).limit(
+                    limit + 1
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    sliced = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row["created_at"], row["id"], order=CREATED_ID_DESC_ORDER
+        ),
+    )
+    return {
+        "items": sliced.items,
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
+        "total": total,
+    }
 
 
 async def create_agent(db, site_id, payload, actor):
@@ -389,22 +427,53 @@ def agent_out(agent, measured_at=None):
     }
 
 
-async def list_agents(db, *, site_id=None, agent_id=None, limit=100, offset=0):
+async def list_agents(
+    db, *, site_id=None, agent_id=None, limit=100, cursor=None, include_total=None
+):
     filters = []
     if site_id is not None:
         filters.append(_AGENT.c.site_id == site_id)
     if agent_id is not None:
         filters.append(_AGENT.c.id == agent_id)
-    total = await db.scalar(select(func.count()).select_from(_AGENT).where(*filters))
-    rows = await db.execute(
-        select(_AGENT)
-        .where(*filters)
-        .order_by(_AGENT.c.created_at.desc(), _AGENT.c.id)
-        .offset(offset)
-        .limit(limit)
+    want_total = (cursor is None) if include_total is None else include_total
+    total = (
+        await db.scalar(select(func.count()).select_from(_AGENT).where(*filters))
+        if want_total
+        else None
+    )
+    query = select(_AGENT).where(*filters)
+    if cursor is not None:
+        after_created_at, after_id = decode_created_uuid_cursor(cursor)
+        query = query.where(
+            keyset_after(
+                [(_AGENT.c.created_at, after_created_at, "desc", False)],
+                _AGENT.c.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
+    rows = (
+        (
+            await db.execute(
+                query.order_by(_AGENT.c.created_at.desc(), _AGENT.c.id.desc()).limit(
+                    limit + 1
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    sliced = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row["created_at"], row["id"], order=CREATED_ID_DESC_ORDER
+        ),
     )
     stamp = await now(db)
     return {
-        "items": [agent_out(AgentFacts(**row), stamp) for row in rows.mappings()],
+        "items": [agent_out(AgentFacts(**row), stamp) for row in sliced.items],
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
         "total": total,
     }

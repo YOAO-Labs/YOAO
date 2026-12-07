@@ -385,23 +385,44 @@ async def test_fault_filters_and_pagination_do_not_change_authorized_rates(
             )
         )
     await db_session.flush()
-    for state, offset, total, items in (
-        ("active", 0, 1, 1),
-        ("recovered", 0, 1, 1),
-        ("all", 0, 2, 1),
-        ("all", 100, 2, 0),
+    all_cursor = None
+    for state, total, items, expected_more in (
+        ("active", 1, 1, False),
+        ("recovered", 1, 1, False),
+        ("all", 2, 1, True),
     ):
         response = await httpx_client.get(
             f"/api/v1/storage-locations/{location.id}/faults",
-            params={"state": state, "limit": 1, "offset": offset},
+            params={"state": state, "limit": 1},
             headers=headers(actors[1]),
         )
         assert response.status_code == 200, response.text
         result = response.json()
         assert len(result["items"]) == items and result["total"] == total
+        assert result["has_more"] is expected_more
         assert result["counts"] == {"active": 1, "recovered": 1}
         assert result["rates"]["original_read"]["total_count"] == 1
         assert result["rates"]["preview_generate"]["failure_rate"] == 1
+        if state == "all":
+            all_cursor = result["next_cursor"]
+    assert all_cursor
+    next_response = await httpx_client.get(
+        f"/api/v1/storage-locations/{location.id}/faults",
+        params={
+            "state": "all",
+            "limit": 1,
+            "cursor": all_cursor,
+            "include_total": "true",
+        },
+        headers=headers(actors[1]),
+    )
+    assert next_response.status_code == 200, next_response.text
+    next_result = next_response.json()
+    assert len(next_result["items"]) == 1 and next_result["total"] == 2
+    assert next_result["has_more"] is False and next_result["next_cursor"] is None
+    assert next_result["counts"] == {"active": 1, "recovered": 1}
+    assert next_result["rates"]["original_read"]["total_count"] == 1
+    assert next_result["rates"]["preview_generate"]["failure_rate"] == 1
     await db_session.rollback()
 
 

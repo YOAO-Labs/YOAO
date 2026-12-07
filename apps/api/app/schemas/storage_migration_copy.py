@@ -138,9 +138,9 @@ class StorageMigrationCopyStart(BaseModel):
 
 class StorageMigrationCopyHistory(BaseModel):
     items: list[StorageMigrationCopyItem]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class StorageMigrationCopyTarget(BaseModel):
@@ -151,9 +151,9 @@ class StorageMigrationCopyTarget(BaseModel):
 
 class StorageMigrationCopyTargets(BaseModel):
     items: list[StorageMigrationCopyTarget]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class StorageMigrationCopyFailedObject(BaseModel):
@@ -164,6 +164,6 @@ class StorageMigrationCopyFailedObject(BaseModel):
 
 class StorageMigrationCopyFailedObjects(BaseModel):
     items: list[StorageMigrationCopyFailedObject]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

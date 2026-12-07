@@ -1514,6 +1514,100 @@
         }
       }
     },
+    "/v1/commands/read_video_failures_cursor": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailuresCursorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["schema", "ok", "data"],
+                  "properties": {
+                    "schema": {
+                      "const": "aap-assets-media/v1"
+                    },
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FailureCursorPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Media contract failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["schema", "ok", "error"],
+                  "properties": {
+                    "schema": {
+                      "const": "aap-assets-media/v1"
+                    },
+                    "ok": {
+                      "const": false
+                    },
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "invalid_request",
+                            "invalid_response",
+                            "storage_unavailable",
+                            "account_not_active",
+                            "account_busy",
+                            "invalid_account_role",
+                            "source_missing",
+                            "source_changed",
+                            "source_busy",
+                            "task_not_visible",
+                            "task_busy",
+                            "permission_denied",
+                            "metadata_not_ready",
+                            "invalid_frame_range",
+                            "asset_missing",
+                            "operation_conflict",
+                            "operation_busy",
+                            "lease_lost",
+                            "dependency_changed",
+                            "resource_budget_exceeded",
+                            "object_missing"
+                          ],
+                          "title": "Code",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code"],
+                      "title": "_Error",
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands/retry_video_media": {
       "post": {
         "requestBody": {
@@ -5169,6 +5263,92 @@
         },
         "required": ["items", "total", "limit", "offset"],
         "title": "FailurePage",
+        "type": "object"
+      },
+      "FailuresCursorRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "format": "uuid",
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "after_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After Updated At"
+          },
+          "after_asset_key": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After Asset Key"
+          },
+          "include_total": {
+            "default": false,
+            "title": "Include Total",
+            "type": "boolean"
+          }
+        },
+        "required": ["actor_id"],
+        "title": "FailuresCursorRequest",
+        "type": "object"
+      },
+      "FailureCursorPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FailureItem"
+            },
+            "maxItems": 200,
+            "title": "Items",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "maximum": 9223372036854775807,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total"
+          }
+        },
+        "required": ["items", "has_more"],
+        "title": "FailureCursorPage",
         "type": "object"
       },
       "RetrySpec": {

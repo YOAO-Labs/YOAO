@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import { storageMigrationCopiesApi, type MigrationCopyItem } from "@/api/storageMigrationCopies";
 import {
@@ -9,12 +9,14 @@ import {
   type MigrationWindowItem,
 } from "@/api/storageMigrationWindows";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { copyAccessDenied } from "./MigrationCopyPrepareModal";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,10 +44,6 @@ const FINALIZATION_HINTS = {
 };
 function stamp(value: string) {
   return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("zh-CN") : "时间未知";
-}
-function pageIndex(value: string | null) {
-  const page = Number(value ?? 1);
-  return Number.isSafeInteger(page) && page > 0 && page <= 1000000 ? page - 1 : 0;
 }
 export function migrationWindowError(error: unknown) {
   const messages: Record<string, string> = {
@@ -115,11 +113,10 @@ export function MigrationWindowPanel({
   const [params, setParams] = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
-  const page = pageIndex(params.get("migration_window_page"));
-  const size = listPageSize(params.get("migration_window_page_size"));
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
   const rawId = params.get("migration_window") ?? "";
   const id = UUID.test(rawId) ? rawId : "";
-  const open = expanded || !!id || params.has("migration_window_page");
+  const open = expanded || !!id;
   const patch = (change: Record<string, string | null>, replace = false) =>
     setParams(
       (current) => {
@@ -131,15 +128,20 @@ export function MigrationWindowPanel({
       },
       { replace },
     );
-  const history = useQuery({
-    queryKey: ["storage-migration-windows", revision, page, size],
-    queryFn: ({ signal }) => storageMigrationWindowsApi.list(page * size, size, signal),
+  const history = useInfiniteQuery({
+    queryKey: ["storage-migration-windows", revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationWindowsApi.list(pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: open,
     retry: false,
     refetchInterval: (query) =>
       open &&
       !copyAccessDenied(query.state.error) &&
-      query.state.data?.items.some((item) => item.state === "draining" || item.state === "closing")
+      query.state.data?.pages.some((page) =>
+        page.items.some((item) => item.state === "draining" || item.state === "closing"),
+      )
         ? 5000
         : false,
   });
@@ -147,19 +149,31 @@ export function MigrationWindowPanel({
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
-  useEffect(() => {
-    if (!history.data || history.isFetching) return;
-    const last = Math.max(0, Math.ceil(history.data.total / size) - 1);
-    if (page > last)
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          next.set("migration_window_page", String(last + 1));
-          return next;
-        },
-        { replace: true },
-      );
-  }, [history.data, history.isFetching, page, size, setParams]);
+  const historyPages = denied ? undefined : history.data?.pages;
+  const windowItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationWindowItem[] = [];
+    for (const page of historyPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.window_id)) continue;
+        seen.add(item.window_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [historyPages]);
+  const windowTotal = historyPages?.[0]?.total ?? null;
+  const historyError = history.error && !history.isFetchNextPageError ? history.error : null;
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: windowItems.length,
+    estimateSize: 68,
+    hasNextPage: !!history.hasNextPage,
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    scrollElementRef: historyScrollRef,
+    enabled: open && !denied,
+  });
   return (
     <>
       <Card>
@@ -195,65 +209,73 @@ export function MigrationWindowPanel({
               >
                 刷新窗口历史
               </Button>
-              {history.isFetching && (
+              {history.isFetching && !history.isFetchingNextPage && (
                 <p role="status" className="text-xs text-muted-foreground">
                   正在读取迁移窗口…
                 </p>
               )}
-              {history.error && (
+              {historyError && (
                 <p role="alert" className="text-xs text-status-danger">
                   {denied ? "当前账号已无权读取迁移窗口。" : "窗口历史读取失败，可刷新重试。"}
-                  {migrationWindowError(history.error)}
+                  {migrationWindowError(historyError)}
                 </p>
               )}
-              {!denied && history.data && (
+              {!denied && historyPages && (
                 <>
-                  {!history.data.items.length && (
+                  {!windowItems.length ? (
                     <p className="text-sm text-muted-foreground">尚无迁移窗口。</p>
-                  )}
-                  <ul className="divide-y divide-border">
-                    {history.data.items.map((item) => (
-                      <li
-                        key={item.window_id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
-                      >
-                        <div>
-                          <p>
-                            {stamp(item.created_at)} · {WINDOW_STATES[item.state]}
-                          </p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            注册操作 {item.registered_operations} · 修订 {item.revision}
-                          </p>
+                  ) : (
+                    <VirtualListViewport
+                      items={windowItems}
+                      getItemKey={(item) => item.window_id}
+                      estimateSize={68}
+                      virtualizeThreshold={20}
+                      ariaLabel="迁移窗口历史"
+                      className="max-h-[420px]"
+                      listClassName="divide-y divide-border"
+                      scrollElementRef={historyScrollRef}
+                      sentinelRef={sentinelRef}
+                      onVisibleRangeChange={handleVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={windowItems.length}
+                          total={windowTotal}
+                          hasNextPage={!!history.hasNextPage}
+                          isFetchingNextPage={history.isFetchingNextPage}
+                          isFetchNextPageError={history.isFetchNextPageError}
+                          onRetryNextPage={() => void history.fetchNextPage()}
+                          onLoadMore={() => void history.fetchNextPage()}
+                          loadMoreLabel="加载更多迁移窗口"
+                          className="px-0"
+                        />
+                      }
+                    >
+                      {(item) => (
+                        <div className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                          <div>
+                            <p>
+                              {stamp(item.created_at)} · {WINDOW_STATES[item.state]}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              注册操作 {item.registered_operations} · 修订 {item.revision}
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            onClick={(event) => {
+                              returnFocusRef.current = event.currentTarget;
+                              patch({
+                                migration_window: item.window_id,
+                                migration_window_return: null,
+                              });
+                            }}
+                          >
+                            查看窗口详情
+                          </Button>
                         </div>
-                        <Button
-                          size="sm"
-                          onClick={(event) => {
-                            returnFocusRef.current = event.currentTarget;
-                            patch({
-                              migration_window: item.window_id,
-                              migration_window_return: null,
-                            });
-                          }}
-                        >
-                          查看窗口详情
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  <ListPagination
-                    label="迁移窗口"
-                    page={page}
-                    pageSize={size}
-                    total={history.data.total}
-                    loading={history.isFetching}
-                    onPageChange={(value) => patch({ migration_window_page: String(value + 1) })}
-                    onPageSizeChange={(value) =>
-                      patch({
-                        migration_window_page: "1",
-                        migration_window_page_size: String(value),
-                      })
-                    }
-                  />
+                      )}
+                    </VirtualListViewport>
+                  )}
                 </>
               )}
             </div>
@@ -556,34 +578,48 @@ function CreateWindow({
   const capture = useSessionGuard();
   const client = useQueryClient();
   const cancel = useRef<HTMLButtonElement>(null);
-  const [page, setPage] = useState(0);
-  const [size, setSize] = useState(20);
   const [selected, setSelected] = useState<MigrationCopyItem | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const copies = useQuery({
-    queryKey: ["storage-migration-window-parents", revision, page, size],
-    queryFn: ({ signal }) => storageMigrationCopiesApi.list(page * size, size, signal),
+  const copies = useInfiniteQuery({
+    queryKey: ["storage-migration-window-parents", revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationCopiesApi.list(pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
   const denied = copyAccessDenied(copies.error);
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
+  const copyPages = denied ? undefined : copies.data?.pages;
+  const allCopies = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationCopyItem[] = [];
+    for (const page of copyPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.copy_id)) continue;
+        seen.add(item.copy_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [copyPages]);
+  const copyTotal = copyPages?.[0]?.total ?? null;
+  const copiesError = copies.error && !copies.isFetchNextPageError ? copies.error : null;
   useEffect(() => {
-    if (!copies.data || copies.isFetching) return;
-    const last = Math.max(0, Math.ceil(copies.data.total / size) - 1);
-    if (page > last) setPage(last);
+    if (!copyPages || copies.isFetching) return;
     if (selected) {
-      const updated = copies.data.items.find((item) => item.copy_id === selected.copy_id);
+      const updated = allCopies.find((item) => item.copy_id === selected.copy_id);
       if (updated && updated !== selected) {
         setSelected(updated);
         if (!eligible(updated)) setConfirmed(false);
       }
     }
-  }, [copies.data, copies.isFetching, page, size, selected]);
-  const options = (denied ? [] : (copies.data?.items ?? [])).filter(eligible);
+  }, [allCopies, copyPages, copies.isFetching, selected]);
+  const options = denied ? [] : allCopies.filter(eligible);
   const choices =
     selected && !options.some((item) => item.copy_id === selected.copy_id)
       ? [selected, ...options]
@@ -595,7 +631,7 @@ function CreateWindow({
       !confirmed ||
       busy ||
       copies.isFetching ||
-      copies.isError
+      !!copiesError
     )
       return;
     const current = capture();
@@ -655,19 +691,21 @@ function CreateWindow({
             仅列出已封存、无活动任务且没有后续批次的计划。底层操作是否真正收尾、源与目标身份是否仍匹配，由服务端复核。
           </p>
         </div>
-        {copies.isFetching && (
+        {copies.isFetching && !copies.isFetchingNextPage && (
           <p role="status" className="text-xs text-muted-foreground">
             正在读取父复制批次…
           </p>
         )}
-        {copies.error && (
+        {copiesError && (
           <p role="alert" className="text-xs text-status-danger">
-            无法读取父复制批次。{migrationWindowError(copies.error)}
+            无法读取父复制批次。{migrationWindowError(copiesError)}
           </p>
         )}
-        {!copies.isFetching && !copies.isError && !options.length && (
+        {!copies.isFetching && !copiesError && !options.length && (
           <p className="text-xs text-muted-foreground">
-            本页无可选择批次，请先完成复制计划准备或查看其他页。
+            {copies.hasNextPage
+              ? "已加载项中无可选择批次，可继续加载更多父复制批次。"
+              : "无可选择批次，请先完成复制计划准备。"}
           </p>
         )}
         <Button
@@ -677,18 +715,17 @@ function CreateWindow({
         >
           刷新父复制批次
         </Button>
-        {copies.data && !denied && (
-          <ListPagination
-            label="窗口父复制批次"
-            page={page}
-            pageSize={size}
-            total={copies.data.total}
-            loading={copies.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(value) => {
-              setSize(value);
-              setPage(0);
-            }}
+        {copyPages && !denied && (
+          <VirtualListFooter
+            loadedCount={allCopies.length}
+            total={copyTotal}
+            hasNextPage={!!copies.hasNextPage}
+            isFetchingNextPage={copies.isFetchingNextPage}
+            isFetchNextPageError={copies.isFetchNextPageError}
+            onRetryNextPage={() => void copies.fetchNextPage()}
+            onLoadMore={() => void copies.fetchNextPage()}
+            loadMoreLabel="加载更多父复制批次"
+            className="border-t-0 px-0 py-1"
           />
         )}
         <section className="space-y-3 rounded-md border border-border p-3">
@@ -724,7 +761,7 @@ function CreateWindow({
               busy ||
               denied ||
               copies.isFetching ||
-              copies.isError
+              !!copiesError
             }
             onClick={() => void submit()}
           >
@@ -750,12 +787,13 @@ export function MigrationWindowSelect({
 }) {
   const revision = useSessionRevision();
   const [enabled, setEnabled] = useState(false);
-  const [page, setPage] = useState(0);
-  const [size, setSize] = useState(20);
   const [selected, setSelected] = useState<MigrationWindowItem | null>(null);
-  const windows = useQuery({
-    queryKey: ["storage-migration-window-options", revision, page, size],
-    queryFn: ({ signal }) => storageMigrationWindowsApi.list(page * size, size, signal),
+  const windows = useInfiniteQuery({
+    queryKey: ["storage-migration-window-options", revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationWindowsApi.list(pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled,
     retry: false,
   });
@@ -766,12 +804,13 @@ export function MigrationWindowSelect({
     retry: false,
   });
   const denied = copyAccessDenied(windows.error) || copyAccessDenied(selectedDetail.error);
+  const windowsError = windows.error && !windows.isFetchNextPageError ? windows.error : null;
   const current = selectedDetail.data ?? selected;
   const valid =
     !selected ||
     (!!current &&
       current.state === "stopped" &&
-      !windows.isError &&
+      !windowsError &&
       !selectedDetail.isError &&
       !selectedDetail.isFetching);
   useEffect(() => {
@@ -780,14 +819,21 @@ export function MigrationWindowSelect({
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
-  useEffect(() => {
-    if (!windows.data || windows.isFetching) return;
-    const last = Math.max(0, Math.ceil(windows.data.total / size) - 1);
-    if (page > last) setPage(last);
-  }, [windows.data, windows.isFetching, page, size]);
-  const options = denied
-    ? []
-    : (windows.data?.items ?? []).filter((item) => item.state === "stopped");
+  const windowPages = denied ? undefined : windows.data?.pages;
+  const allWindows = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationWindowItem[] = [];
+    for (const page of windowPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.window_id)) continue;
+        seen.add(item.window_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [windowPages]);
+  const windowTotal = windowPages?.[0]?.total ?? null;
+  const options = denied ? [] : allWindows.filter((item) => item.state === "stopped");
   const choices =
     selected && !options.some((item) => item.window_id === selected.window_id)
       ? [current ?? selected, ...options]
@@ -858,24 +904,23 @@ export function MigrationWindowSelect({
             所选窗口尚未确认可用或已不处于停止状态。请刷新或明确改用普通清单路径。
           </p>
         )}
-        {(windows.error || selectedDetail.error) && (
+        {(windowsError || selectedDetail.error) && (
           <p role="alert" className="text-xs text-status-danger">
             窗口读取失败，所选窗口不可提交。
-            {migrationWindowError(windows.error ?? selectedDetail.error)}
+            {migrationWindowError(windowsError ?? selectedDetail.error)}
           </p>
         )}
-        {windows.data && !denied && (
-          <ListPagination
-            label="可选迁移窗口"
-            page={page}
-            pageSize={size}
-            total={windows.data.total}
-            loading={windows.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(value) => {
-              setSize(value);
-              setPage(0);
-            }}
+        {windowPages && !denied && (
+          <VirtualListFooter
+            loadedCount={allWindows.length}
+            total={windowTotal}
+            hasNextPage={!!windows.hasNextPage}
+            isFetchingNextPage={windows.isFetchingNextPage}
+            isFetchNextPageError={windows.isFetchNextPageError}
+            onRetryNextPage={() => void windows.fetchNextPage()}
+            onLoadMore={() => void windows.fetchNextPage()}
+            loadMoreLabel="加载更多可选窗口"
+            className="border-t-0 px-0 py-1"
           />
         )}
       </div>

@@ -205,12 +205,18 @@ async def test_list_is_page_scoped_and_preserves_detail_contract(
     first_page = await httpx_client.get(
         path, headers=headers(project_admin), params={"limit": 1}
     )
+    assert first_page.status_code == 200
+    one = first_page.json()
+    assert one["has_more"] is True and one["next_cursor"]
     second_page = await httpx_client.get(
-        path, headers=headers(project_admin), params={"limit": 1, "offset": 1}
+        path,
+        headers=headers(project_admin),
+        params={"limit": 1, "cursor": one["next_cursor"], "include_total": "true"},
     )
-    assert first_page.status_code == second_page.status_code == 200
-    one, two = first_page.json(), second_page.json()
+    assert second_page.status_code == 200
+    two = second_page.json()
     assert one["total"] == two["total"] == 2
+    assert two["has_more"] is False and two["next_cursor"] is None
     assert one["items"][0]["id"] != two["items"][0]["id"]
     assert {one["items"][0]["id"], two["items"][0]["id"]} == {
         str(first.id),
@@ -222,10 +228,10 @@ async def test_list_is_page_scoped_and_preserves_detail_contract(
     detail = await httpx_client.get(f"{path}/{first.id}", headers=headers(super_admin))
     assert detail.status_code == 200
     assert "health" not in detail.json() and "source_usage" not in detail.json()
-    empty = await httpx_client.get(
-        path, headers=headers(project_admin), params={"offset": 20}
+    invalid = await httpx_client.get(
+        path, headers=headers(project_admin), params={"cursor": "invalid-cursor"}
     )
-    assert empty.json() == {"items": [], "total": 2}
+    assert invalid.status_code == 422
 
 
 async def test_batch_source_scale_keeps_location_domains_and_visible_heads(

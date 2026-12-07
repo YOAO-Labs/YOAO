@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import {
   MIGRATION_PURPOSES,
@@ -13,8 +13,8 @@ import {
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { Modal } from "@/components/ui/Modal";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import {
   COPY_HANDLING_LABELS,
   COPY_LIMIT_FIELDS,
@@ -70,38 +70,45 @@ export function MigrationCopyGenerationModal({
   const revision = useSessionRevision();
   const capture = useSessionGuard();
   const cancel = useRef<HTMLButtonElement>(null);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<StorageMigrationInventoryItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const inventories = useQuery({
-    queryKey: [
-      "storage-migration-generation-inventories",
-      revision,
-      parent.copy_id,
-      page,
-      pageSize,
-    ],
-    queryFn: ({ signal }) => storageMigrationInventoriesApi.list(page * pageSize, pageSize, signal),
+  const inventories = useInfiniteQuery({
+    queryKey: ["storage-migration-generation-inventories", revision, parent.copy_id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationInventoriesApi.list(pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
   const denied = copyAccessDenied(inventories.error);
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
+  const inventoryPages = denied ? undefined : inventories.data?.pages;
+  const allItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: StorageMigrationInventoryItem[] = [];
+    for (const page of inventoryPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.job_id)) continue;
+        seen.add(item.job_id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [inventoryPages]);
+  const inventoryTotal = inventoryPages?.[0]?.total ?? null;
+  const inventoriesError =
+    inventories.error && !inventories.isFetchNextPageError ? inventories.error : null;
   useEffect(() => {
-    if (!inventories.data || inventories.isFetching) return;
-    const last = Math.max(0, Math.ceil(inventories.data.total / pageSize) - 1);
-    if (page > last) setPage(last);
+    if (!inventoryPages || inventories.isFetching) return;
     if (selected) {
-      const updated = inventories.data.items.find((item) => item.job_id === selected.job_id);
+      const updated = allItems.find((item) => item.job_id === selected.job_id);
       if (updated && !eligible(updated, parent)) setSelected(null);
     }
-  }, [inventories.data, inventories.isFetching, page, pageSize, parent, selected]);
-  const options = denied
-    ? []
-    : (inventories.data?.items ?? []).filter((item) => eligible(item, parent));
+  }, [allItems, inventoryPages, inventories.isFetching, parent, selected]);
+  const options = denied ? [] : allItems.filter((item) => eligible(item, parent));
   const choices =
     selected && !options.some((item) => item.job_id === selected.job_id)
       ? [selected, ...options]
@@ -197,35 +204,35 @@ export function MigrationCopyGenerationModal({
               </p>
             </div>
           )}
-          {inventories.isFetching && (
+          {inventories.isFetching && !inventories.isFetchingNextPage && (
             <p role="status" className="mt-2 text-xs text-muted-foreground">
               正在读取封存清单…
             </p>
           )}
-          {inventories.error && (
+          {inventoriesError && (
             <p role="alert" className="mt-2 text-xs text-status-danger">
               {denied ? "当前账号已无权读取迁移清单。" : "清单刷新失败，保留上次候选。"}
-              {verifiedContentError(inventories.error)}
+              {verifiedContentError(inventoriesError)}
             </p>
           )}
-          {!inventories.isFetching && !inventories.error && options.length === 0 && (
+          {!inventories.isFetching && !inventoriesError && options.length === 0 && (
             <p className="mt-2 text-xs text-muted-foreground">
-              本页没有符合条件的新清单。可翻页查找，或先为同一来源创建清单任务。
+              {inventories.hasNextPage
+                ? "已加载项中没有符合条件的新清单，可继续加载更多清单。"
+                : "没有符合条件的新清单。请先为同一来源创建清单任务。"}
             </p>
           )}
-          {inventories.data && !denied && (
-            <ListPagination
-              label="后续清单"
-              page={page}
-              pageSize={pageSize}
-              total={inventories.data.total}
-              loading={inventories.isFetching}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPage(0);
-                setPageSize(size);
-              }}
-              className="mt-3 px-0 sm:px-0"
+          {inventoryPages && !denied && (
+            <VirtualListFooter
+              loadedCount={allItems.length}
+              total={inventoryTotal}
+              hasNextPage={!!inventories.hasNextPage}
+              isFetchingNextPage={inventories.isFetchingNextPage}
+              isFetchNextPageError={inventories.isFetchNextPageError}
+              onRetryNextPage={() => void inventories.fetchNextPage()}
+              onLoadMore={() => void inventories.fetchNextPage()}
+              loadMoreLabel="加载更多后续清单"
+              className="mt-2 border-t-0 px-0 py-1"
             />
           )}
         </section>
