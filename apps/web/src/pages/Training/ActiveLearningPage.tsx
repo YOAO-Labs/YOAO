@@ -1,8 +1,10 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useState } from "react";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { useMemo, useRef } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
 import { Page } from "@/components/layout/Page";
@@ -11,7 +13,6 @@ import { Button } from "@/components/ui/Button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import { useTrainingViewOwner } from "./trainingViewOwner";
-import { PickerPage } from "./SampleEvaluationCreate";
 import {
   activeLearningTask,
   roundStatus,
@@ -55,20 +56,13 @@ function RoundList({
   onTask: (task?: SelectionTask) => void;
 }) {
   const { assert } = useTrainingViewOwner(projectId, scope);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
-  const list = useQuery({
-    queryKey: ["active-learning-rounds", projectId, scope, page, pageSize, task],
+  const list = useInfiniteQuery({
+    queryKey: ["active-learning-rounds", projectId, scope, task],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       assert(signal);
-      const value = await activeLearningApi.list(
-        projectId,
-        page * pageSize,
-        { signal },
-        task,
-        pageSize,
-      );
+      const value = await activeLearningApi.list(projectId, pageParam, { signal }, task, 20);
       assert(signal);
       if (
         value.items.some((item) => item.project_id !== projectId || item.spec.round_id !== item.id)
@@ -83,8 +77,31 @@ function RoundList({
         throw new Error("轮次列表任务与当前筛选不一致");
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     refetchInterval: (query) =>
-      query.state.data?.items.some((item) => runningStates.has(item.status)) ? 5000 : false,
+      query.state.data?.pages.some((page) =>
+        page.items.some((item) => runningStates.has(item.status)),
+      )
+        ? 5000
+        : false,
+  });
+  const items = useMemo(
+    () => list.data?.pages.flatMap((page) => page.items) ?? [],
+    [list.data?.pages],
+  );
+  const total = list.data?.pages[0]?.total ?? undefined;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const infinite = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 72,
+    hasNextPage: Boolean(list.hasNextPage),
+    isFetchingNextPage: list.isFetchingNextPage,
+    isFetchNextPageError: list.isFetchNextPageError,
+    fetchNextPage: () => list.fetchNextPage(),
+    resetKey: `${projectId}:${scope}:${task ?? ""}`,
+    scrollElementRef: scrollRef,
+    enabled: !list.isPending && !list.error,
   });
   return (
     <Page layout="fill">
@@ -106,7 +123,6 @@ function RoundList({
           aria-label="选样任务"
           value={task ?? ""}
           onValueChange={(value) => {
-            setPage(0);
             onTask((value || undefined) as SelectionTask | undefined);
           }}
         >
@@ -115,28 +131,49 @@ function RoundList({
           <SegmentedControlItem value="segment">图片实例分割</SegmentedControlItem>
         </SegmentedControl>
       </div>
-      <ScrollArea className={`${listStyles.viewport} divide-y divide-border`}>
-        {list.isPending && <p role="status">加载选样轮次…</p>}
-        {list.error && (
-          <div role="alert" className="text-sm text-status-danger">
-            <CopyableError message={list.error.message} />
-            <Button className="ml-3" size="sm" onClick={() => void list.refetch()}>
-              重试
-            </Button>
-          </div>
-        )}
-        {!list.error && list.data?.items.length === 0 && (
-          <p
-            role="status"
-            className="rounded-lg border border-border p-5 text-sm text-muted-foreground"
-          >
-            还没有选样轮次。准备未分派的图片和就绪模型后，可显式创建首轮。
-          </p>
-        )}
-        {!list.error &&
-          list.data?.items.map((round) => (
+      {list.isPending && <p role="status">加载选样轮次…</p>}
+      {list.error && items.length === 0 && (
+        <div role="alert" className="text-sm text-status-danger">
+          <CopyableError message={list.error.message} />
+          <Button className="ml-3" size="sm" onClick={() => void list.refetch()}>
+            重试
+          </Button>
+        </div>
+      )}
+      {!list.isPending && !list.error && items.length === 0 && (
+        <p
+          role="status"
+          className="rounded-lg border border-border p-5 text-sm text-muted-foreground"
+        >
+          还没有选样轮次。准备未分派的图片和就绪模型后，可显式创建首轮。
+        </p>
+      )}
+      {items.length > 0 && (
+        <VirtualListViewport
+          items={items}
+          getItemKey={(round) => round.id}
+          estimateSize={72}
+          ariaLabel="选样轮次列表"
+          className={listStyles.viewport}
+          listClassName="divide-y divide-border"
+          scrollElementRef={scrollRef}
+          sentinelRef={infinite.sentinelRef}
+          onVisibleRangeChange={infinite.handleVisibleRange}
+          footer={
+            <VirtualListFooter
+              loadedCount={items.length}
+              total={total}
+              hasNextPage={Boolean(list.hasNextPage)}
+              isFetchingNextPage={list.isFetchingNextPage}
+              isFetchNextPageError={list.isFetchNextPageError}
+              onRetryNextPage={() => void list.fetchNextPage()}
+              onLoadMore={() => void list.fetchNextPage()}
+              loadMoreLabel="加载更多选样轮次"
+            />
+          }
+        >
+          {(round) => (
             <Link
-              key={round.id}
               className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm hover:bg-muted/50"
               to={`/projects/${projectId}/learning/active-learning/${round.id}`}
             >
@@ -160,20 +197,9 @@ function RoundList({
                 {roundStatus[round.status]}
               </Badge>
             </Link>
-          ))}
-      </ScrollArea>
-      <PickerPage
-        page={page}
-        pageSize={pageSize}
-        loading={list.isFetching}
-        total={list.data?.total ?? 0}
-        onChange={setPage}
-        label="选样轮次"
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
-      />
+          )}
+        </VirtualListViewport>
+      )}
     </Page>
   );
 }

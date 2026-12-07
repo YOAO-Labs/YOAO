@@ -16,6 +16,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.jobs.lifecycle import JobsLifecycleManager
 
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    slice_cursor_page,
+)
 from app.db.models.storage_migration_inventory import REPORT_LIMIT
 from app.schemas.storage_migration_inventory import (
     StorageMigrationInventoryHistory,
@@ -86,7 +92,8 @@ _SEAL = text(
     ":job_id, :task_id, :completed_at, :report, :sha256, :complete, :counts, :error_code)"
 ).bindparams(bindparam("counts", type_=JSONB))
 _HISTORY = text(
-    "SELECT * FROM yoao_assets_v1.migration_inventory_history(:limit, :offset)"
+    "SELECT * FROM yoao_assets_v1.migration_inventory_history_cursor("
+    "CAST(:limit AS integer), CAST(:after_created_at AS timestamptz), CAST(:after_job_id AS uuid))"
 )
 _HISTORY_COUNT = text("SELECT yoao_assets_v1.migration_inventory_history_count()")
 _ACTIVE_WINDOW = text(
@@ -268,22 +275,45 @@ def item(row: InventorySummary) -> StorageMigrationInventoryItem:
     )
 
 
-async def history(db, actor, *, api_key_id=None, limit=20, offset=0):
+async def history(
+    db, actor, *, api_key_id=None, limit=20, cursor=None, include_total=None
+):
+    after_created_at = None
+    after_job_id = None
+    if cursor is not None:
+        after_created_at, after_job_id = decode_created_uuid_cursor(cursor)
+    want_total = (cursor is None) if include_total is None else include_total
     actor, proof = await authority(db, actor, api_key_id)
-    total = await db.scalar(_HISTORY_COUNT)
-    rows = (
-        (await db.execute(_HISTORY, {"limit": limit, "offset": offset}))
+    total = await db.scalar(_HISTORY_COUNT) if want_total else None
+    raw_rows = (
+        (
+            await db.execute(
+                _HISTORY,
+                {
+                    "limit": limit,
+                    "after_created_at": after_created_at,
+                    "after_job_id": after_job_id,
+                },
+            )
+        )
         .mappings()
         .all()
     )
     _, current = await authority(db, actor, api_key_id)
     if current != proof:
         reject("inventory_authority_changed", 403)
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row["created_at"], row["async_job_id"], order=CREATED_ID_DESC_ORDER
+        ),
+    )
     return StorageMigrationInventoryHistory(
-        items=[item(InventorySummary(**row)) for row in rows],
+        items=[item(InventorySummary(**row)) for row in sliced.items],
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
         total=total,
-        limit=limit,
-        offset=offset,
     )
 
 

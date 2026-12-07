@@ -13,6 +13,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_str,
+    parse_cursor_uuid,
+    slice_cursor_page,
+)
 from app.db.enums import UserRole
 from app.db.models.user import User
 from app.deps import get_db, require_roles, assert_request_scopes
@@ -129,11 +139,14 @@ async def avatar_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import avatar_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/bindings/avatars/change-preview", response_model=AvatarBindingPreview)
@@ -185,11 +198,14 @@ async def bug_attachment_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import bug_attachment_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(
@@ -243,11 +259,14 @@ async def audit_archive_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import audit_archive_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(
@@ -299,11 +318,14 @@ async def export_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import export_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/bindings/export/change-preview", response_model=ExportBindingPreview)
@@ -353,11 +375,14 @@ async def import_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import import_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/bindings/import/change-preview", response_model=ImportBindingPreview)
@@ -407,11 +432,14 @@ async def dataset_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import dataset_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/bindings/datasets/change-preview", response_model=DatasetBindingPreview)
@@ -463,11 +491,14 @@ async def annotations_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import annotations_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(
@@ -519,11 +550,14 @@ async def training_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import training_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/bindings/training/change-preview", response_model=TrainingBindingPreview)
@@ -575,11 +609,14 @@ async def media_cache_binding_candidates(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(super_admin),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services import media_cache_binding_change as change
 
-    return await change.candidates(db, limit=limit, offset=offset)
+    return await change.candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(
@@ -626,12 +663,16 @@ async def apply_media_cache_binding(
     return result
 
 
+_LOCATION_LIST_ORDER = (CursorSortField("name", "asc"),)
+
+
 @router.get("", response_model=StorageLocationList)
 async def list_locations(
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     agent_id: uuid.UUID | None = Query(default=None),
 ):
     clause = svc.visible_clause(actor)
@@ -641,20 +682,61 @@ async def list_locations(
             registry.location_row.c.kind == "agent",
             registry.location_row.c.config["agent_id"].astext == str(agent_id),
         )
-    total = await db.scalar(
-        select(func.count()).select_from(registry.location_row).where(clause)
+    want_total = (cursor is None) if include_total is None else include_total
+    total = (
+        await db.scalar(
+            select(func.count()).select_from(registry.location_row).where(clause)
+        )
+        if want_total
+        else None
     )
-    rows = await db.execute(
-        select(registry.location_row)
-        .where(clause)
-        .order_by(registry.location_row.c.name, registry.location_row.c.id)
-        .limit(limit)
-        .offset(offset)
+    query = select(registry.location_row).where(clause)
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_LOCATION_LIST_ORDER)
+            after_name = parse_cursor_str(decoded.values.get("name"), field_name="name")
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+        query = query.where(
+            keyset_after(
+                [(registry.location_row.c.name, after_name, "asc", False)],
+                registry.location_row.c.id,
+                after_id,
+                tie_direction="asc",
+            )
+        )
+    rows = (
+        (
+            await db.execute(
+                query.order_by(
+                    registry.location_row.c.name, registry.location_row.c.id
+                ).limit(limit + 1)
+            )
+        )
+        .mappings()
+        .all()
     )
     from app.services.storage_location_list import list_items
 
-    locations = [registry.LocationFacts(**row) for row in rows.mappings()]
-    return {"items": await list_items(db, locations, actor), "total": total}
+    raw_locations = [registry.LocationFacts(**row) for row in rows]
+    sliced = slice_cursor_page(
+        raw_locations,
+        limit,
+        lambda loc: encode_cursor(
+            order=_LOCATION_LIST_ORDER,
+            values={"name": loc.name},
+            tie_id=loc.id,
+        ),
+    )
+    return {
+        "items": await list_items(db, sliced.items, actor),
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
+        "total": total,
+    }
 
 
 @router.post("", response_model=StorageLocationOut, status_code=201)
@@ -720,7 +802,8 @@ async def source_faults(
     request: Request,
     state: Literal["active", "recovered", "all"] = "active",
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
@@ -732,7 +815,13 @@ async def source_faults(
     )
     initial_role = actor.role
     result = await storage_fault_state.visible_page(
-        db, location_id, actor, state=state, limit=limit, offset=offset
+        db,
+        location_id,
+        actor,
+        state=state,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )
     result["rates"] = await storage_observation_rates.visible_rates(
         db, location_id, actor.id
@@ -766,9 +855,10 @@ async def source_summary(
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
     jobs_limit: int = Query(20, ge=1, le=200),
-    jobs_offset: int = Query(0, ge=0),
+    jobs_cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
 ):
     from app.services.storage_source_summary import summary
 
@@ -777,9 +867,10 @@ async def source_summary(
         location_id,
         actor,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
         jobs_limit=jobs_limit,
-        jobs_offset=jobs_offset,
+        jobs_cursor=jobs_cursor,
+        include_total=include_total,
     )
 
 

@@ -303,7 +303,7 @@ async def register(db, project, user, body):
             or config_task(run.config) == "segment"
         ):
             checked = parse_evaluation(
-                evaluation, run, attempt, metrics, weights, 0, len(classes)
+                evaluation, run, attempt, metrics, weights, len(classes)
             )
             if (
                 config_task(run.config) == "segment"

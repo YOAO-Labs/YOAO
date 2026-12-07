@@ -52,6 +52,7 @@ class ManagedOriginalRetirement(Base):
             name="ck_managed_retirement_source_owner",
         ),
         Index("ix_managed_retirement_location", "location_id", "retired_at", "id"),
+        Index("ix_managed_retirement_retired_id", "retired_at", "id"),
         Index("ix_managed_retirement_asset", "asset_id"),
         Index(
             "ix_managed_retirement_locator_hash",

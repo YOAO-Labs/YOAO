@@ -430,7 +430,7 @@ async def test_site_names_pagination_filtering_and_input_limits(
             headers=headers(super_admin),
             params={"site_id": str(uuid.uuid4())},
         )
-    ).json() == {"items": [], "total": 0}
+    ).json() == {"items": [], "next_cursor": None, "has_more": False, "total": 0}
     for limits in [
         {"max_concurrency": True},
         {"max_bytes": 0},

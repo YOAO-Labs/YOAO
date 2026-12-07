@@ -7,13 +7,14 @@ from uuid import uuid4
 from yoao.models import (
     Dataset,
     DatasetItem,
+    DatasetItemPage,
+    DatasetPage,
     Job,
     JobPage,
     JobRetryResult,
     Me,
     Member,
     MyPerformance,
-    Page,
     Project,
     ProjectStats,
 )
@@ -97,14 +98,14 @@ class _StubDatasets:
         self._items = items
 
     def list(self, **kw):
-        return Page[Dataset](
+        return DatasetPage(
             items=self._items,
+            next_cursor=None,
+            has_more=False,
             total=len(self._items),
-            limit=kw.get("limit", 50),
-            offset=kw.get("offset", 0),
         )
 
-    def list_items(self, dataset_id, limit=50, offset=0):
+    def list_items(self, dataset_id, limit=50, cursor=None, *, include_total=None):
         item = DatasetItem(
             id=uuid4(),
             dataset_id=dataset_id,
@@ -113,7 +114,7 @@ class _StubDatasets:
             file_type="image/jpeg",
             file_size=2048,
         )
-        return Page[DatasetItem](items=[item], total=1, limit=limit, offset=offset)
+        return DatasetItemPage(items=[item], next_cursor=None, has_more=False, total=1)
 
     def list_projects(self, dataset_id):
         return []

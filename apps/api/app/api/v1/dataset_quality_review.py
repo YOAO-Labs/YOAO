@@ -49,12 +49,19 @@ async def list_batches(
     dataset_id: uuid.UUID,
     run_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db=Depends(get_db),
     actor=Depends(get_current_user),
 ):
     return await svc.list_batches(
-        db, dataset_id, run_id, actor, limit=limit, offset=offset
+        db,
+        dataset_id,
+        run_id,
+        actor,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 
@@ -75,12 +82,15 @@ async def members(
     run_id: uuid.UUID,
     batch_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db=Depends(get_db),
     actor=Depends(get_current_user),
 ):
     batch = await svc.require_batch(db, dataset_id, run_id, batch_id, actor)
-    return await svc.member_page(db, batch, actor, limit=limit, offset=offset)
+    return await svc.member_page(
+        db, batch, actor, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(

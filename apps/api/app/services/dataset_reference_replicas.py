@@ -5,6 +5,14 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.services import content_snapshot as snapshots
 from app.services import dataset_reference_binding as bindings
 from app.services import site_agents
@@ -18,66 +26,154 @@ async def _primary(db, item_id, actor):
     return state.facts
 
 
+_REPLICA_ORDER = (CursorSortField("priority", "asc"),)
+_CANDIDATE_ORDER = (CursorSortField("source_name", "asc"),)
+
+
+def _uuid(value):
+    if value is None or isinstance(value, uuid.UUID):
+        return value
+    return uuid.UUID(str(value))
+
+
 def _candidate_out(row):
     return {
-        key: row[key]
-        for key in (
-            "item_id",
-            "asset_id",
-            "source_id",
-            "source_name",
-            "location_id",
-            "location_name",
-            "location_kind",
-            "site_id",
-            "site_name",
-            "agent_id",
-            "agent_state",
-        )
+        "item_id": _uuid(row["item_id"]),
+        "asset_id": _uuid(row["asset_id"]),
+        "source_id": _uuid(row["source_id"]),
+        "source_name": row["source_name"],
+        "location_id": _uuid(row["location_id"]),
+        "location_name": row["location_name"],
+        "location_kind": row["location_kind"],
+        "site_id": _uuid(row["site_id"]),
+        "site_name": row["site_name"],
+        "agent_id": _uuid(row["agent_id"]),
+        "agent_state": row["agent_state"],
     }
 
 
 async def _page(
-    db, item_id, actor, *, limit, offset=0, candidates=False, replica_id=None
+    db,
+    item_id,
+    actor,
+    *,
+    limit,
+    cursor=None,
+    include_total=None,
+    candidates=False,
+    replica_id=None,
 ):
-    rows = (
-        (
-            await db.execute(
-                text(
-                    "SELECT * FROM yoao_assets_v1.directory_reference_replica_page("
-                    "CAST(:actor AS uuid), CAST(:item AS uuid), :limit, :offset, "
-                    ":candidates, CAST(:replica AS uuid))"
-                ),
-                {
-                    "actor": actor.id,
-                    "item": item_id,
-                    "limit": limit,
-                    "offset": offset,
-                    "candidates": candidates,
-                    "replica": replica_id,
-                },
-            )
+    if candidates:
+        after_source_name = None
+        after_item_id = None
+        if cursor is not None:
+            try:
+                decoded = decode_cursor(cursor, expected_order=_CANDIDATE_ORDER)
+                raw_name = decoded.values.get("source_name")
+                if not isinstance(raw_name, str):
+                    raise InvalidCursorError("cursor missing source_name")
+                after_source_name = raw_name
+                after_item_id = parse_cursor_uuid(decoded.tie_id)
+            except InvalidCursorError as exc:
+                raise HTTPException(422, detail="Invalid pagination cursor") from exc
+        page = await db.scalar(
+            text(
+                "SELECT yoao_assets_v1.directory_reference_replica_candidates_cursor("
+                "CAST(:actor AS uuid), CAST(:item AS uuid), :limit, "
+                ":after_source_name, CAST(:after_item_id AS uuid), :include_total)"
+            ),
+            {
+                "actor": actor.id,
+                "item": item_id,
+                "limit": limit,
+                "after_source_name": after_source_name,
+                "after_item_id": after_item_id,
+                "include_total": should_include_total(cursor, include_total),
+            },
         )
-        .mappings()
-        .all()
+        out = [_candidate_out(row) for row in page["items"]]
+        has_more = bool(page["has_more"])
+        next_cursor = (
+            encode_cursor(
+                order=_CANDIDATE_ORDER,
+                values={"source_name": out[-1]["source_name"]},
+                tie_id=out[-1]["item_id"],
+            )
+            if has_more and out
+            else None
+        )
+        return {
+            "items": out,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+            "total": page["total"],
+        }
+
+    after_priority = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_REPLICA_ORDER)
+            raw_prio = decoded.values.get("priority")
+            if isinstance(raw_prio, bool) or not isinstance(raw_prio, int):
+                raise InvalidCursorError("cursor missing priority")
+            after_priority = raw_prio
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await db.scalar(
+        text(
+            "SELECT yoao_assets_v1.directory_reference_replica_list_cursor("
+            "CAST(:actor AS uuid), CAST(:item AS uuid), :limit, "
+            "CAST(:replica AS uuid), :after_priority, CAST(:after_id AS uuid), "
+            ":include_total)"
+        ),
+        {
+            "actor": actor.id,
+            "item": item_id,
+            "limit": limit,
+            "replica": replica_id,
+            "after_priority": after_priority,
+            "after_id": after_id,
+            "include_total": should_include_total(cursor, include_total),
+        },
     )
-    out = [
-        _candidate_out(row) if candidates else _link_out(row, item_id)
-        for row in rows
-        if row["item_id"] is not None
-    ]
-    return {"items": out, "total": rows[0]["total"]}
+    out = [_link_out(row, item_id) for row in page["items"]]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_REPLICA_ORDER,
+            values={"priority": out[-1]["priority"]},
+            tie_id=out[-1]["id"],
+        )
+        if has_more and out
+        else None
+    )
+    return {
+        "items": out,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
-async def candidates(db, item_id, actor, *, limit=50, offset=0):
+async def candidates(db, item_id, actor, *, limit=50, cursor=None, include_total=None):
     await _primary(db, item_id, actor)
-    return await _page(db, item_id, actor, limit=limit, offset=offset, candidates=True)
+    return await _page(
+        db,
+        item_id,
+        actor,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+        candidates=True,
+    )
 
 
 def _link_out(row, item_id):
     result = _candidate_out(row)
     result.update(
-        id=row["id"],
+        id=_uuid(row["id"]),
         item_id=item_id,
         replica_item_id=result.pop("item_id"),
         replica_asset_id=result.pop("asset_id"),
@@ -87,9 +183,13 @@ def _link_out(row, item_id):
     return result
 
 
-async def list_replicas(db, item_id, actor, *, limit=50, offset=0):
+async def list_replicas(
+    db, item_id, actor, *, limit=50, cursor=None, include_total=None
+):
     await _primary(db, item_id, actor)
-    return await _page(db, item_id, actor, limit=limit, offset=offset)
+    return await _page(
+        db, item_id, actor, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 async def _write_primary(db, item_id, actor, api_key_id):

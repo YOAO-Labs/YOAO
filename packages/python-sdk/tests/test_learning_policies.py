@@ -130,9 +130,9 @@ def test_learning_policy_operations_and_request_serialization(client, respx_mock
             },
         )
     )
-    trigger_page = api.triggers(PROJECT_ID, limit=5, offset=10)
+    trigger_page = api.triggers(PROJECT_ID, limit=5, cursor="c-trig")
     assert trigger_page.items[0].changed_samples == 21
-    assert triggers.calls.last.request.url.params["offset"] == "10"
+    assert triggers.calls.last.request.url.params["cursor"] == "c-trig"
 
     delete_route = respx_mock.delete(
         f"{API}/projects/{PROJECT_ID}/learning-policy"

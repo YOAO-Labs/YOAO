@@ -3,6 +3,12 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.models.project import Project
 from app.deps import (
     get_current_user,
@@ -113,25 +119,42 @@ async def list_triggers(
     project: Project = Depends(require_project_owner),
     db=Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
-    total = await data.trigger_count(db, project.id, task)
-    triggers = await data.triggers_page(db, project.id, task, limit, offset)
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
+    total = (
+        await data.trigger_count(db, project.id, task)
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    rows = await data.triggers_page(
+        db, project.id, task, limit, after_created_at, after_id
+    )
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda t: encode_created_cursor(t.created_at, t.id),
+    )
     run_ids = (
         await training_run_data.trigger_run_ids(
-            db, project.id, [t.id for t in triggers]
+            db, project.id, [t.id for t in page.items]
         )
-        if triggers
+        if page.items
         else {}
     )
     return {
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
             {
                 **LearningTriggerOut.model_validate(t).model_dump(mode="json"),
                 "run_id": str(run_id) if (run_id := run_ids.get(t.id)) else None,
             }
-            for t in triggers
+            for t in page.items
         ],
     }
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { siteAgentsApi } from "@/api/siteAgents";
@@ -8,10 +8,12 @@ import type {
   AgentPairingOut,
   AgentRoot,
   SiteOut,
+  StorageLocationList,
 } from "@/api/generated/types.gen";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +21,8 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { StorageLocationAccessFields } from "@/components/connections/StorageLocationAccessFields";
 import { StorageCacheFields } from "@/components/connections/StorageCacheFields";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
@@ -44,10 +47,6 @@ type Dialog =
   | { kind: "register"; root: AgentRoot }
   | { kind: "rotate" | "revoke"; agent: AgentOut };
 
-function pageIndex(value: string | null) {
-  const n = Number(value ?? 1);
-  return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? n - 1 : 0;
-}
 function date(value: string | null) {
   return value ? new Date(value).toLocaleString() : "尚未报告";
 }
@@ -124,10 +123,6 @@ function SiteAgentsOwner() {
   const [params, setParams] = useSearchParams();
   const siteId = UUID.test(params.get("agent_site") ?? "") ? params.get("agent_site")! : "";
   const agentId = UUID.test(params.get("agent") ?? "") ? params.get("agent")! : "";
-  const page = pageIndex(params.get("agents_page"));
-  const pageSize = listPageSize(params.get("agents_page_size"));
-  const [locationPage, setLocationPage] = useState(0);
-  const [locationPageSize, setLocationPageSize] = useState(20);
   const [siteSearch, setSiteSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
@@ -136,6 +131,8 @@ function SiteAgentsOwner() {
   const epoch = useRef(0);
   const trigger = useRef<HTMLElement | null>(null);
   const initialSetupShown = useRef(false);
+  const agentsScrollRef = useRef<HTMLDivElement | null>(null);
+  const locationsScrollRef = useRef<HTMLDivElement | null>(null);
   const siteHint = useId();
   const patch = (values: Record<string, string | null>) =>
     setParams((current) => {
@@ -147,17 +144,18 @@ function SiteAgentsOwner() {
     });
   const sites = useInfiniteQuery({
     queryKey: ["site-agent-sites", owner],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => siteAgentsApi.sites(pageParam, signal),
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
-      return loaded < last.total && last.items.length > 0 ? loaded : undefined;
-    },
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      siteAgentsApi.sites(pageParam, signal, 200, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
-  const agents = useQuery({
-    queryKey: ["site-agents", owner, siteId, page * pageSize, pageSize],
-    queryFn: ({ signal }) => siteAgentsApi.agents(page * pageSize, pageSize, siteId, signal),
+  const agents = useInfiniteQuery({
+    queryKey: ["site-agents", owner, siteId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      siteAgentsApi.agents(pageParam, 20, siteId, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     refetchInterval: 30_000,
     retry: false,
   });
@@ -168,17 +166,71 @@ function SiteAgentsOwner() {
     refetchInterval: 30_000,
     retry: false,
   });
-  const locations = useQuery({
-    queryKey: ["site-agent-locations", owner, agentId, locationPage, locationPageSize],
-    queryFn: ({ signal }) =>
-      siteAgentsApi.locations(agentId, locationPage * locationPageSize, locationPageSize, signal),
+  const locations = useInfiniteQuery({
+    queryKey: ["site-agent-locations", owner, agentId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      siteAgentsApi.locations(agentId, pageParam, 20, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     enabled: !!agentId && !!detail.data && !storageAccessDenied(detail.error),
     retry: false,
   });
   const siteData = storageAccessDenied(sites.error) ? undefined : sites.data;
-  const agentData = storageAccessDenied(agents.error) ? undefined : agents.data;
+  const agentPages = storageAccessDenied(agents.error) ? undefined : agents.data?.pages;
+  const agentItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: AgentOut[] = [];
+    for (const page of agentPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [agentPages]);
+  const agentTotal = agentPages?.[0]?.total ?? null;
+  const agentsError = agents.error && !agents.isFetchNextPageError ? agents.error : null;
   const agent = storageAccessDenied(detail.error) ? undefined : detail.data;
-  const locationData = storageAccessDenied(locations.error) ? undefined : locations.data;
+  const locationPages = storageAccessDenied(locations.error) ? undefined : locations.data?.pages;
+  const locationItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: StorageLocationList["items"][number][] = [];
+    for (const page of locationPages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [locationPages]);
+  const locationTotal = locationPages?.[0]?.total ?? null;
+  const locationsError =
+    locations.error && !locations.isFetchNextPageError ? locations.error : null;
+  const { sentinelRef: agentsSentinelRef, handleVisibleRange: handleAgentsVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: agentItems.length,
+      estimateSize: 72,
+      hasNextPage: !!agents.hasNextPage,
+      isFetchingNextPage: agents.isFetchingNextPage,
+      isFetchNextPageError: agents.isFetchNextPageError,
+      fetchNextPage: () => agents.fetchNextPage(),
+      resetKey: siteId,
+      scrollElementRef: agentsScrollRef,
+    });
+  const { sentinelRef: locationsSentinelRef, handleVisibleRange: handleLocationsVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: locationItems.length,
+      estimateSize: 56,
+      hasNextPage: !!locations.hasNextPage,
+      isFetchingNextPage: locations.isFetchingNextPage,
+      isFetchNextPageError: locations.isFetchNextPageError,
+      fetchNextPage: () => locations.fetchNextPage(),
+      resetKey: agentId,
+      scrollElementRef: locationsScrollRef,
+      enabled: !!agentId && !!detail.data && !storageAccessDenied(detail.error),
+    });
   const siteOptions = [
     ...new Map(
       [
@@ -213,7 +265,6 @@ function SiteAgentsOwner() {
     setDialog(null);
     setBusy(false);
     setError("");
-    setLocationPage(0);
   }, [agentId]);
   useEffect(() => {
     if (siteData?.pages[0]?.total === 0 && !agentId && !initialSetupShown.current) {
@@ -221,24 +272,6 @@ function SiteAgentsOwner() {
       setDialog({ kind: "site" });
     }
   }, [siteData, agentId]);
-  useEffect(() => {
-    if (!agentData || agents.isFetching) return;
-    const last = Math.max(0, Math.ceil(agentData.total / pageSize) - 1);
-    if (page > last)
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          next.set("agents_page", String(last + 1));
-          return next;
-        },
-        { replace: true },
-      );
-  }, [agentData, agents.isFetching, page, pageSize, setParams]);
-  useEffect(() => {
-    if (!locationData || locations.isFetching) return;
-    const last = Math.max(0, Math.ceil(locationData.total / locationPageSize) - 1);
-    if (locationPage > last) setLocationPage(last);
-  }, [locationData, locations.isFetching, locationPage, locationPageSize]);
   const act = async <T,>(request: () => Promise<T>, done: (result: T) => void) => {
     const current = capture();
     const expected = epoch.current;
@@ -309,7 +342,7 @@ function SiteAgentsOwner() {
             label="站点筛选"
             value={siteId || null}
             emptyValue={null}
-            onValueChange={(next) => patch({ agent_site: next || null, agents_page: null })}
+            onValueChange={(next) => patch({ agent_site: next || null })}
             options={siteOptions
               .filter((site) => {
                 const needle = siteSearch.trim().toLocaleLowerCase();
@@ -345,30 +378,48 @@ function SiteAgentsOwner() {
           <p role="status" className="p-4 text-sm text-muted-foreground">
             正在加载 Agent…
           </p>
-        ) : agents.error && !agentData ? (
+        ) : agentsError && !agentPages ? (
           <p role="alert" className="p-4 text-sm text-status-danger">
-            无法读取 Agent。{errorMessage(agents.error)}
+            无法读取 Agent。{errorMessage(agentsError)}
           </p>
         ) : (
           <>
-            {agents.error && (
+            {agentsError && (
               <p role="alert" className="p-4 text-xs text-status-danger">
-                刷新失败，保留上次结果。{errorMessage(agents.error)}
+                刷新失败，保留上次结果。{errorMessage(agentsError)}
               </p>
             )}
-            {!agentData?.items.length ? (
+            {!agentItems.length ? (
               <p className="p-4 text-sm text-muted-foreground">
-                {agentData?.total
-                  ? "当前页没有 Agent，请返回上一页。"
-                  : "尚无 Agent。添加后在站点服务器完成配对。"}
+                尚无 Agent。添加后在站点服务器完成配对。
               </p>
             ) : (
-              <ul className="divide-y divide-border">
-                {agentData.items.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 p-4"
-                  >
+              <VirtualListViewport
+                items={agentItems}
+                getItemKey={(item) => item.id}
+                estimateSize={72}
+                virtualizeThreshold={20}
+                ariaLabel="Agent 列表"
+                className="max-h-[60vh]"
+                listClassName="divide-y divide-border"
+                scrollElementRef={agentsScrollRef}
+                sentinelRef={agentsSentinelRef}
+                onVisibleRangeChange={handleAgentsVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={agentItems.length}
+                    total={agentTotal}
+                    hasNextPage={!!agents.hasNextPage}
+                    isFetchingNextPage={agents.isFetchingNextPage}
+                    isFetchNextPageError={agents.isFetchNextPageError}
+                    onRetryNextPage={() => void agents.fetchNextPage()}
+                    onLoadMore={() => void agents.fetchNextPage()}
+                    loadMoreLabel="加载更多 Agent"
+                  />
+                }
+              >
+                {(item) => (
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         <span className="break-all font-medium">{item.name}</span>
@@ -389,21 +440,12 @@ function SiteAgentsOwner() {
                     >
                       查看详情
                     </Button>
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                )}
+              </VirtualListViewport>
             )}
           </>
         )}
-        <ListPagination
-          label="Agent"
-          page={page}
-          pageSize={pageSize}
-          total={agentData?.total}
-          loading={agents.isFetching}
-          onPageChange={(n) => patch({ agents_page: String(n + 1) })}
-          onPageSizeChange={(n) => patch({ agents_page_size: String(n), agents_page: null })}
-        />
       </Card>
       <Modal
         open={!!agentId || !!dialog}
@@ -637,30 +679,47 @@ function SiteAgentsOwner() {
                   <p role="status" className={hint}>
                     正在加载位置…
                   </p>
-                ) : locations.error && !locationData ? (
+                ) : locationsError && !locationPages ? (
                   <p role="alert" className="text-status-danger">
-                    无法读取关联位置。{errorMessage(locations.error)}
+                    无法读取关联位置。{errorMessage(locationsError)}
                   </p>
                 ) : (
                   <>
-                    {locations.error && (
+                    {locationsError && (
                       <p role="alert" className="text-status-danger">
                         位置刷新失败，保留上次结果。
                       </p>
                     )}
-                    {!locationData?.items.length ? (
-                      <p className={hint}>
-                        {locationData?.total
-                          ? "当前页没有位置，请返回上一页。"
-                          : "尚未登记存储位置。"}
-                      </p>
+                    {!locationItems.length ? (
+                      <p className={hint}>尚未登记存储位置。</p>
                     ) : (
-                      <ul className="divide-y divide-border">
-                        {locationData.items.map((location) => (
-                          <li
-                            key={location.id}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2"
-                          >
+                      <VirtualListViewport
+                        items={locationItems}
+                        getItemKey={(location) => location.id}
+                        estimateSize={56}
+                        virtualizeThreshold={20}
+                        ariaLabel="Agent 关联位置"
+                        className="max-h-[320px]"
+                        listClassName="divide-y divide-border"
+                        scrollElementRef={locationsScrollRef}
+                        sentinelRef={locationsSentinelRef}
+                        onVisibleRangeChange={handleLocationsVisibleRange}
+                        footer={
+                          <VirtualListFooter
+                            loadedCount={locationItems.length}
+                            total={locationTotal}
+                            hasNextPage={!!locations.hasNextPage}
+                            isFetchingNextPage={locations.isFetchingNextPage}
+                            isFetchNextPageError={locations.isFetchNextPageError}
+                            onRetryNextPage={() => void locations.fetchNextPage()}
+                            onLoadMore={() => void locations.fetchNextPage()}
+                            loadMoreLabel="加载更多关联位置"
+                            className="px-0"
+                          />
+                        }
+                      >
+                        {(location) => (
+                          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
                             <div className="min-w-0">
                               <Link
                                 className="break-all text-foreground underline decoration-border-strong underline-offset-2"
@@ -678,24 +737,12 @@ function SiteAgentsOwner() {
                             <span className={`${hint} break-all`}>
                               {location.root_handle} / {location.relative_path || "根目录"}
                             </span>
-                          </li>
-                        ))}
-                      </ul>
+                          </div>
+                        )}
+                      </VirtualListViewport>
                     )}
                   </>
                 )}
-                <ListPagination
-                  label="Agent 关联位置"
-                  page={locationPage}
-                  pageSize={locationPageSize}
-                  total={locationData?.total}
-                  loading={locations.isFetching}
-                  onPageChange={setLocationPage}
-                  onPageSizeChange={(size) => {
-                    setLocationPageSize(size);
-                    setLocationPage(0);
-                  }}
-                />
               </section>
               <details className="rounded-md border border-border p-3">
                 <summary className="cursor-pointer font-medium">资源预算与连接信息</summary>

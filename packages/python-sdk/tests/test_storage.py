@@ -68,26 +68,61 @@ def test_video_failure_page_preserves_asset_locator(client, respx_mock):
                     "task_id": None,
                 }
             ],
+            "next_cursor": "cur-next-1",
+            "has_more": True,
             "total": 18,
-            "limit": 3,
-            "offset": 6,
         },
     )
-    page = client.storage.video_asset_failures(limit=3, offset=6)
+    page = client.storage.video_asset_failures(
+        limit=3, cursor="cur-prev-1", include_total=True
+    )
     assert page.total == 18 and len(page.items) == 1
+    assert page.next_cursor == "cur-next-1" and page.has_more is True
     assert page.items[0].dataset_item_id == UUID(ITEM)
     assert page.items[0].frame_index == 0 and page.items[0].task_id is None
-    assert dict(route.calls.last.request.url.params) == {"limit": "3", "offset": "6"}
+    assert dict(route.calls.last.request.url.params) == {
+        "limit": "3",
+        "cursor": "cur-prev-1",
+        "include_total": "true",
+    }
 
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"limit": 0}, {"limit": 201}, {"limit": True}, {"offset": -1}, {"offset": True}],
+    [{"limit": 0}, {"limit": 201}, {"limit": True}, {"cursor": ""}, {"cursor": 123}],
 )
 def test_invalid_page_no_http(client, respx_mock, kwargs):
     with pytest.raises(ValueError):
         client.storage.video_asset_failures(**kwargs)
     assert not respx_mock.calls
+
+
+def test_cli_video_asset_failures_cursor(respx_mock):
+    route = respx_mock.get(f"{API}/storage/video-assets/failures").respond(
+        200,
+        json={
+            "items": [],
+            "next_cursor": None,
+            "has_more": False,
+            "total": None,
+        },
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "storage",
+            "video-asset-failures",
+            "--limit",
+            "10",
+            "--cursor",
+            "c1",
+            "--json",
+        ],
+        env=ENV,
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["has_more"] is False
+    assert dict(route.calls.last.request.url.params) == {"limit": "10", "cursor": "c1"}
 
 
 @pytest.mark.parametrize(

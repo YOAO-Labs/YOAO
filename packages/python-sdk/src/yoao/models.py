@@ -44,15 +44,6 @@ class _SDKModel(BaseModel):
     )
 
 
-class Page(_SDKModel, Generic[T]):
-    """limit/offset 分页响应 (datasets 等)。"""
-
-    items: list[T]
-    total: int
-    limit: int
-    offset: int
-
-
 class CursorPage(_SDKModel, Generic[T]):
     """通用纯游标分页响应。"""
 
@@ -105,6 +96,10 @@ class Dataset(_SDKModel):
     archived_at: datetime | None = None
     archived_by: UUID | None = None
     lifecycle_revision: int = 1
+
+
+class DatasetPage(CursorPage[Dataset]):
+    """datasets.list 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
 
 
 DatasetListState = Literal["active", "archived", "all"]
@@ -163,6 +158,10 @@ class DatasetItem(_SDKModel):
     thumbnail_url: str | None = None
     blurhash: str | None = None
     created_at: datetime | None = None
+
+
+class DatasetItemPage(CursorPage[DatasetItem]):
+    """datasets.list_items 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
 
 
 class DatasetUnlinkPreview(_SDKModel):

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   MIGRATION_PURPOSES,
   storageMigrationCopiesApi,
@@ -15,7 +15,7 @@ import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 
 export const COPY_HANDLING_LABELS: Record<MigrationHandling, string> = {
   migrate: "复制到目标",
@@ -56,8 +56,6 @@ export function MigrationCopyPrepareModal({
 }) {
   const revision = useSessionRevision();
   const capture = useSessionGuard();
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<MigrationCopyTarget | null>(null);
   const [handling, setHandling] = useState<Partial<Record<MigrationPurpose, MigrationHandling>>>(
     {},
@@ -71,17 +69,39 @@ export function MigrationCopyPrepareModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const cancel = useRef<HTMLButtonElement>(null);
-  const targets = useQuery({
-    queryKey: ["storage-migration-copy-targets", revision, source.job_id, page, pageSize],
-    queryFn: ({ signal }) =>
-      storageMigrationCopiesApi.targets(source.job_id, page * pageSize, pageSize, signal),
+  const targets = useInfiniteQuery({
+    queryKey: ["storage-migration-copy-targets", revision, source.job_id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageMigrationCopiesApi.targets(
+        source.job_id,
+        pageParam,
+        20,
+        signal,
+        pageParam === undefined,
+      ),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
   const denied = copyAccessDenied(targets.error);
   useEffect(() => {
     if (denied) onDenied();
   }, [denied, onDenied]);
-  const options = denied ? [] : (targets.data?.items ?? []);
+  const targetPages = denied ? undefined : targets.data?.pages;
+  const options = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MigrationCopyTarget[] = [];
+    for (const page of targetPages ?? []) {
+      for (const entry of page.items) {
+        if (seen.has(entry.location_id)) continue;
+        seen.add(entry.location_id);
+        list.push(entry);
+      }
+    }
+    return list;
+  }, [targetPages]);
+  const targetTotal = targetPages?.[0]?.total ?? null;
+  const targetsError = targets.error && !targets.isFetchNextPageError ? targets.error : null;
   const choices =
     selected && !options.some((entry) => entry.location_id === selected.location_id)
       ? [selected, ...options]
@@ -188,35 +208,33 @@ export function MigrationCopyPrepareModal({
             仅列出已启用的全局 S3
             位置。候选不代表能力已验证；目标需启用版本控制，实际执行仍复核当前配置与权限。
           </p>
-          {targets.isFetching && (
+          {targets.isFetching && !targets.isFetchingNextPage && (
             <p role="status" className="mt-2 text-xs text-muted-foreground">
               正在读取候选目标…
             </p>
           )}
-          {targets.error && (
+          {targetsError && (
             <p role="alert" className="mt-2 text-xs text-status-danger">
               {denied ? "当前账号已无权读取复制目标。" : "目标刷新失败，保留上次候选。"}
-              {verifiedContentError(targets.error)}
+              {verifiedContentError(targetsError)}
             </p>
           )}
-          {!targets.isFetching && !targets.error && options.length === 0 && (
+          {!targets.isFetching && !targetsError && options.length === 0 && (
             <p className="mt-2 text-xs text-muted-foreground">
-              本页没有可用目标，请先在“存储位置”登记全局 S3 位置。
+              没有可用目标，请先在“存储位置”登记全局 S3 位置。
             </p>
           )}
-          {targets.data && !denied && (
-            <ListPagination
-              label="复制目标"
-              page={page}
-              pageSize={pageSize}
-              total={targets.data.total}
-              loading={targets.isFetching}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPage(0);
-                setPageSize(size);
-              }}
-              className="mt-3 px-0 sm:px-0"
+          {targetPages && !denied && (
+            <VirtualListFooter
+              loadedCount={options.length}
+              total={targetTotal}
+              hasNextPage={!!targets.hasNextPage}
+              isFetchingNextPage={targets.isFetchingNextPage}
+              isFetchNextPageError={targets.isFetchNextPageError}
+              onRetryNextPage={() => void targets.fetchNextPage()}
+              onLoadMore={() => void targets.fetchNextPage()}
+              loadMoreLabel="加载更多复制目标"
+              className="mt-2 border-t-0 px-0 py-1"
             />
           )}
         </section>

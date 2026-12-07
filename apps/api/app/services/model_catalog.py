@@ -21,6 +21,14 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services import learning_models_data as model_data
 from app.schemas.ml_backend import ModelCapability
 from app.schemas.model_catalog import (
@@ -219,19 +227,64 @@ def native_metadata(backend, model, variants):
     ), [c.model_dump() for c in item.classes]
 
 
+_CATALOG_ORDER = (
+    CursorSortField("source", "asc"),
+    CursorSortField("name", "asc"),
+    CursorSortField("group", "asc"),
+    CursorSortField("id", "asc"),
+)
+
+
+def _catalog_group_key(entry: CatalogEntry) -> str:
+    if entry.source != "builtin" or not entry.placements:
+        return entry.id
+    providers = sorted({str(p.pool_id or p.registry_id) for p in entry.placements})
+    series = (
+        entry.model_variants.get("series") or entry.model_variants.get("version") or ""
+    )
+    return json.dumps(
+        [providers, entry.model_id, entry.task, series], separators=(",", ":")
+    )
+
+
+def _catalog_sort_key(entry: CatalogEntry) -> tuple[str, str, str, str]:
+    return (entry.source, entry.name.casefold(), _catalog_group_key(entry), entry.id)
+
+
+def _decode_catalog_cursor(cursor: str) -> tuple[str, str, str, str]:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_CATALOG_ORDER)
+        source = decoded.values.get("source")
+        name = decoded.values.get("name")
+        group = decoded.values.get("group")
+        if (
+            not isinstance(source, str)
+            or not isinstance(name, str)
+            or not isinstance(group, str)
+        ):
+            raise InvalidCursorError("invalid catalog cursor values")
+        return (source, name, group, decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+
+
 async def list_catalog(
     db,
     user,
     *,
     project=None,
     access=None,
-    page=1,
-    page_size=50,
+    limit: int = 50,
+    cursor: str | None = None,
+    include_total: bool | None = None,
     task=None,
     source=None,
     status=None,
     q=None,
 ):
+    after_key = _decode_catalog_cursor(cursor) if cursor is not None else None
     manager = access.is_manager if access else True
     project_relation = project_facts()
     project_query = select(project_relation)
@@ -608,7 +661,7 @@ async def list_catalog(
             "deployment_not_ready",
             "须先完成加载检查与样本试用",
         )
-    values = sorted(entries.values(), key=lambda e: (e.source, e.name.casefold(), e.id))
+    values = sorted(entries.values(), key=_catalog_sort_key)
     values = [
         e
         for e in values
@@ -624,11 +677,30 @@ async def list_catalog(
     task_counts = defaultdict(int)
     for entry in values:
         task_counts[entry.task] += 1
+    total = len(values) if should_include_total(cursor, include_total) else None
+    filtered = (
+        [entry for entry in values if _catalog_sort_key(entry) > after_key]
+        if after_key is not None
+        else values
+    )
+    sliced = slice_cursor_page(
+        filtered,
+        limit,
+        lambda entry: encode_cursor(
+            order=_CATALOG_ORDER,
+            values={
+                "source": entry.source,
+                "name": entry.name.casefold(),
+                "group": _catalog_group_key(entry),
+            },
+            tie_id=entry.id,
+        ),
+    )
     return ModelCatalogResponse(
-        items=values[(page - 1) * page_size : page * page_size],
-        total=len(values),
-        page=page,
-        page_size=page_size,
+        items=sliced.items,
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
+        total=total,
         projects=[CatalogProject(id=p.id, name=p.name) for p in projects.values()],
         current_release=current_releases.get(task or "detect"),
         current_releases=current_releases,

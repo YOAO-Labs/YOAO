@@ -8,8 +8,8 @@ vi.mock("../api/dashboard", () => ({
     getAdminStats: vi.fn(async () => ({ total_users: 1 })),
     getReviewerStats: vi.fn(async () => ({ pending_review_count: 0 })),
     getAnnotatorStats: vi.fn(async () => ({ assigned_tasks: 0 })),
-    getMyBatches: vi.fn(async () => []),
-    getReviewerBatches: vi.fn(async () => []),
+    getMyBatches: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
+    getReviewerBatches: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
     getMyRecentReviews: vi.fn(async (_limit: number) => []),
     getAdminPeople: vi.fn(async (_p: any) => ({ items: [], total: 0, period: "7d" })),
     getAdminPersonDetail: vi.fn(async (_id: string, _period: string) => ({})),
@@ -77,27 +77,36 @@ describe("useDashboard hooks", () => {
 
   it("loads every annotation batch page before returning a complete array", async () => {
     const first = Array.from({ length: 200 }, (_, index) => ({ batch_id: `batch-${index}` }));
-    mockApi.getMyBatches.mockResolvedValueOnce(first).mockResolvedValueOnce([{ batch_id: "last" }]);
+    mockApi.getMyBatches
+      .mockResolvedValueOnce({ items: first, next_cursor: "cur-2", has_more: true })
+      .mockResolvedValueOnce({ items: [{ batch_id: "last" }], next_cursor: null, has_more: false });
     const { result } = renderHook(() => useMyBatches(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toHaveLength(201);
-    expect(mockApi.getMyBatches).toHaveBeenNthCalledWith(1, 200, 0, expect.any(AbortSignal));
-    expect(mockApi.getMyBatches).toHaveBeenNthCalledWith(2, 200, 200, expect.any(AbortSignal));
+    expect(mockApi.getMyBatches).toHaveBeenNthCalledWith(
+      1,
+      { limit: 200, cursor: null, include_total: false },
+      expect.any(AbortSignal),
+    );
+    expect(mockApi.getMyBatches).toHaveBeenNthCalledWith(
+      2,
+      { limit: 200, cursor: "cur-2", include_total: false },
+      expect.any(AbortSignal),
+    );
   });
 
   it("fills reviewer batches beyond the dashboard snapshot without changing the stats shape", async () => {
     const first = Array.from({ length: 200 }, (_, index) => ({ batch_id: `review-${index}` }));
     mockApi.getReviewerBatches
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce([{ batch_id: "last" }]);
+      .mockResolvedValueOnce({ items: first, next_cursor: "rev-cur-2", has_more: true })
+      .mockResolvedValueOnce({ items: [{ batch_id: "last" }], next_cursor: null, has_more: false });
     const { result } = renderHook(() => useReviewerStats(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.pending_review_count).toBe(0);
     expect(result.current.data?.reviewing_batches).toHaveLength(201);
     expect(mockApi.getReviewerBatches).toHaveBeenNthCalledWith(
       2,
-      200,
-      200,
+      { limit: 200, cursor: "rev-cur-2", include_total: false },
       expect.any(AbortSignal),
     );
   });

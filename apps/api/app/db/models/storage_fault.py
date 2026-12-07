@@ -3,7 +3,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,5 +50,18 @@ class StorageFaultState(Base):
         ),
         Index(
             "ix_storage_fault_location_state", "location_id", "state", "last_failed_at"
+        ),
+        Index(
+            "ix_storage_fault_states_loc_last_failed_id_desc",
+            "location_id",
+            text("last_failed_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_storage_fault_states_loc_state_last_failed_id_desc",
+            "location_id",
+            "state",
+            text("last_failed_at DESC"),
+            text("id DESC"),
         ),
     )

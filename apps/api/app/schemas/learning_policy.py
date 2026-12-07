@@ -83,5 +83,7 @@ class LearningTriggerOut(BaseModel):
 
 
 class LearningTriggerPage(BaseModel):
-    total: int
+    total: int | None = None
     items: list[LearningTriggerOut]
+    next_cursor: str | None = None
+    has_more: bool = False

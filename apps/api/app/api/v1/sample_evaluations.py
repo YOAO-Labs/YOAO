@@ -6,6 +6,17 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_created_uuid_cursor,
+    decode_cursor_raw,
+    encode_created_cursor,
+    encode_cursor,
+    parse_cursor_int,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.models.project import Project
 from app.services import evaluation_data as data, learning_models_data
 from app.services.training_claims import project_lock
@@ -165,18 +176,54 @@ async def create(
     return await service.output(db, run)
 
 
+_SAMPLE_ORDINAL_ORDER = (CursorSortField("ordinal", "asc"),)
+
+
+def _decode_sample_ordinal_cursor(cursor: str) -> int:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_SAMPLE_ORDINAL_ORDER)
+        ordinal = parse_cursor_int(decoded.values.get("ordinal"))
+        tie = parse_cursor_int(decoded.tie_id)
+        if ordinal < 0 or tie != ordinal:
+            raise InvalidCursorError("invalid sample ordinal")
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return ordinal
+
+
 @router.get("")
 async def list_evaluations(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
-    total, runs = await data.list_runs(db, project.id, limit, offset)
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
+    total, runs = await data.list_runs(
+        db,
+        project.id,
+        limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
+    )
+    page = slice_cursor_page(
+        runs,
+        limit,
+        lambda run: encode_created_cursor(run.created_at, run.id),
+    )
     return {
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
-            (await service.output(db, run)).model_dump(mode="json") for run in runs
+            (await service.output(db, run)).model_dump(mode="json")
+            for run in page.items
         ],
     }
 
@@ -355,11 +402,15 @@ async def samples(
     error: ErrorFilter | None = None,
     confidence_min: float | None = Query(None, ge=0, le=1),
     confidence_max: float | None = Query(None, ge=0, le=1),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
     limit: int = Query(12, ge=1, le=100),
+    include_total: bool | None = Query(None),
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
 ):
+    after_ordinal = (
+        _decode_sample_ordinal_cursor(cursor) if cursor is not None else None
+    )
     run = await service.load_run(db, project.id, evaluation_id)
     attempt = await attempt_for(db, run, attempt_id)
     verified = await service.read_report(db, run, attempt)
@@ -382,15 +433,30 @@ async def samples(
             confidence_max=confidence_max,
         )
     ]
+    total = len(selected) if should_include_total(cursor, include_total) else None
+    filtered = (
+        [sample for sample in selected if sample["ordinal"] > after_ordinal]
+        if after_ordinal is not None
+        else selected
+    )
+    page = slice_cursor_page(
+        filtered,
+        limit,
+        lambda sample: encode_cursor(
+            order=_SAMPLE_ORDINAL_ORDER,
+            values={"ordinal": sample["ordinal"]},
+            tie_id=sample["ordinal"],
+        ),
+    )
     return {
         "evaluation_id": run.id,
         "attempt_id": attempt.id,
         "report_sha256": attempt.report["sha256"],
         "spec_digest": run.spec_digest,
-        "total": len(selected),
-        "offset": offset,
-        "limit": limit,
-        "items": selected[offset : offset + limit],
+        "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "items": page.items,
     }
 
 

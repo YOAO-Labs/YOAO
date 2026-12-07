@@ -105,11 +105,11 @@ def test_trained_model_operations_match_current_responses(client, respx_mock):
             json={"items": [model_json()], "total": 31},
         )
     )
-    page = api.list(PROJECT_ID, limit=7, offset=14, archive="include")
+    page = api.list(PROJECT_ID, limit=7, cursor="c-model", archive="include")
     assert page.total == 31 and page.items[0].id == UUID(MODEL_ID)
     assert dict(listed.calls.last.request.url.params) == {
         "limit": "7",
-        "offset": "14",
+        "cursor": "c-model",
         "archive": "include",
     }
 
@@ -265,9 +265,9 @@ def test_model_release_cas_and_explicit_nulls(client, respx_mock):
             },
         )
     )
-    page = api.list(PROJECT_ID, limit=10, offset=20)
+    page = api.list(PROJECT_ID, limit=10, cursor="c-rel")
     assert page.current is None and page.generation == 8
-    assert route.calls.last.request.url.params["offset"] == "20"
+    assert route.calls.last.request.url.params["cursor"] == "c-rel"
 
     create = respx_mock.post(f"{API}/projects/{PROJECT_ID}/model-releases").mock(
         return_value=httpx.Response(

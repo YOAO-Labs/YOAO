@@ -16,14 +16,26 @@ import type {
 export type { AgentLimits };
 
 export const siteAgentsApi = {
-  sites: (offset: number, signal?: AbortSignal) =>
-    apiClient.get<SiteList>(`/site-agents/sites?limit=200&offset=${offset}`, { signal }),
+  sites: (cursor?: string, signal?: AbortSignal, limit = 200, includeTotal?: boolean) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<SiteList>(`/site-agents/sites?${query}`, { signal });
+  },
   createSite: (payload: SiteCreate) => apiClient.post<SiteOut>("/site-agents/sites", payload),
-  agents: (offset: number, limit: number, siteId: string, signal?: AbortSignal) =>
-    apiClient.get<AgentList>(
-      `/site-agents/agents?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...(siteId ? { site_id: siteId } : {}) })}`,
-      { signal },
-    ),
+  agents: (
+    cursor: string | undefined,
+    limit: number,
+    siteId: string,
+    signal?: AbortSignal,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (siteId) query.set("site_id", siteId);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<AgentList>(`/site-agents/agents?${query}`, { signal });
+  },
   agent: async (id: string, signal?: AbortSignal) => {
     const result = await apiClient.get<AgentList>(
       `/site-agents/agents?${new URLSearchParams({ agent_id: id, limit: "1" })}`,
@@ -48,11 +60,18 @@ export const siteAgentsApi = {
     apiClient.post<AgentOut>(`/site-agents/agents/${id}/revoke`, {
       expected_revision: revision,
     }),
-  locations: (agentId: string, offset: number, limit: number, signal?: AbortSignal) =>
-    apiClient.get<StorageLocationList>(
-      `/storage-locations?${new URLSearchParams({ agent_id: agentId, offset: String(offset), limit: String(limit) })}`,
-      { signal },
-    ),
+  locations: (
+    agentId: string,
+    cursor: string | undefined,
+    limit: number,
+    signal?: AbortSignal,
+    includeTotal?: boolean,
+  ) => {
+    const query = new URLSearchParams({ agent_id: agentId, limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<StorageLocationList>(`/storage-locations?${query}`, { signal });
+  },
   registerLocation: (payload: AgentLocationCreate) =>
     apiClient.post<StorageLocationOut>("/storage-locations/agent", payload),
 };

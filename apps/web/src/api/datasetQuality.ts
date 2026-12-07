@@ -13,10 +13,18 @@ export type QualityResult = DatasetQualityResultOut;
 export type QualityReview = DatasetQualityReview;
 const base = (id: string) => `/datasets/${encodeURIComponent(id)}/quality-runs`;
 export const datasetQualityApi = {
-  list: (id: string, page: number, size: number, signal?: AbortSignal) =>
-    apiClient.get<DatasetQualityRunList>(`${base(id)}?limit=${size}&offset=${page * size}`, {
-      signal,
-    }),
+  list: (
+    id: string,
+    options: { limit: number; cursor?: string; include_total?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({ limit: String(options.limit) });
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.include_total !== undefined) {
+      query.set("include_total", String(options.include_total));
+    }
+    return apiClient.get<DatasetQualityRunList>(`${base(id)}?${query}`, { signal });
+  },
   get: (id: string, run: string, signal?: AbortSignal) =>
     apiClient.get<QualityRun>(`${base(id)}/${encodeURIComponent(run)}`, { signal }),
   results: (id: string, run: string, params: URLSearchParams, signal?: AbortSignal) =>

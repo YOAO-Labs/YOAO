@@ -28,8 +28,9 @@ export type EvaluationFilters = {
   error?: "false_positive" | "false_negative" | "confusion" | "localization" | "failed";
   confidence_min?: number;
   confidence_max?: number;
-  offset?: number;
+  cursor?: string | null;
   limit?: number;
+  include_total?: boolean;
 };
 export type EvaluationQualification = {
   model_ref: Record<string, unknown>;
@@ -61,20 +62,22 @@ export type EvaluationComparison = {
 const base = (projectId: string) => `/projects/${projectId}/sample-evaluations`;
 const attemptBase = (projectId: string, id: string, attemptId: string) =>
   `${base(projectId)}/${id}/attempts/${attemptId}`;
-const query = (values: Record<string, string | number | undefined>) => {
+const query = (values: Record<string, string | number | boolean | null | undefined>) => {
   const params = new URLSearchParams();
   Object.entries(values).forEach(([key, value]) => {
-    if (value !== undefined) params.set(key, String(value));
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
   });
   return params.toString();
 };
 
 export const sampleEvaluationsApi = {
-  list: (projectId: string, offset = 0, options?: RequestInit, limit = 20) =>
-    apiClient.get<{ items: SampleEvaluationOut[]; total: number }>(
-      `${base(projectId)}?limit=${limit}&offset=${offset}`,
-      options,
-    ),
+  list: (projectId: string, cursor?: string | null, options?: RequestInit, limit = 20) =>
+    apiClient.get<{
+      items: SampleEvaluationOut[];
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+    }>(`${base(projectId)}?${query({ limit, cursor })}`, options),
   get: (projectId: string, id: string, options?: RequestInit) =>
     apiClient.get<SampleEvaluationOut>(`${base(projectId)}/${id}`, options),
   qualify: (projectId: string, modelId: string, deploymentId: string, options?: RequestInit) =>

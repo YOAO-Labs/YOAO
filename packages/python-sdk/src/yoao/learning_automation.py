@@ -58,12 +58,19 @@ class TrainingStudies:
         return TrainingStudyDetail.model_validate(response.json())
 
     def list(
-        self, project_id: IdLike, *, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        *,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingStudyPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/training-studies",
-            params=_drop_none({"limit": limit, "offset": offset}),
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return TrainingStudyPage.model_validate(response.json())
 
@@ -85,12 +92,19 @@ class ActiveLearning:
         self._http = http
 
     def pool(
-        self, project_id: IdLike, *, limit: int = 32, offset: int = 0
+        self,
+        project_id: IdLike,
+        *,
+        limit: int = 32,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ActiveLearningPoolPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/active-learning-rounds/pool",
-            params=_drop_none({"limit": limit, "offset": offset}),
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return ActiveLearningPoolPage.model_validate(response.json())
 
@@ -115,12 +129,19 @@ class ActiveLearning:
         return ActiveLearningRound.model_validate(response.json())
 
     def list(
-        self, project_id: IdLike, *, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        *,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ActiveLearningRoundPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/active-learning-rounds",
-            params=_drop_none({"limit": limit, "offset": offset}),
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return ActiveLearningRoundPage.model_validate(response.json())
 
@@ -166,12 +187,15 @@ class ActiveLearning:
         round_id: IdLike,
         *,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ActiveLearningDecisionList:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/active-learning-rounds/{round_id}/decisions",
-            params=_drop_none({"limit": limit, "offset": offset}),
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return ActiveLearningDecisionList.model_validate(response.json())
 
@@ -194,12 +218,15 @@ class ActiveLearning:
         round_id: IdLike,
         *,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ActiveLearningFeedbackList:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/active-learning-rounds/{round_id}/feedback",
-            params=_drop_none({"limit": limit, "offset": offset}),
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return ActiveLearningFeedbackList.model_validate(response.json())
 

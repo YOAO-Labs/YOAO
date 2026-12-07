@@ -27,6 +27,8 @@ const source: DatasetSourceOut = {
 beforeEach(() => {
   api.previewRules.mockResolvedValue({
     proof: "proof",
+    next_cursor: null,
+    has_more: false,
     total: 1,
     counts: { leaving_scope: 1 },
     active_attempt_count: 0,
@@ -70,6 +72,8 @@ it("requires preview and explicit review, and drops stale preview after rule cha
 it("keeps active-attempt previews read only", async () => {
   api.previewRules.mockResolvedValue({
     proof: "proof",
+    next_cursor: null,
+    has_more: false,
     total: 0,
     counts: {},
     active_attempt_count: 1,
@@ -92,9 +96,10 @@ it("roundtrips exact glob arrays including commas and significant spaces", async
   );
   fireEvent.click(screen.getByRole("button", { name: "预览规则影响" }));
   await screen.findByRole("region", { name: "扫描规则影响预览" });
-  expect(api.previewRules).toHaveBeenCalledWith(
-    "source",
-    { expected_revision: 2, recursive: true, include_globs: globs, exclude_globs: ["[x,y].png"] },
-    0,
-  );
+  expect(api.previewRules).toHaveBeenCalledWith("source", {
+    expected_revision: 2,
+    recursive: true,
+    include_globs: globs,
+    exclude_globs: ["[x,y].png"],
+  });
 });

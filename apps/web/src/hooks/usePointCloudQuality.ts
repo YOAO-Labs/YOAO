@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   pointCloudQualityApi,
@@ -30,6 +30,49 @@ export function usePointCloudQualityIssues(params: {
       params.code ?? null,
     ],
     queryFn: ({ signal }) => pointCloudQualityApi.issues(params.projectId, params, signal),
+    enabled: !!params.projectId && (!!params.sceneId || !!params.taskId),
+    staleTime: 5_000,
+  });
+}
+
+export function useInfinitePointCloudQualityIssues(params: {
+  projectId: string;
+  sceneId?: string;
+  taskId?: string;
+  status?: PointCloudQualityStatus;
+  severity?: PointCloudQualitySeverity;
+  code?: string;
+  limit?: number;
+}) {
+  return useInfiniteQuery({
+    queryKey: [
+      POINT_CLOUD_QUALITY_QUERY_KEY,
+      params.projectId,
+      "infinite",
+      params.sceneId ?? null,
+      params.taskId ?? null,
+      params.status ?? null,
+      params.severity ?? null,
+      params.code ?? null,
+      params.limit ?? 50,
+    ],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      pointCloudQualityApi.issues(
+        params.projectId,
+        {
+          sceneId: params.sceneId,
+          taskId: params.taskId,
+          status: params.status,
+          severity: params.severity,
+          code: params.code,
+          limit: params.limit ?? 50,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        signal,
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!params.projectId && (!!params.sceneId || !!params.taskId),
     staleTime: 5_000,
   });
@@ -88,6 +131,26 @@ export function usePointCloudQualityEvaluations(projectId: string, enabled = tru
   return useQuery({
     queryKey: ["point-cloud-quality-evaluations", projectId],
     queryFn: ({ signal }) => pointCloudQualityApi.evaluations(projectId, signal),
+    enabled: enabled && !!projectId,
+    staleTime: 5_000,
+  });
+}
+
+export function useInfinitePointCloudQualityEvaluations(
+  projectId: string,
+  enabled = true,
+  limit = 20,
+) {
+  return useInfiniteQuery({
+    queryKey: ["point-cloud-quality-evaluations", projectId, "infinite", limit],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      pointCloudQualityApi.evaluations(projectId, signal, {
+        limit,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: enabled && !!projectId,
     staleTime: 5_000,
   });

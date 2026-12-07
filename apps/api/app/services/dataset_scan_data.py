@@ -1,9 +1,19 @@
 """Borrowed-session calls to the directory inventory and receipt capabilities."""
 
+from fastapi import HTTPException
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.db.models.dataset_source import DatasetScanEntry, DatasetScanRun, DatasetSource
 
 
@@ -132,13 +142,50 @@ async def read_scan_snapshot(db, run_id):
     ).one_or_none()
 
 
-async def list_scans(db, source_id, *, actor_id, limit, offset, complete, active_only):
+_SCAN_ORDER_DEFAULT = (CursorSortField("created_at", "desc"),)
+_SCAN_ORDER_COMPLETE = (
+    CursorSortField("completed_at", "desc"),
+    CursorSortField("created_at", "desc"),
+)
+
+
+async def list_scans(
+    db,
+    source_id,
+    *,
+    actor_id,
+    limit,
+    cursor=None,
+    include_total=None,
+    complete=None,
+    active_only=False,
+):
+    order = _SCAN_ORDER_COMPLETE if complete is True else _SCAN_ORDER_DEFAULT
+    after_completed_at = None
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=order)
+            if complete is True:
+                after_completed_at = parse_cursor_datetime(
+                    decoded.values.get("completed_at"), field_name="completed_at"
+                )
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
     row = (
         await db.execute(
             text(
-                "SELECT items, total FROM yoao_assets_v1.list_dataset_scans("
+                "SELECT items, has_more, total FROM yoao_assets_v1.list_dataset_scans_cursor("
                 "CAST(:actor_id AS uuid), CAST(:source_id AS uuid), "
-                ":complete, :active_only, :limit, :offset)"
+                ":complete, :active_only, :limit, "
+                "CAST(:after_completed_at AS timestamptz), "
+                "CAST(:after_created_at AS timestamptz), "
+                "CAST(:after_id AS uuid), :include_total)"
             ),
             {
                 "actor_id": actor_id,
@@ -146,11 +193,31 @@ async def list_scans(db, source_id, *, actor_id, limit, offset, complete, active
                 "complete": complete,
                 "active_only": active_only,
                 "limit": limit,
-                "offset": offset,
+                "after_completed_at": after_completed_at,
+                "after_created_at": after_created_at,
+                "after_id": after_id,
+                "include_total": should_include_total(cursor, include_total),
             },
         )
     ).one()
-    return {"items": row.items, "total": row.total}
+    items = row.items
+    has_more = bool(row.has_more)
+    if has_more and items:
+        last = items[-1]
+        vals = (
+            {"completed_at": last["completed_at"], "created_at": last["created_at"]}
+            if complete is True
+            else {"created_at": last["created_at"]}
+        )
+        next_cursor = encode_cursor(order=order, values=vals, tie_id=last["id"])
+    else:
+        next_cursor = None
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": row.total,
+    }
 
 
 async def execution_run(db, run_id, *, lock=False):

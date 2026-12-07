@@ -42,7 +42,7 @@ async def indexed_dataset(db, actor, count=64):
     ]
     db.add_all(items)
     await db.flush()
-    return row, sorted(items, key=lambda item: item.id.int)
+    return row, sorted(items, key=lambda item: item.id.int, reverse=True)
 
 
 @pytest.mark.parametrize("size", [64, 256])
@@ -61,19 +61,25 @@ async def test_page_detail_relation_only_contains_current_ordered_members(
         return relation
 
     monkeypatch.setattr(svc, "observations", observe)
-    page, total = await svc.item_page(db, ds.id, actor, limit=2, offset=31)
+    first = await svc.item_page(db, ds.id, actor, limit=31)
+    assert first["total"] == size and first["has_more"] is True
+    full_relations.clear()
+    page = await svc.item_page(
+        db, ds.id, actor, limit=2, cursor=first["next_cursor"], include_total=True
+    )
     expected = [item.id for item in ordered[31:33]]
-    assert total == size and [item["id"] for item in page] == expected
+    assert page["total"] == size and [item["id"] for item in page["items"]] == expected
     assert full_relations
     for relation in full_relations:
         relation_ids = list(await db.scalars(select(relation.c.item_id)))
         assert set(relation_ids) == set(expected)
 
     full_relations.clear()
-    empty, total = await svc.item_page(db, ds.id, actor, limit=2, offset=size + 10)
-    assert empty == [] and total == size
-    for relation in full_relations:
-        assert list(await db.scalars(select(relation.c.item_id))) == []
+    empty = await svc.item_page(
+        db, ds.id, actor, limit=2, search="never-matches-any-file"
+    )
+    assert empty["items"] == [] and empty["total"] == 0 and empty["has_more"] is False
+    assert full_relations == []
 
 
 @pytest.mark.parametrize("state", [None, "unverified"])
@@ -82,6 +88,7 @@ async def test_membership_count_omits_display_only_relations(
 ):
     db, actor = db_session, super_admin[0]
     ds, _ = await indexed_dataset(db, actor)
+    first = await svc.item_page(db, ds.id, actor, limit=9, state=state)
     statements = []
     connection = (await db.connection()).sync_connection
 
@@ -90,26 +97,33 @@ async def test_membership_count_omits_display_only_relations(
 
     event.listen(connection, "before_cursor_execute", record)
     try:
-        page, total = await svc.item_page(
-            db, ds.id, actor, limit=2, offset=9, state=state
+        page = await svc.item_page(
+            db,
+            ds.id,
+            actor,
+            limit=2,
+            cursor=first["next_cursor"],
+            include_total=True,
+            state=state,
         )
     finally:
         event.remove(connection, "before_cursor_execute", record)
-    assert total == 64 and len(page) == 2
+    assert page["total"] == 64 and len(page["items"]) == 2
     counts = [sql for sql in statements if sql.lstrip().startswith("select count(")]
     assert counts
     assert "yoao_assets_v1.dataset_workbench_item_matches(" in counts[0]
     assert "dataset_workbench_page_observations" not in counts[0]
     assert "dataset_workbench_cache_candidates" not in counts[0]
     assert any(
-        "dataset_workbench_cache_candidates" in sql
-        and "dataset_page as materialized" in sql
+        "yoao_assets_v1.dataset_workbench_item_matches_cursor(" in sql
         for sql in statements
     )
+    assert any("dataset_workbench_cache_candidates" in sql for sql in statements)
     membership = await workbench_definition(
         db,
-        "dataset_workbench_item_matches(uuid,uuid,uuid,text,text,uuid,text,text,"
-        "text,integer,integer,integer,integer,uuid)",
+        "dataset_workbench_item_matches_cursor(uuid,uuid,uuid,text,text,uuid,text,"
+        "text,text,integer,integer,integer,integer,uuid,integer,"
+        "timestamp with time zone,uuid)",
     )
     assert "original_cache_entries" not in membership
     assert "_dataset_workbench_cache_evidence" not in membership
@@ -168,15 +182,19 @@ async def test_state_aggregate_omits_cache_details_but_retains_state_evidence(
     assert "original_cache_entries" in cache
 
 
-@pytest.mark.parametrize("offset", [0, 9999])
+@pytest.mark.parametrize("include_total", [True, False])
 @pytest.mark.parametrize(
     "condition", ["hidden_source", "foreign_scene", "missing_scene"]
 )
 async def test_empty_search_and_page_do_not_bypass_filter_authority(
-    db_session, content_world, project_admin, httpx_client, condition, offset
+    db_session, content_world, project_admin, httpx_client, condition, include_total
 ):
     db, world = db_session, content_world
-    query = {"search": "never-matches-a-file", "limit": 2, "offset": offset}
+    query = {
+        "search": "never-matches-a-file",
+        "limit": 2,
+        "include_total": include_total,
+    }
     if condition == "hidden_source":
         query["source_id"] = str(world[5].id)
     elif condition == "missing_scene":
@@ -213,18 +231,28 @@ async def test_project_filter_keeps_all_matching_members_beyond_page_size(
         db, project.id, ds.id, filters, actor
     )
     all_members = list(await db.scalars(selection))
-    page, total = await svc.item_page(
+    first = await svc.item_page(
         db,
         ds.id,
         actor,
-        limit=1,
-        offset=10,
+        limit=10,
         search=filters.search,
         state=filters.availability,
         filters=filters,
     )
-    assert len(all_members) == total == 53
-    assert len(page) == 1 and page[0]["id"] in all_members
+    page = await svc.item_page(
+        db,
+        ds.id,
+        actor,
+        limit=1,
+        cursor=first["next_cursor"],
+        include_total=True,
+        search=filters.search,
+        state=filters.availability,
+        filters=filters,
+    )
+    assert len(all_members) == page["total"] == 53
+    assert len(page["items"]) == 1 and page["items"][0]["id"] in all_members
 
 
 async def test_state_projection_matches_full_reference_and_managed_evidence(

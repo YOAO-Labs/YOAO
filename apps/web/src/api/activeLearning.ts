@@ -178,20 +178,37 @@ export type Feedback = {
 };
 const base = (projectId: string) => `/projects/${projectId}/active-learning-rounds`;
 export const activeLearningApi = {
-  pool: (projectId: string, offset = 0, options?: RequestInit) =>
-    apiClient.get<{
-      total: number;
+  pool: (projectId: string, cursor?: string | null, options?: RequestInit, limit = 32) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<{
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
       items: Array<{ task_id: string; display_id: string; file_name: string }>;
-    }>(`${base(projectId)}/pool?limit=32&offset=${offset}`, options),
+    }>(`${base(projectId)}/pool?${query}`, options);
+  },
   preview: (projectId: string, body: SelectionInput) =>
     apiClient.post<Preview>(`${base(projectId)}:preview`, body),
   create: (projectId: string, body: CreateRound) =>
     apiClient.post<ActiveRound>(base(projectId), body),
-  list: (projectId: string, offset = 0, options?: RequestInit, task?: SelectionTask, limit = 20) =>
-    apiClient.get<{ items: ActiveRound[]; total: number }>(
-      `${base(projectId)}?limit=${limit}&offset=${offset}${task ? `&task=${task}` : ""}`,
-      options,
-    ),
+  list: (
+    projectId: string,
+    cursor?: string | null,
+    options?: RequestInit,
+    task?: SelectionTask,
+    limit = 20,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (task) query.set("task", task);
+    return apiClient.get<{
+      items: ActiveRound[];
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+    }>(`${base(projectId)}?${query}`, options);
+  },
   get: (projectId: string, id: string, options?: RequestInit) =>
     apiClient.get<ActiveRound>(`${base(projectId)}/${id}`, options),
   report: (projectId: string, id: string, attemptId: string, options?: RequestInit) =>
@@ -204,18 +221,40 @@ export const activeLearningApi = {
     apiClient.post<ActiveRound>(`${base(projectId)}/${id}/cancel`),
   retry: (projectId: string, id: string) =>
     apiClient.post<ActiveRound>(`${base(projectId)}/${id}/retry`),
-  decisions: (projectId: string, id: string, options?: RequestInit, offset = 0, limit = 20) =>
-    apiClient.get<{ items: Decision[]; total: number }>(
-      `${base(projectId)}/${id}/decisions?limit=${limit}&offset=${offset}`,
-      options,
-    ),
+  decisions: (
+    projectId: string,
+    id: string,
+    options?: RequestInit,
+    cursor?: string | null,
+    limit = 20,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<{
+      items: Decision[];
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+    }>(`${base(projectId)}/${id}/decisions?${query}`, options);
+  },
   decide: (projectId: string, id: string, body: DecisionInput) =>
     apiClient.post<Decision>(`${base(projectId)}/${id}/decisions`, body),
-  feedback: (projectId: string, id: string, options?: RequestInit, offset = 0, limit = 20) =>
-    apiClient.get<{ items: Feedback[]; total: number }>(
-      `${base(projectId)}/${id}/feedback?limit=${limit}&offset=${offset}`,
-      options,
-    ),
+  feedback: (
+    projectId: string,
+    id: string,
+    options?: RequestInit,
+    cursor?: string | null,
+    limit = 20,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<{
+      items: Feedback[];
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+    }>(`${base(projectId)}/${id}/feedback?${query}`, options);
+  },
   recordFeedback: (projectId: string, id: string, body: FeedbackInput) =>
     apiClient.post<Feedback>(`${base(projectId)}/${id}/feedback`, body),
 };

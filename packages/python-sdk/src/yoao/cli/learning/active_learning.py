@@ -27,13 +27,18 @@ app = typer.Typer(help="人工主动学习轮次与复核。", no_args_is_help=T
 def pool(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(32, "--limit", min=2, max=32),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """查看候选池。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.active_learning.pool(project_id, limit=limit, offset=offset)
+            result = client.active_learning.pool(
+                project_id, limit=limit, cursor=cursor, include_total=include_total
+            )
     print_learning_result(result, json_output)
 
 
@@ -71,13 +76,18 @@ def create(
 def list_(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出记录。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.active_learning.list(project_id, limit=limit, offset=offset)
+            result = client.active_learning.list(
+                project_id, limit=limit, cursor=cursor, include_total=include_total
+            )
     print_learning_result(result, json_output)
 
 
@@ -143,14 +153,21 @@ def decisions(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     round_id: str = typer.Argument(...),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出人工决策。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.active_learning.decisions(
-                project_id, round_id, limit=limit, offset=offset
+                project_id,
+                round_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)
 
@@ -177,14 +194,21 @@ def feedback(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     round_id: str = typer.Argument(...),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出后续反馈。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.active_learning.feedback(
-                project_id, round_id, limit=limit, offset=offset
+                project_id,
+                round_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)
 

@@ -24,12 +24,19 @@ beforeEach(() => {
     cache_policy: "none",
     counts: { ready_count: 1, registered_count: 1, unchanged_count: 0 },
   });
-  api.registrationEntries.mockResolvedValue({ total: 0, items: [] });
+  api.registrationEntries.mockResolvedValue({
+    next_cursor: null,
+    has_more: false,
+    total: 0,
+    items: [],
+  });
   api.confirmRegistration.mockResolvedValue({});
 });
 function mount(remaining: number) {
   api.changes.mockResolvedValue({
     complete: true,
+    next_cursor: null,
+    has_more: false,
     total: 0,
     items: [],
     counts: { added: 1, unchanged: 1 },
@@ -59,7 +66,14 @@ describe("重定位后的新增接纳", () => {
       comparison_complete: true,
       counts: { ready_count: 0, registered_count: 0, unchanged_count: 0 },
     });
-    api.changes.mockResolvedValue({ complete: true, total: 0, items: [], counts: {} });
+    api.changes.mockResolvedValue({
+      complete: true,
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+      items: [],
+      counts: {},
+    });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const keys = [
       ["dataset-workbench", "dataset", "session"],

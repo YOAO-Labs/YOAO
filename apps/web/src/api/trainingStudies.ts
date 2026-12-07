@@ -74,11 +74,16 @@ export const trainingStudiesApi = {
     ),
   create: (projectId: string, body: TrainingStudyCreate, options?: RequestInit) =>
     apiClient.post<TrainingStudy>(base(projectId), body, options),
-  list: (projectId: string, offset = 0, options?: RequestInit, limit = 20) =>
-    apiClient.get<{ total: number; items: StudySummary[] }>(
-      `${base(projectId)}?limit=${limit}&offset=${offset}`,
-      options,
-    ),
+  list: (projectId: string, cursor?: string | null, options?: RequestInit, limit = 20) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<{
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+      items: StudySummary[];
+    }>(`${base(projectId)}?${query}`, options);
+  },
   get: (projectId: string, studyId: string, options?: RequestInit) =>
     apiClient.get<TrainingStudy>(`${base(projectId)}/${studyId}`, options),
   cancel: (projectId: string, studyId: string, options?: RequestInit) =>

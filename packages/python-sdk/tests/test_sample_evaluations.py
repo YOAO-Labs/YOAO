@@ -214,10 +214,10 @@ def test_sample_evaluation_operations_match_current_responses(
             200, json={"items": [evaluation_json()], "total": 1}
         )
     )
-    page = api.list(PROJECT_ID, limit=8, offset=16)
+    page = api.list(PROJECT_ID, limit=8, cursor="c-evals")
     assert page.items[0].id == UUID(EVALUATION_ID)
     assert page.total == 1
-    assert listed.calls.last.request.url.params["offset"] == "16"
+    assert listed.calls.last.request.url.params["cursor"] == "c-evals"
 
     detail_route = respx_mock.get(
         f"{API}/projects/{PROJECT_ID}/sample-evaluations/{EVALUATION_ID}"
@@ -308,8 +308,8 @@ def test_sample_evaluation_operations_match_current_responses(
                 "report_sha256": "8" * 64,
                 "spec_digest": SHA256,
                 "total": 1,
-                "offset": 0,
-                "limit": 12,
+                "next_cursor": None,
+                "has_more": False,
                 "items": [sample_result_json()],
             },
         )
@@ -320,12 +320,13 @@ def test_sample_evaluation_operations_match_current_responses(
         ATTEMPT_ID,
         class_index=0,
         confidence_min=0.0,
-        offset=0,
+        cursor="c-samples",
         limit=12,
     )
     assert sample_page.items[0].task_id == UUID(TASK_ID)
     assert sample_page_route.calls.last.request.url.params["class_index"] == "0"
     assert sample_page_route.calls.last.request.url.params["confidence_min"] == "0.0"
+    assert sample_page_route.calls.last.request.url.params["cursor"] == "c-samples"
 
     source_route = respx_mock.get(
         f"{API}/projects/{PROJECT_ID}/sample-evaluations/{EVALUATION_ID}/attempts/{ATTEMPT_ID}/samples/0/source"

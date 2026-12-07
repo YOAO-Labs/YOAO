@@ -1,10 +1,13 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@/api/generated/types.gen";
 import { useAuthStore } from "@/stores/authStore";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVerifiedImage, verifiedContentError } from "@/hooks/useVerifiedImage";
 
 export function DirectoryMoveConfirmation({
@@ -26,19 +29,38 @@ export function DirectoryMoveConfirmation({
 }) {
   const userId = useAuthStore((state) => state.user?.id);
   const sessionId = useAuthStore((state) => state.sessionId);
-  const [offset, setOffset] = useState(0);
   const [target, setTarget] = useState<SourceMoveCandidate | null>(null);
   const [reviewed, setReviewed] = useState(false);
-  const candidates = useQuery({
+  const candidates = useInfiniteQuery({
     queryKey: [
       "directory-move-candidates",
       userId,
       sessionId,
       registrationId,
       entry.before_revision_id,
-      offset,
     ],
-    queryFn: ({ signal }) => api.moveCandidates(registrationId, entry.path_digest, offset, signal),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.moveCandidates(registrationId, entry.path_digest, pageParam, signal),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+  });
+  const candidateItems = useMemo(
+    () => candidates.data?.pages.flatMap((page) => page.items) ?? [],
+    [candidates.data?.pages],
+  );
+  const candidateTotal = candidates.data?.pages[0]?.total ?? null;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: candidateItems.length,
+    estimateSize: 36,
+    hasNextPage: Boolean(candidates.hasNextPage),
+    isFetchingNextPage: candidates.isFetchingNextPage,
+    isFetchNextPageError: candidates.isFetchNextPageError,
+    fetchNextPage: () => candidates.fetchNextPage(),
+    resetKey: `${registrationId}|${entry.path_digest}`,
+    scrollElementRef: scrollRef,
+    enabled: !candidates.isLoading,
   });
   const image = useVerifiedImage(
     target
@@ -69,44 +91,49 @@ export function DirectoryMoveConfirmation({
         </p>
       )}
       {candidates.isPending && <p role="status">正在查找同内容新增路径…</p>}
-      {candidates.data?.items.map((candidate) => (
-        <label key={candidate.path_digest} className="my-2 flex items-start gap-2 break-all">
-          <input
-            type="radio"
-            name="move-target"
-            checked={target?.path_digest === candidate.path_digest}
-            disabled={busy}
-            onChange={() => {
-              setTarget(candidate);
-              setReviewed(false);
-            }}
-          />
-          {candidate.relative_path}
-        </label>
-      ))}
-      {candidates.data?.total === 0 && (
+      {candidateItems.length > 0 && (
+        <VirtualListViewport
+          items={candidateItems}
+          getItemKey={(candidate) => candidate.path_digest}
+          estimateSize={36}
+          ariaLabel="同内容移动候选路径"
+          className="my-2 max-h-60"
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={handleVisibleRange}
+          footer={
+            <VirtualListFooter
+              loadedCount={candidateItems.length}
+              total={candidateTotal}
+              hasNextPage={Boolean(candidates.hasNextPage)}
+              isFetchingNextPage={candidates.isFetchingNextPage}
+              isFetchNextPageError={candidates.isFetchNextPageError}
+              onRetryNextPage={() => void candidates.fetchNextPage()}
+              onLoadMore={triggerNextPage}
+              loadMoreLabel="加载更多候选"
+            />
+          }
+        >
+          {(candidate) => (
+            <label className="my-2 flex items-start gap-2 break-all">
+              <input
+                type="radio"
+                name="move-target"
+                checked={target?.path_digest === candidate.path_digest}
+                disabled={busy}
+                onChange={() => {
+                  setTarget(candidate);
+                  setReviewed(false);
+                }}
+              />
+              {candidate.relative_path}
+            </label>
+          )}
+        </VirtualListViewport>
+      )}
+      {!candidates.isPending && !candidates.error && candidateTotal === 0 && (
         <p>没有可用的同内容新增路径。已有样本保持原身份；可重新扫描后核对。</p>
       )}
-      <div className="my-2 flex items-center gap-2">
-        <Button
-          size="sm"
-          disabled={busy || !offset}
-          onClick={() => setOffset(Math.max(0, offset - 20))}
-        >
-          上一页候选
-        </Button>
-        <span>
-          {offset + (candidates.data?.items.length ? 1 : 0)}–
-          {offset + (candidates.data?.items.length ?? 0)} / {candidates.data?.total ?? 0}
-        </span>
-        <Button
-          size="sm"
-          disabled={busy || offset + 20 >= (candidates.data?.total ?? 0)}
-          onClick={() => setOffset(offset + 20)}
-        >
-          下一页候选
-        </Button>
-      </div>
       {target && <p className="my-2 break-all">移动到：{target.relative_path}</p>}
       {image.url && (
         <img

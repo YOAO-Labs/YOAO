@@ -1,8 +1,11 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
 import {
@@ -27,7 +30,6 @@ import {
 } from "./sampleEvaluation";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 import { SampleEvaluationImage } from "./SampleEvaluationImage";
-import { PickerPage } from "./SampleEvaluationCreate";
 import { evaluationTask } from "./useSampleEvaluation";
 
 export function SampleEvaluationGallery({
@@ -46,7 +48,7 @@ export function SampleEvaluationGallery({
   const { assert } = useTrainingViewOwner(run.project_id, scope);
   const [sourceOpen, setSourceOpen] = useState(false);
   const sourceTrigger = useRef<HTMLButtonElement>(null);
-  const samples = useQuery({
+  const samples = useInfiniteQuery({
     queryKey: [
       "evaluation-gallery",
       run.project_id,
@@ -55,13 +57,18 @@ export function SampleEvaluationGallery({
       report.attempt_id,
       state.filters,
     ],
-    queryFn: async ({ signal }) => {
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       assert(signal);
       const result = await sampleEvaluationsApi.samples(
         run.project_id,
         run.id,
         report.attempt_id,
-        state.filters,
+        {
+          ...state.filters,
+          limit: 20,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
         { signal },
       );
       assert(signal);
@@ -73,16 +80,36 @@ export function SampleEvaluationGallery({
         throw new Error("样本页身份不符");
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     retry: false,
+  });
+  const sampleItems = useMemo(
+    () => samples.data?.pages.flatMap((page) => page.items) ?? [],
+    [samples.data?.pages],
+  );
+  const sampleTotal = samples.data?.pages[0]?.total ?? undefined;
+  const sampleScrollRef = useRef<HTMLDivElement | null>(null);
+  const sampleInfinite = useVirtualInfiniteList({
+    itemCount: sampleItems.length,
+    estimateSize: 64,
+    hasNextPage: Boolean(samples.hasNextPage),
+    isFetchingNextPage: samples.isFetchingNextPage,
+    isFetchNextPageError: samples.isFetchNextPageError,
+    fetchNextPage: () => samples.fetchNextPage(),
+    resetKey: scope,
+    scrollElementRef: sampleScrollRef,
+    enabled: !samples.isPending && !samples.error,
   });
   const selected =
     state.ordinal === undefined
-      ? samples.data?.items[0]
-      : report.samples.find((sample) => sample.ordinal === state.ordinal);
+      ? sampleItems[0]
+      : (sampleItems.find((sample) => sample.ordinal === state.ordinal) ??
+        report.samples.find((sample) => sample.ordinal === state.ordinal));
   useEffect(() => {
-    const first = samples.error ? undefined : samples.data?.items[0];
+    const first = samples.error ? undefined : sampleItems[0];
     if (state.ordinal === undefined && first) update({ sample: String(first.ordinal) }, true);
-  }, [state.ordinal, samples.data, samples.error, update]);
+  }, [state.ordinal, sampleItems, samples.error, update]);
   const [filterOpen, setFilterOpen] = useState(false);
   const classOptions = useMemo<FilterComboboxOption[]>(
     () => run.spec.classes.map((name, index) => ({ value: String(index), label: name })),
@@ -98,7 +125,7 @@ export function SampleEvaluationGallery({
     Number(state.filters.confidence_min != null) +
     Number(state.filters.confidence_max != null);
   const filter = (key: string, value: string) =>
-    update({ [key]: value || undefined, page: undefined, sample: undefined });
+    update({ [key]: value || undefined, page: undefined, page_size: undefined, sample: undefined });
   return (
     <section className="mt-5 min-w-0" aria-labelledby="evaluation-gallery-title">
       <div className="mb-4 space-y-2">
@@ -245,45 +272,56 @@ export function SampleEvaluationGallery({
           {samples.data && !samples.error && (
             <>
               <p className="mb-2 px-2 text-xs text-muted-foreground">
-                筛选后 {samples.data.total} 个成员
+                筛选后 {sampleTotal ?? sampleItems.length} 个成员
               </p>
-              <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-1">
-                {samples.data.items.map((sample) => (
-                  <button
-                    key={sample.ordinal}
-                    type="button"
-                    aria-pressed={selected?.ordinal === sample.ordinal}
-                    className={`min-w-0 rounded-md border p-3 text-left text-xs ${selected?.ordinal === sample.ordinal ? "border-primary bg-accent text-accent-foreground" : "border-transparent hover:bg-muted"}`}
-                    onClick={() => update({ sample: String(sample.ordinal) })}
-                  >
-                    <span className="font-medium">样本 {sample.ordinal + 1}</span>
-                    <span className="ml-2 text-muted-foreground">
-                      {sample.status === "succeeded"
-                        ? `${sample.matching?.fp ?? 0} FP · ${sample.matching?.fn ?? 0} FN`
-                        : sample.status === "failed"
-                          ? "失败"
-                          : "未完成"}
-                    </span>
-                    <span className="mt-1 block tabular-nums text-muted-foreground">
-                      {sample.width} × {sample.height}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              {samples.data.total === 0 && (
+              {sampleItems.length === 0 ? (
                 <p className="p-2 text-xs text-muted-foreground">没有符合筛选条件的样本。</p>
+              ) : (
+                <VirtualListViewport
+                  items={sampleItems}
+                  getItemKey={(sample) => sample.ordinal}
+                  estimateSize={64}
+                  ariaLabel="误差样本列表"
+                  className="max-h-[65vh]"
+                  listClassName="space-y-1"
+                  scrollElementRef={sampleScrollRef}
+                  sentinelRef={sampleInfinite.sentinelRef}
+                  onVisibleRangeChange={sampleInfinite.handleVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={sampleItems.length}
+                      total={sampleTotal}
+                      hasNextPage={Boolean(samples.hasNextPage)}
+                      isFetchingNextPage={samples.isFetchingNextPage}
+                      isFetchNextPageError={samples.isFetchNextPageError}
+                      onRetryNextPage={() => void samples.fetchNextPage()}
+                      onLoadMore={() => void samples.fetchNextPage()}
+                      loadMoreLabel="加载更多样本"
+                    />
+                  }
+                >
+                  {(sample) => (
+                    <button
+                      type="button"
+                      aria-pressed={selected?.ordinal === sample.ordinal}
+                      className={`w-full min-w-0 rounded-md border p-3 text-left text-xs ${selected?.ordinal === sample.ordinal ? "border-primary bg-accent text-accent-foreground" : "border-transparent hover:bg-muted"}`}
+                      onClick={() => update({ sample: String(sample.ordinal) })}
+                    >
+                      <span className="font-medium">样本 {sample.ordinal + 1}</span>
+                      <span className="ml-2 text-muted-foreground">
+                        {sample.status === "succeeded"
+                          ? `${sample.matching?.fp ?? 0} FP · ${sample.matching?.fn ?? 0} FN`
+                          : sample.status === "failed"
+                            ? "失败"
+                            : "未完成"}
+                      </span>
+                      <span className="mt-1 block tabular-nums text-muted-foreground">
+                        {sample.width} × {sample.height}
+                      </span>
+                    </button>
+                  )}
+                </VirtualListViewport>
               )}
-              <PickerPage
-                page={state.page}
-                pageSize={state.filters.limit}
-                loading={samples.isFetching}
-                onPageSizeChange={(size) =>
-                  update({ page_size: String(size), page: undefined, sample: undefined })
-                }
-                total={samples.data.total}
-                label="误差样本"
-                onChange={(page) => update({ page: String(page), sample: undefined })}
-              />
             </>
           )}
         </div>

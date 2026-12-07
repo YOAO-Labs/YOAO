@@ -60,6 +60,12 @@ class ManagedOriginalVerification(Base):
         ),
         Index("ix_managed_verification_history", "retirement_id", "requested_at", "id"),
         Index(
+            "ix_managed_verification_retirement_requested_id_desc",
+            "retirement_id",
+            text("requested_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
             "uq_managed_verification_active",
             "retirement_id",
             unique=True,

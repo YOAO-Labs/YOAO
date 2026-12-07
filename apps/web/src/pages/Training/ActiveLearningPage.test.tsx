@@ -48,16 +48,18 @@ it("does not render a response for another project", async () => {
   await screen.findByText(/轮次列表所属项目或身份不符/);
   expect(screen.queryByText("foreign round")).not.toBeInTheDocument();
 });
-it("resets round pagination within the same owner and ignores a late response from the prior filter", async () => {
+it("resets round cursor within the same owner and ignores a late response from the prior filter", async () => {
   vi.spyOn(activeLearningScope, "useActiveLearningScope").mockReturnValue("round-list-owner");
   let resolve: ((value: never) => void) | undefined;
-  vi.mocked(activeLearningApi.list).mockImplementation(async (_project, offset, _options, task) => {
-    if (offset === 20)
+  vi.mocked(activeLearningApi.list).mockImplementation(async (_project, cursor, _options, task) => {
+    if (cursor === "cur-2")
       return new Promise((done) => {
         resolve = done;
       });
     return {
       total: task === "segment" ? 1 : 21,
+      next_cursor: task === "segment" ? null : "cur-2",
+      has_more: task !== "segment",
       items:
         task === "segment"
           ? [
@@ -76,16 +78,32 @@ it("resets round pagination within the same owner and ignores a late response fr
                 },
               },
             ]
-          : [],
+          : [
+              {
+                id: "detect-1",
+                project_id: "p1",
+                name: "检测轮次 1",
+                status: "succeeded",
+                spec: {
+                  round_id: "detect-1",
+                  task: "detect",
+                  model_ref: { task: "detection" },
+                  candidate_count: 4,
+                  batch_size: 1,
+                },
+              },
+            ],
     } as never;
   });
   mount();
-  await waitFor(() => expect(screen.getByRole("button", { name: "选样轮次下一页" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "选样轮次下一页" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "加载更多选样轮次" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "加载更多选样轮次" }));
   await waitFor(() =>
     expect(activeLearningApi.list).toHaveBeenCalledWith(
       "p1",
-      20,
+      "cur-2",
       expect.any(Object),
       undefined,
       20,
@@ -95,7 +113,7 @@ it("resets round pagination within the same owner and ignores a late response fr
   expect(await screen.findByText("分割轮次")).toBeVisible();
   expect(activeLearningApi.list).toHaveBeenLastCalledWith(
     "p1",
-    0,
+    undefined,
     expect.any(Object),
     "segment",
     20,
@@ -103,11 +121,12 @@ it("resets round pagination within the same owner and ignores a late response fr
   await act(async () =>
     resolve?.({
       total: 21,
+      next_cursor: null,
+      has_more: false,
       items: [{ id: "old", project_id: "p1", name: "迟到旧轮次", spec: { round_id: "old" } }],
     } as never),
   );
   expect(screen.queryByText("迟到旧轮次")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "选样轮次上一页" })).toBeDisabled();
   expect(screen.getByRole("radio", { name: "图片实例分割" })).toBeChecked();
 });
 it("withholds a mismatched task response from a segmentation filter", async () => {

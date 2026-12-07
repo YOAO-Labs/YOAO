@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
@@ -75,8 +75,7 @@ function result(): ManagedOriginalVerificationHistory {
     timeout_seconds: 60,
     items: [],
     total: 0,
-    limit: 20,
-    offset: 0,
+    next_cursor: null,
     has_more: false,
   };
 }
@@ -138,7 +137,7 @@ it("loads only on disclosure and uses bounded history parameters without perform
   expect(api.get).not.toHaveBeenCalled();
   await expand();
   expect(api.get).toHaveBeenCalledWith(
-    `/storage/managed-original-retirements/${id}/verifications?limit=20&offset=0`,
+    `/storage/managed-original-retirements/${id}/verifications?limit=20&include_total=true`,
     { signal: expect.any(AbortSignal) },
   );
   expect(api.post).not.toHaveBeenCalled();
@@ -162,7 +161,11 @@ it("starts explicitly with no payload and refreshes the durable history", async 
   );
   expect(screen.getByRole("button", { name: "启动完整核验" })).toBeDisabled();
   expect(
-    view.client.getQueryState(["managed-original-verifications", "session-1", 1, id, 20, 0])?.data,
+    (
+      view.client.getQueryState(["managed-original-verifications", "session-1", 1, id])?.data as {
+        pages: ManagedOriginalVerificationHistory[];
+      }
+    )?.pages[0],
   ).toEqual(state);
 });
 
@@ -316,37 +319,26 @@ it("distinguishes access denial from object absence and never exposes unknown er
   expect(screen.queryByText("private-endpoint/private-key")).not.toBeInTheDocument();
 });
 
-it("paginates on the server and resets the offset after changing the page size", async () => {
+it("paginates on the server with cursors and accepts null total on continuation pages", async () => {
+  state.items = [item()];
   state.total = 41;
+  state.next_cursor = "verif-cur-2";
   state.has_more = true;
+  const page2 = clone(state);
+  page2.items = [item({ id: otherId })];
+  page2.total = null;
+  page2.next_cursor = null;
+  page2.has_more = false;
+  api.get.mockResolvedValueOnce(clone(state)).mockResolvedValueOnce(page2);
   mount();
   await expand();
-  const pager = screen.getByRole("navigation", { name: "原件核验历史分页" });
-  state.can_start = false;
-  state.blockers = ["verification_active"];
-  fireEvent.click(within(pager).getByRole("button", { name: "下一页" }));
-  await waitFor(() =>
-    expect(api.get).toHaveBeenLastCalledWith(
-      expect.stringContaining("limit=20&offset=20"),
-      expect.anything(),
-    ),
+  fireEvent.click(screen.getByRole("button", { name: "加载更多核验记录" }));
+  await screen.findByText(/核验记录 22222222/);
+  expect(api.get).toHaveBeenLastCalledWith(
+    expect.stringContaining("limit=20&cursor=verif-cur-2&include_total=false"),
+    expect.anything(),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "查看最新核验" }));
-  await waitFor(() =>
-    expect(api.get).toHaveBeenLastCalledWith(
-      expect.stringContaining("limit=20&offset=0"),
-      expect.anything(),
-    ),
-  );
-  fireEvent.change(await screen.findByRole("combobox", { name: "每页原件核验历史数" }), {
-    target: { value: "10" },
-  });
-  await waitFor(() =>
-    expect(api.get).toHaveBeenLastCalledWith(
-      expect.stringContaining("limit=10&offset=0"),
-      expect.anything(),
-    ),
-  );
+  expect(screen.getByText(/核验记录 44444444/)).toBeInTheDocument();
 });
 
 it("retains dated history on read failure and disables all mutations until refreshed", async () => {

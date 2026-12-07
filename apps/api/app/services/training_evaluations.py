@@ -5,6 +5,15 @@ import math
 
 from fastapi import HTTPException
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_int,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.schemas.training_run import TrainingEvaluationDescriptor
 from app.services.training_artifacts import read_json_artifact
 from app.services.training_dataset_bridge import content_digest
@@ -51,7 +60,34 @@ def metric_values(raw, framework, *, per_class=False, segmentation=False):
     return values
 
 
-def parse_evaluation(report, run, attempt, metrics, weights, offset, limit):
+EVALUATION_CLASS_ORDER = (CursorSortField("index", "asc"),)
+
+
+def decode_evaluation_class_cursor(cursor: str) -> int:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=EVALUATION_CLASS_ORDER)
+        idx = parse_cursor_int(decoded.values.get("index"))
+        tie = parse_cursor_int(decoded.tie_id)
+        if idx < 0 or tie != idx:
+            raise InvalidCursorError("invalid evaluation class cursor")
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return idx
+
+
+def parse_evaluation(
+    report,
+    run,
+    attempt,
+    metrics,
+    weights,
+    limit,
+    *,
+    after_index: int | None = None,
+    include_total: bool = True,
+):
     framework = run.config["framework"]
     classes = run.config["classes"]
     segmentation = config_task(run.config) == SEGMENTATION
@@ -203,6 +239,28 @@ def parse_evaluation(report, run, attempt, metrics, weights, offset, limit):
                 "observed_classes": sorted(seen),
             }
         )
+    filtered = (
+        [row for row in per_class if row["index"] > after_index]
+        if after_index is not None
+        else per_class
+    )
+    if limit == 0:
+        page_items, next_cursor, has_more = [], None, bool(filtered)
+    else:
+        page = slice_cursor_page(
+            filtered,
+            limit,
+            lambda row: encode_cursor(
+                order=EVALUATION_CLASS_ORDER,
+                values={"index": row["index"]},
+                tie_id=row["index"],
+            ),
+        )
+        page_items, next_cursor, has_more = (
+            page.items,
+            page.next_cursor,
+            page.has_more,
+        )
     return dict(
         task=config_task(run.config),
         identity_status="verified" if descriptor else "unknown",
@@ -211,8 +269,10 @@ def parse_evaluation(report, run, attempt, metrics, weights, offset, limit):
         compatibility_digest=compatibility,
         summary=summary,
         per_class_available=available,
-        per_class_total=len(per_class),
-        per_class=per_class[offset : offset + limit],
+        per_class_total=len(per_class) if include_total else None,
+        per_class=page_items,
+        next_cursor=next_cursor,
+        has_more=has_more,
         provenance=dict(
             run_id=str(run.id),
             attempt_id=str(attempt.id),
@@ -224,7 +284,17 @@ def parse_evaluation(report, run, attempt, metrics, weights, offset, limit):
     )
 
 
-async def read_evaluation(run, attempt, offset, limit, *, db):
+async def read_evaluation(
+    run,
+    attempt,
+    limit,
+    *,
+    db,
+    cursor: str | None = None,
+    include_total: bool | None = None,
+):
+    after_index = decode_evaluation_class_cursor(cursor) if cursor is not None else None
+    want_total = should_include_total(cursor, include_total)
     if attempt.status != "succeeded":
         raise HTTPException(status_code=409, detail="本次执行尚无成功发布的最终评估")
     artifacts = list(attempt.artifacts.values())
@@ -250,8 +320,17 @@ async def read_evaluation(run, attempt, offset, limit, *, db):
             size_bytes=metrics[0]["size_bytes"],
         )
         return parse_evaluation(
-            report, run, attempt, metrics[0], weights[0], offset, limit
+            report,
+            run,
+            attempt,
+            metrics[0],
+            weights[0],
+            limit,
+            after_index=after_index,
+            include_total=want_total,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=422, detail="最终评估报告缺失、损坏或与本次执行身份不符"

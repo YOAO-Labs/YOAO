@@ -77,8 +77,20 @@ _ATTEMPT = _call(
     "migration_copy_attempt", attempt_id="uuid", job_id="uuid", lock="text"
 )
 _SUCCESSOR = _call("migration_copy_successor", copy_id="uuid")
-_HISTORY = _call("migration_copy_history", limit="int4", offset="int4")
-_TARGETS = _call("migration_copy_target_candidates", limit="int4", offset="int4")
+_HISTORY = _call(
+    "migration_copy_history_cursor",
+    limit="int4",
+    after_created_at="timestamptz",
+    after_id="uuid",
+)
+_HISTORY_COUNT = text("SELECT yoao_assets_v1.migration_copy_history_count()")
+_TARGETS = _call(
+    "migration_copy_target_candidates_cursor",
+    limit="int4",
+    after_name="text",
+    after_id="uuid",
+)
+_TARGETS_COUNT = text("SELECT yoao_assets_v1.migration_copy_target_candidates_count()")
 _FREEZE = _call(
     "freeze_migration_copy_plan",
     copy_id="uuid",
@@ -219,7 +231,13 @@ _REAP_EXPIRED = _call(
 )
 _DELTA_PAGE = _call("migration_copy_delta_page", copy_id="uuid", after="int4")
 _FAILED_PAGE = _call(
-    "migration_copy_failed_objects", copy_id="uuid", limit="int4", offset="int4"
+    "migration_copy_failed_objects_cursor",
+    copy_id="uuid",
+    limit="int4",
+    after_object_id="text",
+)
+_FAILED_COUNT = text(
+    "SELECT yoao_assets_v1.migration_copy_failed_objects_count(CAST(:copy_id AS pg_catalog.uuid))"
 )
 _FAILED_SELECTION = _call(
     "migration_copy_failed_selection", copy_id="uuid", ids="text[]"
@@ -272,29 +290,46 @@ async def successor(db, copy_id):
     return await db.scalar(_SUCCESSOR, {"copy_id": copy_id})
 
 
-async def history(db, limit, offset):
+async def history(
+    db, limit, *, after_created_at=None, after_id=None, include_total=True
+):
+    total = await db.scalar(_HISTORY_COUNT) if include_total else None
     rows = (
-        (await db.execute(_HISTORY, {"limit": limit, "offset": offset}))
+        (
+            await db.execute(
+                _HISTORY,
+                {
+                    "limit": limit,
+                    "after_created_at": after_created_at,
+                    "after_id": after_id,
+                },
+            )
+        )
         .mappings()
         .all()
     )
-    return rows[0]["total"], [
-        CopyFacts(**{key: value for key, value in row.items() if key != "total"})
-        for row in rows
-        if row["id"] is not None
-    ]
+    return total, [CopyFacts(**row) for row in rows]
 
 
-async def candidates(db, limit, offset):
+async def candidates(db, limit, *, after_name=None, after_id=None, include_total=True):
+    total = await db.scalar(_TARGETS_COUNT) if include_total else None
     rows = (
-        (await db.execute(_TARGETS, {"limit": limit, "offset": offset}))
+        (
+            await db.execute(
+                _TARGETS,
+                {
+                    "limit": limit,
+                    "after_name": after_name,
+                    "after_id": after_id,
+                },
+            )
+        )
         .mappings()
         .all()
     )
-    return rows[0]["total"], [
+    return total, [
         {key: row[key] for key in ("location_id", "name", "config_revision")}
         for row in rows
-        if row["location_id"] is not None
     ]
 
 
@@ -529,20 +564,29 @@ async def deltas(db, copy_id):
         await rows.close()
 
 
-async def failed_objects(db, copy_id, limit, offset):
+async def failed_objects(
+    db, copy_id, limit, *, after_object_id=None, include_total=True
+):
+    total = (
+        await db.scalar(_FAILED_COUNT, {"copy_id": copy_id}) if include_total else None
+    )
     rows = (
         (
             await db.execute(
-                _FAILED_PAGE, {"copy_id": copy_id, "limit": limit, "offset": offset}
+                _FAILED_PAGE,
+                {
+                    "copy_id": copy_id,
+                    "limit": limit,
+                    "after_object_id": after_object_id,
+                },
             )
         )
         .mappings()
         .all()
     )
-    return rows[0]["total"], [
+    return total, [
         {key: row[key] for key in ("object_id", "size_bytes", "error_code")}
         for row in rows
-        if row["object_id"] is not None
     ]
 
 

@@ -13,25 +13,38 @@ const base = (dataset: string, run: string) =>
 export const datasetQualityReviewApi = {
   preview: (dataset: string, run: string, body: ReviewPreview) =>
     apiClient.post<ReviewBatch>(`${base(dataset, run)}/preview`, body),
-  list: (dataset: string, run: string, page: number, size: number, signal?: AbortSignal) =>
-    apiClient.get<QualityReviewBatchList>(
-      `${base(dataset, run)}?limit=${size}&offset=${page * size}`,
-      { signal },
-    ),
+  list: (
+    dataset: string,
+    run: string,
+    options: { limit: number; cursor?: string; include_total?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({ limit: String(options.limit) });
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.include_total !== undefined) {
+      query.set("include_total", String(options.include_total));
+    }
+    return apiClient.get<QualityReviewBatchList>(`${base(dataset, run)}?${query}`, { signal });
+  },
   get: (dataset: string, run: string, batch: string, signal?: AbortSignal) =>
     apiClient.get<ReviewBatch>(`${base(dataset, run)}/${encodeURIComponent(batch)}`, { signal }),
   members: (
     dataset: string,
     run: string,
     batch: string,
-    page: number,
-    size: number,
+    options: { limit: number; cursor?: string; include_total?: boolean },
     signal?: AbortSignal,
-  ) =>
-    apiClient.get<QualityReviewMemberList>(
-      `${base(dataset, run)}/${encodeURIComponent(batch)}/members?limit=${size}&offset=${page * size}`,
+  ) => {
+    const query = new URLSearchParams({ limit: String(options.limit) });
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.include_total !== undefined) {
+      query.set("include_total", String(options.include_total));
+    }
+    return apiClient.get<QualityReviewMemberList>(
+      `${base(dataset, run)}/${encodeURIComponent(batch)}/members?${query}`,
       { signal },
-    ),
+    );
+  },
   execute: (dataset: string, run: string, batch: ReviewBatch) =>
     apiClient.post<ReviewBatch>(`${base(dataset, run)}/${encodeURIComponent(batch.id)}/execute`, {
       scope_digest: batch.scope_digest,

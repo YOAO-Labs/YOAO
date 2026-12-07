@@ -1,11 +1,13 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { randomId } from "@/utils/id";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
 import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   learningPoliciesApi,
   type LearningPolicyOut,
@@ -209,23 +211,48 @@ function ProjectLearningPolicyContent({
     },
     refetchInterval: 3000,
   });
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
-  const history = useQuery({
-    queryKey: ["learning-triggers", projectId, task, page, pageSize, scope],
-    queryFn: () => learningPoliciesApi.triggers(projectId, page * pageSize, task, pageSize),
+  const history = useInfiniteQuery({
+    queryKey: ["learning-triggers", projectId, task, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      learningPoliciesApi.triggers(projectId, pageParam, task, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     refetchInterval: 3000,
+  });
+  const triggerItems = useMemo(
+    () => history.data?.pages.flatMap((page) => page.items) ?? [],
+    [history.data?.pages],
+  );
+  const triggerTotal = history.data?.pages[0]?.total ?? undefined;
+  const triggerScrollRef = useRef<HTMLDivElement | null>(null);
+  const triggerInfinite = useVirtualInfiniteList({
+    itemCount: triggerItems.length,
+    estimateSize: 88,
+    hasNextPage: Boolean(history.hasNextPage),
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    resetKey: `${projectId}:${task}:${scope}`,
+    scrollElementRef: triggerScrollRef,
+    enabled: !history.isPending,
   });
   const catalog = useQuery({
     queryKey: ["training-catalog", projectId, scope],
     queryFn: () => trainingRunsApi.catalog(projectId),
   });
-  const [datasetPage, setDatasetPage] = useState(0);
-  const datasets = useQuery({
-    queryKey: ["policy-datasets", projectId, task, datasetPage, scope],
-    queryFn: () =>
-      trainingDatasetsApi.list(projectId, datasetPage * 20, undefined, undefined, { task }),
+  const datasets = useInfiniteQuery({
+    queryKey: ["policy-datasets", projectId, task, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      trainingDatasetsApi.list(projectId, pageParam, undefined, { signal }, { task }, 20),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
   });
+  const datasetItems = useMemo(
+    () => datasets.data?.pages.flatMap((page) => page.items) ?? [],
+    [datasets.data?.pages],
+  );
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Form>(empty);
   const [revision, setRevision] = useState(0);
@@ -270,7 +297,7 @@ function ProjectLearningPolicyContent({
     enabled: editing && task === "segment" && !!draft.parent,
     retry: false,
   });
-  const selectedParent = parent.data ?? datasets.data?.items.find((d) => d.id === draft.parent);
+  const selectedParent = parent.data ?? datasetItems.find((d) => d.id === draft.parent);
   const policyBridge =
     typeof policy.data?.config.bridge === "string" ? policy.data.config.bridge : undefined;
   const parentReason =
@@ -784,14 +811,14 @@ function ProjectLearningPolicyContent({
                     </option>
                     {draft.parent &&
                       (!selectedParent ||
-                        !datasets.data?.items.some((item) => item.id === draft.parent) ||
+                        !datasetItems.some((item) => item.id === draft.parent) ||
                         selectedParent.status !== "ready" ||
                         (selectedParent.task ?? "detect") !== task) && (
                         <option value={draft.parent}>
                           {selectedParent?.name ?? "当前策略的初始数据"}（未在可选列表中）
                         </option>
                       )}
-                    {datasets.data?.items
+                    {datasetItems
                       .filter((d) => d.status === "ready" && (d.task ?? "detect") === task)
                       .map((d) => (
                         <option
@@ -913,23 +940,23 @@ function ProjectLearningPolicyContent({
                   </label>
                 ))}
               </div>
-              {((datasets.data?.total ?? 0) > 20 || datasetPage > 0) && (
-                <div className="flex flex-wrap gap-2">
+              {(datasets.hasNextPage || datasets.isFetchNextPageError) && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">
+                    已加载 {datasetItems.length} 个初始数据版本
+                  </span>
                   <Button
+                    type="button"
                     size="sm"
                     variant="ghost"
-                    disabled={datasetPage === 0}
-                    onClick={() => setDatasetPage((p) => p - 1)}
+                    disabled={datasets.isFetchingNextPage}
+                    onClick={() => void datasets.fetchNextPage()}
                   >
-                    上一页初始数据
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={(datasetPage + 1) * 20 >= (datasets.data?.total ?? 0)}
-                    onClick={() => setDatasetPage((p) => p + 1)}
-                  >
-                    下一页初始数据
+                    {datasets.isFetchingNextPage
+                      ? "加载中…"
+                      : datasets.isFetchNextPageError
+                        ? "重试加载更多初始数据"
+                        : "加载更多初始数据"}
                   </Button>
                 </div>
               )}
@@ -1013,48 +1040,64 @@ function ProjectLearningPolicyContent({
         )}
         <details>
           <summary className="cursor-pointer rounded-sm text-xs font-medium">
-            自动触发记录（{history.data?.total ?? 0}）
+            自动触发记录（{triggerTotal ?? triggerItems.length}）
           </summary>
           <div className="mt-3 space-y-3">
             {history.isPending && <TrainingLoading label="正在加载自动触发记录…" rows={2} />}
-            {history.data?.items.length === 0 && !history.error && (
+            {!history.isPending && triggerItems.length === 0 && !history.error && (
               <p className="py-3 text-xs text-muted-foreground">
                 尚无自动触发记录。策略启用后将在检查与触发时记录结果。
               </p>
             )}
-            {history.data?.items.map((t) => (
-              <div className={`${listStyles.row} space-y-2 text-xs`} key={t.id}>
-                <p>
-                  策略 {t.policy_revision} · {labels[t.status] ?? t.status} · 变化{" "}
-                  {t.changed_samples} 个
-                </p>
-                <p className="text-muted-foreground">{t.message ?? "等待执行结果"}</p>
-                <p className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-                  数据版本：
-                  <CopyValueButton value={t.dataset_id} kind="id" label="复制触发记录数据版本 ID" />
-                  {t.run_id && (
-                    <>
-                      · 实验：
-                      <CopyValueButton value={t.run_id} kind="id" label="复制触发记录实验 ID" />
-                    </>
-                  )}
-                </p>
-              </div>
-            ))}
-            <ListPagination
-              label="自动触发记录"
-              page={page}
-              pageSize={pageSize}
-              total={history.data?.total ?? 0}
-              loading={history.isFetching}
-              previousLabel="上一页触发记录"
-              nextLabel="下一页触发记录"
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
+            {triggerItems.length > 0 && (
+              <VirtualListViewport
+                items={triggerItems}
+                getItemKey={(t) => t.id}
+                estimateSize={88}
+                ariaLabel="自动触发记录"
+                className="max-h-96"
+                listClassName="divide-y divide-border"
+                scrollElementRef={triggerScrollRef}
+                sentinelRef={triggerInfinite.sentinelRef}
+                onVisibleRangeChange={triggerInfinite.handleVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={triggerItems.length}
+                    total={triggerTotal}
+                    hasNextPage={Boolean(history.hasNextPage)}
+                    isFetchingNextPage={history.isFetchingNextPage}
+                    isFetchNextPageError={history.isFetchNextPageError}
+                    onRetryNextPage={() => void history.fetchNextPage()}
+                    onLoadMore={() => void history.fetchNextPage()}
+                    loadMoreLabel="加载更多触发记录"
+                  />
+                }
+              >
+                {(t) => (
+                  <div className={`${listStyles.row} space-y-2 text-xs`}>
+                    <p>
+                      策略 {t.policy_revision} · {labels[t.status] ?? t.status} · 变化{" "}
+                      {t.changed_samples} 个
+                    </p>
+                    <p className="text-muted-foreground">{t.message ?? "等待执行结果"}</p>
+                    <p className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+                      数据版本：
+                      <CopyValueButton
+                        value={t.dataset_id}
+                        kind="id"
+                        label="复制触发记录数据版本 ID"
+                      />
+                      {t.run_id && (
+                        <>
+                          · 实验：
+                          <CopyValueButton value={t.run_id} kind="id" label="复制触发记录实验 ID" />
+                        </>
+                      )}
+                    </p>
+                  </div>
+                )}
+              </VirtualListViewport>
+            )}
           </div>
         </details>
       </div>

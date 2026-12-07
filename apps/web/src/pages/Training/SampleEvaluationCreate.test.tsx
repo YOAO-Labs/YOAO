@@ -76,29 +76,29 @@ beforeEach(() => {
     status: "ready",
     name: "冻结数据",
   } as never);
-  vi.mocked(trainingDatasetsApi.samples).mockImplementation(
-    async (_p, _d, filters) =>
-      ({
-        source_version_id: dataset,
-        total: 13,
-        limit: 12,
-        offset: filters.offset ?? 0,
-        items: Array.from({ length: filters.offset ? 1 : 12 }, (_, i) => ({
-          task_id: id(100 + (filters.offset ?? 0) + i),
-          version_id: dataset,
-          split: "val",
-          included: true,
-          issue: null,
-          sha256: "a".repeat(64),
-          label_sha256: "b".repeat(64),
-          width: 300,
-          height: 200,
-          instances: 1,
-          size_bytes: 1024,
-          is_negative: false,
-        })),
-      }) as never,
-  );
+  vi.mocked(trainingDatasetsApi.samples).mockImplementation(async (_p, _d, filters) => {
+    const start = filters.cursor === "val-cur-2" ? 12 : 0;
+    return {
+      source_version_id: dataset,
+      total: 13,
+      next_cursor: filters.cursor ? null : "val-cur-2",
+      has_more: !filters.cursor,
+      items: Array.from({ length: filters.cursor ? 1 : 12 }, (_, i) => ({
+        task_id: id(100 + start + i),
+        version_id: dataset,
+        split: "val",
+        included: true,
+        issue: null,
+        sha256: "a".repeat(64),
+        label_sha256: "b".repeat(64),
+        width: 300,
+        height: 200,
+        instances: 1,
+        size_bytes: 1024,
+        is_negative: false,
+      })),
+    } as never;
+  });
   vi.mocked(sampleEvaluationsApi.qualify).mockResolvedValue({
     model_ref: { model_version_id: model, deployment_id: deployment, project_id: project },
     profile: { ultralytics_version: "8.4.177", effective_device: "cpu" },
@@ -351,7 +351,7 @@ describe("explicit frozen evaluation creation", () => {
     mount();
     await choose();
     fireEvent.click(screen.getByRole("checkbox", { name: /^选择验证成员 1（/ }));
-    fireEvent.click(screen.getByRole("button", { name: "成员下一页" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多成员" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /选择验证成员 13/ }));
     const submit = screen.getByRole("button", { name: "开始逐样本评估" });
     await waitFor(() => expect(submit).toBeEnabled());
@@ -372,7 +372,7 @@ describe("explicit frozen evaluation creation", () => {
     expect(trainingDatasetsApi.samples).toHaveBeenCalledWith(
       project,
       dataset,
-      expect.objectContaining({ split: "val", offset: 12 }),
+      expect.objectContaining({ split: "val", cursor: "val-cur-2" }),
       { signal: expect.any(AbortSignal) },
     );
   });

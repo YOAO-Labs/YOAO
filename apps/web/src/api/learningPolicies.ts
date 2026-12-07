@@ -20,10 +20,23 @@ export const learningPoliciesApi = {
     ),
   check: (id: string, task: LearningTask = "detect") =>
     apiClient.post<LearningPolicyOut>(`${base(id)}/check${taskQuery(task)}`),
-  triggers: (id: string, offset = 0, task: LearningTask = "detect", limit = 20) =>
-    apiClient.get<{ total: number; items: LearningTrigger[] }>(
-      `${base(id)}/triggers?limit=${limit}&offset=${offset}${taskQuery(task, "&")}`,
-    ),
+  triggers: (
+    id: string,
+    cursor?: string | null,
+    task: LearningTask = "detect",
+    limit = 20,
+    options?: RequestInit,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (task !== "detect") query.set("task", task);
+    return apiClient.get<{
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+      items: LearningTrigger[];
+    }>(`${base(id)}/triggers?${query}`, options);
+  },
   remove: (id: string, task: LearningTask = "detect") =>
     apiClient.delete<void>(`${base(id)}${taskQuery(task)}`),
 };

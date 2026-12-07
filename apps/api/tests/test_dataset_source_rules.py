@@ -127,7 +127,7 @@ async def test_parent_directory_rule_marks_omitted_accepted_descendants_excluded
     await db.commit()
     world = await rescan(db, world)
     run = await preflight(db, world)
-    page = await changes.page(db, run, None, 20, 0)
+    page = await changes.page(db, run, None, 20)
     child = next(c for c in page["items"] if c["relative_path"] == "hidden/child.png")
     assert child["kind"] == "excluded" and child["reason"] == "outside_selection_rules"
     assert page["counts"]["not_seen"] == 0
@@ -164,8 +164,12 @@ async def test_paging_and_reentry_preserve_binding_identity(db_session, content_
     await accept_all_files(db, world)
     value = payload(world, include_globs=["*.jpg"])
     first = await rules.preview(db, world[5].id, value, world[2], limit=1)
-    second = await rules.preview(db, world[5].id, value, world[2], limit=1, offset=1)
+    assert first["has_more"] is True and first["next_cursor"]
+    second = await rules.preview(
+        db, world[5].id, value, world[2], limit=1, cursor=first["next_cursor"]
+    )
     assert first["proof"] == second["proof"] and first["total"] == 3
+    assert second["total"] is None
     assert first["items"][0]["path_digest"] != second["items"][0]["path_digest"]
     await apply(db, world, value, first)
     await db.refresh(world[5])

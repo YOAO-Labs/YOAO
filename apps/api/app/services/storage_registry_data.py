@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import (
     Boolean,
     Integer,
@@ -18,6 +19,19 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_str,
+    parse_cursor_uuid,
+    slice_cursor_page,
+)
+
+_BINDING_CANDIDATE_ORDER = (CursorSortField("name", "asc"),)
 
 _SCHEMA = "yoao_assets_storage_v1"
 
@@ -223,7 +237,7 @@ async def ensure_embedded_targets(db, config, buckets):
     )
 
 
-async def list_binding_candidates(db, *, limit, offset):
+async def list_binding_candidates(db, *, limit, cursor=None, include_total=None):
     from app.services.storage_identity import LEGACY_LOCATION_ID
 
     loc, origin = location_row.c, connection_origin_row.c
@@ -231,26 +245,57 @@ async def list_binding_candidates(db, *, limit, offset):
     candidates = location_row.outerjoin(
         connection_origin_row, origin.id == loc.connection_id
     )
-    eligible = (
+    eligible = [
         loc.enabled,
         loc.kind == "s3",
         or_(
             loc.id == LEGACY_LOCATION_ID,
             (origin.kind == "s3") & (origin.scope == "global"),
         ),
+    ]
+    want_total = (cursor is None) if include_total is None else include_total
+    total = (
+        await db.scalar(select(func.count()).select_from(candidates).where(*eligible))
+        if want_total
+        else None
     )
-    total = await db.scalar(
-        select(func.count()).select_from(candidates).where(*eligible)
-    )
-    rows = await db.execute(
+    query = (
         select(loc.id, display_name.label("display_name"), loc.config_revision)
         .select_from(candidates)
         .where(*eligible)
-        .order_by(display_name, loc.id)
-        .limit(limit)
-        .offset(offset)
     )
-    return rows.mappings().all(), total
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_BINDING_CANDIDATE_ORDER)
+            after_name = parse_cursor_str(decoded.values.get("name"), field_name="name")
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+        query = query.where(
+            keyset_after(
+                [(display_name, after_name, "asc", False)],
+                loc.id,
+                after_id,
+                tie_direction="asc",
+            )
+        )
+    rows = (
+        (await db.execute(query.order_by(display_name, loc.id).limit(limit + 1)))
+        .mappings()
+        .all()
+    )
+    sliced = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_BINDING_CANDIDATE_ORDER,
+            values={"name": row["display_name"]},
+            tie_id=row["id"],
+        ),
+    )
+    return sliced, total
 
 
 async def switch_binding(db, purpose, *, expected_generation, location_id, bucket):
@@ -271,16 +316,20 @@ async def lock_binding_locations(db, current_id, target_id):
     )
 
 
-async def binding_candidates_page(db, *, limit, offset):
-    rows, total = await list_binding_candidates(db, limit=limit, offset=offset)
+async def binding_candidates_page(db, *, limit, cursor=None, include_total=None):
+    sliced, total = await list_binding_candidates(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
     return {
         "items": [
             {
-                "location_id": row.id,
-                "name": row.display_name,
-                "config_revision": row.config_revision,
+                "location_id": row["id"],
+                "name": row["display_name"],
+                "config_revision": row["config_revision"],
             }
-            for row in rows
+            for row in sliced.items
         ],
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
         "total": total,
     }

@@ -108,7 +108,9 @@ class PointCloudQualityIssueOut(BaseModel):
 
 class PointCloudQualityIssuePage(BaseModel):
     items: list[PointCloudQualityIssueOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class PointCloudQualityIssuePatch(BaseModel):
@@ -192,4 +194,6 @@ class PointCloudQualityEvaluationListItem(BaseModel):
 
 class PointCloudQualityEvaluationPage(BaseModel):
     items: list[PointCloudQualityEvaluationListItem]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

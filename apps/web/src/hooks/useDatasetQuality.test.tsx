@@ -12,8 +12,8 @@ afterEach(cleanup);
 it("reloads the last result page when a running job reaches terminal status", async () => {
   const run = { id: "run", dataset_id: "dataset", status: "running", processed: 4 } as QualityRun;
   vi.mocked(datasetQualityApi.results)
-    .mockResolvedValueOnce({ items: [], total: 4 })
-    .mockResolvedValueOnce({ items: [], total: 5 });
+    .mockResolvedValueOnce({ items: [], next_cursor: null, has_more: false, total: 4 })
+    .mockResolvedValueOnce({ items: [], next_cursor: null, has_more: false, total: 5 });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: PropsWithChildren) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -22,8 +22,8 @@ it("reloads the last result page when a running job reaches terminal status", as
     ({ current }) => useQualityResults("dataset", current, new URLSearchParams("limit=20")),
     { wrapper, initialProps: { current: run } },
   );
-  await waitFor(() => expect(hook.result.current.data?.total).toBe(4));
+  await waitFor(() => expect(hook.result.current.data?.pages[0]?.total).toBe(4));
   hook.rerender({ current: { ...run, status: "completed", processed: 5 } });
-  await waitFor(() => expect(hook.result.current.data?.total).toBe(5));
+  await waitFor(() => expect(hook.result.current.data?.pages[0]?.total).toBe(5));
   expect(datasetQualityApi.results).toHaveBeenCalledTimes(2);
 });

@@ -15,6 +15,7 @@ from sqlalchemy import (
     column,
     func,
     select,
+    text,
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -23,6 +24,17 @@ from sqlalchemy.orm import aliased
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
 from app.services.dataset_item_display import list_items
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services import agent_availability, assets_dataset_data
 from app.services.data_management.task_filters import (
     apply_task_visibility,
@@ -64,24 +76,72 @@ async def require_filter_scene(db, dataset_id, scene_id):
     return dict(row)
 
 
-async def scene_options(db, dataset_id, *, limit, offset, search, selected_id):
+_SCENE_ORDER = (CursorSortField("name", "asc"),)
+_ITEM_ORDER = (CursorSortField("created_at", "desc"),)
+_VERSION_ORDER = (CursorSortField("created_at", "desc"),)
+
+
+async def scene_options(
+    db,
+    dataset_id,
+    *,
+    limit,
+    cursor=None,
+    include_total=None,
+    search=None,
+    selected_id=None,
+):
     await require_dataset(db, dataset_id)
     selected = (
         await require_filter_scene(db, dataset_id, selected_id)
         if selected_id is not None
         else None
     )
-    scenes = assets_dataset_data.dataset_scene_choices(dataset_id)
-    query = select(scenes)
-    if search and search.strip():
-        query = query.where(scenes.c.name.ilike(f"%{search.strip()}%"))
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = await db.execute(
-        query.order_by(scenes.c.name, scenes.c.id).limit(limit).offset(offset)
+    after_name = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_SCENE_ORDER)
+            raw_name = decoded.values.get("name")
+            if not isinstance(raw_name, str):
+                raise InvalidCursorError("cursor missing name")
+            after_name = raw_name
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    if db.autoflush:
+        await db.flush()
+    page = await db.scalar(
+        text(
+            "SELECT yoao_assets_v1.dataset_scene_choices_cursor("
+            "CAST(:dataset_id AS uuid), :search, :limit, :after_name, "
+            "CAST(:after_id AS uuid), :include_total)"
+        ),
+        {
+            "dataset_id": dataset_id,
+            "search": search.strip() if search and search.strip() else None,
+            "limit": limit,
+            "after_name": after_name,
+            "after_id": after_id,
+            "include_total": should_include_total(cursor, include_total),
+        },
+    )
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_SCENE_ORDER,
+            values={"name": items[-1]["name"]},
+            tie_id=items[-1]["id"],
+        )
+        if has_more and items
+        else None
     )
     return {
-        "items": [dict(row) for row in rows.mappings()],
-        "total": total,
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
         "selected": selected,
     }
 
@@ -293,20 +353,75 @@ async def project_filtered_item_ids(db, project_id, dataset_id, filters, actor):
     return select(matches.c.item_id)
 
 
+async def _item_matches_cursor(
+    db,
+    dataset_id,
+    actor,
+    *,
+    source_id,
+    state,
+    search,
+    filters,
+    item_id=None,
+    limit=50,
+    after_created_at=None,
+    after_id=None,
+):
+    await require_dataset(db, dataset_id)
+    if source_id is not None:
+        await require_filter_source(db, dataset_id, source_id, actor)
+    scene_id = getattr(filters, "scene_id", None)
+    if scene_id is not None:
+        await require_filter_scene(db, dataset_id, scene_id)
+    return func.yoao_assets_v1.dataset_workbench_item_matches_cursor(
+        cast(actor.id, Uuid),
+        cast(dataset_id, Uuid),
+        cast(source_id, Uuid),
+        cast(state or None, String),
+        cast(search or None, String),
+        cast(scene_id, Uuid),
+        cast(getattr(filters, "media_type", None), String),
+        cast(getattr(filters, "extension", None), String),
+        cast(getattr(filters, "dimension_state", None), String),
+        cast(getattr(filters, "min_width", None), Integer),
+        cast(getattr(filters, "max_width", None), Integer),
+        cast(getattr(filters, "min_height", None), Integer),
+        cast(getattr(filters, "max_height", None), Integer),
+        cast(item_id, Uuid),
+        cast(limit, Integer),
+        cast(after_created_at, DateTime(timezone=True)),
+        cast(after_id, Uuid),
+    ).table_valued(
+        column("item_id", Uuid), column("created_at", DateTime(timezone=True))
+    )
+
+
 async def item_page(
     db,
     dataset_id,
     actor,
     *,
     limit,
-    offset,
+    cursor=None,
+    include_total=None,
     source_id=None,
     state=None,
     search=None,
     item_id=None,
     filters=None,
 ):
-    matches = await _item_matches(
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_ITEM_ORDER)
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    matches_cursor = await _item_matches_cursor(
         db,
         dataset_id,
         actor,
@@ -315,45 +430,74 @@ async def item_page(
         search=search,
         filters=filters,
         item_id=item_id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
-    total = await db.scalar(select(func.count()).select_from(matches))
-    members = (
-        select(matches.c.item_id, matches.c.created_at)
-        .order_by(matches.c.created_at.desc(), matches.c.item_id)
-        .limit(limit)
-        .offset(offset)
-        .cte("dataset_page")
-        .prefix_with("MATERIALIZED", dialect="postgresql")
+    total = None
+    if should_include_total(cursor, include_total):
+        matches = await _item_matches(
+            db,
+            dataset_id,
+            actor,
+            source_id=source_id,
+            state=state,
+            search=search,
+            filters=filters,
+            item_id=item_id,
+        )
+        total = await db.scalar(select(func.count()).select_from(matches))
+    raw_members = list(
+        (
+            await db.execute(
+                select(matches_cursor.c.item_id, matches_cursor.c.created_at)
+            )
+        ).all()
     )
-    cache_ids = await available_cache_ids(
-        db, dataset_id, actor, item_ids=select(members.c.item_id)
+    page_slice = slice_cursor_page(
+        raw_members,
+        limit,
+        lambda row: encode_cursor(
+            order=_ITEM_ORDER,
+            values={"created_at": row.created_at},
+            tie_id=row.item_id,
+        ),
     )
+    sliced = page_slice.items
+    if not sliced:
+        return {
+            "items": [],
+            "next_cursor": None,
+            "has_more": False,
+            "total": total,
+        }
+    page_ids = [row.item_id for row in sliced]
+    cache_ids = await available_cache_ids(db, dataset_id, actor, item_ids=page_ids)
     details = observations(
         dataset_id,
         actor,
         preferred_source_id=source_id,
-        item_ids=select(members.c.item_id),
+        item_ids=page_ids,
         cache_entry_ids=cache_ids,
     )
-    rows = list(
-        (
-            await db.execute(
-                select(details)
-                .join(members, members.c.item_id == details.c.item_id)
-                .order_by(members.c.created_at.desc(), members.c.item_id)
-            )
-        ).mappings()
+    obs_by_id = {
+        row["item_id"]: row for row in (await db.execute(select(details))).mappings()
+    }
+    items, _ = await list_items(
+        db, dataset_id, limit=limit, item_ids=page_ids, include_total=False
     )
-    ids = [row["item_id"] for row in rows]
-    if not ids:
-        return [], total
-    items, _ = await list_items(db, dataset_id, limit=limit, item_ids=ids)
     by_id = {item["id"]: item for item in items}
-    return [
-        dict(by_id[row["item_id"]], availability=availability(row))
-        for row in rows
-        if row["item_id"] in by_id
-    ], total
+    out = [
+        dict(by_id[row.item_id], availability=availability(obs_by_id[row.item_id]))
+        for row in sliced
+        if row.item_id in by_id and row.item_id in obs_by_id
+    ]
+    return {
+        "items": out,
+        "next_cursor": page_slice.next_cursor,
+        "has_more": page_slice.has_more,
+        "total": total,
+    }
 
 
 async def workbench(db, dataset_id, actor):
@@ -477,10 +621,23 @@ async def workbench(db, dataset_id, actor):
     }
 
 
-async def training_versions(db, dataset_id, actor, *, limit, offset):
+async def training_versions(
+    db, dataset_id, actor, *, limit, cursor=None, include_total=None
+):
     from app.services.training_dataset_data import dataset_asset_versions
 
     await require_dataset(db, dataset_id)
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_VERSION_ORDER)
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
     version = dataset_asset_versions(dataset_id, workbench=True).c
     project = project_facts()
     query = select(
@@ -494,16 +651,44 @@ async def training_versions(db, dataset_id, actor, *, limit, offset):
     scope = managed_project_scope_clause(actor, version.project_id)
     if scope is not None:
         query = query.where(scope)
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    items = (
+    total = (
+        await db.scalar(select(func.count()).select_from(query.subquery()))
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    paged_query = query
+    if after_id is not None:
+        paged_query = paged_query.where(
+            keyset_after(
+                [(version.created_at, after_created_at, "desc", False)],
+                version.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
+    raw = (
         (
             await db.execute(
-                query.order_by(version.created_at.desc(), version.id)
-                .limit(limit)
-                .offset(offset)
+                paged_query.order_by(
+                    version.created_at.desc(), version.id.desc()
+                ).limit(limit + 1)
             )
         )
         .mappings()
         .all()
     )
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    page_slice = slice_cursor_page(
+        list(raw),
+        limit,
+        lambda row: encode_cursor(
+            order=_VERSION_ORDER,
+            values={"created_at": row["created_at"]},
+            tie_id=row["id"],
+        ),
+    )
+    return {
+        "items": page_slice.items,
+        "next_cursor": page_slice.next_cursor,
+        "has_more": page_slice.has_more,
+        "total": total,
+    }

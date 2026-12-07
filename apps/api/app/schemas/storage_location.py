@@ -217,7 +217,9 @@ class StorageSourceJob(BaseModel):
 
 class StorageSourceJobs(BaseModel):
     items: list[StorageSourceJob]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class StorageSourceUsage(BaseModel):
@@ -245,7 +247,9 @@ class StorageSourceUsage(BaseModel):
 class StorageSourceSummary(BaseModel):
     location_id: uuid.UUID
     items: list[StorageSourceSummaryItem]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     dataset_count: int = 0
     usage: StorageSourceUsage
     jobs: StorageSourceJobs
@@ -296,7 +300,9 @@ class StorageLocationListItem(StorageLocationOut):
 
 class StorageLocationList(BaseModel):
     items: list[StorageLocationListItem]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class StorageBindingOut(BaseModel):
@@ -330,7 +336,9 @@ class AvatarBindingCandidate(BaseModel):
 
 class AvatarBindingCandidates(BaseModel):
     items: list[AvatarBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AvatarBindingChange(BaseModel):
@@ -377,7 +385,9 @@ class BugAttachmentBindingCandidate(BaseModel):
 
 class BugAttachmentBindingCandidates(BaseModel):
     items: list[BugAttachmentBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class BugAttachmentBindingChange(BaseModel):
@@ -423,7 +433,9 @@ class AuditArchiveBindingCandidate(BaseModel):
 
 class AuditArchiveBindingCandidates(BaseModel):
     items: list[AuditArchiveBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AuditArchiveBindingChange(BaseModel):
@@ -468,7 +480,9 @@ class ExportBindingCandidate(BaseModel):
 
 class ExportBindingCandidates(BaseModel):
     items: list[ExportBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class ExportBindingChange(BaseModel):
@@ -518,7 +532,9 @@ class ImportBindingCandidate(BaseModel):
 
 class ImportBindingCandidates(BaseModel):
     items: list[ImportBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class ImportBindingChange(BaseModel):
@@ -567,7 +583,9 @@ class DatasetBindingCandidate(BaseModel):
 
 class DatasetBindingCandidates(BaseModel):
     items: list[DatasetBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetBindingChange(BaseModel):
@@ -614,7 +632,9 @@ class AnnotationsBindingCandidate(BaseModel):
 
 class AnnotationsBindingCandidates(BaseModel):
     items: list[AnnotationsBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AnnotationsBindingChange(BaseModel):
@@ -662,7 +682,9 @@ class TrainingBindingCandidate(BaseModel):
 
 class TrainingBindingCandidates(BaseModel):
     items: list[TrainingBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class TrainingBindingChange(BaseModel):
@@ -711,7 +733,9 @@ class MediaCacheBindingCandidate(BaseModel):
 
 class MediaCacheBindingCandidates(BaseModel):
     items: list[MediaCacheBindingCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class MediaCacheBindingChange(BaseModel):
@@ -804,7 +828,9 @@ class StorageObservationRates(BaseModel):
 
 class StorageFaultList(BaseModel):
     items: list[StorageFaultOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     counts: StorageFaultCounts
     rates: StorageObservationRates | None = None
     observation_only: Literal[True] = True

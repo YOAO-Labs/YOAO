@@ -67,11 +67,14 @@ async def audit(db, actor, request, action, identity):
 @router.get("/sites", response_model=SiteList)
 async def list_sites(
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(read_actor),
 ):
-    return await svc.list_sites(db, limit=limit, offset=offset)
+    return await svc.list_sites(
+        db, limit=limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post("/sites", response_model=SiteOut, status_code=201)
@@ -96,12 +99,18 @@ async def list_agents(
     site_id: uuid.UUID | None = None,
     agent_id: uuid.UUID | None = None,
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(read_actor),
 ):
     return await svc.list_agents(
-        db, site_id=site_id, agent_id=agent_id, limit=limit, offset=offset
+        db,
+        site_id=site_id,
+        agent_id=agent_id,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 

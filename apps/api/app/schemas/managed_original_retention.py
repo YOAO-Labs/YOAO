@@ -101,9 +101,8 @@ class ManagedOriginalRetentionState(BaseModel):
     summary: ManagedOriginalRetentionSummary
     holds: list[ManagedOriginalRetentionHold]
     total_holds: int
-    limit: int
-    offset: int
-    has_more: bool
+    next_cursor: str | None = None
+    has_more: bool = False
     coverage: Literal["declared_requirements_only"] = "declared_requirements_only"
     execution_permission: Literal[False] = False
 

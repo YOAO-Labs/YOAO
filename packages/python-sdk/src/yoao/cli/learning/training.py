@@ -24,13 +24,21 @@ def catalog(
 def projects(
     search: str = typer.Option("", "--search"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出可管理项目。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.training.projects(search=search, limit=limit, offset=offset)
+            result = client.training.projects(
+                search=search,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+            )
     print_learning_result(result, json_output)
 
 
@@ -40,7 +48,10 @@ def runs(
     project_id: str | None = typer.Option(None, "--project-id"),
     framework: str | None = typer.Option(None, "--framework"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """查看全局训练队列。"""
@@ -51,6 +62,7 @@ def runs(
                 project_id=project_id,
                 framework=framework,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)

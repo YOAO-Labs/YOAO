@@ -314,7 +314,9 @@ async def list_models(
     start,
     end,
     limit,
-    offset,
+    after_created_at=None,
+    after_id=None,
+    include_total: bool = True,
 ):
     params = dict(
         project=project_id,
@@ -325,22 +327,28 @@ async def list_models(
         start=start,
         end=end,
     )
-    total = await db.scalar(
-        text(
-            "SELECT yoao_learning_v1.count_model_candidates(:project, :archive, :pattern, :framework, :task, :start, :end)"
-        ),
-        params,
+    total = (
+        await db.scalar(
+            text(
+                "SELECT yoao_learning_v1.count_model_candidates(:project, :archive, :pattern, :framework, :task, :start, :end)"
+            ),
+            params,
+        )
+        if include_total
+        else None
     )
     items = await _all(
         db,
         text(
-            "SELECT * FROM yoao_learning_v1.list_model_candidates("
-            ":project, :archive, :pattern, :framework, :task, :start, :end, :limit, :offset)"
+            "SELECT * FROM yoao_learning_v1.list_model_candidates_cursor("
+            ":project, :archive, :pattern, :framework, :task, :start, :end, :limit, "
+            "CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
         ),
         ModelVersion,
         **params,
         limit=limit,
-        offset=offset,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
     return total, items
 
@@ -550,21 +558,36 @@ async def get_selection(db, project_id: UUID, task: str, *, lock: bool = False):
     ).one_or_none()
 
 
-async def list_releases(db, project_id: UUID, task: str, limit: int, offset: int):
+async def list_releases(
+    db,
+    project_id: UUID,
+    task: str,
+    limit: int,
+    *,
+    after_generation: int | None = None,
+    include_total: bool = True,
+):
     params = dict(project=project_id, task=task)
-    total = await db.scalar(
-        text("SELECT yoao_learning_v1.count_project_model_releases(:project, :task)"),
-        params,
+    total = (
+        await db.scalar(
+            text(
+                "SELECT yoao_learning_v1.count_project_model_releases(:project, :task)"
+            ),
+            params,
+        )
+        if include_total
+        else None
     )
     items = await _all(
         db,
         text(
-            "SELECT * FROM yoao_learning_v1.list_project_model_releases(:project, :task, :limit, :offset)"
+            "SELECT * FROM yoao_learning_v1.list_project_model_releases_cursor("
+            ":project, :task, :limit, CAST(:after_generation AS integer))"
         ),
         Release,
         **params,
         limit=limit,
-        offset=offset,
+        after_generation=after_generation,
     )
     return total, items
 

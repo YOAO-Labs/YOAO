@@ -7,13 +7,15 @@ import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { SearchInput } from "@/components/ui/SearchInput";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Image as ImageIcon } from "lucide-react";
 import {
   trainingDatasetsApi,
@@ -64,43 +66,6 @@ const exclusionReasons: Record<string, string> = {
   package_deduplicated: "入包时合并重复内容",
   not_in_package: "未出现在保留的训练包中",
 };
-
-function listPage(raw: string | null) {
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 0 && Number.isSafeInteger(value * 100) ? value : 0;
-}
-
-function Pages({
-  page,
-  total,
-  size,
-  loading = false,
-  label,
-  onChange,
-  onSizeChange,
-}: {
-  page: number;
-  total: number;
-  size: number;
-  loading?: boolean;
-  label: string;
-  onChange: (page: number) => void;
-  onSizeChange: (size: number) => void;
-}) {
-  return (
-    <ListPagination
-      label={label}
-      page={page}
-      pageSize={size}
-      total={total}
-      loading={loading}
-      previousLabel={`上一页${label}`}
-      nextLabel={`下一页${label}`}
-      onPageChange={onChange}
-      onPageSizeChange={onSizeChange}
-    />
-  );
-}
 
 function Distribution({
   title,
@@ -175,29 +140,16 @@ function InsightsContent({
   const change = (params.get("data_change") ?? "all") as DatasetSampleChange;
   const rawClass = params.get("data_class") ?? "";
   const classIndex = /^\d+$/.test(rawClass) ? Number(rawClass) : undefined;
-  const rawPage = params.get("data_page") ?? "0";
-  const page = /^\d+$/.test(rawPage) ? Number(rawPage) : 0;
-  const pageSize = listPageSize(params.get("data_page_size"));
-  const classPageSize = listPageSize(params.get("data_class_page_size"));
-  const filterPageSize = listPageSize(params.get("data_filter_page_size"));
-  const baselinePageSize = listPageSize(params.get("data_baseline_page_size"));
   const invalidFilters =
     (rawClass !== "" && classIndex === undefined) ||
-    !/^\d+$/.test(rawPage) ||
-    !Number.isSafeInteger(page) ||
-    !Number.isSafeInteger(page * pageSize) ||
     (classIndex !== undefined && !Number.isSafeInteger(classIndex));
   const kind = (params.get("data_kind") ?? "all") as DatasetSampleFilters["kind"];
   const split = (params.get("data_split") || undefined) as DatasetSampleFilters["split"];
   const [classSearch, setClassSearch] = useState("");
-  const classPage = listPage(params.get("data_class_page"));
-  const setClassPage = (value: number) => update({ data_class_page: String(value) });
   const [filterSearch, setFilterSearch] = useState("");
   const [sampleFilterOpen, setSampleFilterOpen] = useState(false);
-  const filterPage = listPage(params.get("data_filter_page"));
-  const setFilterPage = (value: number) => update({ data_filter_page: String(value) });
-  const baselinePage = listPage(params.get("data_baseline_page"));
-  const setBaselinePage = (value: number) => update({ data_baseline_page: String(value) });
+  const classScrollRef = useRef<HTMLDivElement | null>(null);
+  const sampleScrollRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<{
     sample: TrainingDatasetAnalyzedSampleOut;
     scope: string;
@@ -217,6 +169,16 @@ function InsightsContent({
       Object.entries(values).forEach(([name, value]) =>
         value ? next.set(name, value) : next.delete(name),
       );
+      [
+        "data_page",
+        "data_page_size",
+        "data_class_page",
+        "data_class_page_size",
+        "data_filter_page",
+        "data_filter_page_size",
+        "data_baseline_page",
+        "data_baseline_page_size",
+      ].forEach((legacyKey) => next.delete(legacyKey));
       return next;
     });
   const overview = useQuery({
@@ -225,15 +187,35 @@ function InsightsContent({
     enabled: ready,
     retry: false,
   });
-  const classes = useQuery({
-    queryKey: [...key, "classes", classSearch, classPage, classPageSize],
-    queryFn: ({ signal }) =>
+  const classes = useInfiniteQuery({
+    queryKey: [...key, "classes", classSearch],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
       trainingDatasetsApi.classes(
         projectId,
         version.id,
-        { search: classSearch, offset: classPage * classPageSize, limit: classPageSize },
+        { search: classSearch, cursor: pageParam, limit: 25 },
         { signal },
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
+    enabled: ready && view === "overview",
+  });
+  const classItems = useMemo(
+    () => classes.data?.pages.flatMap((p) => p.items) ?? [],
+    [classes.data],
+  );
+  const classTotal = classes.data?.pages[0]?.total ?? null;
+  const fetchNextClasses = useCallback(() => classes.fetchNextPage(), [classes]);
+  const classInfinite = useVirtualInfiniteList({
+    itemCount: classItems.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(classes.hasNextPage),
+    isFetchingNextPage: classes.isFetchingNextPage,
+    isFetchNextPageError: classes.isFetchNextPageError,
+    fetchNextPage: fetchNextClasses,
+    resetKey: classSearch,
+    scrollElementRef: classScrollRef,
     enabled: ready && view === "overview",
   });
   const baseline = useQuery({
@@ -247,25 +229,26 @@ function InsightsContent({
     enabled: ready && !!baselineId,
     retry: false,
   });
-  const baselineChoices = useQuery({
-    queryKey: [
-      ...key,
-      "baseline-choices",
-      version.task ?? "detect",
-      baselinePage,
-      baselinePageSize,
-    ],
-    queryFn: ({ signal }) =>
+  const baselineChoices = useInfiniteQuery({
+    queryKey: [...key, "baseline-choices", version.task ?? "detect"],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
       trainingDatasetsApi.list(
         projectId,
-        baselinePage * baselinePageSize,
+        pageParam,
         "ready",
         { signal },
         { task: version.task ?? "detect" },
-        baselinePageSize,
+        20,
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: ready && view === "compare",
   });
+  const baselineChoiceItems = useMemo(
+    () => baselineChoices.data?.pages.flatMap((p) => p.items) ?? [],
+    [baselineChoices.data],
+  );
   const baselineOverview = useQuery({
     queryKey: [...key, "baseline-overview", baselineId],
     queryFn: ({ signal }) => trainingDatasetsApi.insights(projectId, baselineId, { signal }),
@@ -291,24 +274,31 @@ function InsightsContent({
   });
   const sampleVersionId = change === "removed" ? baselineId : version.id;
   const baselineCompatible = !baselineId || (baseline.isSuccess && !baseline.isError);
-  const filterClasses = useQuery({
-    queryKey: [...key, "filter-classes", sampleVersionId, filterSearch, filterPage, filterPageSize],
-    queryFn: ({ signal }) =>
+  const filterClasses = useInfiniteQuery({
+    queryKey: [...key, "filter-classes", sampleVersionId, filterSearch],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
       trainingDatasetsApi.classes(
         projectId,
         sampleVersionId,
-        { search: filterSearch, offset: filterPage * filterPageSize, limit: filterPageSize },
+        { search: filterSearch, cursor: pageParam, limit: 25 },
         { signal },
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: ready && view === "samples" && !!sampleVersionId && baselineCompatible,
   });
+  const filterClassItems = useMemo(
+    () => filterClasses.data?.pages.flatMap((p) => p.items) ?? [],
+    [filterClasses.data],
+  );
   const selectedClass = useQuery({
     queryKey: [...key, "selected-class", sampleVersionId, classIndex],
     queryFn: ({ signal }) =>
       trainingDatasetsApi.classes(
         projectId,
         sampleVersionId,
-        { offset: classIndex, limit: 1 },
+        { class_index: classIndex, limit: 1 },
         { signal },
       ),
     enabled:
@@ -319,63 +309,57 @@ function InsightsContent({
       !!sampleVersionId &&
       baselineCompatible,
   });
-  const filters: DatasetSampleFilters = {
-    limit: pageSize,
-    offset: page * pageSize,
-    kind,
-    split,
-    class_index: classIndex,
-    baseline_id: baselineId || undefined,
-    change,
-  };
-  const sampleScope = JSON.stringify([view, filters]);
+  const sampleFilters: Omit<DatasetSampleFilters, "cursor" | "limit"> = useMemo(
+    () => ({
+      kind,
+      split,
+      class_index: classIndex,
+      baseline_id: baselineId || undefined,
+      change,
+    }),
+    [kind, split, classIndex, baselineId, change],
+  );
+  const sampleScope = JSON.stringify([view, sampleFilters]);
   useEffect(() => {
     setPreview(null);
     setComparisonPreview(null);
   }, [sampleScope]);
-  const samples = useQuery({
-    queryKey: [...key, "samples", filters],
-    queryFn: ({ signal }) =>
-      trainingDatasetsApi.samples(projectId, version.id, filters, { signal }),
+  const samples = useInfiniteQuery({
+    queryKey: [...key, "samples", sampleFilters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      trainingDatasetsApi.samples(
+        projectId,
+        version.id,
+        { ...sampleFilters, cursor: pageParam, limit: 25 },
+        { signal },
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: ready && view === "samples" && !invalidFilters && baselineCompatible,
     retry: false,
   });
-  useEffect(() => {
-    const pages = [
-      ["data_class_page", classPage, classPageSize, classes.data?.total],
-      ["data_filter_page", filterPage, filterPageSize, filterClasses.data?.total],
-      ["data_baseline_page", baselinePage, baselinePageSize, baselineChoices.data?.total],
-      ["data_page", page, pageSize, samples.data?.total],
-    ] as const;
-    const changed = pages.filter(
-      ([, current, size, total]) =>
-        total != null && current > Math.max(0, Math.ceil(total / size) - 1),
-    );
-    if (changed.length)
-      setParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          for (const [name, , size, total] of changed)
-            next.set(name, String(Math.max(0, Math.ceil(total! / size) - 1)));
-          return next;
-        },
-        { replace: true },
-      );
-  }, [
-    classPage,
-    classPageSize,
-    classes.data?.total,
-    filterPage,
-    filterPageSize,
-    filterClasses.data?.total,
-    baselinePage,
-    baselinePageSize,
-    baselineChoices.data?.total,
-    page,
-    pageSize,
-    samples.data?.total,
-    setParams,
-  ]);
+  const sampleItems = useMemo(
+    () => samples.data?.pages.flatMap((p) => p.items) ?? [],
+    [samples.data],
+  );
+  const sampleTotal = samples.data?.pages[0]?.total ?? null;
+  const fetchNextSamples = useCallback(() => samples.fetchNextPage(), [samples]);
+  const sampleInfinite = useVirtualInfiniteList({
+    itemCount: sampleItems.length,
+    estimateSize: 56,
+    hasNextPage: Boolean(samples.hasNextPage),
+    isFetchingNextPage: samples.isFetchingNextPage,
+    isFetchNextPageError: samples.isFetchNextPageError,
+    fetchNextPage: fetchNextSamples,
+    resetKey: sampleScope,
+    scrollElementRef: sampleScrollRef,
+    enabled: ready && view === "samples" && !invalidFilters && baselineCompatible,
+  });
+  const sampleItemKey = useCallback(
+    (item: TrainingDatasetAnalyzedSampleOut) => `${item.version_id}:${item.task_id}`,
+    [],
+  );
   const raw = useQuery({
     queryKey: [...key, "raw-manifest"],
     queryFn: ({ signal }) => trainingDatasetsApi.get(projectId, version.id, { signal }),
@@ -390,7 +374,6 @@ function InsightsContent({
   const showSamples = (values: Record<string, string>) =>
     update({
       data_view: "samples",
-      data_page: "0",
       data_class: "",
       data_split: "",
       data_kind: "all",
@@ -588,10 +571,7 @@ function InsightsContent({
                 <SearchInput
                   ariaLabel="搜索类别"
                   value={classSearch}
-                  onChange={(value) => {
-                    setClassSearch(value);
-                    setClassPage(0);
-                  }}
+                  onChange={setClassSearch}
                   placeholder="按冻结类别名称查找"
                   width={220}
                 />
@@ -612,7 +592,7 @@ function InsightsContent({
                 个类别。
               </p>
               <TrainingDatasetClassChart
-                rows={classes.data?.items ?? []}
+                rows={classItems}
                 partial={data.status !== "complete"}
                 onSelect={(index, split) =>
                   showSamples({
@@ -629,83 +609,89 @@ function InsightsContent({
               )}
               <details className="mt-3 text-xs">
                 <summary className="cursor-pointer text-muted-foreground">完整类别明细</summary>
-                <ScrollArea className={`${listStyles.scroll} mt-2`}>
-                  <table className={listStyles.table}>
-                    <thead className="text-muted-foreground">
-                      <tr>
-                        <th className="py-2 font-medium">冻结类别</th>
-                        <th className="py-2 text-right font-medium">训练图片</th>
-                        <th className="py-2 text-right font-medium">验证图片</th>
-                        <th className="py-2 text-right font-medium">训练实例</th>
-                        <th className="py-2 text-right font-medium">验证实例</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {classes.data?.items.map((row) => (
-                        <tr key={row.index} className="border-t border-border">
-                          <td className="py-3 pr-3">
-                            <button
-                              className="cursor-pointer text-left underline decoration-border-strong underline-offset-2 hover:decoration-foreground text-foreground"
-                              onClick={() =>
-                                showSamples({ data_class: String(row.index), data_change: "all" })
-                              }
-                            >
-                              {row.name}
-                            </button>
-                          </td>
-                          <td className="py-3 text-right tabular-nums">
-                            <button
-                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
-                              aria-label={`查看 ${row.name} 训练图片`}
-                              disabled={!row.train_images}
-                              onClick={() =>
-                                showSamples({
-                                  data_class: String(row.index),
-                                  data_split: "train",
-                                  data_change: "all",
-                                })
-                              }
-                            >
-                              {row.train_images}
-                            </button>
-                          </td>
-                          <td className="py-3 text-right tabular-nums">
-                            <button
-                              className="cursor-pointer underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default text-foreground"
-                              aria-label={`查看 ${row.name} 验证图片`}
-                              disabled={!row.val_images}
-                              onClick={() =>
-                                showSamples({
-                                  data_class: String(row.index),
-                                  data_split: "val",
-                                  data_change: "all",
-                                })
-                              }
-                            >
-                              {row.val_images}
-                            </button>
-                          </td>
-                          <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
-                          <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </ScrollArea>
+                <VirtualTableViewport
+                  items={classItems}
+                  getItemKey={(row) => row.index}
+                  columnCount={5}
+                  estimateSize={44}
+                  tableAriaLabel="冻结类别明细表"
+                  className="mt-2 max-h-72"
+                  tableClassName={listStyles.table}
+                  scrollElementRef={classScrollRef}
+                  sentinelRef={classInfinite.sentinelRef}
+                  onVisibleRangeChange={classInfinite.handleVisibleRange}
+                  header={
+                    <tr className="text-muted-foreground">
+                      <th className="py-2 font-medium">冻结类别</th>
+                      <th className="py-2 text-right font-medium">训练图片</th>
+                      <th className="py-2 text-right font-medium">验证图片</th>
+                      <th className="py-2 text-right font-medium">训练实例</th>
+                      <th className="py-2 text-right font-medium">验证实例</th>
+                    </tr>
+                  }
+                  renderRow={(row) => (
+                    <tr key={row.index} className="border-t border-border">
+                      <td className="py-3 pr-3">
+                        <button
+                          className="cursor-pointer text-left text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                          onClick={() =>
+                            showSamples({ data_class: String(row.index), data_change: "all" })
+                          }
+                        >
+                          {row.name}
+                        </button>
+                      </td>
+                      <td className="py-3 text-right tabular-nums">
+                        <button
+                          className="cursor-pointer text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default"
+                          aria-label={`查看 ${row.name} 训练图片`}
+                          disabled={!row.train_images}
+                          onClick={() =>
+                            showSamples({
+                              data_class: String(row.index),
+                              data_split: "train",
+                              data_change: "all",
+                            })
+                          }
+                        >
+                          {row.train_images}
+                        </button>
+                      </td>
+                      <td className="py-3 text-right tabular-nums">
+                        <button
+                          className="cursor-pointer text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground disabled:cursor-default"
+                          aria-label={`查看 ${row.name} 验证图片`}
+                          disabled={!row.val_images}
+                          onClick={() =>
+                            showSamples({
+                              data_class: String(row.index),
+                              data_split: "val",
+                              data_change: "all",
+                            })
+                          }
+                        >
+                          {row.val_images}
+                        </button>
+                      </td>
+                      <td className="py-3 text-right tabular-nums">{row.train_instances}</td>
+                      <td className="py-3 text-right tabular-nums">{row.val_instances}</td>
+                    </tr>
+                  )}
+                />
               </details>
-              {classes.data?.items.length === 0 && (
+              {!classes.isLoading && classItems.length === 0 && (
                 <p className="py-4 text-xs text-muted-foreground">没有匹配的冻结类别。</p>
               )}
-              <Pages
-                label="类别"
-                size={classPageSize}
-                onSizeChange={(value) =>
-                  update({ data_class_page_size: String(value), data_class_page: "0" })
-                }
-                page={classPage}
-                total={classes.data?.total ?? 0}
-                loading={classes.isFetching}
-                onChange={setClassPage}
+              <VirtualListFooter
+                loadedCount={classItems.length}
+                total={classTotal}
+                hasNextPage={Boolean(classes.hasNextPage)}
+                isFetchingNextPage={classes.isFetchingNextPage}
+                isFetchNextPageError={classes.isFetchNextPageError}
+                onRetryNextPage={() => void classes.fetchNextPage()}
+                onLoadMore={() => void classes.fetchNextPage()}
+                loadMoreLabel="加载更多类别"
+                className="mt-2 px-0"
               />
             </section>
           </div>
@@ -781,10 +767,12 @@ function InsightsContent({
           <div className="rounded-lg bg-muted p-4">
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
-                <FilterCombobox
+                <AsyncPaginatedCombobox
                   label="选择比较基线"
+                  hideLabel
+                  size="sm"
                   placeholder="选择已就绪版本"
-                  options={(baselineChoices.data?.items ?? [])
+                  options={baselineChoiceItems
                     .filter(
                       (item) =>
                         item.id !== version.id &&
@@ -799,8 +787,7 @@ function InsightsContent({
                       };
                     })}
                   value={baselineId || null}
-                  emptyValue=""
-                  clearable={Boolean(baselineId)}
+                  clearable={false}
                   selectedFallbackLabel={
                     baselineId === version.id
                       ? `${version.name}（不能作为自身基线）`
@@ -810,10 +797,14 @@ function InsightsContent({
                     update({
                       data_baseline: next ?? "",
                       data_class: "",
-                      data_page: "0",
                       data_change: "all",
                     })
                   }
+                  loading={baselineChoices.isLoading}
+                  loadingMore={baselineChoices.isFetchingNextPage}
+                  hasMore={Boolean(baselineChoices.hasNextPage)}
+                  onLoadMore={() => void baselineChoices.fetchNextPage()}
+                  loadMoreLabel="加载更多基线"
                   className="w-full"
                 />
               </div>
@@ -826,7 +817,6 @@ function InsightsContent({
                     update({
                       data_baseline: "",
                       data_class: "",
-                      data_page: "0",
                       data_change: "all",
                     })
                   }
@@ -838,17 +828,6 @@ function InsightsContent({
                 <CopyValueButton value={baselineId} kind="id" label="复制比较基线数据版本 ID" />
               )}
             </div>
-            <Pages
-              label="基线"
-              size={baselinePageSize}
-              onSizeChange={(value) =>
-                update({ data_baseline_page_size: String(value), data_baseline_page: "0" })
-              }
-              page={baselinePage}
-              total={baselineChoices.data?.total ?? 0}
-              loading={baselineChoices.isFetching}
-              onChange={setBaselinePage}
-            />
           </div>
           {!baselineId && (
             <p className="py-5 text-sm text-muted-foreground">
@@ -974,7 +953,7 @@ function InsightsContent({
             <SegmentedControl
               aria-label="分区"
               value={split ?? ""}
-              onValueChange={(value) => update({ data_split: value ?? "", data_page: "0" })}
+              onValueChange={(value) => update({ data_split: value ?? "" })}
             >
               <SegmentedControlItem value="">训练与验证</SegmentedControlItem>
               <SegmentedControlItem value="train">训练集</SegmentedControlItem>
@@ -991,7 +970,6 @@ function InsightsContent({
                       data_split: "",
                       data_kind: "all",
                       data_change: "all",
-                      data_page: "0",
                     })
                   }
                 >
@@ -1021,7 +999,6 @@ function InsightsContent({
                           data_split: "",
                           data_kind: "all",
                           data_change: "all",
-                          data_page: "0",
                         })
                       }
                     >
@@ -1037,7 +1014,7 @@ function InsightsContent({
                     options={sampleKindOptions}
                     value={kind ?? "all"}
                     emptyValue="all"
-                    onValueChange={(next) => update({ data_kind: next ?? "all", data_page: "0" })}
+                    onValueChange={(next) => update({ data_kind: next ?? "all" })}
                     className="w-full"
                   />
                   <FilterCombobox
@@ -1054,7 +1031,6 @@ function InsightsContent({
                       update({
                         data_change: next ?? "all",
                         data_class: "",
-                        data_page: "0",
                       })
                     }
                     className="w-full"
@@ -1064,14 +1040,14 @@ function InsightsContent({
                     hideLabel
                     size="sm"
                     value={rawClass}
-                    onValueChange={(next) => update({ data_class: next ?? "", data_page: "0" })}
+                    onValueChange={(next) => update({ data_class: next ?? "" })}
                     staticOptions={[{ value: "", label: "全部冻结类别" }]}
                     selectedFallbackLabel={
                       classIndex !== undefined
                         ? (selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`)
                         : undefined
                     }
-                    options={(filterClasses.data?.items ?? []).map((row) => ({
+                    options={filterClassItems.map((row) => ({
                       value: String(row.index),
                       label: row.name,
                     }))}
@@ -1079,141 +1055,139 @@ function InsightsContent({
                     clearable={Boolean(rawClass)}
                     clearLabel="清除冻结类别筛选"
                     search={filterSearch}
-                    onSearchChange={(next) => {
-                      setFilterSearch(next);
-                      setFilterPage(0);
-                    }}
-                    loading={filterClasses.isFetching}
-                    page={filterPage}
-                    pageCount={Math.max(
-                      1,
-                      Math.ceil((filterClasses.data?.total ?? 0) / filterPageSize),
-                    )}
-                    total={filterClasses.data?.total ?? 0}
-                    onPageChange={setFilterPage}
-                    previousPageLabel="上一页筛选类别"
-                    nextPageLabel="下一页筛选类别"
+                    onSearchChange={setFilterSearch}
+                    loading={filterClasses.isLoading}
+                    loadingMore={filterClasses.isFetchingNextPage}
+                    hasMore={Boolean(filterClasses.hasNextPage)}
+                    onLoadMore={() => void filterClasses.fetchNextPage()}
+                    loadMoreLabel="加载更多类别"
                   />
                 </div>
               </FilterPanel>
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            筛选在服务端分页前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。
+            筛选在服务端游标查询前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。
           </p>
           {invalidFilters && (
             <p role="alert" className="text-xs text-status-danger">
-              URL 中的类别或页码无效，请清除样本筛选。
+              URL 中的类别参数无效，请清除样本筛选。
             </p>
           )}
-          {samples.isFetching && (
+          {samples.isLoading && (
             <p role="status" className="py-3 text-xs text-muted-foreground">
               正在加载冻结样本…
             </p>
           )}
           <div className={listStyles.surface}>
-            <ScrollArea className={listStyles.scroll}>
-              <table className={listStyles.table}>
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="py-2 font-medium">冻结样本</th>
-                    <th className="py-2 font-medium">分区与尺寸</th>
-                    <th className="py-2 font-medium">标注</th>
-                    <th className="py-2 text-right font-medium">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {samples.data?.items.map((item, index) => (
-                    <tr
-                      key={`${item.version_id}:${item.task_id}`}
-                      className="border-t border-border"
+            <VirtualTableViewport
+              items={sampleItems}
+              getItemKey={sampleItemKey}
+              columnCount={4}
+              estimateSize={56}
+              tableAriaLabel="冻结样本列表"
+              tableAriaBusy={samples.isLoading || samples.isFetchingNextPage}
+              className="max-h-[60vh]"
+              tableClassName={listStyles.table}
+              scrollElementRef={sampleScrollRef}
+              sentinelRef={sampleInfinite.sentinelRef}
+              onVisibleRangeChange={sampleInfinite.handleVisibleRange}
+              header={
+                <tr className="text-muted-foreground">
+                  <th className="py-2 font-medium">冻结样本</th>
+                  <th className="py-2 font-medium">分区与尺寸</th>
+                  <th className="py-2 font-medium">标注</th>
+                  <th className="py-2 text-right font-medium">操作</th>
+                </tr>
+              }
+              renderRow={(item, index) => (
+                <tr key={`${item.version_id}:${item.task_id}`} className="border-t border-border">
+                  <td className="py-3 pr-3">
+                    <span>样本 {index + 1}</span>
+                    <CopyValueButton value={item.task_id} kind="id" label="复制冻结样本任务 ID" />
+                  </td>
+                  <td className="py-3 pr-3 tabular-nums">
+                    {item.split === "val"
+                      ? "验证"
+                      : item.split === "train"
+                        ? "训练"
+                        : item.included
+                          ? "划分未知"
+                          : "未入包"}
+                    <span className="mt-1 block text-muted-foreground">
+                      {item.width ?? "未知"} × {item.height ?? "未知"}
+                    </span>
+                  </td>
+                  <td className="py-3 pr-3">
+                    {!item.included
+                      ? (exclusionReasons[item.exclusion_reason ?? ""] ?? "冻结排除")
+                      : item.issue
+                        ? "冻结标注不可用"
+                        : item.instances === 0
+                          ? item.explicit_negative
+                            ? "明确无目标"
+                            : "空标注，确认历史未知"
+                          : `${item.instances} 个实例`}
+                    {item.media_state === "unavailable" && (
+                      <span className="mt-1 block text-status-caution">最近读取图片不可用</span>
+                    )}
+                  </td>
+                  <td className="py-3 text-right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!item.included}
+                      onClick={(event) =>
+                        setPreview({
+                          sample: item,
+                          scope: sampleScope,
+                          opener: event.currentTarget,
+                        })
+                      }
                     >
-                      <td className="py-3 pr-3">
-                        <span>样本 {page * pageSize + index + 1}</span>
-                        <CopyValueButton
-                          value={item.task_id}
-                          kind="id"
-                          label="复制冻结样本任务 ID"
-                        />
-                      </td>
-                      <td className="py-3 pr-3 tabular-nums">
-                        {item.split === "val"
-                          ? "验证"
-                          : item.split === "train"
-                            ? "训练"
-                            : item.included
-                              ? "划分未知"
-                              : "未入包"}
-                        <span className="mt-1 block text-muted-foreground">
-                          {item.width ?? "未知"} × {item.height ?? "未知"}
-                        </span>
-                      </td>
-                      <td className="py-3 pr-3">
-                        {!item.included
-                          ? (exclusionReasons[item.exclusion_reason ?? ""] ?? "冻结排除")
-                          : item.issue
-                            ? "冻结标注不可用"
-                            : item.instances === 0
-                              ? item.explicit_negative
-                                ? "明确无目标"
-                                : "空标注，确认历史未知"
-                              : `${item.instances} 个实例`}
-                        {item.media_state === "unavailable" && (
-                          <span className="mt-1 block text-status-caution">最近读取图片不可用</span>
-                        )}
-                      </td>
-                      <td className="py-3 text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={!item.included}
-                          onClick={(event) =>
-                            setPreview({
-                              sample: item,
-                              scope: sampleScope,
-                              opener: event.currentTarget,
-                            })
-                          }
-                        >
-                          <ImageIcon className="size-3.5" />
-                          预览冻结样本
-                        </Button>
-                        {baselineId && baselineCompatible && item.included && item.sha256 && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={(event) =>
-                              setComparisonPreview({
-                                sha: item.sha256!,
-                                scope: sampleScope,
-                                opener: event.currentTarget,
-                              })
-                            }
-                          >
-                            前后对照
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
+                      <ImageIcon className="size-3.5" />
+                      预览冻结样本
+                    </Button>
+                    {baselineId && baselineCompatible && item.included && item.sha256 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={(event) =>
+                          setComparisonPreview({
+                            sha: item.sha256!,
+                            scope: sampleScope,
+                            opener: event.currentTarget,
+                          })
+                        }
+                      >
+                        前后对照
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              )}
+              empty={
+                !samples.isLoading && !samples.isError ? (
+                  <tr>
+                    <td colSpan={4} className="py-6 text-center text-sm text-muted-foreground">
+                      没有符合当前条件的冻结样本。
+                    </td>
+                  </tr>
+                ) : undefined
+              }
+              footer={
+                <VirtualListFooter
+                  loadedCount={sampleItems.length}
+                  total={sampleTotal}
+                  hasNextPage={Boolean(samples.hasNextPage)}
+                  isFetchingNextPage={samples.isFetchingNextPage}
+                  isFetchNextPageError={samples.isFetchNextPageError}
+                  onRetryNextPage={() => void samples.fetchNextPage()}
+                  onLoadMore={() => void samples.fetchNextPage()}
+                />
+              }
+            />
           </div>
-          {samples.data?.items.length === 0 && (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              没有符合当前条件的冻结样本。
-            </p>
-          )}
-          <Pages
-            label="样本"
-            size={pageSize}
-            onSizeChange={(value) => update({ data_page_size: String(value), data_page: "0" })}
-            page={page}
-            total={samples.data?.total ?? 0}
-            loading={samples.isFetching}
-            onChange={(value) => update({ data_page: String(value) })}
-          />
         </div>
       )}
       <details

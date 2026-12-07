@@ -400,9 +400,9 @@ class EvaluationSamplePage(StrictModel):
     attempt_id: uuid.UUID
     report_sha256: Hash
     spec_digest: Hash
-    total: Index
-    offset: Index
-    limit: Annotated[int, Field(ge=1, le=100, strict=True)]
+    total: Index | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[EvaluationSampleResult] = Field(max_length=32)
 
 

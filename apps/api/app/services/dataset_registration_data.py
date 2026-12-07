@@ -66,11 +66,13 @@ _RELOCATE = _statement(
     "consume_directory_relocation",
     "run_id:uuid digest:text item_id:uuid revision_id:uuid",
 )
-_ENTRIES = _statement(
-    "directory_registration_entries", "run_id:uuid state:text limit:int4 offset:int4"
+_ENTRIES_CURSOR = _statement(
+    "directory_registration_entries_cursor",
+    "run_id:uuid state:text limit:int4 after_digest:text include_total:bool",
 )
-_CHANGES = _statement(
-    "directory_registration_changes", "run_id:uuid kind:text limit:int4 offset:int4"
+_CHANGES_CURSOR = _statement(
+    "directory_registration_changes_cursor",
+    "run_id:uuid kind:text limit:int4 after_digest:text include_total:bool",
 )
 _KINDS = _statement("directory_registration_change_kinds", "run_id:uuid")
 _HEAD = _statement("read_directory_source_head", "source_id:uuid digest:text")
@@ -89,12 +91,13 @@ _APPEND_REVISION = _statement(
     "revision_id:uuid source_id:uuid scan_id:uuid digest:text item_id:uuid asset_id:uuid sha:text "
     "owns_item:bool actor_id:uuid registration_id:uuid previous:uuid generation:int4 mode:text",
 )
-_HISTORY = _statement(
-    "directory_source_revision_history",
-    "source_id:uuid digest:text limit:int4 offset:int4",
+_HISTORY_CURSOR = _statement(
+    "directory_source_revision_history_cursor",
+    "source_id:uuid digest:text limit:int4 after_digest:text after_rev:int4 include_total:bool",
 )
-_MOVE_CANDIDATES = _statement(
-    "directory_relocation_candidates", "run_id:uuid digest:text limit:int4 offset:int4"
+_MOVE_CANDIDATES_CURSOR = _statement(
+    "directory_relocation_candidates_cursor",
+    "run_id:uuid digest:text limit:int4 after_digest:text include_total:bool",
 )
 _READ_SCHEDULE = _statement("read_directory_sync_schedule", "source_id:uuid lock:bool")
 _CONFIGURE_SYNC = _statement(
@@ -335,15 +338,31 @@ async def consume_relocation(db, run_id, digest, item_id, revision_id):
     )
 
 
-async def entries_page(db, run_id, state, limit, offset):
+async def entries_page(
+    db, run_id, state, limit, *, after_digest=None, include_total=None
+):
     return await _scalar(
-        db, _ENTRIES, run_id=run_id, state=state, limit=limit, offset=offset
+        db,
+        _ENTRIES_CURSOR,
+        run_id=run_id,
+        state=state,
+        limit=limit,
+        after_digest=after_digest,
+        include_total=include_total,
     )
 
 
-async def changes_page(db, run_id, kind, limit, offset):
+async def changes_page(
+    db, run_id, kind, limit, *, after_digest=None, include_total=None
+):
     return await _scalar(
-        db, _CHANGES, run_id=run_id, kind=kind, limit=limit, offset=offset
+        db,
+        _CHANGES_CURSOR,
+        run_id=run_id,
+        kind=kind,
+        limit=limit,
+        after_digest=after_digest,
+        include_total=include_total,
     )
 
 
@@ -409,15 +428,39 @@ async def append_revision(
     )
 
 
-async def revision_history(db, source_id, digest, limit, offset):
+async def revision_history(
+    db,
+    source_id,
+    digest,
+    limit,
+    *,
+    after_digest=None,
+    after_rev=None,
+    include_total=None,
+):
     return await _scalar(
-        db, _HISTORY, source_id=source_id, digest=digest, limit=limit, offset=offset
+        db,
+        _HISTORY_CURSOR,
+        source_id=source_id,
+        digest=digest,
+        limit=limit,
+        after_digest=after_digest,
+        after_rev=after_rev,
+        include_total=include_total,
     )
 
 
-async def move_candidates(db, run_id, digest, limit, offset):
+async def move_candidates(
+    db, run_id, digest, limit, *, after_digest=None, include_total=None
+):
     return await _scalar(
-        db, _MOVE_CANDIDATES, run_id=run_id, digest=digest, limit=limit, offset=offset
+        db,
+        _MOVE_CANDIDATES_CURSOR,
+        run_id=run_id,
+        digest=digest,
+        limit=limit,
+        after_digest=after_digest,
+        include_total=include_total,
     )
 
 

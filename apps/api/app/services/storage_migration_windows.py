@@ -9,6 +9,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    slice_cursor_page,
+)
 from app.schemas.storage_migration_window import (
     StorageMigrationWindowHistory,
     StorageMigrationWindowItem,
@@ -33,7 +39,8 @@ from app.services.storage_migration_window_access import (
 )
 
 _HISTORY = text(
-    "SELECT * FROM yoao_assets_v1.migration_window_history(:limit, :offset)"
+    "SELECT * FROM yoao_assets_v1.migration_window_history_cursor("
+    "CAST(:limit AS integer), CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _HISTORY_COUNT = text("SELECT yoao_assets_v1.migration_window_history_count()")
 _OPEN_OPERATIONS = text(
@@ -97,20 +104,46 @@ async def view(db, window_id, actor, *, api_key_id=None):
     return value
 
 
-async def history(db, actor, *, api_key_id=None, limit=20, offset=0):
+async def history(
+    db, actor, *, api_key_id=None, limit=20, cursor=None, include_total=None
+):
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        after_created_at, after_id = decode_created_uuid_cursor(cursor)
+    want_total = (cursor is None) if include_total is None else include_total
     actor, proof = await authority(db, actor, api_key_id)
-    total = await db.scalar(_HISTORY_COUNT)
-    rows = (
-        (await db.execute(_HISTORY, {"limit": limit, "offset": offset}))
+    total = await db.scalar(_HISTORY_COUNT) if want_total else None
+    raw_rows = (
+        (
+            await db.execute(
+                _HISTORY,
+                {
+                    "limit": limit,
+                    "after_created_at": after_created_at,
+                    "after_id": after_id,
+                },
+            )
+        )
         .mappings()
         .all()
     )
-    values = [await item(db, WindowSummary(**row)) for row in rows]
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row["created_at"], row["id"], order=CREATED_ID_DESC_ORDER
+        ),
+    )
+    values = [await item(db, WindowSummary(**row)) for row in sliced.items]
     _, current = await authority(db, actor, api_key_id)
     if current != proof:
         reject("migration_window_authority_changed", 403)
     return StorageMigrationWindowHistory(
-        items=values, total=total, limit=limit, offset=offset
+        items=values,
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
+        total=total,
     )
 
 

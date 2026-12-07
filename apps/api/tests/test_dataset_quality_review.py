@@ -86,8 +86,18 @@ async def audits(db):
 
 async def test_filtered_snapshot_matches_all_pages_and_never_expands(ready):
     db, ds, actor, run = ready
+    first = await quality.result_page(
+        db, run, actor, limit=1, finding="exact_duplicate"
+    )
+    assert first["has_more"] is True and first["next_cursor"]
     page = await quality.result_page(
-        db, run, actor, limit=1, offset=1, finding="exact_duplicate"
+        db,
+        run,
+        actor,
+        limit=1,
+        cursor=first["next_cursor"],
+        include_total=True,
+        finding="exact_duplicate",
     )
     batch = await make_batch(ready, query={"finding": "exact_duplicate"})
     assert batch.total == page["total"] == 2 and not batch.async_job_id

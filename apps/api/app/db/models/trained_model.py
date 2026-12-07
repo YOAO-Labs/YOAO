@@ -7,9 +7,11 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -22,6 +24,12 @@ class TrainedModelVersion(Base):
     __tablename__ = "trained_model_versions"
     __table_args__ = (
         UniqueConstraint("project_id", "request_id", name="uq_trained_model_request"),
+        Index(
+            "ix_trained_model_versions_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

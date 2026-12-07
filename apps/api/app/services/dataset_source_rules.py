@@ -6,16 +6,43 @@ import json
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    should_include_total,
+)
 from app.services.dataset_source_access import require_source
 from app.services.dataset_source_lifecycle import active_attempts
 from app.services import dataset_scans as scans, source_selection as selection
 from app.services.dataset_content import key_authority
 from app.services.audit import AuditService
 
+_RULES_PREVIEW_ORDER = (CursorSortField("path_digest", "asc"),)
+
 
 async def preview(
-    db, source_id, payload, actor, *, limit=20, offset=0, api_key_id=None
+    db,
+    source_id,
+    payload,
+    actor,
+    *,
+    limit=20,
+    cursor=None,
+    include_total=None,
+    api_key_id=None,
 ):
+    after_digest = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_RULES_PREVIEW_ORDER)
+            raw_digest = decoded.values.get("path_digest")
+            if not isinstance(raw_digest, str) or not raw_digest:
+                raise InvalidCursorError("cursor missing path_digest")
+            after_digest = raw_digest
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
     original_proof = await key_authority(db, actor, api_key_id, "datasets:write")
     location, source = await scans.source_context(db, source_id)
     await scans.require_actor(db, actor.id, source)
@@ -50,6 +77,7 @@ async def preview(
         "outside_scope": 0,
     }
     items = []
+    has_more = False
     for digest, revision_id, path in rows:
         before = selection.selected_file(source.config, path, location.kind)
         after = selection.selected_file(candidate, path, location.kind)
@@ -59,10 +87,13 @@ async def preview(
             else ("leaving_scope" if before else "outside_scope")
         )
         counts[impact] += 1
-        if offset <= sum(counts.values()) - 1 < offset + limit:
-            items.append(
-                {"path_digest": digest, "relative_path": path, "impact": impact}
-            )
+        if after_digest is None or digest > after_digest:
+            if len(items) < limit:
+                items.append(
+                    {"path_digest": digest, "relative_path": path, "impact": impact}
+                )
+            else:
+                has_more = True
     proof = hashlib.sha256(
         json.dumps(
             {
@@ -78,13 +109,24 @@ async def preview(
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    next_cursor = (
+        encode_cursor(
+            order=_RULES_PREVIEW_ORDER,
+            values={"path_digest": items[-1]["path_digest"]},
+            tie_id=items[-1]["path_digest"],
+        )
+        if has_more and items
+        else None
+    )
     return {
         "source_id": source.id,
         "expected_revision": source.config_revision,
         "proof": proof,
         "counts": counts,
         "items": items,
-        "total": len(rows),
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": len(rows) if should_include_total(cursor, include_total) else None,
         "active_attempt_count": len(attempts),
     }
 

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import type {
@@ -10,8 +10,10 @@ import { managedOriginalVerificationsApi } from "@/api/managedOriginalVerificati
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport, type VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import { cacheBytes } from "@/utils/cachePolicy";
 
@@ -77,8 +79,7 @@ function validHistory(data: ManagedOriginalVerificationHistory, id: string) {
     data.execution_permission === false &&
     typeof data.can_start === "boolean" &&
     Number.isFinite(Date.parse(data.measured_at)) &&
-    Number.isSafeInteger(data.total) &&
-    data.total >= 0 &&
+    (data.total == null || (Number.isSafeInteger(data.total) && data.total >= 0)) &&
     Number.isSafeInteger(data.max_bytes) &&
     data.max_bytes > 0 &&
     Number.isFinite(data.timeout_seconds) &&
@@ -131,8 +132,6 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
   const capture = useSessionGuard();
   const visible = usePageVisible();
   const client = useQueryClient();
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
   const requestPending = useRef(false);
   const [actionDenied, setActionDenied] = useState(false);
@@ -141,30 +140,68 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
   const [cancelRequested, setCancelRequested] = useState<Set<string>>(new Set());
   const [jobId, setJobId] = useState<string | null>(null);
   const jobTrigger = useRef<HTMLElement | null>(null);
-  const query = useQuery({
-    queryKey: ["managed-original-verifications", session, revision, retirementId, pageSize, page],
-    queryFn: ({ signal }) =>
-      managedOriginalVerificationsApi.history(retirementId, pageSize, page * pageSize, signal),
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const listHandle = useRef<VirtualListHandle | null>(null);
+  const query = useInfiniteQuery({
+    queryKey: ["managed-original-verifications", session, revision, retirementId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      managedOriginalVerificationsApi.history(
+        retirementId,
+        20,
+        pageParam,
+        signal,
+        pageParam === undefined,
+      ),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     refetchInterval: (current) => {
-      const data = current.state.data;
+      const pages = current.state.data?.pages;
       return visible &&
         !actionDenied &&
         !current.state.error &&
-        data &&
-        validHistory(data, retirementId) &&
-        (data.items.some(active) || data.blockers.includes("verification_active"))
+        pages &&
+        pages.length > 0 &&
+        pages.every((page) => validHistory(page, retirementId)) &&
+        (pages.some((page) => page.items.some(active)) ||
+          pages[0].blockers.includes("verification_active"))
         ? 5000
         : false;
     },
   });
   const denied = actionDenied || storageAccessDenied(query.error);
-  const data =
-    !denied && query.data && validHistory(query.data, retirementId) ? query.data : undefined;
-  const disabled = busy || query.isFetching || !!query.error || !data;
+  const rawPages = query.data?.pages;
+  const valid =
+    !!rawPages && rawPages.length > 0 && rawPages.every((page) => validHistory(page, retirementId));
+  const pages = !denied && valid ? rawPages : undefined;
+  const data = pages?.[0];
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ManagedOriginalVerificationItem[] = [];
+    for (const page of pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [pages]);
+  const queryError = query.error && !query.isFetchNextPageError ? query.error : null;
+  const disabled = busy || (query.isFetching && !query.isFetchingNextPage) || !!queryError || !data;
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 150,
+    hasNextPage: !!query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    scrollElementRef: scrollRef,
+    enabled: !denied && valid,
+  });
   useEffect(() => {
     if (denied) {
       setJobId(null);
@@ -172,18 +209,13 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
     }
   }, [denied, onDenied]);
   useEffect(() => {
-    if (!data || query.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.total / pageSize) - 1);
-    if (page > last) setPage(last);
-  }, [data, page, pageSize, query.isFetching]);
-  useEffect(() => {
     if (
       jobId &&
       data?.blockers.includes("verification_job_unavailable") &&
-      data.items.some((item) => active(item) && item.async_job_id === jobId)
+      items.some((item) => active(item) && item.async_job_id === jobId)
     )
       setJobId(null);
-  }, [data, jobId]);
+  }, [data, items, jobId]);
 
   const run = async (operation: "start" | "cancel", item?: ManagedOriginalVerificationItem) => {
     if (disabled || requestPending.current) return;
@@ -228,8 +260,8 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
         client.invalidateQueries({ queryKey: ["async-jobs"] }),
       ]);
       if (!current()) return;
-      if (operation === "start" && page > 0) setPage(0);
-      else await query.refetch({ throwOnError: true });
+      await query.refetch({ throwOnError: true });
+      if (operation === "start") listHandle.current?.scrollToTop();
     } catch (error) {
       if (!current()) return;
       if (storageAccessDenied(error)) {
@@ -268,7 +300,7 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
           正在读取核验历史…
         </p>
       )}
-      {(denied || query.error || (query.data && !data)) && (
+      {(denied || queryError || (query.data && !data)) && (
         <p role="alert" className="text-xs leading-relaxed text-status-danger">
           {denied
             ? "当前权限或记录已失效，已隐藏核验历史。"
@@ -301,11 +333,6 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
           >
             {busy ? "正在提交请求…" : "启动完整核验"}
           </Button>
-          {page > 0 && data.blockers.includes("verification_active") && (
-            <Button size="sm" disabled={disabled} onClick={() => setPage(0)}>
-              查看最新核验
-            </Button>
-          )}
           {data.blockers.length > 0 && (
             <ul className={`${hint} list-inside list-disc space-y-1`}>
               {data.blockers.map((code) => (
@@ -313,140 +340,153 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
               ))}
             </ul>
           )}
-          {data.items.length === 0 && (
+          {items.length === 0 ? (
             <p className={hint}>尚无核验历史；可启动条件不等于已有现场内容证明。</p>
-          )}
-          <ul className="divide-y divide-border">
-            {data.items.map((item) => {
-              const requested = !!item.cancel_requested_at || cancelRequested.has(item.id);
-              const jobUnavailable =
-                active(item) && data.blockers.includes("verification_job_unavailable");
-              const redispatch =
-                item.status === "pending" &&
-                !!item.async_job_id &&
-                !requested &&
-                item.context_matches &&
-                !item.unsettled_operation &&
-                data.blockers.every((code) => code === "verification_active");
-              return (
-                <li key={item.id} className="min-w-0 space-y-2 py-3">
-                  <h3 className="text-sm font-medium">
-                    {item.outcome ? outcomes[item.outcome] : statuses[item.status]}
-                  </h3>
-                  <p className={hint}>
-                    核验记录 {item.id.slice(0, 8)} · 申请于 {date(item.requested_at)}
-                    {item.started_at ? ` · 开始于 ${date(item.started_at)}` : ""}
-                    {item.completed_at ? ` · 观测于 ${date(item.completed_at)}` : ""}
-                  </p>
-                  {item.outcome === "matched" && (
+          ) : (
+            <VirtualListViewport
+              items={items}
+              getItemKey={(item) => item.id}
+              estimateSize={150}
+              virtualizeThreshold={20}
+              ariaLabel="原件核验历史"
+              className="max-h-[420px]"
+              listClassName="divide-y divide-border"
+              scrollElementRef={scrollRef}
+              sentinelRef={sentinelRef}
+              handleRef={listHandle}
+              onVisibleRangeChange={handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={data.total}
+                  hasNextPage={!!query.hasNextPage}
+                  isFetchingNextPage={query.isFetchingNextPage}
+                  isFetchNextPageError={query.isFetchNextPageError}
+                  onRetryNextPage={() => void query.fetchNextPage()}
+                  onLoadMore={() => void query.fetchNextPage()}
+                  loadMoreLabel="加载更多核验记录"
+                  className="px-0"
+                />
+              }
+            >
+              {(item) => {
+                const requested = !!item.cancel_requested_at || cancelRequested.has(item.id);
+                const jobUnavailable =
+                  active(item) && data.blockers.includes("verification_job_unavailable");
+                const redispatch =
+                  item.status === "pending" &&
+                  !!item.async_job_id &&
+                  !requested &&
+                  item.context_matches &&
+                  !item.unsettled_operation &&
+                  data.blockers.every((code) => code === "verification_active");
+                return (
+                  <div className="min-w-0 space-y-2 py-3">
+                    <h3 className="text-sm font-medium">
+                      {item.outcome ? outcomes[item.outcome] : statuses[item.status]}
+                    </h3>
                     <p className={hint}>
-                      仅表示此次完整读取与历史摘要一致；此后同键内容仍可能变化。
+                      核验记录 {item.id.slice(0, 8)} · 申请于 {date(item.requested_at)}
+                      {item.started_at ? ` · 开始于 ${date(item.started_at)}` : ""}
+                      {item.completed_at ? ` · 观测于 ${date(item.completed_at)}` : ""}
                     </p>
-                  )}
-                  {item.error_code && (
-                    <p className={hint}>
-                      {errors[item.error_code] ??
-                        "本次未取得完整且一致的内容证明，请根据结果检查后重试。"}
-                    </p>
-                  )}
-                  {!item.context_matches && (
-                    <p className="text-xs leading-relaxed text-status-warning">
-                      锚点内容、定位或配置已变化；本条仅保留为历史观测，不适用于当前记录。
-                    </p>
-                  )}
-                  {requested && active(item) && (
-                    <p role="status" className={hint}>
-                      已请求取消，等待实际读取收尾；当前仍为{statuses[item.status]}。
-                    </p>
-                  )}
-                  {item.unsettled_operation && (
-                    <p className="text-xs leading-relaxed text-status-danger">
-                      读取尚未确认收尾，不能视为已经停止；新的核验继续阻断。
-                    </p>
-                  )}
-                  {item.status === "pending" && !requested && (
-                    <p className={hint}>
-                      任务尚未开始；派发失败不会自动重试，可在条件满足时重新派发同一核验。
-                    </p>
-                  )}
-                  <details className="text-xs">
-                    <summary className="cursor-pointer text-muted-foreground">
-                      查看摘要与字节数
-                    </summary>
-                    <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <div className="min-w-0">
-                        <dt className={hint}>历史 SHA-256</dt>
-                        <dd className="mt-1 break-all font-mono">{item.expected_sha256}</dd>
-                      </div>
-                      <div className="min-w-0">
-                        <dt className={hint}>本次 SHA-256</dt>
-                        <dd className="mt-1 break-all font-mono">
-                          {item.observed_sha256 ?? "未取得完整摘要"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className={hint}>历史字节数</dt>
-                        <dd className="mt-1 tabular-nums">
-                          {cacheBytes(item.expected_size_bytes)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className={hint}>本次字节数</dt>
-                        <dd className="mt-1 tabular-nums">
-                          {item.observed_size_bytes === null
-                            ? "未取得"
-                            : cacheBytes(item.observed_size_bytes)}
-                        </dd>
-                      </div>
-                    </dl>
-                  </details>
-                  <div className="flex flex-wrap gap-2">
-                    {redispatch && (
-                      <Button size="sm" disabled={disabled} onClick={() => void run("start")}>
-                        重新派发核验
-                      </Button>
+                    {item.outcome === "matched" && (
+                      <p className={hint}>
+                        仅表示此次完整读取与历史摘要一致；此后同键内容仍可能变化。
+                      </p>
                     )}
-                    {active(item) && item.async_job_id && !jobUnavailable && (
-                      <Button
-                        size="sm"
-                        disabled={disabled || requested}
-                        onClick={() => void run("cancel", item)}
-                      >
-                        {requested ? "已请求取消" : "请求取消核验"}
-                      </Button>
+                    {item.error_code && (
+                      <p className={hint}>
+                        {errors[item.error_code] ??
+                          "本次未取得完整且一致的内容证明，请根据结果检查后重试。"}
+                      </p>
                     )}
-                    {item.async_job_id && !jobUnavailable ? (
-                      <Button
-                        size="sm"
-                        disabled={denied}
-                        onClick={(event) => {
-                          jobTrigger.current = event.currentTarget;
-                          setJobId(item.async_job_id);
-                        }}
-                      >
-                        查看核验任务
-                      </Button>
-                    ) : !item.async_job_id ? (
-                      <p className={hint}>后台任务记录已清理，核验历史仍保留。</p>
-                    ) : null}
+                    {!item.context_matches && (
+                      <p className="text-xs leading-relaxed text-status-warning">
+                        锚点内容、定位或配置已变化；本条仅保留为历史观测，不适用于当前记录。
+                      </p>
+                    )}
+                    {requested && active(item) && (
+                      <p role="status" className={hint}>
+                        已请求取消，等待实际读取收尾；当前仍为{statuses[item.status]}。
+                      </p>
+                    )}
+                    {item.unsettled_operation && (
+                      <p className="text-xs leading-relaxed text-status-danger">
+                        读取尚未确认收尾，不能视为已经停止；新的核验继续阻断。
+                      </p>
+                    )}
+                    {item.status === "pending" && !requested && (
+                      <p className={hint}>
+                        任务尚未开始；派发失败不会自动重试，可在条件满足时重新派发同一核验。
+                      </p>
+                    )}
+                    <details className="text-xs">
+                      <summary className="cursor-pointer text-muted-foreground">
+                        查看摘要与字节数
+                      </summary>
+                      <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <dt className={hint}>历史 SHA-256</dt>
+                          <dd className="mt-1 break-all font-mono">{item.expected_sha256}</dd>
+                        </div>
+                        <div className="min-w-0">
+                          <dt className={hint}>本次 SHA-256</dt>
+                          <dd className="mt-1 break-all font-mono">
+                            {item.observed_sha256 ?? "未取得完整摘要"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className={hint}>历史字节数</dt>
+                          <dd className="mt-1 tabular-nums">
+                            {cacheBytes(item.expected_size_bytes)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className={hint}>本次字节数</dt>
+                          <dd className="mt-1 tabular-nums">
+                            {item.observed_size_bytes === null
+                              ? "未取得"
+                              : cacheBytes(item.observed_size_bytes)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </details>
+                    <div className="flex flex-wrap gap-2">
+                      {redispatch && (
+                        <Button size="sm" disabled={disabled} onClick={() => void run("start")}>
+                          重新派发核验
+                        </Button>
+                      )}
+                      {active(item) && item.async_job_id && !jobUnavailable && (
+                        <Button
+                          size="sm"
+                          disabled={disabled || requested}
+                          onClick={() => void run("cancel", item)}
+                        >
+                          {requested ? "已请求取消" : "请求取消核验"}
+                        </Button>
+                      )}
+                      {item.async_job_id && !jobUnavailable ? (
+                        <Button
+                          size="sm"
+                          disabled={denied}
+                          onClick={(event) => {
+                            jobTrigger.current = event.currentTarget;
+                            setJobId(item.async_job_id);
+                          }}
+                        >
+                          查看核验任务
+                        </Button>
+                      ) : !item.async_job_id ? (
+                        <p className={hint}>后台任务记录已清理，核验历史仍保留。</p>
+                      ) : null}
+                    </div>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-          <ListPagination
-            label="原件核验历史"
-            page={page}
-            pageSize={pageSize}
-            total={data.total}
-            hasNext={data.has_more}
-            loading={busy || query.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPage(0);
-              setPageSize(size);
-            }}
-          />
+                );
+              }}
+            </VirtualListViewport>
+          )}
         </>
       )}
       {jobId && !denied && (

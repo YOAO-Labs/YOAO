@@ -923,8 +923,12 @@ class DatasetDetailScreen(Screen[None]):
         super().__init__()
         self._client = client
         self._dataset = dataset
-        self._offset = 0
-        self._total = 0
+        self._cursors: list[str | None] = [None]
+        self._page_index = 0
+        self._next_cursor: str | None = None
+        self._has_more = False
+        self._total: int | None = 0
+        self._page_len = 0
 
     def compose(self) -> ComposeResult:
         d = self._dataset
@@ -965,24 +969,25 @@ class DatasetDetailScreen(Screen[None]):
         )
 
     def _refresh_items(self) -> None:
-        offset = self._offset
+        page_index = self._page_index
+        cursor = self._cursors[page_index]
         self.query_one("#dd-items-table", DataTable).loading = True
         self.run_worker(
-            lambda: self._load_items(offset),
+            lambda: self._load_items(cursor, page_index),
             thread=True,
             exclusive=True,
             group="dataset-items",
         )
 
-    def _load_items(self, offset: int) -> None:
+    def _load_items(self, cursor: str | None, page_index: int) -> None:
         try:
             page = self._client.datasets.list_items(
-                self._dataset.id, limit=_PAGE_SIZE, offset=offset
+                self._dataset.id, limit=_PAGE_SIZE, cursor=cursor
             )
         except Exception as exc:  # noqa: BLE001
             self.app.call_from_thread(self._items_error, exc)
             return
-        self.app.call_from_thread(self._render_items, page, offset)
+        self.app.call_from_thread(self._render_items, page, page_index)
 
     def _load_projects(self) -> None:
         try:
@@ -992,8 +997,8 @@ class DatasetDetailScreen(Screen[None]):
             return
         self.app.call_from_thread(self._render_projects, projects)
 
-    def _render_items(self, page: Any, offset: int) -> None:
-        if offset != self._offset:
+    def _render_items(self, page: Any, page_index: int) -> None:
+        if page_index != self._page_index:
             return
         table = self.query_one("#dd-items-table", DataTable)
         table.clear()
@@ -1009,7 +1014,11 @@ class DatasetDetailScreen(Screen[None]):
             )
         table.loading = False
         table.border_title = f"数据项 · {len(page.items)}"
-        self._total = page.total
+        if page.total is not None:
+            self._total = page.total
+        self._next_cursor = getattr(page, "next_cursor", None)
+        self._has_more = bool(getattr(page, "has_more", False))
+        self._page_len = len(page.items)
         self._update_page()
 
     def _render_projects(self, projects: list[Project]) -> None:
@@ -1037,24 +1046,28 @@ class DatasetDetailScreen(Screen[None]):
         table.border_title = f"关联项目 · ⚠ {exc}"
 
     def _update_page(self) -> None:
-        start = self._offset + 1 if self._total else 0
-        end = min(self._offset + _PAGE_SIZE, self._total)
-        self.query_one("#dd-page", Static).update(
-            f"第 {start}–{end} 条 / {self._total}"
-        )
-        self.query_one("#dd-prev", Button).disabled = self._offset == 0
-        self.query_one("#dd-next", Button).disabled = (
-            self._offset + _PAGE_SIZE >= self._total
+        start = self._page_index * _PAGE_SIZE + 1 if self._page_len else 0
+        end = self._page_index * _PAGE_SIZE + self._page_len
+        total_suffix = f" / {self._total}" if self._total is not None else ""
+        self.query_one("#dd-page", Static).update(f"第 {start}–{end} 条{total_suffix}")
+        self.query_one("#dd-prev", Button).disabled = self._page_index == 0
+        self.query_one("#dd-next", Button).disabled = not (
+            self._has_more and self._next_cursor
         )
 
     def action_previous_page(self) -> None:
-        if self._offset:
-            self._offset = max(0, self._offset - _PAGE_SIZE)
+        if self._page_index > 0:
+            self._page_index -= 1
             self._refresh_items()
 
     def action_next_page(self) -> None:
-        if self._offset + _PAGE_SIZE < self._total:
-            self._offset += _PAGE_SIZE
+        if self._has_more and self._next_cursor:
+            next_index = self._page_index + 1
+            if next_index < len(self._cursors):
+                self._cursors[next_index] = self._next_cursor
+            else:
+                self._cursors.append(self._next_cursor)
+            self._page_index = next_index
             self._refresh_items()
 
     def action_refresh(self) -> None:
@@ -2116,8 +2129,11 @@ class TuiApp(App[None]):
         self._loaded_tabs: set[str] = set()
         self._last_success: dict[str, datetime] = {}
         self._view_errors: dict[str, str] = {}
-        self._dataset_offset = 0
-        self._dataset_total = 0
+        self._dataset_cursors: list[str | None] = [None]
+        self._dataset_page_index = 0
+        self._dataset_next_cursor: str | None = None
+        self._dataset_has_more = False
+        self._dataset_total: int | None = 0
         self._jobs_cursors: list[str | None] = [None]
         self._jobs_page_index = 0
         self._jobs_next_cursor: str | None = None
@@ -2131,8 +2147,11 @@ class TuiApp(App[None]):
         self._dataset_request = 0
         self._jobs_slot = RefreshSlot()
         self._after_jobs_refresh: str | None = None
-        self._training_offset = 0
-        self._training_total = 0
+        self._training_cursors: list[str | None] = [None]
+        self._training_page_index = 0
+        self._training_next_cursor: str | None = None
+        self._training_has_more = False
+        self._training_total: int | None = 0
         self._training_filter = ("", "all")
         self._training_slot = RefreshSlot()
         self._training_runs: dict[str, Any] = {}
@@ -2471,7 +2490,10 @@ class TuiApp(App[None]):
         elif active == "tab-datasets":
             self.query_one("#datasets-search", Input).value = ""
             self.query_one("#datasets-type", Select).value = ""
-            self._dataset_offset = 0
+            self._dataset_cursors = [None]
+            self._dataset_page_index = 0
+            self._dataset_next_cursor = None
+            self._dataset_has_more = False
         elif active == "tab-jobs":
             self.query_one("#jobs-status", Select).value = ""
             self.query_one("#jobs-kind", Select).value = ""
@@ -2482,7 +2504,10 @@ class TuiApp(App[None]):
         elif active == "tab-training":
             self.query_one("#training-project", Select).value = ""
             self.query_one("#training-state", Select).value = "all"
-            self._training_offset = 0
+            self._training_cursors = [None]
+            self._training_page_index = 0
+            self._training_next_cursor = None
+            self._training_has_more = False
         elif active == "tab-ml-backends":
             self.query_one("#ml-search", Input).value = ""
             self.query_one("#ml-project", Select).value = ""
@@ -2499,23 +2524,29 @@ class TuiApp(App[None]):
 
     def action_previous_page(self) -> None:
         active = self.query_one("#tabs", TabbedContent).active
-        if active == "tab-datasets" and self._dataset_offset:
-            self._dataset_offset = max(0, self._dataset_offset - _PAGE_SIZE)
+        if active == "tab-datasets" and self._dataset_page_index > 0:
+            self._dataset_page_index -= 1
             self._refresh_datasets()
         elif active == "tab-jobs" and self._jobs_page_index > 0:
             self._jobs_page_index -= 1
             self._refresh_jobs()
-        elif active == "tab-training" and self._training_offset:
-            self._training_offset = max(0, self._training_offset - _TRAINING_PAGE_SIZE)
+        elif active == "tab-training" and self._training_page_index > 0:
+            self._training_page_index -= 1
             self._refresh_training()
 
     def action_next_page(self) -> None:
         active = self.query_one("#tabs", TabbedContent).active
         if (
             active == "tab-datasets"
-            and self._dataset_offset + _PAGE_SIZE < self._dataset_total
+            and self._dataset_has_more
+            and self._dataset_next_cursor
         ):
-            self._dataset_offset += _PAGE_SIZE
+            next_index = self._dataset_page_index + 1
+            if next_index < len(self._dataset_cursors):
+                self._dataset_cursors[next_index] = self._dataset_next_cursor
+            else:
+                self._dataset_cursors.append(self._dataset_next_cursor)
+            self._dataset_page_index = next_index
             self._refresh_datasets()
         elif active == "tab-jobs" and self._jobs_has_more and self._jobs_next_cursor:
             next_index = self._jobs_page_index + 1
@@ -2527,9 +2558,15 @@ class TuiApp(App[None]):
             self._refresh_jobs()
         elif (
             active == "tab-training"
-            and self._training_offset + _TRAINING_PAGE_SIZE < self._training_total
+            and self._training_has_more
+            and self._training_next_cursor
         ):
-            self._training_offset += _TRAINING_PAGE_SIZE
+            next_index = self._training_page_index + 1
+            if next_index < len(self._training_cursors):
+                self._training_cursors[next_index] = self._training_next_cursor
+            else:
+                self._training_cursors.append(self._training_next_cursor)
+            self._training_page_index = next_index
             self._refresh_training()
 
     def _debounce(self, callback: Any) -> None:
@@ -2541,7 +2578,10 @@ class TuiApp(App[None]):
         if event.input.id == "projects-search":
             self._debounce(self._refresh_projects)
         elif event.input.id == "datasets-search":
-            self._dataset_offset = 0
+            self._dataset_cursors = [None]
+            self._dataset_page_index = 0
+            self._dataset_next_cursor = None
+            self._dataset_has_more = False
             self._debounce(self._refresh_datasets)
         elif event.input.id == "ml-search":
             self._debounce(self._apply_ml_filters)
@@ -2555,7 +2595,10 @@ class TuiApp(App[None]):
             )
             if current == self._dataset_filter:
                 return
-            self._dataset_offset = 0
+            self._dataset_cursors = [None]
+            self._dataset_page_index = 0
+            self._dataset_next_cursor = None
+            self._dataset_has_more = False
             self._refresh_datasets()
         elif sid in {"jobs-status", "jobs-kind"}:
             current = (
@@ -2578,7 +2621,10 @@ class TuiApp(App[None]):
             )
             if current == self._training_filter:
                 return
-            self._training_offset = 0
+            self._training_cursors = [None]
+            self._training_page_index = 0
+            self._training_next_cursor = None
+            self._training_has_more = False
             self._refresh_training()
         elif sid in {"ml-project", "ml-state"}:
             self._apply_ml_filters()
@@ -2618,12 +2664,13 @@ class TuiApp(App[None]):
         raw_type = self.query_one("#datasets-type", Select).value
         data_type = str(raw_type) if raw_type else None
         self._dataset_filter = (search or "", data_type or "")
-        offset = self._dataset_offset
+        page_index = self._dataset_page_index
+        cursor = self._dataset_cursors[page_index]
         self._dataset_request += 1
         request = self._dataset_request
         self._begin_view("tab-datasets")
         self.run_worker(
-            lambda: self._load_datasets(search, data_type, offset, request),
+            lambda: self._load_datasets(search, data_type, cursor, page_index, request),
             thread=True,
             exclusive=True,
             group="datasets",
@@ -2675,10 +2722,13 @@ class TuiApp(App[None]):
             project_id = str(self.query_one("#training-project", Select).value or "")
             state = str(self.query_one("#training-state", Select).value or "all")
             self._training_filter = (project_id, state)
-            offset = self._training_offset
+            page_index = self._training_page_index
+            cursor = self._training_cursors[page_index]
             self._begin_view("tab-training")
             worker = self.run_worker(
-                lambda: self._load_training(project_id or None, state, offset, request),
+                lambda: self._load_training(
+                    project_id or None, state, cursor, page_index, request
+                ),
                 thread=True,
                 group="training",
             )
@@ -2722,7 +2772,8 @@ class TuiApp(App[None]):
         self,
         search: str | None,
         data_type: str | None,
-        offset: int,
+        cursor: str | None,
+        page_index: int,
         request: int,
     ) -> None:
         try:
@@ -2730,7 +2781,7 @@ class TuiApp(App[None]):
                 search=search,
                 data_type=data_type,
                 limit=_PAGE_SIZE,
-                offset=offset,
+                cursor=cursor,
             )
         except Exception as exc:  # noqa: BLE001
             self.call_from_thread(
@@ -2742,7 +2793,7 @@ class TuiApp(App[None]):
                 request,
             )
             return
-        self.call_from_thread(self._render_datasets, page, offset, request)
+        self.call_from_thread(self._render_datasets, page, page_index, request)
 
     def _load_jobs(
         self,
@@ -2775,7 +2826,12 @@ class TuiApp(App[None]):
                     self._jobs_slot.abort(request)
 
     def _load_training(
-        self, project_id: str | None, state: str | None, offset: int, request: int
+        self,
+        project_id: str | None,
+        state: str | None,
+        cursor: str | None,
+        page_index: int,
+        request: int,
     ) -> None:
         dispatched = False
         try:
@@ -2785,13 +2841,13 @@ class TuiApp(App[None]):
                     project_id=project_id,
                     framework=None,
                     limit=_TRAINING_PAGE_SIZE,
-                    offset=offset,
+                    cursor=cursor,
                 )
             except Exception as exc:  # noqa: BLE001
                 self.call_from_thread(self._training_failed, exc, request)
                 dispatched = True
                 return
-            self.call_from_thread(self._render_training, page, offset, request)
+            self.call_from_thread(self._render_training, page, page_index, request)
             dispatched = True
         finally:
             if not dispatched:
@@ -2811,10 +2867,11 @@ class TuiApp(App[None]):
         finally:
             self._finish_jobs_refresh(request)
 
-    def _render_training(self, page: Any, offset: int, request: int) -> None:
+    def _render_training(self, page: Any, page_index: int, request: int) -> None:
         try:
-            if offset != self._training_offset or not self._training_slot.is_current(
-                request
+            if (
+                page_index != self._training_page_index
+                or not self._training_slot.is_current(request)
             ):
                 return
             items = list(_field(page, "items", []) or [])
@@ -2847,10 +2904,32 @@ class TuiApp(App[None]):
                     key=run_id,
                 )
             self._restore_cursor(table, "training-table")
-            total = int(_field(page, "total", len(runs)))
-            table.border_title = f"训练运行 · {total}"
-            self._training_total = total
-            self._update_page("training", offset, total, _TRAINING_PAGE_SIZE)
+            raw_total = _field(page, "total", None)
+            if raw_total is not None:
+                self._training_total = int(raw_total)
+            elif self._training_page_index == 0:
+                self._training_total = len(runs)
+            self._training_next_cursor = _field(page, "next_cursor", None)
+            self._training_has_more = bool(_field(page, "has_more", False))
+            table.border_title = (
+                f"训练运行 · {self._training_total}"
+                if self._training_total is not None
+                else f"训练运行 · {len(runs)}"
+            )
+            start = self._training_page_index * _TRAINING_PAGE_SIZE + 1 if runs else 0
+            end = self._training_page_index * _TRAINING_PAGE_SIZE + len(runs)
+            total_suffix = (
+                f" / {self._training_total}" if self._training_total is not None else ""
+            )
+            self.query_one("#training-page", Static).update(
+                f"第 {start}–{end} 条{total_suffix}"
+            )
+            self.query_one("#training-prev", Button).disabled = (
+                self._training_page_index == 0
+            )
+            self.query_one("#training-next", Button).disabled = not (
+                self._training_has_more and self._training_next_cursor
+            )
             self._mark_refreshed("tab-training")
         finally:
             self._finish_training_refresh(request)
@@ -3030,8 +3109,8 @@ class TuiApp(App[None]):
         )
         self._mark_refreshed("tab-projects")
 
-    def _render_datasets(self, page: Any, offset: int, request: int) -> None:
-        if offset != self._dataset_offset or request != self._dataset_request:
+    def _render_datasets(self, page: Any, page_index: int, request: int) -> None:
+        if page_index != self._dataset_page_index or request != self._dataset_request:
             return
         datasets = page.items
         table = self.query_one("#datasets-table", DataTable)
@@ -3049,8 +3128,24 @@ class TuiApp(App[None]):
             )
         self._restore_cursor(table, "datasets-table")
         table.border_title = self._count_title("数据集", len(datasets))
-        self._dataset_total = page.total
-        self._update_page("datasets", self._dataset_offset, self._dataset_total)
+        if page.total is not None:
+            self._dataset_total = page.total
+        self._dataset_next_cursor = getattr(page, "next_cursor", None)
+        self._dataset_has_more = bool(getattr(page, "has_more", False))
+        start = self._dataset_page_index * _PAGE_SIZE + 1 if datasets else 0
+        end = self._dataset_page_index * _PAGE_SIZE + len(datasets)
+        total_suffix = (
+            f" / {self._dataset_total}" if self._dataset_total is not None else ""
+        )
+        self.query_one("#datasets-page", Static).update(
+            f"第 {start}–{end} 条{total_suffix}"
+        )
+        self.query_one("#datasets-prev", Button).disabled = (
+            self._dataset_page_index == 0
+        )
+        self.query_one("#datasets-next", Button).disabled = not (
+            self._dataset_has_more and self._dataset_next_cursor
+        )
         self._mark_refreshed("tab-datasets")
 
     def _render_jobs(self, page: Any, page_index: int, request: int) -> None:
@@ -3231,17 +3326,6 @@ class TuiApp(App[None]):
             f" · 一次通过率 {first_pass}"
         )
         self._mark_refreshed("tab-people")
-
-    def _update_page(
-        self, prefix: str, offset: int, total: int, page_size: int = _PAGE_SIZE
-    ) -> None:
-        start = offset + 1 if total else 0
-        end = min(offset + page_size, total)
-        self.query_one(f"#{prefix}-page", Static).update(
-            f"第 {start}–{end} 条 / {total}"
-        )
-        self.query_one(f"#{prefix}-prev", Button).disabled = offset == 0
-        self.query_one(f"#{prefix}-next", Button).disabled = offset + page_size >= total
 
     def action_open(self) -> None:
         """o: 对当前激活 tab 的高亮行 push 详情子屏。"""

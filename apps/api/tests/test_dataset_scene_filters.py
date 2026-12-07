@@ -67,15 +67,19 @@ async def test_scene_filters_all_business_members_and_combines_before_paging(
     query = {"scene_id": str(scenes[0].id), "limit": 1}
     first = await httpx_client.get(base, params=query, headers=auth)
     assert first.status_code == 200, first.text
-    assert first.json()["total"] == 3 and len(first.json()["items"]) == 1
-    seen = set()
-    for offset in range(3):
+    body = first.json()
+    assert body["total"] == 3 and len(body["items"]) == 1 and body["has_more"] is True
+    seen = {body["items"][0]["file_name"]}
+    cursor = body["next_cursor"]
+    while cursor is not None:
         row = (
             await httpx_client.get(
-                base, params={**query, "offset": offset}, headers=auth
+                base, params={**query, "cursor": cursor}, headers=auth
             )
         ).json()
+        assert row["total"] is None
         seen.add(row["items"][0]["file_name"])
+        cursor = row["next_cursor"]
     assert seen == {"lidar.pcd", "camera.PNG", "calibration.json"}
     combined = await httpx_client.get(
         base,
@@ -105,9 +109,23 @@ async def test_scene_options_are_paged_safe_and_keep_selected_outside_page(
     ds, scenes, _ = scenes_world
     url = f"/api/v1/datasets/{ds.id}/scene-options"
     auth = headers(super_admin)
+    first_result = await httpx_client.get(
+        url,
+        params={"limit": 2, "selected_id": str(scenes[0].id)},
+        headers=auth,
+    )
+    assert first_result.status_code == 200, first_result.text
+    first_body = first_result.json()
+    assert first_body["total"] == 23 and first_body["has_more"] is True
+    assert {row["name"] for row in first_body["items"]} == {"Scene 00", "Scene 01"}
     result = await httpx_client.get(
         url,
-        params={"limit": 2, "offset": 2, "selected_id": str(scenes[0].id)},
+        params={
+            "limit": 2,
+            "cursor": first_body["next_cursor"],
+            "selected_id": str(scenes[0].id),
+            "include_total": True,
+        },
         headers=auth,
     )
     assert result.status_code == 200, result.text
@@ -126,9 +144,16 @@ async def test_scene_options_are_paged_safe_and_keep_selected_outside_page(
     ).json()
     assert search["total"] == 1 and search["items"][0]["id"] == str(scenes[22].id)
     assert search["selected"]["id"] == str(scenes[0].id)
-    empty = (await httpx_client.get(url, params={"offset": 1000}, headers=auth)).json()
-    assert not empty["items"] and empty["selected"] is None and empty["total"] == 23
-    for bad in ({"limit": 101}, {"limit": 0}, {"offset": -1}, {"search": "x" * 201}):
+    empty = (
+        await httpx_client.get(url, params={"search": "Scene 999"}, headers=auth)
+    ).json()
+    assert not empty["items"] and empty["selected"] is None and empty["total"] == 0
+    for bad in (
+        {"limit": 101},
+        {"limit": 0},
+        {"cursor": "not-a-valid-cursor"},
+        {"search": "x" * 201},
+    ):
         assert (
             await httpx_client.get(url, params=bad, headers=auth)
         ).status_code == 422

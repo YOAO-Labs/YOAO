@@ -50,7 +50,8 @@ export type DatasetSampleChange =
   | "source_unknown";
 export type DatasetSampleFilters = {
   limit?: number;
-  offset?: number;
+  cursor?: string | null;
+  include_total?: boolean;
   split?: "train" | "val";
   class_index?: number;
   kind?: "all" | "positive" | "negative" | "excluded" | "unavailable";
@@ -68,10 +69,10 @@ export type DatasetVersionFilters = {
   created_to?: string;
 };
 
-const queryString = (values: Record<string, string | number | undefined>) => {
+const queryString = (values: Record<string, string | number | boolean | null | undefined>) => {
   const query = new URLSearchParams();
   Object.entries(values).forEach(([key, value]) => {
-    if (value !== undefined && value !== "") query.set(key, String(value));
+    if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
   });
   return query.toString();
 };
@@ -81,21 +82,26 @@ const base = (projectId: string) => `/projects/${projectId}/training-datasets`;
 export const trainingDatasetsApi = {
   taskDatasets: (projectId: string, options?: RequestInit) =>
     apiClient.get<ProjectTaskDatasetPage>(`/projects/${projectId}/task-datasets`, options),
-  unrecognizedVersions: (projectId: string, offset = 0, options?: RequestInit, limit = 20) =>
+  unrecognizedVersions: (
+    projectId: string,
+    cursor?: string | null,
+    options?: RequestInit,
+    limit = 20,
+  ) =>
     apiClient.get<UnrecognizedTrainingDatasetVersionPage>(
-      `/projects/${projectId}/task-datasets/unrecognized-versions?${queryString({ limit, offset })}`,
+      `/projects/${projectId}/task-datasets/unrecognized-versions?${queryString({ limit, cursor })}`,
       options,
     ),
   list: (
     projectId: string,
-    offset = 0,
+    cursor?: string | null,
     status?: "ready",
     options?: RequestInit,
     filters: DatasetVersionFilters = {},
     limit = 20,
   ) =>
     apiClient.get<TrainingDatasetPage>(
-      `${base(projectId)}?${queryString({ limit, offset, status, ...filters })}`,
+      `${base(projectId)}?${queryString({ limit, cursor, status, ...filters })}`,
       options,
     ),
   get: (projectId: string, id: string, options?: RequestInit) =>
@@ -110,7 +116,15 @@ export const trainingDatasetsApi = {
   classes: (
     projectId: string,
     id: string,
-    values: { limit?: number; offset?: number; search?: string } = {},
+    values: {
+      limit?: number;
+      cursor?: string | null;
+      include_total?: boolean;
+      search?: string;
+      class_index?: number;
+      order_by?: "index" | "instances" | "images";
+      split?: "train" | "val";
+    } = {},
     options?: RequestInit,
   ) =>
     apiClient.get<TrainingDatasetClassPage>(
@@ -131,12 +145,12 @@ export const trainingDatasetsApi = {
     projectId: string,
     id: string,
     taskId: string,
-    offset = 0,
+    cursor?: string | null,
     options?: RequestInit,
     limit = 500,
   ) =>
     apiClient.get<TrainingDatasetSampleDetail>(
-      `${base(projectId)}/${id}/insights/samples/${taskId}?limit=${limit}&offset=${offset}`,
+      `${base(projectId)}/${id}/insights/samples/${taskId}?${queryString({ limit, cursor })}`,
       options,
     ),
   sampleMask: (

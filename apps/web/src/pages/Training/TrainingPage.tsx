@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Database, FolderOpen, Search, Server } from "lucide-react";
-import { trainingHubApi, type QueueState } from "@/api/trainingHub";
+import { trainingHubApi, type QueueState, type TrainingProjectSummary } from "@/api/trainingHub";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { TrainingWarehouseCards } from "./TrainingWarehouseCards";
 import { TrainingQueuePanel } from "./TrainingQueuePanel";
 import { TrainingError, TrainingLoading } from "./TrainingFeedback";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { listStyles } from "@/components/ui/listStyles";
 
 const TRAINING_TAB_LABELS: Record<string, string> = {
   start: "开始训练",
@@ -34,10 +36,7 @@ export function TrainingPage() {
     ? params.get("framework")!
     : "";
   const [search, setSearch] = useState("");
-  const [projectPage, setProjectPage] = useState(0);
-  const [queuePage, setQueuePage] = useState(0);
-  const [projectPageSize, setProjectPageSize] = useState(20);
-  const [queuePageSize, setQueuePageSize] = useState(20);
+  const projectScrollRef = useRef<HTMLDivElement | null>(null);
   const patch = (updates: Record<string, string>) =>
     setParams((previous) => {
       const next = new URLSearchParams(previous);
@@ -55,31 +54,45 @@ export function TrainingPage() {
   const resourceNode = resourceId?.includes("/")
     ? resourceId.slice(0, resourceId.lastIndexOf("/"))
     : null;
-  const projects = useQuery({
-    queryKey: ["training-hub", "projects", search, projectPage, projectPageSize],
-    queryFn: () => trainingHubApi.projects(search, projectPage * projectPageSize, projectPageSize),
+  const projects = useInfiniteQuery({
+    queryKey: ["training-hub", "projects", search],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => trainingHubApi.projects(search, pageParam, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: tab === "start",
     refetchInterval: tab === "start" ? 10000 : false,
   });
-  const queue = useQuery({
-    queryKey: ["training-hub", "runs", state, queuePage, queuePageSize, framework],
-    queryFn: () => trainingHubApi.runs(state, queuePage * queuePageSize, framework, queuePageSize),
+  const queue = useInfiniteQuery({
+    queryKey: ["training-hub", "runs", state, framework],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      trainingHubApi.runs(state, pageParam, framework, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: tab === "queue",
     refetchInterval: tab === "queue" ? 3000 : false,
   });
-  useEffect(() => {
-    setQueuePage(0);
-  }, [state, framework]);
-  useEffect(() => {
-    if (queue.data && queuePage > 0 && queuePage * queuePageSize >= queue.data.total) {
-      setQueuePage(Math.max(0, Math.ceil(queue.data.total / queuePageSize) - 1));
-    }
-  }, [queue.data, queuePage, queuePageSize]);
-  useEffect(() => {
-    if (projects.data && projectPage > 0 && projectPage * projectPageSize >= projects.data.total) {
-      setProjectPage(Math.max(0, Math.ceil(projects.data.total / projectPageSize) - 1));
-    }
-  }, [projects.data, projectPage, projectPageSize]);
+
+  const projectItems = useMemo(
+    () => projects.data?.pages.flatMap((page) => page.items) ?? [],
+    [projects.data],
+  );
+  const projectTotal = projects.data?.pages[0]?.total ?? null;
+  const fetchNextProjects = useCallback(() => projects.fetchNextPage(), [projects]);
+  const projectInfinite = useVirtualInfiniteList({
+    itemCount: projectItems.length,
+    estimateSize: 72,
+    hasNextPage: Boolean(projects.hasNextPage),
+    isFetchingNextPage: projects.isFetchingNextPage,
+    isFetchNextPageError: projects.isFetchNextPageError,
+    fetchNextPage: fetchNextProjects,
+    resetKey: search,
+    scrollElementRef: projectScrollRef,
+    enabled: tab === "start",
+  });
+  const projectItemKey = useCallback((project: TrainingProjectSummary) => project.id, []);
+
   return (
     <Page layout="fill">
       <PageHeader
@@ -117,20 +130,23 @@ export function TrainingPage() {
           </span>
         }
       />
-      <div className={tab === "queue" ? listStyles.pane : "min-w-0 shrink-0"}>
+      <div className={tab === "queue" || tab === "start" ? listStyles.pane : "min-w-0 shrink-0"}>
         {catalog.error && (
           <TrainingError message={catalog.error.message} onRetry={() => void catalog.refetch()} />
         )}
         {tab === "start" && (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
-            <section aria-labelledby="training-projects">
-              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="grid min-h-0 flex-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <section
+              aria-labelledby="training-projects"
+              className="flex min-h-0 flex-col xl:h-full"
+            >
+              <div className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 id="training-projects" className="text-sm font-semibold">
                     可训练项目
-                    {projects.data && (
+                    {projectTotal != null && (
                       <span className="ml-2 text-xs font-normal tabular-nums text-muted-foreground">
-                        {projects.data.total}
+                        {projectTotal}
                       </span>
                     )}
                   </h2>
@@ -138,23 +154,20 @@ export function TrainingPage() {
                     进入项目准备数据、配置训练并管理实验。
                   </p>
                 </div>
-                <label className="flex w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-2 transition-shadow focus-within:ring-2 focus-within:ring-ring sm:w-auto">
+                <label className="flex h-(--sc-ctrl-h-sm) w-full items-center gap-2 rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) transition-shadow focus-within:ring-2 focus-within:ring-ring sm:w-auto">
                   <Search className="size-3.5 text-muted-foreground" />
                   <input
                     aria-label="搜索训练项目"
                     className="min-w-0 flex-1 bg-transparent text-xs outline-none sm:w-40"
                     placeholder="搜索项目名称或编号"
                     value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value);
-                      setProjectPage(0);
-                    }}
+                    onChange={(event) => setSearch(event.target.value)}
                   />
                 </label>
               </div>
-              <div className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
                 {projects.isLoading && <TrainingLoading label="正在加载项目…" />}
-                {projects.error && (
+                {projects.isError && projectItems.length === 0 && (
                   <div className="p-4">
                     <TrainingError
                       message={projects.error.message}
@@ -162,82 +175,102 @@ export function TrainingPage() {
                     />
                   </div>
                 )}
-                <div className="divide-y divide-border">
-                  {projects.data?.items.map((project) => (
-                    <article
-                      key={project.id}
-                      className="grid items-center gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto]"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                          <FolderOpen className="size-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <Link
-                            to={`/projects/${project.id}/learning?tab=training`}
-                            className="rounded-sm break-words text-sm font-semibold transition-colors hover:text-primary"
-                          >
-                            {project.name}
-                          </Link>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                            <span className="text-muted-foreground">
-                              {project.display_id} ·{" "}
-                              {project.data_type === "image"
-                                ? "图片项目"
-                                : project.data_type === "video"
-                                  ? "视频项目"
-                                  : "点云项目"}
-                            </span>
-                            {project.ready_dataset_count > 0 ? (
-                              <Badge variant="success">
-                                {project.ready_dataset_count} 个就绪版本
-                              </Badge>
-                            ) : (
-                              <Badge variant="default">尚无就绪数据</Badge>
-                            )}
-                            {project.active_run_count > 0 && (
-                              <Badge variant="warning">
-                                {project.active_run_count} 个实验进行中
-                              </Badge>
-                            )}
-                            {project.preparation_reason && (
+                {projectItems.length > 0 && (
+                  <VirtualListViewport
+                    items={projectItems}
+                    getItemKey={projectItemKey}
+                    estimateSize={72}
+                    ariaLabel="可训练项目列表"
+                    className="min-h-0 flex-1"
+                    listClassName="divide-y divide-border"
+                    scrollElementRef={projectScrollRef}
+                    sentinelRef={projectInfinite.sentinelRef}
+                    onVisibleRangeChange={projectInfinite.handleVisibleRange}
+                    footer={
+                      <VirtualListFooter
+                        loadedCount={projectItems.length}
+                        total={projectTotal}
+                        hasNextPage={Boolean(projects.hasNextPage)}
+                        isFetchingNextPage={projects.isFetchingNextPage}
+                        isFetchNextPageError={projects.isFetchNextPageError}
+                        onRetryNextPage={() => void projects.fetchNextPage()}
+                        onLoadMore={() => void projects.fetchNextPage()}
+                      />
+                    }
+                  >
+                    {(project) => (
+                      <article className="grid items-center gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <FolderOpen className="size-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <Link
+                              to={`/projects/${project.id}/learning?tab=training`}
+                              className="rounded-sm break-words text-sm font-semibold transition-colors hover:text-primary"
+                            >
+                              {project.name}
+                            </Link>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                               <span className="text-muted-foreground">
-                                {project.preparation_reason}
+                                {project.display_id} ·{" "}
+                                {project.data_type === "image"
+                                  ? "图片项目"
+                                  : project.data_type === "video"
+                                    ? "视频项目"
+                                    : "点云项目"}
                               </span>
-                            )}
+                              {project.ready_dataset_count > 0 ? (
+                                <Badge variant="success">
+                                  {project.ready_dataset_count} 个就绪版本
+                                </Badge>
+                              ) : (
+                                <Badge variant="default">尚无就绪数据</Badge>
+                              )}
+                              {project.active_run_count > 0 && (
+                                <Badge variant="warning">
+                                  {project.active_run_count} 个实验进行中
+                                </Badge>
+                              )}
+                              {project.preparation_reason && (
+                                <span className="text-muted-foreground">
+                                  {project.preparation_reason}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {project.ready_dataset_count === 0 &&
-                          (project.can_prepare_dataset ? (
-                            <Link
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium transition-colors hover:bg-muted"
-                              to={`/projects/${project.id}/learning?tab=data`}
-                            >
-                              <Database className="size-3.5" />
-                              准备数据
-                            </Link>
-                          ) : (
-                            <Link
-                              className="rounded-sm text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                              to={`/projects/${project.id}/settings`}
-                            >
-                              完善项目配置
-                            </Link>
-                          ))}
-                        <Link
-                          className="inline-flex items-center gap-1 rounded-md bg-muted px-3 py-2 text-xs font-medium transition-colors hover:bg-accent"
-                          to={`/projects/${project.id}/learning?tab=training`}
-                        >
-                          进入项目
-                          <ArrowRight className="size-3.5" />
-                        </Link>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-                {projects.data?.items.length === 0 && !projects.error && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {project.ready_dataset_count === 0 &&
+                            (project.can_prepare_dataset ? (
+                              <Link
+                                className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium transition-colors hover:bg-muted"
+                                to={`/projects/${project.id}/learning?tab=data`}
+                              >
+                                <Database className="size-3.5" />
+                                准备数据
+                              </Link>
+                            ) : (
+                              <Link
+                                className="rounded-sm text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                                to={`/projects/${project.id}/settings`}
+                              >
+                                完善项目配置
+                              </Link>
+                            ))}
+                          <Link
+                            className="inline-flex items-center gap-1 rounded-md bg-muted px-3 py-2 text-xs font-medium transition-colors hover:bg-accent"
+                            to={`/projects/${project.id}/learning?tab=training`}
+                          >
+                            进入项目
+                            <ArrowRight className="size-3.5" />
+                          </Link>
+                        </div>
+                      </article>
+                    )}
+                  </VirtualListViewport>
+                )}
+                {!projects.isLoading && projectItems.length === 0 && !projects.isError && (
                   <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
                     <FolderOpen className="mx-auto mb-3 size-7 text-muted-foreground" />
                     <h3 className="text-sm font-medium">
@@ -249,14 +282,7 @@ export function TrainingPage() {
                         : "启用图片项目的矩形框或单多边形标注并完成审核后，即可准备训练数据。"}
                     </p>
                     {search ? (
-                      <Button
-                        size="sm"
-                        className="mt-4"
-                        onClick={() => {
-                          setSearch("");
-                          setProjectPage(0);
-                        }}
-                      >
+                      <Button size="sm" className="mt-4" onClick={() => setSearch("")}>
                         清除搜索
                       </Button>
                     ) : (
@@ -270,18 +296,6 @@ export function TrainingPage() {
                   </div>
                 )}
               </div>
-              <ListPagination
-                page={projectPage}
-                total={projects.data?.total ?? 0}
-                onPageChange={setProjectPage}
-                pageSize={projectPageSize}
-                loading={projects.isFetching}
-                onPageSizeChange={(size) => {
-                  setProjectPageSize(size);
-                  setProjectPage(0);
-                }}
-                label="项目"
-              />
             </section>
             <aside
               aria-labelledby="available-warehouses"
@@ -319,25 +333,8 @@ export function TrainingPage() {
               query={queue}
               state={state}
               framework={framework}
-              onFilter={(updates) => {
-                setQueuePage(0);
-                patch(updates);
-              }}
+              onFilter={(updates) => patch(updates)}
               onStart={() => patch({ tab: "start" })}
-              pagination={
-                <ListPagination
-                  page={queuePage}
-                  total={queue.data?.total ?? 0}
-                  onPageChange={setQueuePage}
-                  pageSize={queuePageSize}
-                  loading={queue.isFetching}
-                  onPageSizeChange={(size) => {
-                    setQueuePageSize(size);
-                    setQueuePage(0);
-                  }}
-                  label="训练队列"
-                />
-              }
             />
           </div>
         )}

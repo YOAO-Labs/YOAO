@@ -119,7 +119,12 @@ async function previewPurpose(
 beforeEach(() => {
   vi.resetAllMocks();
   seedAuthUser(createTestUser({ role: "super_admin" }));
-  api.bindingCandidates.mockResolvedValue({ items: [target], total: 21 });
+  api.bindingCandidates.mockResolvedValue({
+    items: [target],
+    next_cursor: "cand-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.previewBinding.mockImplementation(async () => reviewed());
   api.applyBinding.mockResolvedValue({
     ...binding,
@@ -138,7 +143,13 @@ it("loads candidates only on opening and exposes the probe hint as a description
   mount();
   expect(api.bindingCandidates).not.toHaveBeenCalled();
   const dialog = await open();
-  expect(api.bindingCandidates).toHaveBeenCalledWith("bug-reports", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "bug-reports",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   const select = within(dialog).getByRole("combobox", { name: "目标存储位置" });
   expect(select).toHaveValue("");
   expect(select).toHaveAccessibleDescription(/实际写入、完整读回并删除/);
@@ -173,37 +184,28 @@ it("previews fixed mapping facts and applies only after explicit confirmation", 
   expect(pushToast).toHaveBeenCalledTimes(1);
 });
 
-it("preserves the selected candidate across server pages and page sizes", async () => {
+it("preserves the selected candidate across cursor pages", async () => {
   mount();
   const dialog = await open();
   const select = within(dialog).getByRole("combobox", { name: "目标存储位置" });
   fireEvent.change(select, { target: { value: target.location_id } });
   api.bindingCandidates.mockResolvedValueOnce({
     items: [{ ...target, location_id: "other", name: "另一位置" }],
-    total: 21,
+    next_cursor: null,
+    has_more: false,
+    total: null,
   });
-  const pagination = within(dialog).getByRole("navigation", { name: "候选位置分页" });
-  fireEvent.click(within(pagination).getByRole("button", { name: "下一页" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "加载更多候选位置" }));
   await within(dialog).findByRole("option", { name: "另一位置" });
   expect(api.bindingCandidates).toHaveBeenLastCalledWith(
     "bug-reports",
-    20,
+    "cand-cur-2",
     expect.any(AbortSignal),
     20,
+    false,
   );
   expect(select).toHaveValue(target.location_id);
   expect(within(select).getByRole("option", { name: target.name })).toBeInTheDocument();
-  fireEvent.change(within(dialog).getByRole("combobox", { name: "每页候选位置数" }), {
-    target: { value: "10" },
-  });
-  await waitFor(() =>
-    expect(api.bindingCandidates).toHaveBeenLastCalledWith(
-      "bug-reports",
-      0,
-      expect.any(AbortSignal),
-      10,
-    ),
-  );
 });
 
 it("dismisses the dialog without applying and restores trigger focus", async () => {
@@ -445,7 +447,13 @@ it("reviews both export owners and listing capabilities before confirming the ex
   api.previewBinding.mockResolvedValueOnce(review);
   const { dialog, onApplied } = await previewPurpose("export", review.previous, "导出");
   await within(dialog).findByRole("region", { name: "导出绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("export", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "export",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("export", {
     expected_generation: 2,
     target_location_id: target.location_id,
@@ -518,7 +526,13 @@ it("reviews all import owners without promising staging deletion and applies the
     "切换导入暂存位置",
   );
   await within(dialog).findByRole("region", { name: "导入暂存绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("import", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "import",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("import", {
     expected_generation: 2,
     target_location_id: target.location_id,
@@ -611,7 +625,13 @@ it("reviews dataset allocation and saved owners before explicitly switching new 
   api.previewBinding.mockResolvedValueOnce(review);
   const { dialog, onApplied } = await previewPurpose("datasets", review.previous, "数据集原件");
   await within(dialog).findByRole("region", { name: "数据集原件绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("datasets", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "datasets",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("datasets", {
     expected_generation: 2,
     target_location_id: target.location_id,
@@ -691,7 +711,13 @@ it("reviews six separate media-cache history counts and switches only new alloca
   api.previewBinding.mockResolvedValueOnce(review);
   const { dialog, onApplied } = await previewPurpose("media-cache", review.previous, "媒体缓存");
   await within(dialog).findByRole("region", { name: "媒体缓存绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("media-cache", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "media-cache",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("media-cache", {
     expected_generation: 2,
     target_location_id: target.location_id,
@@ -784,7 +810,13 @@ it("reviews saved annotation owners and probes before switching new annotation f
   api.previewBinding.mockResolvedValueOnce(review);
   const { dialog, onApplied } = await previewPurpose("annotations", review.previous, "标注文件");
   await within(dialog).findByRole("region", { name: "标注文件绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("annotations", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "annotations",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("annotations", {
     expected_generation: 2,
     target_location_id: target.location_id,
@@ -873,7 +905,13 @@ it("reviews saved training owners and probes before switching new training files
   api.previewBinding.mockResolvedValueOnce(review);
   const { dialog, onApplied } = await previewPurpose("training", review.previous, "训练文件");
   await within(dialog).findByRole("region", { name: "训练文件绑定变更预览" });
-  expect(api.bindingCandidates).toHaveBeenCalledWith("training", 0, expect.any(AbortSignal), 20);
+  expect(api.bindingCandidates).toHaveBeenCalledWith(
+    "training",
+    undefined,
+    expect.any(AbortSignal),
+    20,
+    true,
+  );
   expect(api.previewBinding).toHaveBeenCalledWith("training", {
     expected_generation: 2,
     target_location_id: target.location_id,

@@ -297,8 +297,10 @@ class TrainingEvaluationOut(BaseModel):
     compatibility_digest: str | None
     summary: dict[str, float | None]
     per_class_available: bool
-    per_class_total: int
+    per_class_total: int | None = None
     per_class: list[TrainingClassEvaluation]
+    next_cursor: str | None = None
+    has_more: bool = False
     provenance: dict[str, JsonValue]
 
 

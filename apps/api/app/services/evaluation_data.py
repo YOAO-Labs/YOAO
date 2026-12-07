@@ -180,21 +180,33 @@ async def replay(db, project_id: UUID, request_id: UUID) -> EvaluationRun | None
 
 
 async def list_runs(
-    db, project_id: UUID, limit: int, offset: int
-) -> tuple[int, list[EvaluationRun]]:
-    total = await db.scalar(
-        text("SELECT yoao_learning_v1.count_project_evaluations(:project)"),
-        {"project": project_id},
+    db,
+    project_id: UUID,
+    limit: int,
+    *,
+    after_created_at=None,
+    after_id=None,
+    include_total: bool = True,
+) -> tuple[int | None, list[EvaluationRun]]:
+    total = (
+        await db.scalar(
+            text("SELECT yoao_learning_v1.count_project_evaluations(:project)"),
+            {"project": project_id},
+        )
+        if include_total
+        else None
     )
     items = await _all(
         db,
         text(
-            "SELECT * FROM yoao_learning_v1.list_project_evaluations(:project, :limit, :offset)"
+            "SELECT * FROM yoao_learning_v1.list_project_evaluations_cursor("
+            ":project, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
         ),
         EvaluationRun,
         project=project_id,
         limit=limit,
-        offset=offset,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
     return total, items
 

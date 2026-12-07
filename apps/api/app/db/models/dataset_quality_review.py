@@ -3,7 +3,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +44,15 @@ class DatasetQualityReviewBatch(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    __table_args__ = (
+        Index(
+            "ix_dataset_quality_review_batches_run_created_id_desc",
+            "quality_run_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+    )
+
 
 class DatasetQualityReviewMember(Base):
     __tablename__ = "dataset_quality_review_members"
@@ -62,4 +71,5 @@ class DatasetQualityReviewMember(Base):
     __table_args__ = (
         UniqueConstraint("batch_id", "result_id", name="uq_quality_review_member"),
         Index("ix_quality_review_member_state", "batch_id", "state", "id"),
+        Index("ix_dataset_quality_review_members_batch_id", "batch_id", "id"),
     )

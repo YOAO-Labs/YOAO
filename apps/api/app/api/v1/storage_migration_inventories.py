@@ -45,7 +45,8 @@ async def start_inventory(
 async def history(
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=1000000),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles(PlatformRole.SUPER_ADMIN)),
 ):
@@ -55,7 +56,8 @@ async def history(
         actor,
         api_key_id=getattr(request.state, "api_key_id", None),
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 

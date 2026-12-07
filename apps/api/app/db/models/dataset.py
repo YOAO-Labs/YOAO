@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -26,6 +27,23 @@ class Dataset(Base):
             "lifecycle_revision >= 1", name="ck_datasets_lifecycle_revision"
         ),
         Index("ix_datasets_archived_at", "archived_at"),
+        Index(
+            "ix_datasets_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_datasets_active_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("archived_at IS NULL"),
+        ),
+        Index(
+            "ix_datasets_archived_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("archived_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -104,6 +122,7 @@ class Scene(Base):
 
     __table_args__ = (
         UniqueConstraint("dataset_id", "name", name="uq_scenes_dataset_name"),
+        Index("ix_scenes_dataset_name_id", "dataset_id", "name", "id"),
     )
 
 
@@ -184,6 +203,27 @@ class DatasetItem(Base):
             "idx_dataset_items_scene_frame",
             "scene_id",
             "frame_index",
+        ),
+        Index(
+            "ix_dataset_items_dataset_created_id_desc",
+            "dataset_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_dataset_items_dataset_scene_created_id_desc",
+            "dataset_id",
+            "scene_id",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("scene_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_dataset_items_dataset_type_created_id_desc",
+            "dataset_id",
+            "file_type",
+            text("created_at DESC"),
+            text("id DESC"),
         ),
     )
 
@@ -325,6 +365,12 @@ class VideoChunk(Base):
             "start_frame",
             "end_frame",
         ),
+        Index(
+            "ix_video_chunks_failed_updated_id",
+            text("updated_at DESC"),
+            "id",
+            postgresql_where=text("status = 'failed' OR error IS NOT NULL"),
+        ),
     )
 
 
@@ -386,6 +432,12 @@ class VideoFrameCache(Base):
             "ix_video_frame_cache_status_accessed",
             "status",
             "last_accessed_at",
+        ),
+        Index(
+            "ix_video_frame_cache_failed_updated_id",
+            text("updated_at DESC"),
+            "id",
+            postgresql_where=text("status = 'failed' OR error IS NOT NULL"),
         ),
     )
 

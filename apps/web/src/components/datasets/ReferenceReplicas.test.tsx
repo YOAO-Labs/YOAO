@@ -93,8 +93,18 @@ async function showCandidates() {
 beforeEach(() => {
   vi.resetAllMocks();
   useAuthStore.getState().setAuth("manager-token", actor);
-  vi.mocked(api.list).mockResolvedValue({ items: [replica], total: 1 });
-  vi.mocked(api.candidates).mockResolvedValue({ items: [candidate], total: 1 });
+  vi.mocked(api.list).mockResolvedValue({
+    items: [replica],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
+  vi.mocked(api.candidates).mockResolvedValue({
+    items: [candidate],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   vi.mocked(api.add).mockResolvedValue({
     ...replica,
     id: "link-c",
@@ -115,7 +125,7 @@ it("loads on disclosure and explains priority and independent sample identity", 
   await expand();
   expect(api.list).toHaveBeenCalledWith(
     "item-a",
-    { limit: 10, offset: 0 },
+    { limit: 10, cursor: undefined },
     expect.any(AbortSignal),
   );
   expect(screen.getByText(/数字越小越优先/)).toBeVisible();
@@ -124,45 +134,55 @@ it("loads on disclosure and explains priority and independent sample identity", 
   expect(api.candidates).not.toHaveBeenCalled();
 });
 
-it("pages linked sources on the server and retains rows during the request", async () => {
-  const next = deferred<{ items: ReferenceReplicaOut[]; total: number }>();
+it("loads more linked sources via cursor and retains existing rows during the request", async () => {
+  const next = deferred<{
+    items: ReferenceReplicaOut[];
+    next_cursor: string | null;
+    has_more: boolean;
+    total: number | null;
+  }>();
   vi.mocked(api.list)
-    .mockResolvedValueOnce({ items: [replica], total: 11 })
+    .mockResolvedValueOnce({ items: [replica], next_cursor: "cur-r2", has_more: true, total: 11 })
     .mockReturnValueOnce(next.promise);
   mount();
   await expand();
-  const pager = screen.getByRole("navigation", { name: "备用来源分页" });
-  await userEvent.click(within(pager).getByRole("button", { name: "下一页" }));
+  await userEvent.click(screen.getByRole("button", { name: "加载更多备用来源" }));
   expect(screen.getByText("华北备用目录")).toBeVisible();
   expect(screen.getByRole("button", { name: "解除关联" })).toBeDisabled();
   expect(api.list).toHaveBeenLastCalledWith(
     "item-a",
-    { limit: 10, offset: 10 },
+    { limit: 10, cursor: "cur-r2" },
     expect.any(AbortSignal),
   );
   await act(async () =>
-    next.resolve({ items: [{ ...replica, id: "next", source_name: "南区目录" }], total: 11 }),
+    next.resolve({
+      items: [{ ...replica, id: "next", source_name: "南区目录" }],
+      next_cursor: null,
+      has_more: false,
+      total: null,
+    }),
   );
   expect(await screen.findByText("南区目录")).toBeVisible();
-  expect(screen.queryByText("华北备用目录")).not.toBeInTheDocument();
+  expect(screen.getByText("华北备用目录")).toBeVisible();
 });
 
-it("pages candidates separately and presents a safe offline state without paths", async () => {
+it("loads more candidates separately via cursor and presents a safe offline state without paths", async () => {
   vi.mocked(api.candidates).mockImplementation(async (_id, page) => ({
-    items: page.offset ? [{ ...candidate, item_id: "next", source_name: "南区候选" }] : [candidate],
-    total: 11,
+    items: page.cursor ? [{ ...candidate, item_id: "next", source_name: "南区候选" }] : [candidate],
+    next_cursor: page.cursor ? null : "cur-c2",
+    has_more: !page.cursor,
+    total: page.cursor ? null : 11,
   }));
   mount();
   const region = await showCandidates();
   expect(await within(region).findByText("华东备用目录")).toBeVisible();
   expect(within(region).getByText(/华东站点.*Agent 离线/)).toBeVisible();
   expect(within(region).getByText(/读取时仍会核对完整图片/)).toBeVisible();
-  const pager = within(region).getByRole("navigation", { name: "候选来源分页" });
-  await userEvent.click(within(pager).getByRole("button", { name: "下一页" }));
+  await userEvent.click(within(region).getByRole("button", { name: "加载更多候选来源" }));
   expect(await within(region).findByText("南区候选")).toBeVisible();
   expect(api.candidates).toHaveBeenLastCalledWith(
     "item-a",
-    { limit: 10, offset: 10 },
+    { limit: 10, cursor: "cur-c2" },
     expect.any(AbortSignal),
   );
   expect(api.list).toHaveBeenCalledTimes(1);
@@ -192,9 +212,16 @@ it("adds an explicit priority and retains the linked list while saving", async (
         priority: 50,
       },
     ],
+    next_cursor: null,
+    has_more: false,
     total: 2,
   });
-  vi.mocked(api.candidates).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(api.candidates).mockResolvedValue({
+    items: [],
+    next_cursor: null,
+    has_more: false,
+    total: 0,
+  });
   await act(async () => added.resolve(replica));
   await waitFor(() => expect(view.onChanged).toHaveBeenCalledTimes(1));
   expect(screen.getByText("备用来源已关联，样本保持独立。")).toBeVisible();
@@ -235,7 +262,12 @@ it("keeps candidate and linked rows after a rejected association and supports re
   expect(screen.getByText("华北备用目录")).toBeVisible();
   expect(within(region).getByText("华东备用目录")).toBeVisible();
   expect(view.onChanged).not.toHaveBeenCalled();
-  const refreshed = deferred<{ items: ReferenceReplicaCandidate[]; total: number }>();
+  const refreshed = deferred<{
+    items: ReferenceReplicaCandidate[];
+    next_cursor: string | null;
+    has_more: boolean;
+    total: number | null;
+  }>();
   vi.mocked(api.candidates).mockReturnValueOnce(refreshed.promise);
   await userEvent.click(screen.getByRole("button", { name: "刷新列表" }));
   await waitFor(() => expect(api.candidates).toHaveBeenCalledTimes(2));
@@ -243,7 +275,9 @@ it("keeps candidate and linked rows after a rejected association and supports re
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(within(region).getByText("华东备用目录")).toBeVisible();
   expect(within(region).getByRole("button", { name: "关联华东备用目录" })).toBeDisabled();
-  await act(async () => refreshed.resolve({ items: [candidate], total: 1 }));
+  await act(async () =>
+    refreshed.resolve({ items: [candidate], next_cursor: null, has_more: false, total: 1 }),
+  );
   await waitFor(() =>
     expect(within(region).getByRole("button", { name: "关联华东备用目录" })).toBeEnabled(),
   );
@@ -263,7 +297,12 @@ it("keeps a failed priority edit intact with a clear inline error and retry", as
   expect(priority).toHaveValue(25);
   expect(screen.getByText("华北备用目录")).toBeVisible();
   expect(view.onChanged).not.toHaveBeenCalled();
-  vi.mocked(api.list).mockResolvedValue({ items: [{ ...replica, priority: 25 }], total: 1 });
+  vi.mocked(api.list).mockResolvedValue({
+    items: [{ ...replica, priority: 25 }],
+    next_cursor: null,
+    has_more: false,
+    total: 1,
+  });
   await userEvent.click(screen.getByRole("button", { name: "保存优先级" }));
   await waitFor(() => expect(view.onChanged).toHaveBeenCalledTimes(1));
   expect(api.update).toHaveBeenLastCalledWith("item-a", "link-b", 25, expect.any(AbortSignal));
@@ -277,7 +316,12 @@ it("unlinks without deleting samples and refreshes the current list", async () =
   await userEvent.click(screen.getByRole("button", { name: "解除关联" }));
   expect(screen.getByText("华北备用目录")).toBeVisible();
   expect(api.remove).toHaveBeenCalledWith("item-a", "link-b", expect.any(AbortSignal));
-  vi.mocked(api.list).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(api.list).mockResolvedValue({
+    items: [],
+    next_cursor: null,
+    has_more: false,
+    total: 0,
+  });
   await act(async () => removed.resolve());
   expect(await screen.findByText("尚未关联备用来源。")).toBeVisible();
   expect(screen.getByText("已解除备用来源关联。")).toBeVisible();
@@ -337,16 +381,23 @@ it.each(["item", "session", "archive"] as const)(
 );
 
 it("does not display a late list response after switching items", async () => {
-  const old = deferred<{ items: ReferenceReplicaOut[]; total: number }>();
+  const old = deferred<{
+    items: ReferenceReplicaOut[];
+    next_cursor: string | null;
+    has_more: boolean;
+    total: number | null;
+  }>();
   vi.mocked(api.list)
     .mockReturnValueOnce(old.promise)
-    .mockResolvedValueOnce({ items: [], total: 0 });
+    .mockResolvedValueOnce({ items: [], next_cursor: null, has_more: false, total: 0 });
   const view = mount();
   await userEvent.click(screen.getByText("备用来源"));
   await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
   view.change("item-new");
   await userEvent.click(screen.getByText("备用来源"));
   expect(await screen.findByText("尚未关联备用来源。")).toBeVisible();
-  await act(async () => old.resolve({ items: [replica], total: 1 }));
+  await act(async () =>
+    old.resolve({ items: [replica], next_cursor: null, has_more: false, total: 1 }),
+  );
   expect(screen.queryByText("华北备用目录")).not.toBeInTheDocument();
 });

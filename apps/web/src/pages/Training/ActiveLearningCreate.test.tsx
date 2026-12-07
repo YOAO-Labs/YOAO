@@ -185,15 +185,17 @@ describe("explicit active learning creation", () => {
     expect(await screen.findByText("选样预览与候选模型任务不一致")).toBeVisible();
     expect(screen.getByRole("button", { name: "创建选样轮次" })).toBeDisabled();
   });
-  it("retains the exact selected model when moving to a different model page", async () => {
+  it("retains the exact selected model when loading more models via cursor", async () => {
     vi.mocked(trainedModelsApi.list).mockImplementation(
-      async (_project, offset) =>
+      async (_project, cursor) =>
         ({
           total: 21,
+          next_cursor: cursor ? null : "model-cur-2",
+          has_more: !cursor,
           items: [
             {
-              id: offset ? id(40) : model,
-              name: offset ? "另一页候选" : "固定候选",
+              id: cursor ? id(40) : model,
+              name: cursor ? "另一页候选" : "固定候选",
               framework: "ultralytics",
               project_id: project,
             },
@@ -202,7 +204,7 @@ describe("explicit active learning creation", () => {
     );
     mount();
     await choose();
-    fireEvent.click(screen.getByRole("button", { name: "模型下一页" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多模型" }));
     await screen.findByRole("option", { name: "另一页候选 · ultralytics" });
     expect(screen.getByRole("combobox", { name: "已注册模型" })).toHaveValue(model);
     expect(screen.getByRole("combobox", { name: "就绪部署" })).toHaveValue(deployment);

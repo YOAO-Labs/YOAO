@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { storageApi } from "../api/storage";
 import type { UsageSchedulePayload, VideoAssetRetryPayload } from "../api/storage";
 import { useAuthStore } from "@/stores/authStore";
@@ -54,12 +54,15 @@ export function useUpdateStorageUsageSchedule() {
   });
 }
 
-export function useVideoAssetFailures(limit = 50, offset = 0) {
+export function useVideoAssetFailures(limit = 20) {
   const owner = useAuthStore((s) => `${s.user?.id}/${s.sessionId}/${s.user?.role}`);
   const revision = useSessionRevision();
-  return useQuery({
-    queryKey: ["storage-video-asset-failures", owner, revision, limit, offset],
-    queryFn: ({ signal }) => storageApi.videoAssetFailures(limit, offset, signal),
+  return useInfiniteQuery({
+    queryKey: ["storage-video-asset-failures", owner, revision, limit],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      storageApi.videoAssetFailures(limit, pageParam, signal, pageParam === undefined),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
   });
 }

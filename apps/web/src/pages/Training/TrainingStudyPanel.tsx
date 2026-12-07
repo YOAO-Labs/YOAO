@@ -1,9 +1,9 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import { trainingStudiesApi } from "@/api/trainingStudies";
 import { Button } from "@/components/ui/Button";
@@ -36,31 +36,32 @@ export function TrainingStudyPanel({
 }) {
   const [params, setParams] = useSearchParams();
   const [expanded, setExpanded] = useState(() => params.has("study"));
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lock = useRef(false);
   const session = useTrainingViewOwner(projectId, scope);
   const client = useQueryClient();
   const identity = [projectId, scope, session.owner.userId, session.owner.revision];
-  const studies = useQuery({
-    queryKey: ["training-studies", ...identity, page, pageSize],
-    queryFn: async ({ signal }) => {
+  const studies = useInfiniteQuery({
+    queryKey: ["training-studies", ...identity],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       session.assert(signal);
-      const result = await trainingStudiesApi.list(
-        projectId,
-        page * pageSize,
-        { signal },
-        pageSize,
-      );
+      const result = await trainingStudiesApi.list(projectId, pageParam, { signal }, 20);
       session.assert(signal);
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: visible && expanded,
     refetchInterval: visible && expanded ? 5000 : false,
   });
-  const selected = params.get("study") ?? studies.data?.items[0]?.id ?? "";
+  const studyItems = useMemo(
+    () => studies.data?.pages.flatMap((page) => page.items) ?? [],
+    [studies.data?.pages],
+  );
+  const studyTotal = studies.data?.pages[0]?.total ?? undefined;
+  const selected = params.get("study") ?? studyItems[0]?.id ?? "";
   const current = useRef(selected);
   current.current = selected;
   const detail = useQuery({
@@ -148,14 +149,14 @@ export function TrainingStudyPanel({
               正在加载参数搜索…
             </p>
           )}
-          {studies.data?.total === 0 && (
+          {!studies.isLoading && !studies.error && studyItems.length === 0 && (
             <p className="text-xs text-muted-foreground">
               还没有参数搜索。新建时先核对完整网格与明确预算。
             </p>
           )}
-          {!!studies.data?.items.length && (
+          {!!studyItems.length && (
             <div className="mb-4 flex flex-wrap gap-2" aria-label="搜索列表">
-              {studies.data.items.map((item) => (
+              {studyItems.map((item) => (
                 <button
                   type="button"
                   key={item.id}
@@ -168,20 +169,18 @@ export function TrainingStudyPanel({
               ))}
             </div>
           )}
-          <ListPagination
-            label="搜索"
-            page={page}
-            pageSize={pageSize}
-            total={studies.data?.total ?? 0}
-            loading={studies.isFetching}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(0);
-            }}
-            previousLabel="上一页搜索"
-            nextLabel="下一页搜索"
-          />
+          {(studyItems.length > 0 || studies.hasNextPage || studies.isFetchNextPageError) && (
+            <VirtualListFooter
+              loadedCount={studyItems.length}
+              total={studyTotal}
+              hasNextPage={Boolean(studies.hasNextPage)}
+              isFetchingNextPage={studies.isFetchingNextPage}
+              isFetchNextPageError={studies.isFetchNextPageError}
+              onRetryNextPage={() => void studies.fetchNextPage()}
+              onLoadMore={() => void studies.fetchNextPage()}
+              loadMoreLabel="加载更多搜索"
+            />
+          )}
           {study && (
             <div aria-label="搜索详情" className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">

@@ -40,7 +40,10 @@ def create(
 def list_(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     archive: str = typer.Option("exclude", "--archive"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
@@ -48,7 +51,11 @@ def list_(
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.trained_models.list(
-                project_id, limit=limit, offset=offset, archive=archive
+                project_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+                archive=archive,
             )
     print_learning_result(result, json_output)
 

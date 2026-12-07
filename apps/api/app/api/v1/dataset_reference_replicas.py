@@ -50,13 +50,14 @@ async def audit(db, actor, request, item_id, action, replica_id):
 async def list_replicas(
     item_id: uuid.UUID,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     try:
         return await service.list_replicas(
-            db, item_id, actor, limit=limit, offset=offset
+            db, item_id, actor, limit=limit, cursor=cursor, include_total=include_total
         )
     except ContentError as exc:
         raise HTTPException(exc.status, detail={"code": exc.code}) from None
@@ -69,12 +70,15 @@ async def list_replicas(
 async def candidates(
     item_id: uuid.UUID,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     try:
-        return await service.candidates(db, item_id, actor, limit=limit, offset=offset)
+        return await service.candidates(
+            db, item_id, actor, limit=limit, cursor=cursor, include_total=include_total
+        )
     except ContentError as exc:
         raise HTTPException(exc.status, detail={"code": exc.code}) from None
 

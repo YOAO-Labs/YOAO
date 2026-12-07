@@ -1,10 +1,11 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   trainingDatasetsApi,
   type TrainingDatasetAnalyzedSampleOut,
@@ -115,28 +116,20 @@ function SamplePreviewContent({
   const [mediaError, setMediaError] = useState("");
   const [mediaLoading, setMediaLoading] = useState(true);
   const [retry, setRetry] = useState(0);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [boxesVisible, setBoxesVisible] = useState(true);
-  const detail = useQuery({
-    queryKey: [
-      "training-data-sample",
-      owner.key,
-      projectId,
-      sample.version_id,
-      sample.task_id,
-      page,
-      pageSize,
-    ],
-    queryFn: async ({ signal }) => {
+  const labelScrollRef = useRef<HTMLDivElement | null>(null);
+  const detail = useInfiniteQuery({
+    queryKey: ["training-data-sample", owner.key, projectId, sample.version_id, sample.task_id],
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) => {
       if (!ownsPreview(owner)) throw new Error("登录会话已变化，请重新打开冻结样本");
       const result = await trainingDatasetsApi.sample(
         projectId,
         sample.version_id,
         sample.task_id,
-        page * pageSize,
+        pageParam,
         { signal },
-        pageSize,
+        20,
       );
       if (signal.aborted || !ownsPreview(owner))
         throw new DOMException("预览所属会话已变化", "AbortError");
@@ -150,6 +143,8 @@ function SamplePreviewContent({
       }
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: Boolean(owner.userId && owner.token),
     retry: false,
   });
@@ -189,13 +184,23 @@ function SamplePreviewContent({
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [owner, projectId, sample.version_id, sample.task_id, retry]);
-  const value = detail.data;
-  const lastPage = Math.max(0, Math.ceil((value?.total ?? 0) / pageSize) - 1);
-  useEffect(() => {
-    if (value && page > lastPage) setPage(lastPage);
-  }, [value, page, lastPage]);
-  const polygons = value?.labels.some((label) => label.type === "polygon") ?? false;
-  const instanceMasks = value?.labels.filter(isInstanceMask) ?? [];
+  const firstPage = detail.data?.pages[0];
+  const labels = useMemo(() => detail.data?.pages.flatMap((p) => p.labels) ?? [], [detail.data]);
+  const total = firstPage?.total ?? null;
+  const fetchNextLabels = useCallback(() => detail.fetchNextPage(), [detail]);
+  const labelInfinite = useVirtualInfiniteList({
+    itemCount: labels.length,
+    estimateSize: 40,
+    hasNextPage: Boolean(detail.hasNextPage),
+    isFetchingNextPage: detail.isFetchingNextPage,
+    isFetchNextPageError: detail.isFetchNextPageError,
+    fetchNextPage: fetchNextLabels,
+    resetKey: `${sample.version_id}:${sample.task_id}`,
+    scrollElementRef: labelScrollRef,
+    enabled: Boolean(firstPage),
+  });
+  const polygons = labels.some((label) => label.type === "polygon");
+  const instanceMasks = labels.filter(isInstanceMask);
   const masks = instanceMasks.length > 0;
   return (
     <>
@@ -207,7 +212,7 @@ function SamplePreviewContent({
       <p className="mb-4 text-xs text-muted-foreground">
         本页读取训练版本保留的图片副本，不读取实时来源。图片经完整身份与字节校验后生成预览；实例来自对应的冻结标注。来源证据与副本当前可读性分别判断，预览按比例缩小。
       </p>
-      {value && <TrainingDatasetSourceLineage lineage={value.source_lineage} />}
+      {firstPage && <TrainingDatasetSourceLineage lineage={firstPage.source_lineage} />}
       {mediaLoading && (
         <p
           role="status"
@@ -229,7 +234,7 @@ function SamplePreviewContent({
           </Button>
         </div>
       )}
-      {mediaUrl && masks && boxesVisible && !value?.sample.issue ? (
+      {mediaUrl && masks && boxesVisible && !firstPage?.sample.issue ? (
         <FrozenInstanceMaskPreview
           projectId={projectId}
           versionId={sample.version_id}
@@ -253,7 +258,7 @@ function SamplePreviewContent({
                 setMediaUrl("");
               }}
             />
-            {boxesVisible && value && !value.sample.issue && (
+            {boxesVisible && firstPage && !firstPage.sample.issue && (
               <svg
                 className="pointer-events-none absolute inset-0 size-full text-status-info"
                 viewBox="0 0 1 1"
@@ -261,7 +266,7 @@ function SamplePreviewContent({
                 aria-label={polygons ? "冻结多边形" : "冻结矩形框"}
                 role="img"
               >
-                {value.labels.map((box, index) =>
+                {labels.map((box, index) =>
                   box.type === "polygon" ? (
                     <polygon
                       key={index}
@@ -295,12 +300,12 @@ function SamplePreviewContent({
           正在读取冻结标注…
         </p>
       )}
-      {detail.error && (
+      {detail.isError && labels.length === 0 && (
         <p role="alert" className="mt-3 text-sm text-status-danger">
           <CopyableError message={detail.error.message} />
         </p>
       )}
-      {value?.sample.issue && (
+      {firstPage?.sample.issue && (
         <p
           role="alert"
           className="mt-3 rounded-md bg-status-caution-soft p-3 text-xs text-status-caution"
@@ -308,14 +313,14 @@ function SamplePreviewContent({
           冻结标注未保留或与训练包不一致，不能将此样本视为空标注。
         </p>
       )}
-      {value?.total === 0 && (
+      {total === 0 && firstPage && (
         <p className="mt-3 text-sm text-muted-foreground">
-          {value.sample.explicit_negative
+          {firstPage.sample.explicit_negative
             ? "此样本已明确确认为无目标。"
             : "训练包中没有实例；历史负样本确认信息未保留。"}
         </p>
       )}
-      {value?.total != null && value.total > 0 && (
+      {(labels.length > 0 || (total != null && total > 0)) && (
         <>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
             <label className="inline-flex items-center gap-2">
@@ -324,80 +329,84 @@ function SamplePreviewContent({
                 checked={boxesVisible}
                 onChange={(event) => setBoxesVisible(event.target.checked)}
               />
-              {masks ? "显示本页冻结实例掩码" : polygons ? "显示本页冻结多边形" : "显示本页冻结框"}
+              {masks
+                ? "显示已加载冻结实例掩码"
+                : polygons
+                  ? "显示已加载冻结多边形"
+                  : "显示已加载冻结框"}
             </label>
-            <span className="text-muted-foreground">
-              当前显示 {page * pageSize + 1}–{page * pageSize + value.labels.length} / {value.total}{" "}
-              个实例
+            <span className="tabular-nums text-muted-foreground">
+              已加载 {labels.length}
+              {total != null ? ` / ${total}` : ""} 个实例
             </span>
           </div>
-          <ScrollArea className={`${listStyles.scroll} mt-2`}>
-            <table className={listStyles.table}>
-              <thead className="text-muted-foreground">
-                <tr>
-                  <th className="py-2 font-medium">冻结类别</th>
-                  <th className="py-2 font-medium">
-                    {masks ? "前景像素 / 像素边界（右下不含）" : polygons ? "顶点数量" : "中心位置"}
-                  </th>
-                  <th className="py-2 font-medium">
-                    {masks || polygons ? "面积占比 / 来源标注" : "宽 × 高（归一化）"}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {value.labels.map((box, index) => (
-                  <tr key={index} className="border-t border-border">
-                    <td className="py-2">{box.class_name}</td>
-                    <td className="py-2 tabular-nums">
-                      {isInstanceMask(box)
-                        ? `${box.area_pixels} px · [${box.bbox_xyxy.join(", ")}]`
-                        : box.type === "polygon"
-                          ? `${box.points.length} 个顶点`
-                          : `${box.x_center.toFixed(4)}, ${box.y_center.toFixed(4)}`}
-                    </td>
-                    <td className="py-2 tabular-nums">
-                      {box.type === "polygon" || isInstanceMask(box) ? (
-                        <span className="inline-flex items-center gap-1">
-                          {(box.area * 100).toFixed(2)}% ·
-                          <CopyValueButton
-                            value={box.annotation_id}
-                            kind="id"
-                            label="复制冻结标注 ID"
-                          />
-                          · 标注版本 {box.annotation_version}
-                          {isInstanceMask(box) && (
-                            <CopyValueButton
-                              value={box.pixel_sha256}
-                              label="复制冻结掩码像素摘要"
-                            />
-                          )}
-                        </span>
-                      ) : (
-                        `${box.width.toFixed(4)} × ${box.height.toFixed(4)}`
+          <VirtualTableViewport
+            items={labels}
+            getItemKey={(_item, index) => index}
+            columnCount={3}
+            estimateSize={40}
+            tableAriaLabel="冻结标注列表"
+            className="mt-2 max-h-72 rounded-md border border-border"
+            tableClassName={listStyles.table}
+            scrollElementRef={labelScrollRef}
+            sentinelRef={labelInfinite.sentinelRef}
+            onVisibleRangeChange={labelInfinite.handleVisibleRange}
+            header={
+              <tr className="text-muted-foreground">
+                <th className="py-2 font-medium">冻结类别</th>
+                <th className="py-2 font-medium">
+                  {masks ? "前景像素 / 像素边界（右下不含）" : polygons ? "顶点数量" : "中心位置"}
+                </th>
+                <th className="py-2 font-medium">
+                  {masks || polygons ? "面积占比 / 来源标注" : "宽 × 高（归一化）"}
+                </th>
+              </tr>
+            }
+            renderRow={(box, index) => (
+              <tr key={index} className="border-t border-border">
+                <td className="py-2">{box.class_name}</td>
+                <td className="py-2 tabular-nums">
+                  {isInstanceMask(box)
+                    ? `${box.area_pixels} px · [${box.bbox_xyxy.join(", ")}]`
+                    : box.type === "polygon"
+                      ? `${box.points.length} 个顶点`
+                      : `${box.x_center.toFixed(4)}, ${box.y_center.toFixed(4)}`}
+                </td>
+                <td className="py-2 tabular-nums">
+                  {box.type === "polygon" || isInstanceMask(box) ? (
+                    <span className="inline-flex items-center gap-1">
+                      {(box.area * 100).toFixed(2)}% ·
+                      <CopyValueButton
+                        value={box.annotation_id}
+                        kind="id"
+                        label="复制冻结标注 ID"
+                      />
+                      · 标注版本 {box.annotation_version}
+                      {isInstanceMask(box) && (
+                        <CopyValueButton value={box.pixel_sha256} label="复制冻结掩码像素摘要" />
                       )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
+                    </span>
+                  ) : (
+                    `${box.width.toFixed(4)} × ${box.height.toFixed(4)}`
+                  )}
+                </td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={labels.length}
+                total={total}
+                hasNextPage={Boolean(detail.hasNextPage)}
+                isFetchingNextPage={detail.isFetchingNextPage}
+                isFetchNextPageError={detail.isFetchNextPageError}
+                onRetryNextPage={() => void detail.fetchNextPage()}
+                onLoadMore={() => void detail.fetchNextPage()}
+                loadMoreLabel="加载更多标注"
+              />
+            }
+          />
         </>
       )}
-      <ListPagination
-        label="冻结标注"
-        page={page}
-        pageSize={pageSize}
-        total={value?.total ?? undefined}
-        count={value?.labels.length}
-        loading={detail.isFetching}
-        previousLabel="上一页标注"
-        nextLabel="下一页标注"
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPage(0);
-          setPageSize(size);
-        }}
-      />
     </>
   );
 }

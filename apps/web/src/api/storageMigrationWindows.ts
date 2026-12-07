@@ -36,14 +36,18 @@ export interface MigrationWindowItem {
 }
 export interface MigrationWindowHistory {
   items: MigrationWindowItem[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 const PATH = "/storage/migration-windows";
 export const storageMigrationWindowsApi = {
-  list: (offset: number, limit = 20, signal?: AbortSignal) =>
-    apiClient.get<MigrationWindowHistory>(`${PATH}?limit=${limit}&offset=${offset}`, { signal }),
+  list: (cursor?: string, limit = 20, signal?: AbortSignal, includeTotal?: boolean) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    if (includeTotal !== undefined) query.set("include_total", String(includeTotal));
+    return apiClient.get<MigrationWindowHistory>(`${PATH}?${query}`, { signal });
+  },
   get: (id: string, signal?: AbortSignal) =>
     apiClient.get<MigrationWindowItem>(`${PATH}/${encodeURIComponent(id)}`, { signal }),
   create: (parentCopyId: string) =>

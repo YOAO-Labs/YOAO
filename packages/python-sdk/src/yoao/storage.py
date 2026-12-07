@@ -27,17 +27,26 @@ class Storage:
         return BucketsResponse.model_validate(response.json())
 
     def video_asset_failures(
-        self, *, limit: int = 50, offset: int = 0
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> VideoAssetFailuresResponse:
         """List failures in the authenticated administrator's permitted scope."""
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be an integer between 1 and 200")
-        if type(offset) is not int or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
+        if cursor is not None and (not isinstance(cursor, str) or not cursor):
+            raise ValueError("cursor must be a non-empty string")
+        params: dict[str, object] = {"limit": limit}
+        if cursor is not None:
+            params["cursor"] = cursor
+        if include_total is not None:
+            params["include_total"] = include_total
         response = self._http.request(
             "GET",
             "/storage/video-assets/failures",
-            params={"limit": limit, "offset": offset},
+            params=params,
         )
         return VideoAssetFailuresResponse.model_validate(response.json())
 

@@ -71,7 +71,9 @@ class QualityReviewBatchOut(BaseModel):
 
 class QualityReviewBatchList(BaseModel):
     items: list[QualityReviewBatchOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class QualityReviewMemberOut(BaseModel):
@@ -87,4 +89,6 @@ class QualityReviewMemberOut(BaseModel):
 
 class QualityReviewMemberList(BaseModel):
     items: list[QualityReviewMemberOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

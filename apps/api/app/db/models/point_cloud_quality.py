@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    desc,
     func,
     text,
 )
@@ -129,6 +130,21 @@ class PointCloudQualityIssue(Base):
             "status",
             "severity_rank",
             "created_at",
+            "id",
+        ),
+        Index(
+            "ix_pcq_issues_project_sev_created_desc_id",
+            "project_id",
+            "severity_rank",
+            desc("created_at"),
+            "id",
+        ),
+        Index(
+            "ix_pcq_issues_project_status_sev_created_desc_id",
+            "project_id",
+            "status",
+            "severity_rank",
+            desc("created_at"),
             "id",
         ),
         Index(
@@ -253,6 +269,12 @@ class PointCloudQualityEvaluation(Base):
             "ix_point_cloud_quality_evaluations_project_created",
             "project_id",
             "created_at",
+        ),
+        Index(
+            "ix_pcq_evaluations_project_created_desc_id",
+            "project_id",
+            desc("created_at"),
+            "id",
         ),
     )
 

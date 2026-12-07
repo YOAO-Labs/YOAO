@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ManagedOriginalReclamationPreview } from "@/api/generated/types.gen";
 import { storageReclamationApi } from "@/api/storageReclamation";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { cacheBytes } from "@/utils/cachePolicy";
 import { ManagedOriginalRetentionPanel } from "./ManagedOriginalRetentionPanel";
 import { ManagedOriginalVerificationPanel } from "./ManagedOriginalVerificationPanel";
@@ -93,30 +95,51 @@ function ReclamationDisclosure() {
 function ReclamationOwner() {
   const session = useAuthStore((state) => state.sessionId);
   const revision = useSessionRevision();
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionDenied, setActionDenied] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const query = useQuery({
-    queryKey: ["storage-managed-original-reclamation", session, revision, pageSize, page],
-    queryFn: ({ signal }) => storageReclamationApi.preview(pageSize, page * pageSize, signal),
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const query = useInfiniteQuery({
+    queryKey: ["storage-managed-original-reclamation", session, revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => storageReclamationApi.preview(20, pageParam, signal),
+    getNextPageParam: (last) => (last.has_more && last.next_cursor ? last.next_cursor : undefined),
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const denied = actionDenied || storageAccessDenied(query.error);
-  const valid = query.data && validPreview(query.data);
-  const data = denied || !valid ? undefined : query.data;
-  const selected = data?.items.find((item) => item.id === selectedId);
+  const rawPages = query.data?.pages;
+  const valid = !!rawPages && rawPages.length > 0 && rawPages.every(validPreview);
+  const pages = denied || !valid ? undefined : rawPages;
+  const data = pages?.[0];
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ManagedOriginalReclamationItem[] = [];
+    for (const page of pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [pages]);
+  const queryError = query.error && !query.isFetchNextPageError ? query.error : null;
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 96,
+    hasNextPage: !!query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    scrollElementRef: scrollRef,
+    enabled: !denied && valid,
+  });
+  const selected = items.find((item) => item.id === selectedId);
   useEffect(() => {
     if (denied || (!query.isFetching && !selected)) setSelectedId(null);
   }, [denied, query.isFetching, selected]);
-  useEffect(() => {
-    if (!data || query.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.counts.total_assertions / pageSize) - 1);
-    if (page > last) setPage(last);
-  }, [data, page, pageSize, query.isFetching]);
   return (
     <div className="min-w-0 text-sm">
       <div className="space-y-3 px-4 py-3">
@@ -135,7 +158,7 @@ function ReclamationOwner() {
             正在核对保留记录…
           </p>
         )}
-        {(denied || query.error || (query.data && !valid)) && (
+        {(denied || queryError || (query.data && !valid)) && (
           <p role="alert" className="text-xs leading-relaxed text-status-danger">
             {denied
               ? "当前权限已失效，已隐藏保留记录。"
@@ -175,7 +198,7 @@ function ReclamationOwner() {
                 {data.counts.unknown_active_learning_rounds} 份，相关保留证据不能视为零。
               </p>
             )}
-            {data.items.length === 0 && (
+            {items.length === 0 && (
               <p className="py-3 text-xs text-muted-foreground">
                 此范围暂无托管原件保留记录；不代表存储中没有遗留原件或保留要求。
               </p>
@@ -183,13 +206,33 @@ function ReclamationOwner() {
           </>
         )}
       </div>
-      {data && data.items.length > 0 && (
-        <ul className="divide-y divide-border">
-          {data.items.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-            >
+      {data && items.length > 0 && (
+        <VirtualListViewport
+          items={items}
+          getItemKey={(item) => item.id}
+          estimateSize={96}
+          virtualizeThreshold={20}
+          ariaLabel="托管原件保留记录"
+          className="max-h-[480px]"
+          listClassName="divide-y divide-border"
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={handleVisibleRange}
+          footer={
+            <VirtualListFooter
+              loadedCount={items.length}
+              total={data.counts.total_assertions}
+              hasNextPage={!!query.hasNextPage}
+              isFetchingNextPage={query.isFetchingNextPage}
+              isFetchNextPageError={query.isFetchNextPageError}
+              onRetryNextPage={() => void query.fetchNextPage()}
+              onLoadMore={() => void query.fetchNextPage()}
+              loadMoreLabel="加载更多保留记录"
+            />
+          }
+        >
+          {(item) => (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="font-medium">原件记录 {item.id.slice(0, 8)}</p>
                 <p className="text-xs text-muted-foreground">
@@ -214,28 +257,9 @@ function ReclamationOwner() {
               >
                 查看详情
               </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {data && (
-        <ListPagination
-          label="托管原件保留记录"
-          page={page}
-          pageSize={pageSize}
-          total={data.counts.total_assertions}
-          loading={query.isFetching}
-          hasNext={data.has_more}
-          onPageChange={(next) => {
-            setSelectedId(null);
-            setPage(next);
-          }}
-          onPageSizeChange={(next) => {
-            setSelectedId(null);
-            setPageSize(next);
-            setPage(0);
-          }}
-        />
+            </div>
+          )}
+        </VirtualListViewport>
       )}
       <Modal
         open={!!selected}

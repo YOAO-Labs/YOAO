@@ -1,5 +1,4 @@
 import type { UrlStateCodec, UrlStateIssue } from "@/hooks/useUrlFilterState";
-import { listPageSize } from "@/components/ui/ListPagination";
 import type {
   DatasetAvailabilityState,
   DatasetItemFilters,
@@ -13,9 +12,12 @@ export interface DatasetsUrlState {
   state: DatasetLifecycleState;
   data_type?: DatasetDataType;
   location_id?: string;
-  page: number;
-  pageSize: number;
 }
+export const EMPTY_DATASETS_URL_STATE: DatasetsUrlState = {
+  query: "",
+  state: "active",
+};
+export const DATASET_FILTER_KEYS = ["q", "state", "data_type", "location_id"] as const;
 export const availabilityLabels: Record<DatasetAvailabilityState, string> = {
   verified: "已核验（读取时复核）",
   missing: "文件缺失",
@@ -24,13 +26,6 @@ export const availabilityLabels: Record<DatasetAvailabilityState, string> = {
   unavailable: "原图不可用",
   unverified: "待核验",
 };
-export function pageNumber(value: string | null): number {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? Math.min(number - 1, 1_000_000) : 0;
-}
-export function clampDatasetPage(page: number, pageSize: number, total: number): number {
-  return Math.min(page, Math.max(0, Math.ceil(total / pageSize) - 1));
-}
 export function parseDatasetsUrlWithIssues(search: string | URLSearchParams): {
   state: DatasetsUrlState;
   issues: UrlStateIssue[];
@@ -50,8 +45,6 @@ export function parseDatasetsUrlWithIssues(search: string | URLSearchParams): {
       query: params.get("q")?.trim() ?? "",
       data_type: valid ? (type as DatasetDataType) : undefined,
       location_id: params.get("location_id")?.trim() || undefined,
-      page: pageNumber(params.get("page")),
-      pageSize: listPageSize(params.get("page_size")),
     },
     issues,
   };
@@ -63,8 +56,8 @@ function updateDatasetsUrl(current: URLSearchParams, state: DatasetsUrlState): U
     state: state.state === "active" ? undefined : state.state,
     data_type: state.data_type,
     location_id: state.location_id,
-    page: state.page > 0 ? String(state.page + 1) : undefined,
-    page_size: state.pageSize !== 20 ? String(state.pageSize) : undefined,
+    page: undefined,
+    page_size: undefined,
   };
   Object.entries(values).forEach(([key, value]) =>
     value ? next.set(key, value) : next.delete(key),
@@ -143,12 +136,8 @@ export function parseDatasetDetailUrl(params: URLSearchParams) {
       availability && Object.prototype.hasOwnProperty.call(availabilityLabels, availability)
         ? availability
         : undefined,
-    page: pageNumber(params.get("page")),
-    pageSize: listPageSize(params.get("page_size")),
     view: params.get("view") === "grid" ? ("grid" as const) : ("table" as const),
     itemId: params.get("item") || undefined,
-    versionPage: pageNumber(params.get("version_page")),
-    versionPageSize: listPageSize(params.get("version_page_size")),
     statsProjectId: params.has("stats_project") ? params.get("stats_project")! : undefined,
   };
 }

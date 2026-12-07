@@ -15,6 +15,15 @@ from app.db.models.project import Project
 from app.db.models.task import Task
 from app.db.models.task_batch import TaskBatch
 from app.services import jobs_lifecycle_data as async_job_svc
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.services.display_id import next_display_id
 from app.services.dataset_assets import register_item_asset
 from app.services.dataset_storage_keys import (
@@ -258,21 +267,35 @@ class DatasetService:
         data_type: str | None = None,
         has_scenes: bool | None = None,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         location_id: uuid.UUID | None = None,
         actor=None,
         state: str = "active",
-    ) -> tuple[list[dict], int]:
+    ) -> dict:
         if location_id is not None and actor is None:
             raise HTTPException(403, "Location filtering requires an actor")
+        order = (CursorSortField("created_at", "desc"),)
+        after_created_at = None
+        after_id = None
+        if cursor is not None:
+            try:
+                decoded = decode_cursor(cursor, expected_order=order)
+                after_created_at = parse_cursor_datetime(
+                    decoded.values.get("created_at"), field_name="created_at"
+                )
+                after_id = parse_cursor_uuid(decoded.tie_id)
+            except InvalidCursorError as exc:
+                raise HTTPException(422, detail="Invalid pagination cursor") from exc
         if self.db.autoflush:
             await self.db.flush()
         page = await self.db.scalar(
             text(
-                "SELECT yoao_assets_v1.filtered_dataset_catalog("
+                "SELECT yoao_assets_v1.filtered_dataset_catalog_cursor("
                 "CAST(:actor_id AS uuid), :search, CAST(:types AS text[]), "
                 ":has_scenes, :state, CAST(:location_id AS uuid), "
-                ":limit, CAST(:offset AS bigint))"
+                ":limit, CAST(:after_created_at AS timestamptz), "
+                "CAST(:after_id AS uuid), :include_total)"
             ),
             {
                 "actor_id": actor.id if actor else None,
@@ -282,10 +305,28 @@ class DatasetService:
                 "state": state,
                 "location_id": location_id,
                 "limit": limit,
-                "offset": offset,
+                "after_created_at": after_created_at,
+                "after_id": after_id,
+                "include_total": should_include_total(cursor, include_total),
             },
         )
-        return page["items"], page["total"]
+        items = page["items"]
+        has_more = bool(page["has_more"])
+        next_cursor = (
+            encode_cursor(
+                order=order,
+                values={"created_at": items[-1]["created_at"]},
+                tie_id=items[-1]["id"],
+            )
+            if has_more and items
+            else None
+        )
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+            "total": page["total"],
+        }
 
     async def get(self, dataset_id: uuid.UUID):
         return await dataset_metadata(self.db, dataset_id)

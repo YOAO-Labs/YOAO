@@ -14,18 +14,20 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("trained model task contract", () => {
   it("filters model lists by task and keeps legacy release requests on detection", () => {
-    trainedModelsApi.list("project", 20, undefined, "exclude", { task: "segment" });
+    trainedModelsApi.list("project", "cur-1", undefined, "exclude", { task: "segment" });
     expect(get).toHaveBeenLastCalledWith(
-      "/projects/project/trained-models?limit=20&offset=20&archive=exclude&task=segment",
+      "/projects/project/trained-models?limit=20&archive=exclude&cursor=cur-1&task=segment",
       undefined,
     );
     trainedModelsApi.releases("project");
     expect(get).toHaveBeenLastCalledWith(
-      "/projects/project/model-releases?limit=20&offset=0&task=detect",
+      "/projects/project/model-releases?limit=20&task=detect",
+      undefined,
     );
-    trainedModelsApi.releases("project", 40, "segment");
+    trainedModelsApi.releases("project", "cur-2", "segment");
     expect(get).toHaveBeenLastCalledWith(
-      "/projects/project/model-releases?limit=20&offset=40&task=segment",
+      "/projects/project/model-releases?limit=20&task=segment&cursor=cur-2",
+      undefined,
     );
   });
 

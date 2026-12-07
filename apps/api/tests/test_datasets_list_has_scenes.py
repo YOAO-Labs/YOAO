@@ -42,8 +42,8 @@ async def test_list_datasets_filters_by_derived_has_scenes(
     await db_session.flush()
 
     svc = DatasetService(db_session)
-    scene_items, _ = await svc.list(has_scenes=True)
-    plain_items, _ = await svc.list(has_scenes=False)
+    scene_items = (await svc.list(has_scenes=True))["items"]
+    plain_items = (await svc.list(has_scenes=False))["items"]
 
     assert str(scene_ds.id) in {item["id"] for item in scene_items}
     assert str(plain.id) not in {item["id"] for item in scene_items}
@@ -79,9 +79,9 @@ async def test_list_datasets_data_type_filter_uses_media_kind(
     await db_session.flush()
 
     svc = DatasetService(db_session)
-    lidar_items, _ = await svc.list(data_type="lidar")
-    pc_items, _ = await svc.list(data_type="point_cloud")
-    image_items, _ = await svc.list(data_type="image")
+    lidar_items = (await svc.list(data_type="lidar"))["items"]
+    pc_items = (await svc.list(data_type="point_cloud"))["items"]
+    image_items = (await svc.list(data_type="image"))["items"]
 
     lidar_ids = {item["id"] for item in lidar_items}
     pc_ids = {item["id"] for item in pc_items}
@@ -112,17 +112,31 @@ async def test_dataset_list_api_returns_filtered_pages_and_empty_envelope(
         created.add(response.json()["id"])
 
     returned = []
-    for offset in (0, 1):
-        response = await httpx_client.get(
-            "/api/v1/datasets",
-            headers=headers,
-            params={"search": prefix, "limit": 1, "offset": offset},
-        )
-        assert response.status_code == 200, response.text
-        page = response.json()
-        assert (page["total"], page["limit"], page["offset"]) == (2, 1, offset)
-        assert len(page["items"]) == 1
-        returned.append(page["items"][0]["id"])
+    first = await httpx_client.get(
+        "/api/v1/datasets",
+        headers=headers,
+        params={"search": prefix, "limit": 1},
+    )
+    assert first.status_code == 200, first.text
+    first_page = first.json()
+    assert first_page["total"] == 2
+    assert first_page["has_more"] is True
+    assert first_page["next_cursor"]
+    assert len(first_page["items"]) == 1
+    returned.append(first_page["items"][0]["id"])
+
+    second = await httpx_client.get(
+        "/api/v1/datasets",
+        headers=headers,
+        params={"search": prefix, "limit": 1, "cursor": first_page["next_cursor"]},
+    )
+    assert second.status_code == 200, second.text
+    second_page = second.json()
+    assert second_page["total"] is None
+    assert second_page["has_more"] is False
+    assert second_page["next_cursor"] is None
+    assert len(second_page["items"]) == 1
+    returned.append(second_page["items"][0]["id"])
     assert set(returned) == created
 
     response = await httpx_client.get(
@@ -131,4 +145,9 @@ async def test_dataset_list_api_returns_filtered_pages_and_empty_envelope(
         params={"search": f"{prefix}-absent", "limit": 1},
     )
     assert response.status_code == 200, response.text
-    assert response.json() == {"items": [], "total": 0, "limit": 1, "offset": 0}
+    assert response.json() == {
+        "items": [],
+        "next_cursor": None,
+        "has_more": False,
+        "total": 0,
+    }

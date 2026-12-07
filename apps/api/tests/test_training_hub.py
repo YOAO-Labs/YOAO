@@ -103,12 +103,22 @@ async def test_hub_scope_includes_owned_runs_by_other_creators_but_not_membershi
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["run"]["status"] == "succeeded"
     assert response.json()["counts"]["active"] == 0
-    response = await httpx_client.get(
-        "/api/v1/training/runs?state=all&limit=1&offset=1",
+    first_page = await httpx_client.get(
+        "/api/v1/training/runs?state=all&limit=1",
         headers=headers(project_admin),
     )
-    assert response.json()["total"] == 2
+    assert first_page.json()["total"] == 2
+    assert first_page.json()["has_more"] is True and first_page.json()["next_cursor"]
+    response = await httpx_client.get(
+        f"/api/v1/training/runs?state=all&limit=1&cursor={first_page.json()['next_cursor']}",
+        headers=headers(project_admin),
+    )
+    assert response.json()["total"] is None
     assert len(response.json()["items"]) == 1
+    assert (
+        response.json()["items"][0]["run"]["id"]
+        != first_page.json()["items"][0]["run"]["id"]
+    )
 
 
 async def test_project_readiness_uses_frozen_versions_and_reports_configuration_gaps(
@@ -288,7 +298,12 @@ async def test_ready_dataset_filter_is_applied_before_pagination(
     response = await httpx_client.get(
         path + "?status=ready", headers=headers(super_admin)
     )
-    assert response.json() == {"total": 0, "items": []}
+    assert response.json() == {
+        "total": 0,
+        "next_cursor": None,
+        "has_more": False,
+        "items": [],
+    }
 
 
 async def test_queue_observes_lost_execution_without_releasing_its_resource(

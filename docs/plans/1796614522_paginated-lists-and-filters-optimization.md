@@ -300,62 +300,83 @@ flowchart LR
 
 ### PR-08：数据集、目录来源、副本与质量域纯游标化及 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-07B`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-07B`。
+- [x] **允许修改文件**：
   - 后端（破坏性移除 `offset`）：`apps/api/app/api/v1/datasets.py`、`dataset_sources.py`、`dataset_reference_replicas.py`、`dataset_quality.py`、`dataset_quality_review.py`、`apps/api/app/services/dataset_workbench.py`、`dataset_source_rules.py`、`apps/api/alembic/sql/0496_*.sql`、新增复合索引 Alembic 迁移（`datasets`、`dataset_items`、`dataset_sources`、`dataset_scan_runs`、`dataset_scan_entries`、`dataset_quality_runs`、`dataset_quality_review_batches`，并优化 `dataset_quality_results` 排序与索引策略）。
   - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/client.py`（`datasets.list`、`datasets.list_items`）、`models.py`、`cli/datasets.py`、`tui/app.py`、OpenAPI 快照、`_operation_catalog.generated.json` 与前端生成类型。
   - 前端：`DatasetsPage.tsx`、`DatasetDetailPage.tsx`（文件与训练版本页签）、`DatasetSceneFilter.tsx`（`AsyncPaginatedCombobox` 迁至游标无限滚）、`DatasetQualityPanel.tsx`、`DatasetQualityBulkReview.tsx`、`DirectoryReferencePanel.tsx`（扫描历史与扫描条目）、`DirectoryRegistrationProgress.tsx`、`DirectorySourceChanges.tsx`、`DirectoryMoveConfirmation.tsx`、`DirectorySourceRules.tsx`、`ReferenceReplicas.tsx` 及关联 hooks/tests。
-- [ ] **本 PR 构建的单一变更**：将数据集域 20 个列表接口彻底升级为纯游标分页并补齐索引，同步迁移 SDK/CLI/TUI 与 17 处前端表/画廊/弹窗列表至虚拟无限滚动。
-- [ ] **可见结果**：数据集目录、文件表格/缩略图网格、Scene 筛选器、目录扫描与登记差异、移动候选确认、引用副本、质量检测结果与批量复核弹窗全部无分页连续浏览。
-- [ ] **单元测试**：后端数据集/来源/质量域 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `datasets` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser`）**：在隔离环境实测 `/datasets` 与 `/datasets/:id`（文件表/网格切换、Scene 筛选器滚动加载、目录扫描条目浏览、质量结果筛选与批量复核弹窗滚动加载），确认筛选/轮询期间滚动位置稳定且无重复行。
-- [ ] **性能指标**：在 50,000 条 `dataset_items` 测试集上对比主干 `OFFSET 40000` 基线与新游标查询，`EXPLAIN (ANALYZE, BUFFERS)` 命中 `(dataset_id, created_at DESC, id DESC)` 复合索引且耗时 `<= 15ms`；前端网格滚动常驻 DOM 节点 `<= 60` 个。
+- [x] **本 PR 构建的单一变更**：将数据集域 20 个列表接口彻底升级为纯游标分页并补齐索引，同步迁移 SDK/CLI/TUI 与 17 处前端表/画廊/弹窗列表至虚拟无限滚动。
+- [x] **可见结果**：数据集目录、文件表格/缩略图网格、Scene 筛选器、目录扫描与登记差异、移动候选确认、引用副本、质量检测结果与批量复核弹窗全部无分页连续浏览。
+- [x] **单元测试**：后端数据集/来源/质量域 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `datasets` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
+- [x] **实机验证（`agent-browser`）**：在隔离环境实测 `/datasets` 与 `/datasets/:id`（文件表/网格切换、Scene 筛选器滚动加载、目录扫描条目浏览、质量结果筛选与批量复核弹窗滚动加载），确认筛选/轮询期间滚动位置稳定且无重复行。
+- [x] **性能指标**：在 50,000 条 `dataset_items` 测试集上对比主干 `OFFSET 40000` 基线与新游标查询，`EXPLAIN (ANALYZE, BUFFERS)` 命中 `(dataset_id, created_at DESC, id DESC)` 复合索引且耗时 `<= 15ms`；前端网格滚动常驻 DOM 节点 `<= 60` 个。
+- **验证台账**：[pr08-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr08-evidence.md)
 
 ### PR-09：存储位置、绑定、迁移、原图回收与站点代理域纯游标化及 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-08`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-08`。
+- [x] **允许修改文件**：
   - 后端与内部域包（破坏性移除 `offset`）：`apps/api/app/api/v1/storage.py`、`storage_locations.py`（含 9 个 `bindings/{purpose}/candidates` 与双列表 `source-summary` 改双游标 `cursor` + `jobs_cursor`）、`storage_reclamation.py`、`storage_migration_inventories.py`、`storage_migration_copies.py`、`storage_migration_windows.py`、`site_agents.py`、`apps/api/app/services/*binding_change.py`、`storage_source_summary.py`、`managed_original_*.py`、`site_agents.py`、`apps/assets-source/src/yoao_assets_source/`（`0495_original_capabilities.sql`、`connections_contract*`、`operator_contract*`、`database.py`）、`apps/api/alembic/sql/0486_storage_fault_owner.sql`、`0497_storage_inventory_capabilities.sql`、`0519_*.sql`、复合索引迁移。
   - Python SDK / CLI 同步：`packages/python-sdk/src/yoao/storage.py`、`cli/storage.py`、`models.py`、OpenAPI 快照、`_operation_catalog.generated.json` 与前端生成类型。
   - 前端：`StoragePage.tsx`、`StorageLocationsConsole.tsx`、`StorageBindingChangeButton.tsx`、`StorageFaultsPanel.tsx`、`StorageLocationSourceSummary.tsx`、`MigrationInventoryPanel.tsx`、`MigrationCopyPanel.tsx`、`MigrationCopyPrepareModal.tsx`、`MigrationCopyGenerationModal.tsx`、`MigrationWindowPanel.tsx`、`ManagedOriginalReclamationPanel.tsx`、`ManagedOriginalRetentionPanel.tsx`、`ManagedOriginalVerificationPanel.tsx`、`ManagedOriginalReclaimPanel.tsx`、`SiteAgentsPanel.tsx` 及关联 hooks/tests。
-- [ ] **本 PR 构建的单一变更**：将存储域 23 个列表接口（含双游标 `source-summary`）彻底升级为纯游标分页并补索引，同步更新 `apps/assets-source` 契约、SDK/CLI 与 21 处前端列表/弹窗。
-- [ ] **可见结果**：存储位置台账、故障记录、来源汇总与任务、迁移清单/复制计划/失败对象/切换窗口、原图回收与核验记录、站点与代理控制台全部取消页码，支持连续滚动加载。
-- [ ] **单元测试**：后端存储/迁移/回收/代理域 pytest、`apps/assets-source` 契约测试、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `storage` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser`）**：走通 `/storage` 各页签（存储位置、绑定变更候选弹窗、迁移计划与失败对象弹窗、原图回收与核验面板、站点代理筛选与代理列表），验证 30s 轮询不跳回顶部、深链参数保留。
-- [ ] **性能指标**：针对 `storage_migration_copy_deltas`（失败对象）与 `storage_faults` 20,000 条样本对比主干 `OFFSET 15000` 基线与新游标查询，深页查询走索引且耗时 `<= 15ms`。
+- [x] **本 PR 构建的单一变更**：将存储域 24 个列表接口（25 个逻辑列表，含双游标 `source-summary`）彻底升级为纯游标分页并补齐 18 个复合索引与 15 个 SQL 函数（`bo0539`），同步更新 `apps/assets-media` 协议契约、SDK/CLI 与 15 个组件 / 22 处前端列表与弹窗。
+- [x] **可见结果**：存储位置台账、故障记录、来源汇总与任务、迁移清单/复制计划/失败对象/切换窗口、原图回收与核验记录、站点与代理控制台、视频资产失败全部取消页码，支持连续滚动加载。
+- [x] **单元测试**：后端存储/迁移/回收/代理域主套件与次级套件全绿（`apps/assets-source` `393 passed`、`apps/assets-media` `790 passed, 4 skipped`）；Python SDK/CLI 套件 `1,881 passed, 0 failed`（含 `test_openapi_contract.py` 与 `test_storage.py`）；`pnpm openapi:check`、`pnpm lint:python`、前端 `tsc --noEmit`、变更文件 `eslint`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、生产构建与 `check-ui-sdk-routes.mjs` 及 20 个受影响 Vitest 套件（`347 passed, 0 failed`）均通过。
+- [x] **实机验证（`agent-browser` + CLI）**：在隔离环境（`yoao_live_pr09` `bo0539` + API `18000` + Vite `13000`）走通 `/storage` 全部 6 个页签及位置详情弹窗（故障观测、双游标 `source-summary` 来源/任务独立续载、迁移复制计划/清单/窗口历史、站点代理 `20 -> 35` 续载、视频资产失败 `31/31` 虚拟化），截图通过 Design Gate 检查且零控制台/页面报错；实跑 `yoao storage video-asset-failures --limit 5 --json` + `--cursor` 两页无重叠。
+- [x] **性能指标**：在 20,000+ 条 `storage_migration_copy_deltas`（失败对象）与 `storage_fault_states` 样本上对比 `OFFSET 15000` 与游标查询：部分/复合索引扫描分别仅耗时 `0.063ms`（`106x` 加速）与 `0.067ms`/`0.046ms`（`34x` 加速），`SECURITY DEFINER` SQL 函数稳态耗时 `0.882ms` / `5.232ms`（均 `<= 15ms`）。
+- **验证台账**：[pr09-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr09-evidence.md)
 
 ### PR-10：训练、模型、配方、主动学习、样本评估、模型目录与点云质检域纯游标化及 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-09`。
-- [ ] **允许修改文件**：
-  - 后端（破坏性移除 `offset`/`page`/`page_size`）：`apps/api/app/api/v1/training_hub.py`、`training_datasets.py`、`project_task_datasets.py`、`training_dataset_analysis.py`、`training_runs.py`、`training_recipes.py`、`training_studies.py`、`trained_models.py`、`learning_policies.py`、`active_learning.py`、`sample_evaluations.py`、`model_catalog.py`（支持稳定分组/主键游标，消除前端循环拉全量）、`point_cloud_quality.py`（`issues` 与 `evaluations` 升级纯游标）、`apps/api/app/services/training_evaluations.py`、`labeling_active_learning_sources.py`、`model_catalog.py`、`apps/api/alembic/sql/0491_*.sql`、`0492_*.sql`、`0493_*.sql`、`0354_*.sql`、`0512_*.py`、复合索引迁移。
+- [x] **依赖**：`PR-09`。
+- [x] **允许修改文件**：
+  - 后端（破坏性移除 `offset`/`page`/`page_size`）：`apps/api/app/api/v1/training_hub.py`、`training_datasets.py`、`project_task_datasets.py`、`training_dataset_analysis.py`、`training_runs.py`、`training_recipes.py`、`training_studies.py`、`trained_models.py`、`learning_policies.py`、`active_learning.py`、`sample_evaluations.py`、`model_catalog.py`（支持稳定分组/主键游标，消除前端循环拉全量）、`point_cloud_quality.py`（`issues` 与 `evaluations` 升级纯游标）、`apps/api/app/services/training_evaluations.py`、`labeling_active_learning_sources.py`、`model_catalog.py`、`apps/api/alembic/sql/0491_*.sql`、`0492_*.sql`、`0493_*.sql`、`0354_*.sql`、`0512_*.py`、复合索引迁移（`bo0540`）。
   - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/`（`training.py`、`learning_automation.py`、`model_management.py`、`point_cloud_quality.py` 及对应 `*_models.py`）、`cli/learning/*.py`（11 个子命令文件）、`cli/point_cloud_quality.py`、`tui/app.py`、OpenAPI 快照、`_operation_catalog.generated.json` 与前端生成类型。
-  - 前端：`TrainingPage.tsx`、`ProjectTrainingDataVersions.tsx`、`ProjectLearningPage.tsx`、`TrainingRunTable.tsx`、`TrainingStudyPanel.tsx`、`ProjectModelList.tsx`、`ProjectModelsPanel.tsx`、`ProjectLearningPolicyPanel.tsx`、`TrainingDatasetInsights.tsx`、`TrainingDatasetSampleComparison.tsx`、`TrainingDatasetSamplePreview.tsx`、`TrainingCreatePage.tsx`、`TrainingInitializationSource.tsx`、`TrainingRecipeLibrary.tsx`、`TrainingComparisonPage.tsx`、`TrainingComparisonResults.tsx`、`ActiveLearningPage.tsx`、`ActiveLearningCreate.tsx`、`ActiveLearningRound.tsx`、`SampleEvaluationPage.tsx`、`SampleEvaluationGallery.tsx`、`SampleEvaluationCreate.tsx`、`ModelDirectoryPanel.tsx` 及关联 hooks/tests；删除 `TrainingListPagination` 与 `PickerPage`。
-- [ ] **本 PR 构建的单一变更**：将训练、模型、评估、模型目录与点云质检域 27 个列表接口彻底升级为纯游标分页并补齐索引，同步迁移 SDK/CLI/TUI 与全部 28 处前端列表、画廊与向导选择器。
-- [ ] **可见结果**：训练中心、项目训练数据版本/实验/模型/发布历史/策略触发器、冻结分析样本画廊与类别筛选、配方库、主动学习轮次与反馈、样本评估与误差画廊、模型市场目录全部无分页流畅滚动。
-- [ ] **单元测试**：后端训练/模型/评估/点云质检 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `learning`/`point_cloud_quality` SDK/CLI/TUI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser` + CLI）**：走通 `/training`（项目与队列 3s 轮询）、`/projects/:id/learning`（数据版本/实验/模型/触发器）、`/projects/:id/training/datasets/:vid`（样本画廊与类别组合框）、`/projects/:id/training/active-learning`、`/projects/:id/training/evaluations`（误差画廊）、`/model-market`（模型目录不再循环发多页请求）；实跑 `yoao training` / `yoao trained-models` CLI 游标命令。
-- [ ] **性能指标**：`training_analysis_samples` 50,000 条深页游标查询命中 `(version_id, split, task_id)` 索引且耗时 `<= 15ms`；`ModelDirectoryPanel` 首屏请求数由主干 `ceil(N/200)` 降为 `1` 次；样本画廊滚动常驻 DOM 卡片 `<= 60`（内存/JSON 报告类接口单独标注数据源上限，不与 SQL 索引表混淆）。
+  - 前端：`TrainingPage.tsx`、`ProjectTrainingDataVersions.tsx`、`ProjectLearningPage.tsx`、`TrainingRunTable.tsx`、`TrainingStudyPanel.tsx`、`ProjectModelList.tsx`、`ProjectModelsPanel.tsx`、`ProjectLearningPolicyPanel.tsx`、`TrainingDatasetInsights.tsx`、`TrainingDatasetSampleComparison.tsx`、`TrainingDatasetSamplePreview.tsx`、`TrainingCreatePage.tsx`、`TrainingInitializationSource.tsx`、`TrainingRecipeLibrary.tsx`、`TrainingComparisonPage.tsx`、`TrainingComparisonResults.tsx`、`ActiveLearningPage.tsx`、`ActiveLearningCreate.tsx`、`ActiveLearningRound.tsx`、`SampleEvaluationPage.tsx`、`SampleEvaluationGallery.tsx`、`SampleEvaluationCreate.tsx`、`ModelDirectoryPanel.tsx`、`PointCloudQualityPanel.tsx` 及关联 hooks/tests；删除 `TrainingListPagination` 与 `PickerPage`。
+- [x] **本 PR 构建的单一变更**：将训练、模型、配方、研究、策略、主动学习、样本评估、模型目录与点云质检域剩余 25 个分页列表接口彻底升级为纯游标分页并补齐 22 个复合索引与 11 个 SQL 函数及更新后的 `spatial_quality_command`（`bo0540`），同步迁移 SDK/CLI/TUI 与全部 28 处前端列表、表格、画廊与向导选择器。
+- [x] **可见结果**：训练中心、项目训练数据版本/实验/模型/发布历史/策略触发器、冻结分析样本画廊与类别筛选、配方库、主动学习轮次与反馈、样本评估与误差画廊、模型市场目录及点云质检问题列表全部无分页流畅滚动。
+- [x] **单元测试**：后端 12 个主套件与 15/16 个次级套件全绿（`test_training_dataset_analysis` + `test_point_cloud_quality_api` + `test_point_cloud_quality_evaluation` 复验 `46 passed`；排除既有无关 `test_segmentation_online_loop.py`）；`pnpm lint:python`、`pnpm openapi:check` 与全量 OpenAPI 纯游标扫描通过；Python SDK/CLI/TUI 套件 `1,881 passed, 0 failed`（含 `test_openapi_contract.py`）；前端 `tsc --noEmit`、变更文件 `eslint --max-warnings=0`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、生产构建 + `check-ui-sdk-routes.mjs` 及全部 PR-10 Vitest 套件通过。
+- [x] **实机验证（`agent-browser` + CLI）**：在隔离环境（`yoao_live_pr10` `bo0540` + API `18000` + Vite `13000`）走通 `/training`、`/projects/:id/learning`（`experiments`/`data`/`models`/`automation`）、`/projects/:id/learning/data/:vid?data_view=samples`、`/active-learning`、`/evaluations`、`/model-market`，截图通过 Design Gate 检查且零 `data-list-pagination` / 零页面报错；实跑 `yoao learning training projects`、`training runs --state all`、`models list`、`datasets list` 游标翻页两页无重叠。
+- [x] **性能指标**：在 50,000 条样本上对比深页 `OFFSET` 与游标查询：`training_dataset_analyzed_samples` `0.044ms`（`223x`，存储过程稳态 `1.014ms`）、`point_cloud_quality_issues` 3 分支 `UNION ALL` 索引扫描 `0.221ms`（`36x`，存储过程稳态 `3.584ms`）、`training_runs` `0.037ms`（`154x`），全部远低于 `<= 15ms`；`ModelDirectoryPanel` 首屏消除额外 `limit=1` 重复请求；80 条冻结样本加载后虚拟表常驻 DOM 仅 `17` 行（`<= 60`）。
+- **验证台账**：[pr10-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr10-evidence.md)
 
 ### PR-11：清除旧分页残留、新增前后端防回归守卫、SDK 指南与正式文档收口
 
-- [ ] **依赖**：`PR-03`、`PR-04`、`PR-10`。
-- [ ] **允许修改文件**：
-  - 删除前端旧分页代码与测试：`apps/web/src/components/ui/ListPagination.tsx`、`ListPagination.test.tsx`、`apps/web/src/hooks/useOffsetListPagination.ts`、`apps/web/src/hooks/useListPageState.ts`、`apps/web/src/hooks/usePageTableHeader.ts`、`usePageTableHeader.test.tsx`；移除 `AsyncPaginatedCombobox.tsx` 中废弃的 `showPager`/`onPageChange` 分支（或全部迁入 `FilterCombobox` async 模式后清理）。
-  - 删除 Python SDK 废弃旧页码模型与死代码，更新 `packages/python-sdk/src/yoao/AGENT_GUIDE.md` 并运行 wheel 构建检查。
+- [x] **依赖**：`PR-03`、`PR-04`、`PR-10`。
+- [x] **允许修改文件**：
+  - 删除前端旧分页代码与测试：`apps/web/src/components/ui/ListPagination.tsx`、`ListPagination.test.tsx`、`apps/web/src/hooks/useOffsetListPagination.ts`、`apps/web/src/hooks/useListPageState.ts`；清理 `apps/web/src/components/ui/listStyles.ts` 死 `[data-list-pagination]` 选择器与 `apps/web/src/components/ui/AsyncPaginatedCombobox.tsx` 中废弃的 `showPager`/`onPageChange`/`page`/`pageCount`/`total` 分支（注：`usePageTableHeader.ts` 负责 `EntityDataManagerLens.tsx` 粘性表头偏移，非分页逻辑，予以保留）。
+  - 删除 Python SDK 废弃旧页码模型 `yoao.models.Page` 及导出，更新 `packages/python-sdk/src/yoao/AGENT_GUIDE.md` 并完成 `uv build` wheel/sdist 构建校验。
   - 前后端防回归守卫：
-    - 前端：在 `apps/web/scripts/` 新增静态检查（集成至 `package.json` `lint`）禁止重新引入传统页码分页组件与 Lucide `Filter` 漏斗导入；更新 `apps/web/scripts/check-filter-ownership.mjs` 与 `check-page-shell.mjs`。
-    - 后端/OpenAPI：新增契约测试或校验脚本断言 `apps/api/openapi.snapshot.json` 的列表接口不再包含 `offset`、`page`、`page_size` 参数与 `pages` 分页响应字段（排除明确的非列表字节偏移 `AgentChunkAck.offset`）。
-  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**：全量列表 API 与 Python SDK/CLI 从 `offset`/`page` 迁至纯 `cursor` 游标分页，以及用户可见的虚拟无限滚动、`sliders-horizontal` 筛选图标与容器内 `FilterCombobox`）、同步 `YOAO-Labs/YOAO-Docs`（`dev/reference/design-system.md`、`api/` 分页契约、`user-guide/` 受影响章节）并在本计划末尾补写 `## Outcome`。
-- [ ] **本 PR 构建的单一变更**：彻底清零前后端与 SDK 遗留分页死代码，建立前后端双端静态防回归守卫，完成文档与变更日志收口。
-- [ ] **可见结果**：代码库不再存在两套分页体系；CI 自动阻断新 PR 误引入 `offset`/`page` 列表接口、传统分页条或旧漏斗图标。
-- [ ] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest packages/python-sdk/tests/`、Python SDK wheel 构建校验、`git diff --check`。
-- [ ] **实机验证（`agent-browser`）**：对全站核心列表路径执行冒烟回归（看板、数据管理、数据集、存储、训练、模型市场、用户、审计、问题反馈、通知中心、工作台），确认零 `data-list-pagination` 节点残留、零 `.lucide-funnel` 图标残留、无控制台报错或未捕获拒绝，且旧书签 URL（含 `?page=2&page_size=50`）能正常打开并加载首屏。
-- [ ] **性能指标**：汇总对比 `PR-05` 至 `PR-10` 实测数据与主干基线：全站生产构建包体满足 `.size-limit.json` 与 `check-ui-sdk-routes.mjs` 冷启动预算，所有 SQL Keyset 大表深页查询均走索引且 `<= 15ms`。
+    - 前端：新增 `apps/web/scripts/check-no-legacy-pagination.mjs`（集成至 `apps/web/package.json` `lint` 与 `lint:pagination`）禁止重新引入传统页码分页组件/Hook、`data-list-pagination` 与 Lucide `Filter`/`Funnel` 漏斗导入；清空 `apps/web/scripts/check-async-state-antipatterns.mjs` 的 `LEGACY_ALLOWLIST`（0 项豁免）。
+    - 后端/OpenAPI：新增 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 断言 `apps/api/openapi.snapshot.json` 零分页 `offset`/`page`/`page_size` 查询参数与零分页 `offset`/`page`/`page_size`/`pages` Schema 字段（仅显式允许 4 处非分页领域字段：`AgentChunkAck.offset`、`Mention.offset`、`StorageMigrationInventoryLimits.page_size`、`StorageMigrationInventoryCounts.pages`）。
+  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**及移除清单）、本计划末尾补写 `## Outcome`（外部公共文档仓库 `YOAO-Labs/YOAO-Docs` 未在本地克隆，同步留作独立文档仓库跟进）。
+- [x] **本 PR 构建的单一变更**：彻底清零前后端与 SDK 遗留分页死代码，建立前后端双端静态防回归守卫，完成文档与变更日志收口。
+- [x] **可见结果**：代码库不再存在两套分页体系；CI 自动阻断新 PR 误引入 `offset`/`page` 列表接口、传统分页条或旧漏斗图标。
+- [x] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest apps/api/tests/test_openapi_cursor_pagination_contract.py`、`pnpm lint:python`、`pnpm openapi:check`、`pytest packages/python-sdk/tests/`、Python SDK `uv build` 校验、`git diff --check`。
+- [x] **实机验证（`agent-browser`）**：对全站核心列表路径（含携带旧书签 `?page=2&page_size=50` URL）执行冒烟回归，确认零 `data-list-pagination` 节点残留、零 `.lucide-funnel` 图标残留、无控制台报错或未捕获拒绝，且旧书签正常打开并加载首屏。
+- [x] **性能指标**：全站生产构建包体满足 `.size-limit.json` 与 `check-ui-sdk-routes.mjs` 冷启动预算，所有 SQL Keyset 大表深页查询均走索引且 `<= 15ms`。
+- **验证台账**：[pr11-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr11-evidence.md)
 
 ---
 
-## 尚未实测的待证项（执行阶段逐批补齐）
+## Outcome
 
-- 本规划所有数量、文件边界与破坏性影响面均经源码静态核实，尚未在运行中的隔离环境采集主干基线 FPS、长任务与 PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` 实测数值；每个 PR 的基线测量将在对应 PR 编码前于独立 worktree 内先采后改并写入 `docs/plans/evidence/1796614522_paginated-lists-and-filters-optimization/` 运行台账。
-- 当前工作树存在未提交的界面样式调整与待执行计划 [1796613685_unified-notifications-and-jobs-ui.md](1796613685_unified-notifications-and-jobs-ui.md)；实施各 PR 时须基于干净提交基线分立 worktree 推进，避免混入无关改动。
+全部 12 项规划任务（`PR-01` / `PR-02A` / `PR-05` 提前随 `2f94d4a18` 落地，其余 `PR-02B` 至 `PR-11` 顺序完成）均已在本地 `dev` 分支落地并完成端到端自动化与实机验证：
+
+- **已交付提交链**：
+  - `2f94d4a18`：通知中心 + 后台任务纯 Keyset 游标化、筛选图标统一 `sliders-horizontal`（`PR-01` / `PR-02A` / `PR-05`）
+  - `8f94488d5`：`PR-02B` 共享筛选基元（容器内 `FilterCombobox`、纯图标 `FilterTrigger`）与虚拟预加载范围修复
+  - `9eb768c67`：`PR-03` 22 个管理端筛选工具栏统一迁移
+  - `a7b9ef209`：`PR-04` 无前缀下拉、侧栏、弹窗与工作台组合框迁移
+  - `f68f261b4`：`PR-06` 59 处客户端切片与既有游标列表迁入虚拟无限滚动
+  - `bd58b6ee3`：`PR-07A` 身份、工作区与审计域纯游标化 + 索引（`bo0536`）+ SDK/CLI
+  - `48c6e0dbe`：`PR-07B` 任务、数据管理、反馈、绩效与预标注域纯游标化 + 索引（`bo0537`）+ SDK/CLI
+  - `9d51728b1`：`PR-08` 数据集、目录源、副本与质量域纯游标化 + 索引（`bo0538`）+ SDK/CLI
+  - `7cc53886e`：`PR-09` 存储位置、绑定、迁移、原件回收与站点代理域纯游标化 + 索引（`bo0539`）+ SDK/CLI
+  - `fba79e107`：`PR-10` 训练、模型、配方、研究、策略、主动学习、样本评估、模型目录与点云质检域纯游标化 + 索引（`bo0540`）+ SDK/CLI/TUI
+  - `PR-11`（本提交）：删除遗留分页代码与 `yoao.models.Page`、建立前后端防回归守卫、收口 `AGENT_GUIDE.md` 与 `CHANGELOG.md`
+- **关键性能与契约结果**：
+  - `apps/api/openapi.snapshot.json` 全量列表接口 `0` 处残留 `offset`/`page`/`page_size`/`pages` 分页参数或响应字段，并由 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 永久锁定。
+  - 各域大表（20k–50k 行）深页 `EXPLAIN (ANALYZE, BUFFERS)` 均命中复合/部分索引，核心 SQL 查询耗时 `0.037ms – 0.221ms`、完整 `SECURITY DEFINER` 存储过程稳态耗时 `0.882ms – 5.232ms`（均远低于 `<= 15ms` 门禁）。
+  - 前端全站通过 `check-no-legacy-pagination.mjs`、`check-filter-ownership.mjs`、`check-async-state-antipatterns.mjs`（`LEGACY_ALLOWLIST` 归零）、`.size-limit.json` 与 `check-ui-sdk-routes.mjs`。
+- **遗留外部跟进项**：公共在线文档仓库 `YOAO-Labs/YOAO-Docs` 未在当前工作区本地克隆，需在该独立文档仓库中同步更新 `api/` 纯游标分页契约、`dev/reference/design-system.md` 与 `user-guide/` 筛选交互说明。

@@ -7,6 +7,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_int,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.services import task_access
 from app.db.models.point_cloud_quality import (
     PointCloudQualityEvaluation,
@@ -290,6 +300,48 @@ async def get_run(
     return _run_out(run)
 
 
+_ISSUE_ORDER = (
+    CursorSortField("severity_rank", "asc"),
+    CursorSortField("created_at", "desc"),
+    CursorSortField("id", "asc"),
+)
+_EVALUATION_ORDER = (
+    CursorSortField("created_at", "desc"),
+    CursorSortField("id", "asc"),
+)
+
+
+def _decode_issue_cursor(cursor: str):
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_ISSUE_ORDER)
+        sev = parse_cursor_int(decoded.values.get("severity_rank"))
+        if sev not in (0, 1, 2):
+            raise InvalidCursorError("invalid severity rank")
+        ts = parse_cursor_datetime(decoded.values.get("created_at"))
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("missing timezone")
+        row_id = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return sev, ts, row_id
+
+
+def _decode_evaluation_cursor(cursor: str):
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_EVALUATION_ORDER)
+        ts = parse_cursor_datetime(decoded.values.get("created_at"))
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("missing timezone")
+        row_id = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return ts, row_id
+
+
 @router.get(
     "/projects/{project_id}/point-cloud-quality/issues",
     response_model=PointCloudQualityIssuePage,
@@ -312,8 +364,10 @@ async def get_issues(
     scene_track_id: uuid.UUID | None = None,
     frame: int | None = Query(default=None, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=1000),
+    include_total: bool | None = Query(default=None),
 ):
+    after_issue = _decode_issue_cursor(cursor) if cursor is not None else None
     if code is not None and code not in POINT_CLOUD_QUALITY_RULE_CODES:
         raise HTTPException(status_code=422, detail="Unknown point cloud quality code")
     allowed_task_ids: set[uuid.UUID] | None = None
@@ -325,7 +379,7 @@ async def get_issues(
         allowed_task_ids = await task_access.visible_task_ids(
             db, project, current_user.id, all_task_ids, access=access
         )
-    rows, total = await list_issues(
+    rows, total, has_more = await list_issues(
         db,
         project_id=project.id,
         status=issue_status,
@@ -338,12 +392,29 @@ async def get_issues(
         frame=frame,
         allowed_task_ids=allowed_task_ids,
         limit=limit,
-        offset=offset,
+        after_severity_rank=after_issue[0] if after_issue else None,
+        after_created_at=after_issue[1] if after_issue else None,
+        after_id=after_issue[2] if after_issue else None,
+        include_total=should_include_total(cursor, include_total),
     )
     payload = [PointCloudQualityIssueOut.model_validate(row) for row in rows]
+    next_cursor = (
+        encode_cursor(
+            order=_ISSUE_ORDER,
+            values={
+                "severity_rank": rows[-1].severity_rank,
+                "created_at": rows[-1].created_at,
+            },
+            tie_id=rows[-1].id,
+        )
+        if has_more and rows
+        else None
+    )
     await db.commit()
     return PointCloudQualityIssuePage(
         items=payload,
+        next_cursor=next_cursor,
+        has_more=has_more,
         total=total,
     )
 
@@ -516,12 +587,33 @@ async def get_project_evaluations(
         require_project_capability(ProjectCapability.REVIEW_WRITE.value)
     ),
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=1000),
+    include_total: bool | None = Query(default=None),
 ):
-    rows, total = await list_evaluations(
-        db, project_id=project.id, limit=limit, offset=offset
+    after_eval = _decode_evaluation_cursor(cursor) if cursor is not None else None
+    rows, total, has_more = await list_evaluations(
+        db,
+        project_id=project.id,
+        limit=limit,
+        after_created_at=after_eval[0] if after_eval else None,
+        after_id=after_eval[1] if after_eval else None,
+        include_total=should_include_total(cursor, include_total),
     )
-    return PointCloudQualityEvaluationPage(items=rows, total=total)
+    next_cursor = (
+        encode_cursor(
+            order=_EVALUATION_ORDER,
+            values={"created_at": rows[-1].created_at},
+            tie_id=rows[-1].id,
+        )
+        if has_more and rows
+        else None
+    )
+    return PointCloudQualityEvaluationPage(
+        items=rows,
+        next_cursor=next_cursor,
+        has_more=has_more,
+        total=total,
+    )
 
 
 @router.get(

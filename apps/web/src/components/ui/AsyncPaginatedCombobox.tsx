@@ -46,12 +46,6 @@ export interface AsyncPaginatedComboboxProps {
   hasMore?: boolean;
   onLoadMore?: () => void;
   loadMoreLabel?: string;
-  page?: number;
-  pageCount?: number;
-  total?: number;
-  onPageChange?: (nextPage: number) => void;
-  previousPageLabel?: string;
-  nextPageLabel?: string;
   error?: string | null;
   onRetry?: () => void;
   className?: string;
@@ -82,12 +76,6 @@ export function AsyncPaginatedCombobox({
   hasMore = false,
   onLoadMore,
   loadMoreLabel = "加载更多",
-  page,
-  pageCount,
-  total,
-  onPageChange,
-  previousPageLabel = "上一页",
-  nextPageLabel = "下一页",
   error,
   onRetry,
   className,
@@ -136,9 +124,6 @@ export function AsyncPaginatedCombobox({
   const inputQuery = typingQuery !== null ? typingQuery : selectedLabel;
 
   const status = error ? "error" : loading || loadingMore ? "loading" : "idle";
-
-  const showPager =
-    onPageChange !== undefined && page !== undefined && pageCount !== undefined && pageCount > 1;
 
   return (
     <div className={cn("min-w-0", className)}>
@@ -283,31 +268,6 @@ export function AsyncPaginatedCombobox({
                 onClick={onLoadMore}
               >
                 {loadingMore ? "加载中…" : loadMoreLabel}
-              </Button>
-            </div>
-          )}
-          {showPager && (
-            <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5 text-xs text-muted-foreground">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={page <= 0 || loading}
-                onClick={() => onPageChange(Math.max(0, page - 1))}
-              >
-                {previousPageLabel}
-              </Button>
-              <span className="tabular-nums">
-                第 {page + 1} / {pageCount} 页{total != null ? ` · 共 ${total}` : ""}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={page + 1 >= pageCount || loading}
-                onClick={() => onPageChange(page + 1)}
-              >
-                {nextPageLabel}
               </Button>
             </div>
           )}

@@ -38,10 +38,10 @@ async def moved_candidate(
     run = await preflight(db, world)
     old = next(
         c
-        for c in (await changes.page(db, run, "not_seen", 20, 0))["items"]
+        for c in (await changes.page(db, run, "not_seen", 20))["items"]
         if c["relative_path"] == before_path
     )
-    choices = await revisions.move_candidates(db, run, old["path_digest"], 20, 0)
+    choices = await revisions.move_candidates(db, run, old["path_digest"], 20)
     new = next(c for c in choices["items"] if c["relative_path"] == after_path)
     return (
         world,
@@ -104,7 +104,7 @@ async def test_relocation_restores_same_task_and_labels_across_path_local_number
         assert head.dataset_item_id == item_id
         read = await httpx_client.get(content_url, headers=headers(annotator))
         assert read.status_code == 200 and read.content == world[1]
-        page = await changes.page(db, run, None, 20, 0)
+        page = await changes.page(db, run, None, 20)
         assert all(c["relocated_to_path"] == after for c in page["items"])
         assert page["counts"]["added"] == 1 and page["remaining_added_count"] == 0
         assert run.counts["ready_count"] == 0 and run.counts["registered_count"] == 1
@@ -130,7 +130,7 @@ async def test_relocation_restores_same_task_and_labels_across_path_local_number
         f"/api/v1/tasks/{task_id}/annotations", headers=headers(annotator)
     )
     assert labels.json()[0]["id"] == annotation_id
-    history = await revisions.history(db, source_id, None, 20, 0)
+    history = await revisions.history(db, source_id, None, 20)
     assert sum(r["acceptance_kind"] == "relocation" for r in history["items"]) == 2
 
 
@@ -141,14 +141,14 @@ async def test_multiple_same_sha_choices_require_explicit_choice_and_returning_p
     old = await register_entry(db, world[6].id, world[7].path_digest, world[2])
     (world[0] / "second.png").write_bytes(world[1])
     world, run, before, target, payload = await moved_candidate(db, world)
-    assert (await revisions.move_candidates(db, run, before["path_digest"], 1, 0))[
+    assert (await revisions.move_candidates(db, run, before["path_digest"], 1))[
         "total"
     ] == 2
     result = await accept_revision(
         db, run.id, target["path_digest"], payload, world[2], relocate=True
     )
     assert result["item_id"] == old["item_id"]
-    assert (await revisions.move_candidates(db, run, before["path_digest"], 20, 0))[
+    assert (await revisions.move_candidates(db, run, before["path_digest"], 20))[
         "total"
     ] == 0
     (world[0] / "图片 空格.png").write_bytes(world[1])
@@ -156,7 +156,7 @@ async def test_multiple_same_sha_choices_require_explicit_choice_and_returning_p
     run = await preflight(db, world)
     c = next(
         c
-        for c in (await changes.page(db, run, "added", 20, 0))["items"]
+        for c in (await changes.page(db, run, "added", 20))["items"]
         if c["relative_path"] == "图片 空格.png"
     )
     returned = await register_entry(db, world[6].id, c["path_digest"], world[2])
@@ -306,7 +306,7 @@ async def test_external_s3_relocation_keeps_exact_key_and_business_asset(
     job = await db.get(AsyncJob, run.async_job_id)
     fence = await registration.claim(db, run.id, job.celery_task_id, "content@test")
     await drain(db, run, job.celery_task_id, fence)
-    page = await changes.page(db, run, None, 20, 0)
+    page = await changes.page(db, run, None, 20)
     old = next(c for c in page["items"] if c["kind"] == "not_seen")
     target = next(c for c in page["items"] if c["kind"] == "added")
     payload = SourceRevisionAccept(

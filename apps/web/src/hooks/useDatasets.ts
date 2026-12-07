@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { datasetsApi, type DatasetCreatePayload, type DatasetUpdatePayload } from "../api/datasets";
 import {
@@ -65,23 +65,30 @@ export function useDatasetItem(id: string, itemId: string | undefined) {
     enabled: !!id && !!itemId && owner.enabled,
   });
 }
-export function useDatasetTrainingVersions(
-  id: string,
-  params: { limit: number; offset: number },
-  enabled: boolean,
-) {
+export function useDatasetTrainingVersions(id: string, limit: number, enabled: boolean) {
   const owner = useDatasetOwner();
-  return useQuery({
-    queryKey: ["dataset-training-versions", id, params, ...owner.key],
-    queryFn: async ({ signal }) => {
+  return useInfiniteQuery({
+    queryKey: ["dataset-training-versions", id, limit, ...owner.key],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const value = await datasetsApi.trainingVersions(id, params, { signal });
+      const value = await datasetsApi.trainingVersions(
+        id,
+        { limit, cursor: pageParam },
+        { signal },
+      );
       owner.assert(signal);
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!id && enabled && owner.enabled,
     refetchInterval: (q) =>
-      q.state.data?.items.some((v) => ["pending", "running"].includes(v.status)) ? 3000 : false,
+      q.state.data?.pages.some((page) =>
+        page.items.some((v) => ["pending", "running"].includes(v.status)),
+      )
+        ? 3000
+        : false,
   });
 }
 
@@ -92,7 +99,8 @@ export function useDatasets(params?: {
   has_scenes?: boolean;
   location_id?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string;
+  include_total?: boolean;
 }) {
   const owner = useDatasetOwner();
   const userId = useAuthStore((state) => state.user?.id ?? null);
@@ -105,6 +113,32 @@ export function useDatasets(params?: {
       owner.assert(signal);
       return value;
     },
+    enabled: Boolean(userId),
+  });
+}
+
+export function useInfiniteDatasets(params?: {
+  search?: string;
+  state?: DatasetLifecycleState;
+  data_type?: string;
+  has_scenes?: boolean;
+  location_id?: string;
+  limit?: number;
+}) {
+  const owner = useDatasetOwner();
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const tokenEpoch = useAuthStore((state) => state.token);
+  return useInfiniteQuery({
+    queryKey: ["datasets", "infinite", params, userId, tokenEpoch, owner.revision],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      owner.assert(signal);
+      const value = await datasetsApi.list({ ...params, cursor: pageParam }, { signal });
+      owner.assert(signal);
+      return value;
+    },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: Boolean(userId),
   });
 }
@@ -172,20 +206,27 @@ export function useUpdateDataset() {
 
 export function useDatasetItems(
   datasetId: string | undefined,
-  params?: DatasetItemListParams,
+  params?: Omit<DatasetItemListParams, "cursor">,
   enabled = true,
 ) {
   const owner = useDatasetOwner();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["dataset-items", datasetId, params, ...owner.key],
-    queryFn: async ({ signal }) => {
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const value = await datasetsApi.listItems(datasetId!, params, { signal });
+      const value = await datasetsApi.listItems(
+        datasetId!,
+        { ...params, cursor: pageParam },
+        { signal },
+      );
       owner.assert(signal);
       if (value.items.some((item) => item.dataset_id !== datasetId))
         throw new Error("样本归属已变化");
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!datasetId && owner.enabled && enabled,
   });
 }

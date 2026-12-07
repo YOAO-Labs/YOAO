@@ -414,8 +414,15 @@ async def test_indexed_pages_filters_and_frozen_preparation_are_bounded(
         "derive",
         lambda *args: pytest.fail("A fresh cache must not rescan frozen annotations"),
     )
+    first_page = await httpx_client.get(
+        path + "/samples?kind=negative&split=val&limit=3", headers=headers
+    )
+    assert first_page.status_code == 200, first_page.text
+    assert first_page.json()["has_more"] is True
     page = await httpx_client.get(
-        path + "/samples?kind=negative&split=val&limit=7&offset=3", headers=headers
+        path
+        + f"/samples?kind=negative&split=val&limit=7&cursor={first_page.json()['next_cursor']}&include_total=true",
+        headers=headers,
     )
     assert page.status_code == 200, page.text
     expected = sorted(
@@ -477,12 +484,24 @@ async def test_class_ranking_and_content_matching_filter_before_pagination(
     )
     assert validation.json()["items"][0]["name"] == "truck"
     assert validation.json()["split"] == "val"
+    member_rank_first = await httpx_client.get(
+        path + "/classes?order_by=images&limit=1", headers=headers
+    )
+    assert member_rank_first.json()["has_more"] is True
     member_rank = await httpx_client.get(
-        path + "/classes?order_by=images&limit=1&offset=1", headers=headers
+        path
+        + f"/classes?order_by=images&limit=1&cursor={member_rank_first.json()['next_cursor']}",
+        headers=headers,
     )
     assert member_rank.json()["items"][0]["name"] == "truck"
+    exact_first = await httpx_client.get(
+        path + f"/samples?content_sha256={sha('duplicate')}&limit=1",
+        headers=headers,
+    )
+    assert exact_first.status_code == 200 and exact_first.json()["has_more"] is True
     exact = await httpx_client.get(
-        path + f"/samples?content_sha256={sha('duplicate')}&limit=1&offset=1",
+        path
+        + f"/samples?content_sha256={sha('duplicate')}&limit=1&cursor={exact_first.json()['next_cursor']}&include_total=true",
         headers=headers,
     )
     assert exact.status_code == 200, exact.text
@@ -801,7 +820,13 @@ async def test_preview_respects_frozen_exif_dimensions_and_paginated_native_labe
     assert preview.headers["content-type"] == "image/png"
     with Image.open(io.BytesIO(preview.content)) as decoded:
         assert decoded.size == (16, 12)
-    detail = await httpx_client.get(path + "?limit=1&offset=1", headers=headers)
+    first_detail = await httpx_client.get(path + "?limit=1", headers=headers)
+    assert first_detail.status_code == 200 and first_detail.json()["has_more"] is True
+    detail = await httpx_client.get(
+        path
+        + f"?limit=1&cursor={first_detail.json()['next_cursor']}&include_total=true",
+        headers=headers,
+    )
     assert detail.status_code == 200, detail.text
     assert detail.json()["total"] == 2 and len(detail.json()["labels"]) == 1
     assert detail.json()["labels"][0] == {

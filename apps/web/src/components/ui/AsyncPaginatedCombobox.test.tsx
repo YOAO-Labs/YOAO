@@ -36,11 +36,10 @@ describe("AsyncPaginatedCombobox", () => {
     expect(onValueChange).toHaveBeenCalledWith(null);
   });
 
-  it("supports server search, load-more, and page footer controls inside the popup", async () => {
+  it("supports server search and cursor load-more inside the popup", async () => {
     const user = userEvent.setup();
     const onSearchChange = vi.fn();
     const onLoadMore = vi.fn();
-    const onPageChange = vi.fn();
 
     render(
       <AsyncPaginatedCombobox
@@ -52,10 +51,6 @@ describe("AsyncPaginatedCombobox", () => {
         hasMore
         onLoadMore={onLoadMore}
         loadMoreLabel="加载更多站点"
-        page={0}
-        pageCount={3}
-        total={45}
-        onPageChange={onPageChange}
         options={[{ value: "s1", label: "北京站点" }]}
       />,
     );
@@ -66,8 +61,5 @@ describe("AsyncPaginatedCombobox", () => {
 
     await user.click(screen.getByRole("button", { name: "加载更多站点" }));
     expect(onLoadMore).toHaveBeenCalledOnce();
-
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(onPageChange).toHaveBeenCalledWith(1);
   });
 });

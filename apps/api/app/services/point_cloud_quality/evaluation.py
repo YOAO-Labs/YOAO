@@ -394,17 +394,28 @@ async def create_evaluation(
 
 
 async def list_evaluations(
-    db: AsyncSession, *, project_id: uuid.UUID, limit: int, offset: int
-) -> tuple[list[PointCloudQualityEvaluation], int]:
-    data = await spatial_quality_data(
-        db,
-        "list_point_evaluations",
-        project_id=project_id,
-        limit=limit,
-        offset=offset,
-    )
-    return quality_rows(PointCloudQualityEvaluation, data.get("rows")), int(
-        data.get("total", 0)
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    limit: int,
+    after_created_at: datetime | None = None,
+    after_id: uuid.UUID | None = None,
+    include_total: bool = True,
+) -> tuple[list[PointCloudQualityEvaluation], int | None, bool]:
+    values: dict[str, object] = {
+        "project_id": project_id,
+        "limit": limit,
+        "include_total": include_total,
+    }
+    if after_created_at is not None and after_id is not None:
+        values["after_created_at"] = after_created_at.isoformat()
+        values["after_id"] = after_id
+    data = await spatial_quality_data(db, "list_point_evaluations", **values)
+    total = data.get("total")
+    return (
+        quality_rows(PointCloudQualityEvaluation, data.get("rows")),
+        int(total) if total is not None else None,
+        bool(data.get("has_more", False)),
     )
 
 

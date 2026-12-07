@@ -80,7 +80,7 @@ async def test_revalidation_restores_original_task_and_preserves_labels(
         assert replay.status_code == 200 and replay.json() == result
         read = await httpx_client.get(content_url, headers=headers(annotator))
         assert read.status_code == 200 and read.content == world[1]
-        page = await changes.page(db, run, "changed", 20, 0)
+        page = await changes.page(db, run, "changed", 20)
         assert (
             page["items"][0]["accepted_item_id"] == item_id
             and not page["items"][0]["can_revalidate"]
@@ -99,7 +99,7 @@ async def test_revalidation_restores_original_task_and_preserves_labels(
     assert annotations.json()[0]["id"] == annotation.json()["id"]
     world = await rescan(db, world)
     next_run = await preflight(db, world)
-    assert (await changes.page(db, next_run, None, 20, 0))["counts"]["unchanged"] == 1
+    assert (await changes.page(db, next_run, None, 20))["counts"]["unchanged"] == 1
     world, new_run, change, payload = await candidate(db, world, "blue")
     new = await accept_revision(
         db, new_run.id, change["path_digest"], payload, world[2]
@@ -239,7 +239,7 @@ async def test_external_same_sha_receipts_keep_original_identity(db_session, s3_
     job = await db.get(AsyncJob, run.async_job_id)
     fence = await registration.claim(db, run.id, job.celery_task_id, "content@test")
     await drain(db, run, job.celery_task_id, fence)
-    c = (await changes.page(db, run, "changed", 20, 0))["items"][0]
+    c = (await changes.page(db, run, "changed", 20))["items"][0]
     assert c["can_revalidate"] and c["reason"] == "observation_changed"
     result = await accept_revision(
         db,
@@ -263,7 +263,7 @@ async def test_external_same_sha_receipts_keep_original_identity(db_session, s3_
         if op == "get" and args.get("IfMatch") != '"aap-intentionally-invalid-etag"'
     ]
     assert gets and all(args.get("VersionId") == "v2" for args in gets)
-    history = await revisions.history(db, source.id, c["path_digest"], 20, 0)
+    history = await revisions.history(db, source.id, c["path_digest"], 20)
     assert history["items"][0]["acceptance_kind"] == "observation_revalidation"
 
 
@@ -293,7 +293,7 @@ async def test_sftp_same_bytes_new_mtime_can_be_explicitly_revalidated(
     job = await db.get(AsyncJob, run.async_job_id)
     fence = await registration.claim(db, run.id, job.celery_task_id, "content@test")
     await drain(db, run, job.celery_task_id, fence)
-    c = (await changes.page(db, run, "changed", 20, 0))["items"][0]
+    c = (await changes.page(db, run, "changed", 20))["items"][0]
     result = await accept_revision(
         db,
         run.id,

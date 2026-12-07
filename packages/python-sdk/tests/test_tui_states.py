@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from textual.widgets import Button, DataTable, Input, Static, TabbedContent
 
-from yoao.models import Dataset, JobPage, Page
+from yoao.models import Dataset, DatasetPage, JobPage
 from yoao.tui.app import TuiApp, ExportConfigModal, ProjectDetailScreen
 
 from .conftest import BASE
@@ -129,13 +129,19 @@ async def test_filters_debounce_and_dataset_pagination_reset_offset():
 
     def datasets(**kwargs):
         dataset_calls.append(kwargs)
+        cursor = kwargs.get("cursor")
         item = Dataset(
             id=uuid4(),
-            display_id=f"D-{kwargs['offset']}",
+            display_id=f"D-{cursor or 'p0'}",
             name="page",
             data_type="image",
         )
-        return Page[Dataset](items=[item], total=120, limit=50, offset=kwargs["offset"])
+        return DatasetPage(
+            items=[item],
+            next_cursor="cur-p1" if cursor is None else None,
+            has_more=cursor is None,
+            total=120 if cursor is None else None,
+        )
 
     client.projects.list = projects
     client.datasets.list = datasets
@@ -153,18 +159,20 @@ async def test_filters_debounce_and_dataset_pagination_reset_offset():
 
         app.query_one("#tabs", TabbedContent).active = "tab-datasets"
         await _settle(app, pilot)
-        assert dataset_calls[-1]["offset"] == 0
+        assert dataset_calls[-1]["cursor"] is None
         assert app.query_one("#datasets-prev", Button).disabled
         assert not app.query_one("#datasets-next", Button).disabled
         await pilot.press("n")
         await _settle(app, pilot)
-        assert dataset_calls[-1]["offset"] == 50
+        assert dataset_calls[-1]["cursor"] == "cur-p1"
 
         app.query_one("#datasets-search", Input).value = "reset"
         await pilot.pause(0.4)
         await _settle(app, pilot)
-        assert dataset_calls[-1]["offset"] == 0
-        assert "1–50" in str(app.query_one("#datasets-page", Static).render())
+        assert dataset_calls[-1]["cursor"] is None
+        assert "第 1–1 条 / 120" in str(
+            app.query_one("#datasets-page", Static).render()
+        )
 
 
 async def test_project_panes_report_errors_independently_and_scope_jobs():

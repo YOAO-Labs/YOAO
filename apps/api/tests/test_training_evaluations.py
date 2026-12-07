@@ -111,7 +111,7 @@ def test_segmentation_evaluation_keeps_box_mask_identity_and_rejects_detection_o
     d["semantics"] = {
         key: SEMANTICS for key in ("metrics/mAP50-95(B)", "metrics/mAP50-95(M)")
     }
-    result = parse_evaluation(report, run, attempt, metrics, weights, 0, 50)
+    result = parse_evaluation(report, run, attempt, metrics, weights, 50)
     assert result["identity_status"] == "verified"
     assert result["summary"] == {"metrics/mAP50-95(B)": 0.8, "metrics/mAP50-95(M)": 0.6}
     assert result["per_class"][0]["metrics"] == {"mAP50-95(B)": 0.8, "mAP50-95(M)": 0.6}
@@ -124,24 +124,24 @@ def test_segmentation_evaluation_keeps_box_mask_identity_and_rejects_detection_o
         else:
             changed["summary"]["metrics/mAP50-95(M)"] = 1.4
         with pytest.raises(ValueError):
-            parse_evaluation(changed, run, attempt, metrics, weights, 0, 50)
+            parse_evaluation(changed, run, attempt, metrics, weights, 50)
 
 
 def test_candidate_sha_and_provenance_do_not_prevent_compatible_comparison():
     report, run, attempt, metrics, weights = evidence()
-    first = parse_evaluation(report, run, attempt, metrics, weights, 0, 1)
+    first = parse_evaluation(report, run, attempt, metrics, weights, 1)
     assert first["summary"] == {"metrics/mAP50-95": 0, "metrics/recall": None}
     assert first["per_class"][0]["index"] == 1
     assert first["descriptor"].candidate.best_epoch is None
     weights = {"sha256": "f" * 64}
     report["comparison"]["candidate"]["weights_sha256"] = weights["sha256"]
     run.id, attempt.id = uuid.uuid4(), uuid.uuid4()
-    second = parse_evaluation(report, run, attempt, metrics, weights, 1, 1)
+    second = parse_evaluation(report, run, attempt, metrics, weights, 1, after_index=1)
     assert second["compatibility_digest"] == first["compatibility_digest"]
     assert second["per_class"] == []
     report["comparison"]["evaluator"]["options"]["conf"] = 0.002
     assert (
-        parse_evaluation(report, run, attempt, metrics, weights, 0, 50)[
+        parse_evaluation(report, run, attempt, metrics, weights, 50)[
             "compatibility_digest"
         ]
         != first["compatibility_digest"]
@@ -151,14 +151,14 @@ def test_candidate_sha_and_provenance_do_not_prevent_compatible_comparison():
 def test_legacy_is_displayable_without_inferred_evidence():
     report, *args = evidence()
     del report["comparison"]
-    result = parse_evaluation(report, *args, 0, 50)
+    result = parse_evaluation(report, *args, 50)
     assert (
         result["identity_status"] == "unknown"
         and result["compatibility_digest"] is None
     )
     assert result["reasons"] and result["summary"]["metrics/mAP50-95"] == 0
     report["comparison_unavailable_reason"] = "evaluator_not_recorded"
-    unqualified = parse_evaluation(report, *args, 0, 50)
+    unqualified = parse_evaluation(report, *args, 50)
     assert unqualified["compatibility_digest"] is None
     assert unqualified["summary"]["metrics/mAP50-95"] == 0
     assert "backend" in unqualified["reasons"][0]
@@ -181,7 +181,7 @@ def test_conflicts_and_invalid_metrics_fail_closed(mutation):
     report, *args = evidence()
     mutation(report)
     with pytest.raises(ValueError):
-        parse_evaluation(report, *args, 0, 50)
+        parse_evaluation(report, *args, 50)
 
 
 def test_cache_rechecks_storage_and_attempt_metadata(monkeypatch):
@@ -413,7 +413,7 @@ async def test_report_read_serializes_run_deletion(test_engine, monkeypatch, mis
         async with maker() as db:
             try:
                 return await get_evaluation(
-                    run.id, attempt.id, 0, 50, project, owner, db
+                    run.id, attempt.id, None, 50, True, project, owner, db
                 )
             except HTTPException as error:
                 return error
@@ -477,5 +477,5 @@ def test_segmentation_without_comparison_keeps_canonical_task():
     report["evaluation"]["task"] = "instance-segmentation"
     report["summary"] = {"metrics/mAP50-95(M)": 0.4}
     report["per_class"] = []
-    parsed = parse_evaluation(report, run, attempt, metrics, weights, 0, 100)
+    parsed = parse_evaluation(report, run, attempt, metrics, weights, 100)
     assert TrainingEvaluationOut.model_validate(parsed).task == "segment"

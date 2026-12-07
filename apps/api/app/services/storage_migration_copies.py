@@ -17,6 +17,18 @@ from sqlalchemy.exc import IntegrityError
 from app.modules.jobs.lifecycle import JobsLifecycleManager
 
 from app.db.models.storage_migration_copy import BASELINE_LIMIT
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    CursorSortField,
+    InvalidCursorError,
+    decode_created_uuid_cursor,
+    decode_cursor_raw,
+    encode_created_cursor,
+    encode_cursor,
+    parse_cursor_str,
+    parse_cursor_uuid,
+    slice_cursor_page,
+)
 from app.schemas.storage_migration_copy import (
     StorageMigrationCopyGenerationSummary,
     StorageMigrationCopyItem,
@@ -207,30 +219,91 @@ async def view(db, copy_id, actor, *, api_key_id=None):
     return value
 
 
-async def history(db, actor, *, api_key_id=None, limit=20, offset=0):
+_COPY_TARGET_ORDER = (CursorSortField("name", "asc"),)
+_FAILED_OBJECT_ORDER = (CursorSortField("object_id", "asc"),)
+
+
+async def history(
+    db, actor, *, api_key_id=None, limit=20, cursor=None, include_total=None
+):
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        after_created_at, after_id = decode_created_uuid_cursor(cursor)
+    want_total = (cursor is None) if include_total is None else include_total
     actor, proof = await authority(db, actor, api_key_id)
-    total, rows = await data.history(db, limit, offset)
-    values = [await item(db, row) for row in rows]
+    total, raw_rows = await data.history(
+        db,
+        limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+        include_total=want_total,
+    )
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row.created_at, row.id, order=CREATED_ID_DESC_ORDER
+        ),
+    )
+    values = [await item(db, row) for row in sliced.items]
     if (await authority(db, actor, api_key_id))[1] != proof:
         reject("copy_authority_changed", 403)
     return StorageMigrationCopyHistory(
-        items=values, total=total, limit=limit, offset=offset
+        items=values,
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
+        total=total,
     )
 
 
 async def candidates(
-    db, inventory_job_id, actor, *, api_key_id=None, limit=20, offset=0
+    db,
+    inventory_job_id,
+    actor,
+    *,
+    api_key_id=None,
+    limit=20,
+    cursor=None,
+    include_total=None,
 ):
+    after_name = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_COPY_TARGET_ORDER)
+            after_name = parse_cursor_str(decoded.values.get("name"), field_name="name")
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+    want_total = (cursor is None) if include_total is None else include_total
     await authority(db, actor, api_key_id)
     report = await inventories.by_job(db, inventory_job_id)
     if report is None or report.report_sha256 is None:
         reject("copy_source_report_unavailable")
-    total, rows = await data.candidates(db, limit, offset)
+    total, raw_rows = await data.candidates(
+        db,
+        limit,
+        after_name=after_name,
+        after_id=after_id,
+        include_total=want_total,
+    )
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_COPY_TARGET_ORDER,
+            values={"name": row["name"]},
+            tie_id=row["location_id"],
+        ),
+    )
     return {
-        "items": rows,
+        "items": sliced.items,
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
         "total": total,
-        "limit": limit,
-        "offset": offset,
     }
 
 
@@ -753,15 +826,42 @@ async def redispatch(db, copy_id, actor, *, api_key_id=None):
     return row, job
 
 
-async def failed_objects(db, copy_id, actor, *, api_key_id=None, limit=20, offset=0):
+async def failed_objects(
+    db, copy_id, actor, *, api_key_id=None, limit=20, cursor=None, include_total=None
+):
+    after_object_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_FAILED_OBJECT_ORDER)
+            after_object_id = parse_cursor_str(decoded.tie_id, field_name="object_id")
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+    want_total = (cursor is None) if include_total is None else include_total
     await authority(db, actor, api_key_id)
     await owner(db, copy_id)
-    total, rows = await data.failed_objects(db, copy_id, limit, offset)
+    total, raw_rows = await data.failed_objects(
+        db,
+        copy_id,
+        limit,
+        after_object_id=after_object_id,
+        include_total=want_total,
+    )
+    sliced = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_FAILED_OBJECT_ORDER,
+            values={},
+            tie_id=row["object_id"],
+        ),
+    )
     return {
-        "items": rows,
+        "items": sliced.items,
+        "next_cursor": sliced.next_cursor,
+        "has_more": sliced.has_more,
         "total": total,
-        "limit": limit,
-        "offset": offset,
     }
 
 

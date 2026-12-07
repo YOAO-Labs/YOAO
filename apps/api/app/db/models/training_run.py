@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
     text,
 )
@@ -40,6 +41,19 @@ class TrainingRun(Base):
             ),
         ),
         Index("ix_training_run_project_created", "project_id", "created_at"),
+        Index("ix_training_runs_created_id_desc", desc("created_at"), desc("id")),
+        Index(
+            "ix_training_runs_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_training_runs_status_created_id_desc",
+            "status",
+            desc("created_at"),
+            desc("id"),
+        ),
         Index(
             "ix_lineage_training_runs_initialization_model_id",
             "initialization_model_id",

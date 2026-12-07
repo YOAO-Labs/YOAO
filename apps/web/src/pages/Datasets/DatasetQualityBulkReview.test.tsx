@@ -20,9 +20,36 @@ vi.mock("@/hooks/useDatasets", () => ({
 vi.mock("@/hooks/useDatasetQualityReview", () => ({
   reviewBatchActive: (batch?: ReviewBatch) =>
     !!batch && ["pending", "running"].includes(batch.status),
-  useReviewBatches: () => ({ data: { items: [], total: 0 } }),
+  useReviewBatches: () => ({
+    data: {
+      pages: [{ items: [], next_cursor: null, has_more: false, total: 0 }],
+      pageParams: [undefined],
+    },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
+  }),
   useReviewBatch: () => ({ data: mock.batch }),
-  useReviewMembers: () => ({ data: { items: mock.members, total: mock.members.length } }),
+  useReviewMembers: () => ({
+    data: {
+      pages: [
+        {
+          items: mock.members,
+          next_cursor: null,
+          has_more: false,
+          total: mock.members.length,
+        },
+      ],
+      pageParams: [undefined],
+    },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
+  }),
 }));
 vi.mock("@/components/jobs/AsyncJobDetailModal", () => ({ AsyncJobDetailModal: () => null }));
 const preview: ReviewBatch = {

@@ -39,7 +39,8 @@ _DUPLICATE = text(
     "SELECT yoao_learning_v1.selection_trigger_duplicate(:policy, :revision, :trigger, :digests)"
 )
 _TRIGGER_HISTORY = text(
-    "SELECT * FROM yoao_learning_v1.selection_trigger_history(:project, :task, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_trigger_history_cursor("
+    ":project, :task, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _TRIGGER_COUNT = text(
     "SELECT yoao_learning_v1.selection_trigger_count(:project, :task)"
@@ -62,7 +63,8 @@ _STUDY = text(
     "SELECT * FROM yoao_learning_v1.selection_study(:project, :study, :request, :lock)"
 )
 _STUDIES = text(
-    "SELECT * FROM yoao_learning_v1.selection_studies(:project, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_studies_cursor("
+    ":project, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _STUDY_COUNT = text("SELECT yoao_learning_v1.selection_study_count(:project)")
 _DUE_STUDIES = text("SELECT * FROM yoao_learning_v1.selection_due_studies()")
@@ -86,7 +88,8 @@ _RECIPE = text(
     "SELECT * FROM yoao_learning_v1.selection_recipe(:project, :recipe, :lock)"
 )
 _RECIPES = text(
-    "SELECT * FROM yoao_learning_v1.selection_recipes(:project, :archived, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_recipes_cursor("
+    ":project, :archived, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _RECIPE_COUNT = text(
     "SELECT yoao_learning_v1.selection_recipe_count(:project, :archived)"
@@ -98,7 +101,8 @@ _REVISION_REQUEST = text(
     "SELECT * FROM yoao_learning_v1.selection_recipe_request(:project, :request)"
 )
 _REVISIONS = text(
-    "SELECT * FROM yoao_learning_v1.selection_recipe_revisions(:recipe, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_recipe_revisions_cursor("
+    ":recipe, :limit, CAST(:after_ordinal AS integer))"
 )
 _REVISION_COUNT = text(
     "SELECT yoao_learning_v1.selection_recipe_revision_count(:recipe)"
@@ -259,9 +263,17 @@ async def duplicate_trigger(db, policy, trigger, digests):
     )
 
 
-async def triggers_page(db, project_id, task, limit, offset):
+async def triggers_page(
+    db, project_id, task, limit, after_created_at=None, after_id=None
+):
     return await _many(
-        db, _TRIGGER_HISTORY, project=project_id, task=task, limit=limit, offset=offset
+        db,
+        _TRIGGER_HISTORY,
+        project=project_id,
+        task=task,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
 
 
@@ -326,8 +338,15 @@ async def study_request(db, project_id, request_id):
     )
 
 
-async def studies_page(db, project_id, limit, offset):
-    return await _many(db, _STUDIES, project=project_id, limit=limit, offset=offset)
+async def studies_page(db, project_id, limit, after_created_at=None, after_id=None):
+    return await _many(
+        db,
+        _STUDIES,
+        project=project_id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+    )
 
 
 async def study_count(db, project_id):
@@ -400,9 +419,17 @@ async def get_recipe(db, project_id, recipe_id, *, lock=False):
     return await _one(db, _RECIPE, project=project_id, recipe=recipe_id, lock=lock)
 
 
-async def recipes_page(db, project_id, archived, limit, offset):
+async def recipes_page(
+    db, project_id, archived, limit, after_created_at=None, after_id=None
+):
     return await _many(
-        db, _RECIPES, project=project_id, archived=archived, limit=limit, offset=offset
+        db,
+        _RECIPES,
+        project=project_id,
+        archived=archived,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
 
 
@@ -418,8 +445,10 @@ async def revision_request(db, project_id, request_id):
     return await _one(db, _REVISION_REQUEST, project=project_id, request=request_id)
 
 
-async def revisions_page(db, recipe_id, limit, offset):
-    return await _many(db, _REVISIONS, recipe=recipe_id, limit=limit, offset=offset)
+async def revisions_page(db, recipe_id, limit, after_ordinal=None):
+    return await _many(
+        db, _REVISIONS, recipe=recipe_id, limit=limit, after_ordinal=after_ordinal
+    )
 
 
 async def revision_count(db, recipe_id):

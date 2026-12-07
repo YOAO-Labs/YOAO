@@ -64,6 +64,23 @@ class DatasetSource(Base):
             "COALESCE(jsonb_typeof(external_protection) = 'object', false))",
             name="ck_dataset_source_external_protection",
         ),
+        Index(
+            "ix_dataset_sources_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_dataset_sources_dataset_created_id_desc",
+            "dataset_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_dataset_sources_location_created_id_desc",
+            "location_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
 
@@ -133,6 +150,20 @@ class DatasetScanRun(Base):
             "source_id",
             unique=True,
             postgresql_where=text("status IN ('pending','running')"),
+        ),
+        Index(
+            "ix_dataset_scan_runs_source_created_id_desc",
+            "source_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_dataset_scan_runs_source_complete_completed_created_id_desc",
+            "source_id",
+            text("completed_at DESC"),
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("complete = true"),
         ),
     )
 
@@ -360,6 +391,12 @@ class DatasetSourceRevision(Base):
             "ownership_mode IN ('reference','managed_copy')",
             name="ck_source_revision_ownership",
         ),
+        Index(
+            "ix_dataset_source_revisions_source_digest_rev_desc",
+            "source_id",
+            "path_digest",
+            text("revision_number DESC"),
+        ),
     )
 
 
@@ -470,6 +507,13 @@ class DatasetSourceChange(Base):
             name="ck_dataset_source_change_kind",
         ),
         Index("ix_dataset_source_change_page", "run_id", "kind", "path_digest"),
+        Index(
+            "ix_dataset_source_changes_relocation_candidates",
+            "run_id",
+            "candidate_sha256",
+            "path_digest",
+            postgresql_where=text("kind = 'added' AND candidate_sha256 IS NOT NULL"),
+        ),
     )
 
 

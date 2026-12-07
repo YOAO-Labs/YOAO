@@ -87,19 +87,19 @@ beforeEach(() => {
   api.locations.mockResolvedValue({ items: [], total: 0 });
   api.scans.mockImplementation(async (_id, _signal, options) =>
     options?.complete
-      ? { items: [complete], total: 1 }
+      ? { items: [complete], next_cursor: null, has_more: false, total: 1 }
       : options?.active_only
-        ? { items: [], total: 0 }
-        : options?.offset
-          ? { items: [complete], total: 21 }
-          : { items: [failed], total: 21 },
+        ? { items: [], next_cursor: null, has_more: false, total: 0 }
+        : options?.cursor
+          ? { items: [complete], next_cursor: null, has_more: false, total: null }
+          : { items: [failed], next_cursor: "cur-scan-2", has_more: true, total: 21 },
   );
   api.scan.mockResolvedValue(complete);
-  api.entries.mockResolvedValue({ items: [], total: 0 });
+  api.entries.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
   api.registration.mockResolvedValue(null);
   api.activeRegistration.mockResolvedValue(null);
 });
-it("keeps last complete independent of newer failures and paginates retained history", async () => {
+it("keeps last complete independent of newer failures and loads retained history via cursor", async () => {
   mount();
   const history = await screen.findByLabelText("扫描历史");
   expect(history).not.toHaveAttribute("open");
@@ -107,11 +107,13 @@ it("keeps last complete independent of newer failures and paginates retained his
   expect(history).toHaveAttribute("open");
   fireEvent.click(await screen.findByRole("button", { name: "查看最近完整扫描" }));
   expect(await screen.findByTestId("registration")).toHaveTextContent("complete/true");
-  fireEvent.click(screen.getByRole("button", { name: "下一页扫描" }));
+  fireEvent.click(screen.getByRole("button", { name: "加载更多扫描" }));
   await waitFor(() =>
-    expect(api.scans).toHaveBeenCalledWith("source", expect.any(AbortSignal), { offset: 20 }),
+    expect(api.scans).toHaveBeenCalledWith("source", expect.any(AbortSignal), {
+      cursor: "cur-scan-2",
+    }),
   );
-  expect(await screen.findByText(/第 2 页 · 共 21 次/)).toBeInTheDocument();
+  expect(await screen.findByText(/已加载 2 \/ 共 21 条/)).toBeInTheDocument();
   expect(screen.getByTestId("registration")).toHaveTextContent("complete/true");
 });
 it("opens a linked source beyond the first200 list rows and its exact historical scan", async () => {

@@ -1,14 +1,24 @@
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { DatasetSourceOut, SourceRulesImpact } from "@/api/generated/types.gen";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 const labels = {
   within_scope: "仍在扫描范围",
   leaving_scope: "将移出扫描范围",
   entering_scope: "将重新纳入范围",
   outside_scope: "仍在扫描范围外",
 };
+interface ImpactState {
+  meta: SourceRulesImpact;
+  items: SourceRulesImpact["items"];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total: number | null;
+}
 export function DirectorySourceRules({
   source,
   act,
@@ -22,20 +32,24 @@ export function DirectorySourceRules({
   const [exclude, setExclude] = useState(
     source.exclude_globs?.length ? [...source.exclude_globs] : [""],
   );
-  const [impact, setImpact] = useState<SourceRulesImpact | null>(null);
-  const [offset, setOffset] = useState(0);
+  const [impact, setImpact] = useState<ImpactState | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const rules = {
-    expected_revision: source.config_revision,
-    recursive,
-    include_globs: include.filter((value) => value.length > 0),
-    exclude_globs: exclude.filter((value) => value.length > 0),
-  };
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const rules = useMemo(
+    () => ({
+      expected_revision: source.config_revision,
+      recursive,
+      include_globs: include.filter((value) => value.length > 0),
+      exclude_globs: exclude.filter((value) => value.length > 0),
+    }),
+    [exclude, include, recursive, source.config_revision],
+  );
   const reset = () => {
     setImpact(null);
-    setOffset(0);
     setReviewed(false);
+    setLoadMoreError(false);
   };
   const run = async (work: (current: () => boolean) => Promise<unknown>) => {
     const current = capture();
@@ -46,15 +60,75 @@ export function DirectorySourceRules({
       if (current()) setBusy(false);
     }
   };
-  const preview = (page: number) =>
+  const preview = () =>
     void run(async (current) => {
-      const result = await api.previewRules(source.id, rules, page);
+      const result = await api.previewRules(source.id, rules);
       if (current()) {
-        setImpact(result);
-        setOffset(page);
+        setImpact({
+          meta: result,
+          items: result.items,
+          nextCursor: result.next_cursor ?? null,
+          hasMore: Boolean(result.has_more && result.next_cursor),
+          total: result.total ?? null,
+        });
         setReviewed(false);
+        setLoadMoreError(false);
       }
     });
+  const loadMore = useCallback(async () => {
+    if (!impact?.hasMore || !impact.nextCursor || busy || loadingMore) return;
+    const current = capture();
+    const cursor = impact.nextCursor;
+    const expectedProof = impact.meta.proof;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const result = await api.previewRules(source.id, rules, { cursor });
+      if (!current()) return;
+      if (result.proof !== expectedProof) {
+        setImpact({
+          meta: result,
+          items: result.items,
+          nextCursor: result.next_cursor ?? null,
+          hasMore: Boolean(result.has_more && result.next_cursor),
+          total: result.total ?? null,
+        });
+        setReviewed(false);
+      } else {
+        setImpact((prev) => {
+          if (!prev || prev.meta.proof !== expectedProof) return prev;
+          const seen = new Set(prev.items.map((item) => item.path_digest));
+          const merged = [
+            ...prev.items,
+            ...result.items.filter((item) => !seen.has(item.path_digest)),
+          ];
+          return {
+            meta: prev.meta,
+            items: merged,
+            nextCursor: result.next_cursor ?? null,
+            hasMore: Boolean(result.has_more && result.next_cursor),
+            total: prev.total ?? result.total ?? null,
+          };
+        });
+      }
+    } catch {
+      if (current()) setLoadMoreError(true);
+    } finally {
+      if (current()) setLoadingMore(false);
+    }
+  }, [impact, busy, loadingMore, capture, source.id, rules]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: impact?.items.length ?? 0,
+    estimateSize: 36,
+    hasNextPage: Boolean(impact?.hasMore),
+    isFetchingNextPage: loadingMore,
+    isFetchNextPageError: loadMoreError,
+    fetchNextPage: loadMore,
+    resetKey: impact?.meta.proof ?? "",
+    scrollElementRef: scrollRef,
+    enabled: Boolean(impact && !busy),
+  });
   if (source.unregistered_at) return null;
   return (
     <section aria-label="扫描规则变更" className="mt-3">
@@ -93,49 +167,54 @@ export function DirectorySourceRules({
           }}
           busy={busy}
         />
-        <Button size="sm" disabled={busy || !rules.include_globs.length} onClick={() => preview(0)}>
+        <Button size="sm" disabled={busy || !rules.include_globs.length} onClick={preview}>
           预览规则影响
         </Button>
       </div>
       {impact && (
         <div role="region" aria-label="扫描规则影响预览" className="mt-2">
           <p>
-            仅评估已接纳路径 {impact.total} 条；仍在范围 {impact.counts.within_scope ?? 0}，将移出{" "}
-            {impact.counts.leaving_scope ?? 0}，重新纳入 {impact.counts.entering_scope ?? 0}
-            ，仍在范围外 {impact.counts.outside_scope ?? 0}。活动尝试 {impact.active_attempt_count}
-            。
+            仅评估已接纳路径 {impact.total ?? impact.items.length} 条；仍在范围{" "}
+            {impact.meta.counts.within_scope ?? 0}，将移出 {impact.meta.counts.leaving_scope ?? 0}
+            ，重新纳入 {impact.meta.counts.entering_scope ?? 0}
+            ，仍在范围外 {impact.meta.counts.outside_scope ?? 0}。活动尝试{" "}
+            {impact.meta.active_attempt_count}。
           </p>
-          <table className="mt-1 w-full text-left">
-            <thead>
+          <VirtualTableViewport
+            items={impact.items}
+            getItemKey={(i) => i.path_digest}
+            columnCount={2}
+            estimateSize={36}
+            className="mt-1 max-h-72 overflow-x-auto"
+            tableClassName="w-full text-left"
+            scrollElementRef={scrollRef}
+            sentinelRef={sentinelRef}
+            onVisibleRangeChange={handleVisibleRange}
+            header={
               <tr>
                 <th>已接纳相对路径</th>
                 <th>规则影响</th>
               </tr>
-            </thead>
-            <tbody>
-              {impact.items.map((i) => (
-                <tr key={i.path_digest}>
-                  <td className="break-all py-1">{i.relative_path}</td>
-                  <td>{labels[i.impact]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={busy || offset === 0} onClick={() => preview(offset - 20)}>
-              上一页规则影响
-            </Button>
-            <span>
-              {impact.total ? offset + 1 : 0}–{Math.min(offset + 20, impact.total)} / {impact.total}
-            </span>
-            <Button
-              size="sm"
-              disabled={busy || offset + 20 >= impact.total}
-              onClick={() => preview(offset + 20)}
-            >
-              下一页规则影响
-            </Button>
-          </div>
+            }
+            renderRow={(i) => (
+              <tr key={i.path_digest}>
+                <td className="break-all py-1">{i.relative_path}</td>
+                <td>{labels[i.impact]}</td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={impact.items.length}
+                total={impact.total}
+                hasNextPage={impact.hasMore}
+                isFetchingNextPage={loadingMore}
+                isFetchNextPageError={loadMoreError}
+                onRetryNextPage={() => void loadMore()}
+                onLoadMore={triggerNextPage}
+                loadMoreLabel="加载更多规则影响"
+              />
+            }
+          />
           <label className="mt-2 flex items-center gap-1">
             <input
               type="checkbox"
@@ -148,17 +227,17 @@ export function DirectorySourceRules({
           <Button
             size="sm"
             className="mt-2"
-            disabled={busy || !reviewed || impact.active_attempt_count > 0}
+            disabled={busy || !reviewed || impact.meta.active_attempt_count > 0}
             onClick={() =>
               void run(async (current) => {
-                await api.applyRules(source.id, { ...rules, impact_proof: impact.proof });
+                await api.applyRules(source.id, { ...rules, impact_proof: impact.meta.proof });
                 if (current()) reset();
               })
             }
           >
             确认保存扫描规则
           </Button>
-          {impact.active_attempt_count > 0 && (
+          {impact.meta.active_attempt_count > 0 && (
             <p className="text-status-caution">请先结束或取消活动扫描、登记，再重新预览。</p>
           )}
         </div>

@@ -7,12 +7,20 @@ exclusive physical ownership, or substitutes for a backup or migration hold.
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.config import settings
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+)
 from app.schemas.storage_reclamation import (
     ManagedOriginalReclamationCoverage,
     ManagedOriginalReclamationPreview,
@@ -27,10 +35,12 @@ _OBSERVATION_ARGUMENTS = """
     :location_id, :datasets_bucket, :annotations_bucket,
     :storage_identity, CAST(:location_config AS jsonb)
 """
+_RECLAMATION_ORDER = (CursorSortField("retired_at", "asc"),)
 _PREVIEW_OBSERVATION = text(f"""
-SELECT measured_at, configuration_fingerprint, counts, items
-FROM yoao_assets_v1.observe_original_reclamation(
-    'preview', {_OBSERVATION_ARGUMENTS}, NULL, NULL, :limit, :offset
+SELECT measured_at, configuration_fingerprint, counts, items, has_more
+FROM yoao_assets_v1.observe_original_reclamation_cursor(
+    {_OBSERVATION_ARGUMENTS}, CAST(:limit AS integer),
+    CAST(:after_retired_at AS timestamptz), CAST(:after_id AS uuid)
 )""")
 _EXECUTION_OBSERVATION = text(f"""
 SELECT observation FROM yoao_assets_v1.observe_original_reclamation(
@@ -53,15 +63,36 @@ def configured_identity():
     )
 
 
-async def preview(db, actor, *, api_key_id=None, limit=50, offset=0):
+async def preview(db, actor, *, api_key_id=None, limit=50, cursor=None):
     actor = await require_admin(db, actor.id)
     proof = await key_authority(db, actor, api_key_id, "*")
+    after_retired_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_RECLAMATION_ORDER)
+            ts = parse_cursor_datetime(
+                decoded.values.get("retired_at"), field_name="retired_at"
+            )
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            after_retired_at = ts.astimezone(timezone.utc)
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
     configured = configured_identity()
     result = (
         (
             await db.execute(
                 _PREVIEW_OBSERVATION,
-                _observation_parameters() | {"limit": limit, "offset": offset},
+                _observation_parameters()
+                | {
+                    "limit": limit,
+                    "after_retired_at": after_retired_at,
+                    "after_id": after_id,
+                },
             )
         )
         .mappings()
@@ -76,14 +107,24 @@ async def preview(db, actor, *, api_key_id=None, limit=50, offset=0):
         or current_configuration != result["configuration_fingerprint"]
     ):
         raise HTTPException(409, detail={"code": "configuration_changed"})
+    items = result["items"]
+    has_more = bool(result["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_RECLAMATION_ORDER,
+            values={"retired_at": items[-1]["retired_at"]},
+            tie_id=items[-1]["id"],
+        )
+        if has_more and items
+        else None
+    )
     return ManagedOriginalReclamationPreview(
         measured_at=result["measured_at"],
         counts=result["counts"],
-        items=result["items"],
+        items=items,
         coverage=ManagedOriginalReclamationCoverage(),
-        limit=limit,
-        offset=offset,
-        has_more=offset + len(result["items"]) < result["counts"]["total_assertions"],
+        next_cursor=next_cursor,
+        has_more=has_more,
     )
 
 

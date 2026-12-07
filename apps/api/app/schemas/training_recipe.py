@@ -89,8 +89,10 @@ class TrainingRecipeOut(BaseModel):
 
 
 class TrainingRecipePage(BaseModel):
-    total: int
+    total: int | None = None
     items: list[TrainingRecipeOut]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingReuseCandidate(BaseModel):

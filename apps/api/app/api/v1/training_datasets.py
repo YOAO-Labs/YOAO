@@ -8,6 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    keyset_after,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.models.project import Project
 from app.deps import (
     get_current_user,
@@ -206,7 +213,8 @@ async def list_versions(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     status: str | None = Query(
         None, pattern="^(pending|running|ready|failed|cancelled)$"
     ),
@@ -220,6 +228,7 @@ async def list_versions(
         None, description="创建日期上界，UTC 日期（含整天）"
     ),
 ):
+    after_cursor = decode_created_uuid_cursor(cursor) if cursor is not None else None
     start, end = created_date_bounds(created_from, created_to)
     if task_dataset_id is not None:
         stream = (
@@ -246,19 +255,44 @@ async def list_versions(
         stmt = stmt.where(version.created_at <= end)
     if task is not None:
         stmt = stmt.where(version.recognized_task == task)
-    total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+    total = (
+        await db.scalar(select(func.count()).select_from(stmt.subquery()))
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    page_stmt = stmt
+    if after_cursor is not None:
+        after_created_at, after_id = after_cursor
+        page_stmt = page_stmt.where(
+            keyset_after(
+                [(version.created_at, after_created_at, "desc", False)],
+                version.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
     rows = (
         (
             await db.execute(
-                stmt.order_by(version.created_at.desc(), version.id.desc())
-                .limit(limit)
-                .offset(offset)
+                page_stmt.order_by(version.created_at.desc(), version.id.desc()).limit(
+                    limit + 1
+                )
             )
         )
         .mappings()
         .all()
     )
-    return {"items": rows, "total": total}
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(row["created_at"], row["id"]),
+    )
+    return {
+        "items": page.items,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "total": total,
+    }
 
 
 @router.get("/{version_id}", response_model=TrainingDatasetOut)

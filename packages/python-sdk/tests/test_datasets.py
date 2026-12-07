@@ -15,10 +15,11 @@ from yoao.errors import ConflictError, NotFoundError, PermissionDeniedError
 from yoao.models import (
     Dataset,
     DatasetItem,
+    DatasetItemPage,
+    DatasetPage,
     DatasetUnlinkPreview,
     DatasetUnlinkResult,
     LinkResult,
-    Page,
     UploadedItem,
     ZipUploadResult,
 )
@@ -41,17 +42,26 @@ DATASET = {
 def test_list_datasets(client, respx_mock):
     route = respx_mock.get(f"{API}/datasets").mock(
         return_value=httpx.Response(
-            200, json={"items": [DATASET], "total": 1, "limit": 10, "offset": 0}
+            200,
+            json={
+                "items": [DATASET],
+                "next_cursor": None,
+                "has_more": False,
+                "total": 1,
+            },
         )
     )
-    page = client.datasets.list(search="ds", limit=10, offset=0)
+    page = client.datasets.list(search="ds", limit=10)
     req = route.calls.last.request
     assert req.url.params["search"] == "ds"
     assert req.url.params["limit"] == "10"
     assert req.url.params["state"] == "active"
-    assert isinstance(page, Page)
+    assert "cursor" not in req.url.params
+    assert isinstance(page, DatasetPage)
     assert isinstance(page.items[0], Dataset)
     assert page.total == 1
+    assert page.has_more is False
+    assert page.next_cursor is None
 
 
 @pytest.mark.parametrize("state", ["active", "archived", "all"])
@@ -60,15 +70,22 @@ def test_list_datasets_state_preserves_existing_positional_arguments(
 ):
     route = respx_mock.get(f"{API}/datasets").mock(
         return_value=httpx.Response(
-            200, json={"items": [], "total": 0, "limit": 10, "offset": 20}
+            200,
+            json={
+                "items": [],
+                "next_cursor": None,
+                "has_more": False,
+                "total": None,
+            },
         )
     )
-    client.datasets.list("ds", "image", 10, 20, state=state)
+    client.datasets.list("ds", "image", 10, "cur-1", state=state, include_total=False)
     assert dict(route.calls.last.request.url.params) == {
         "search": "ds",
         "data_type": "image",
         "limit": "10",
-        "offset": "20",
+        "cursor": "cur-1",
+        "include_total": "false",
         "state": state,
     }
 
@@ -380,16 +397,20 @@ def test_list_and_delete_dataset_items(client, respx_mock):
                         "file_type": "image/jpeg",
                     }
                 ],
+                "next_cursor": None,
+                "has_more": False,
                 "total": 1,
-                "limit": 10,
-                "offset": 20,
             },
         )
     )
-    page = client.datasets.list_items(DS_ID, limit=10, offset=20)
+    page = client.datasets.list_items(
+        DS_ID, limit=10, cursor="cur-item", include_total=True
+    )
     params = list_route.calls.last.request.url.params
     assert params["limit"] == "10"
-    assert params["offset"] == "20"
+    assert params["cursor"] == "cur-item"
+    assert params["include_total"] == "true"
+    assert isinstance(page, DatasetItemPage)
     assert isinstance(page.items[0], DatasetItem)
 
     delete_route = respx_mock.delete(f"{API}/datasets/{DS_ID}/items/{item_id}").mock(

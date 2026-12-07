@@ -25,7 +25,10 @@ app = typer.Typer(help="训练配方与复用配置。", no_args_is_help=True)
 def list_(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     include_archived: bool = typer.Option(
         False, "--include-archived/--no-include-archived"
     ),
@@ -37,7 +40,8 @@ def list_(
             result = client.training_recipes.list(
                 project_id,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 include_archived=include_archived,
             )
     print_learning_result(result, json_output)
@@ -78,14 +82,21 @@ def revisions(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     recipe_id: str = typer.Argument(...),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出配方修订。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.training_recipes.revisions(
-                project_id, recipe_id, limit=limit, offset=offset
+                project_id,
+                recipe_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)
 

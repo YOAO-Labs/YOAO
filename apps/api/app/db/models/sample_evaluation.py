@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -39,6 +40,12 @@ class SampleEvaluationRun(Base):
             "project_id", "request_id", name="uq_sample_evaluation_request"
         ),
         Index("ix_sample_evaluation_project_created", "project_id", "created_at"),
+        Index(
+            "ix_sample_evaluation_runs_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         CheckConstraint(f"status IN ({STATUSES})", name="ck_sample_evaluation_status"),
         CheckConstraint(
             "deletion_requested_at IS NULL OR status IN ('succeeded','failed','cancelled')",

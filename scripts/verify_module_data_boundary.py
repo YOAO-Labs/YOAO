@@ -491,7 +491,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_labeling_v1.raster_mask_retention_query(jsonb)": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._quality_exact_keys(jsonb,text[])": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._raster_mask_reference_keys()": "0353_labeling_mask_quality.sql",
-    "yoao_labeling_v1.spatial_quality_command(jsonb)": "0354_labeling_spatial_quality.sql",
+    "yoao_labeling_v1.spatial_quality_command(jsonb)": "0540_learning_models_quality_cursor_pagination.sql",
     "yoao_labeling_v1.task_maintenance_command(jsonb)": "0383_labeling_task_delete_retention.sql",
     "yoao_labeling_v1.discussion_command(jsonb)": "0534_ism_phase3_boundary_contracts.sql",
     "yoao_labeling_v1.task_event_command(jsonb)": "0347_labeling_discussion.sql",
@@ -1447,6 +1447,63 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_diagnostics_v1.list_bug_reports_cursor(uuid,boolean,text,text,text,integer,timestamptz,uuid,boolean)",
         )
     },
+    **{
+        signature: "0538_datasets_sources_replicas_quality_cursor_pagination.sql"
+        for signature in (
+            "yoao_assets_v1.filtered_dataset_catalog_cursor(uuid,text,text[],boolean,text,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_workbench_item_matches_cursor(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,integer,integer,uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.dataset_scene_choices_cursor(uuid,text,integer,text,uuid,boolean)",
+            "yoao_assets_v1.visible_dataset_sources_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.list_dataset_scans_cursor(uuid,uuid,boolean,boolean,integer,timestamptz,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.directory_scan_entry_page_cursor(uuid,uuid,integer,text,boolean)",
+            "yoao_assets_v1.directory_registration_entries_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_registration_changes_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_relocation_candidates_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_source_revision_history_cursor(uuid,text,integer,text,integer,boolean)",
+            "yoao_assets_v1.directory_reference_replica_list_cursor(uuid,uuid,integer,uuid,integer,uuid,boolean)",
+            "yoao_assets_v1.directory_reference_replica_candidates_cursor(uuid,uuid,integer,text,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_run_page_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_result_page_cursor(uuid,uuid,integer,text,text,text,text,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_review_batch_page_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_review_member_page_cursor(uuid,uuid,uuid,integer,uuid,boolean)",
+        )
+    },
+    **{
+        signature: "0539_storage_migration_reclamation_agents_cursor_pagination.sql"
+        for signature in (
+            "yoao_assets_v1.read_video_failures_cursor(uuid,integer,timestamptz,text,boolean)",
+            "yoao_assets_v1.storage_fault_page_cursor(uuid,uuid,text,integer,timestamptz,uuid,boolean)",
+            "yoao_jobs_v1.directory_job_page_cursor(uuid,uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.observe_original_reclamation_cursor(uuid,text,text,text,jsonb,integer,timestamptz,uuid)",
+            "yoao_assets_v1.observe_original_retention_cursor(uuid,uuid,integer,boolean,timestamptz,uuid)",
+            "yoao_assets_v1.original_verification_history_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.reclaim_history_page_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_inventory_history_cursor(integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_copy_target_candidates_cursor(integer,text,uuid)",
+            "yoao_assets_v1.migration_copy_target_candidates_count()",
+            "yoao_assets_v1.migration_copy_history_cursor(integer,timestamptz,uuid)",
+            "yoao_assets_v1.migration_copy_history_count()",
+            "yoao_assets_v1.migration_copy_failed_objects_cursor(uuid,integer,text)",
+            "yoao_assets_v1.migration_copy_failed_objects_count(uuid)",
+            "yoao_assets_v1.migration_window_history_cursor(integer,timestamptz,uuid)",
+        )
+    },
+    **{
+        signature: "0540_learning_models_quality_cursor_pagination.sql"
+        for signature in (
+            "yoao_learning_v1.training_analysis_sample_page_cursor(uuid,text,integer,uuid,boolean,text,integer,text,text,text[])",
+            "yoao_learning_v1.selection_recipes_cursor(uuid,boolean,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_recipe_revisions_cursor(uuid,integer,integer)",
+            "yoao_learning_v1.selection_studies_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_model_candidates_cursor(uuid,text,text,text,text,timestamptz,timestamptz,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_project_model_releases_cursor(uuid,text,integer,integer)",
+            "yoao_learning_v1.selection_trigger_history_cursor(uuid,text,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_rounds_cursor(uuid,text,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_decisions_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_feedback_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_project_evaluations_cursor(uuid,integer,timestamptz,uuid)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2135,6 +2192,9 @@ CURRENT_NAMESPACE_SQL = (
     "0535_notifications_jobs_cursor_pagination.sql",
     "0536_identity_workspace_audit_cursor_pagination.sql",
     "0537_tasks_dm_bugs_perf_cursor_pagination.sql",
+    "0538_datasets_sources_replicas_quality_cursor_pagination.sql",
+    "0539_storage_migration_reclamation_agents_cursor_pagination.sql",
+    "0540_learning_models_quality_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

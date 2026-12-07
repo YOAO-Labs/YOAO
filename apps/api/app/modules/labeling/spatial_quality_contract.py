@@ -189,7 +189,10 @@ class QualityCommand(_Request):
     review_verdict: StrictStr | None = None
     review_note: StrictStr | None = None
     limit: StrictInt | None = Field(default=None, ge=1, le=100_000)
-    offset: StrictInt | None = Field(default=None, ge=0, le=100_000)
+    after_severity_rank: StrictInt | None = Field(default=None, ge=0, le=2)
+    after_created_at: StrictStr | None = None
+    after_id: uuid.UUID | None = None
+    include_total: StrictBool = True
     severity_filter: StrictStr | None = None
     code_filter: StrictStr | None = None
     scene_filter: uuid.UUID | None = None
@@ -226,6 +229,21 @@ class QualityCommand(_Request):
             and self.allowed_task_ids is None
         ):
             raise ValueError("allowed task ids must be an array when provided")
+        if self.action == "list_point_issues":
+            cursor_present = (
+                self.after_severity_rank is not None,
+                self.after_created_at is not None,
+                self.after_id is not None,
+            )
+            if any(cursor_present) and not all(cursor_present):
+                raise ValueError("invalid spatial quality issue cursor")
+        if self.action == "list_point_evaluations":
+            cursor_present = (
+                self.after_created_at is not None,
+                self.after_id is not None,
+            )
+            if any(cursor_present) and not all(cursor_present):
+                raise ValueError("invalid spatial quality evaluation cursor")
 
 
 SpatialQualityRequest: TypeAlias = Annotated[
@@ -391,7 +409,10 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
             "review_status",
             "refresh_candidates",
             "limit",
-            "offset",
+            "after_severity_rank",
+            "after_created_at",
+            "after_id",
+            "include_total",
             "severity_filter",
             "code_filter",
             "scene_filter",
@@ -401,7 +422,7 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
             "frame_filter",
             "allowed_task_ids",
         },
-        {"project_id", "limit", "offset"},
+        {"project_id", "limit"},
     ),
     "mark_point_issues_stale": ({"stale_issue_ids"}, {"stale_issue_ids"}),
     "decide_point_issue": (
@@ -458,8 +479,8 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     ),
     "get_point_evaluation": ({"evaluation_id"}, {"evaluation_id"}),
     "list_point_evaluations": (
-        {"project_id", "limit", "offset"},
-        {"project_id", "limit", "offset"},
+        {"project_id", "limit", "after_created_at", "after_id", "include_total"},
+        {"project_id", "limit"},
     ),
     "promote_point_evaluation": (
         {"evaluation_id", "actor_id", "promoted_config_revision", "promoted_at"},
@@ -544,13 +565,13 @@ _REPLY_KEYS: dict[str, frozenset[str]] = {
     "upsert_point_issue": frozenset({"row"}),
     "get_point_issue": frozenset({"row"}),
     "lock_point_issue": frozenset({"row"}),
-    "list_point_issues": frozenset({"rows", "total"}),
+    "list_point_issues": frozenset({"rows", "total", "has_more"}),
     "mark_point_issues_stale": frozenset({"changed"}),
     "decide_point_issue": frozenset({"row"}),
     "list_point_evaluation_samples": frozenset({"rows"}),
     "create_point_evaluation": frozenset({"row"}),
     "get_point_evaluation": frozenset({"row"}),
-    "list_point_evaluations": frozenset({"rows", "total"}),
+    "list_point_evaluations": frozenset({"rows", "total", "has_more"}),
     "promote_point_evaluation": frozenset({"row"}),
     "find_video_run": frozenset({"row"}),
     "create_video_run": frozenset({"row"}),
@@ -623,9 +644,13 @@ def decode_spatial_quality_reply(
         and not isinstance(reply.data["row"], dict)
     ):
         raise SpatialQualityUnavailable
-    if "total" in reply.data and (
-        type(reply.data["total"]) is not int or reply.data["total"] < 0
+    if (
+        "total" in reply.data
+        and reply.data["total"] is not None
+        and (type(reply.data["total"]) is not int or reply.data["total"] < 0)
     ):
+        raise SpatialQualityUnavailable
+    if "has_more" in reply.data and type(reply.data["has_more"]) is not bool:
         raise SpatialQualityUnavailable
     if "segment_count" in reply.data and (
         type(reply.data["segment_count"]) is not int or reply.data["segment_count"] < 0

@@ -14,6 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -77,6 +78,17 @@ class StorageLocation(Base):
     )
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
+    )
+
+    __table_args__ = (
+        Index("ix_storage_locations_name_id", "name", "id"),
+        Index(
+            "ix_storage_locations_agent_name_id",
+            text("(config ->> 'agent_id')"),
+            "name",
+            "id",
+            postgresql_where=text("kind = 'agent'"),
+        ),
     )
 
 

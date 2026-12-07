@@ -40153,10 +40153,10 @@
               "default": null,
               "title": "Limit"
             },
-            "offset": {
+            "after_severity_rank": {
               "anyOf": [
                 {
-                  "maximum": 100000,
+                  "maximum": 2,
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -40165,7 +40165,37 @@
                 }
               ],
               "default": null,
-              "title": "Offset"
+              "title": "After Severity Rank"
+            },
+            "after_created_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "After Created At"
+            },
+            "after_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "After Id"
+            },
+            "include_total": {
+              "default": true,
+              "title": "Include Total",
+              "type": "boolean"
             },
             "severity_filter": {
               "anyOf": [
@@ -41195,6 +41225,15 @@
               "const": "list_point_issues",
               "type": "string"
             },
+            "after_created_at": {
+              "$ref": "#/$defs/QualityCommand/properties/after_created_at"
+            },
+            "after_id": {
+              "$ref": "#/$defs/QualityCommand/properties/after_id"
+            },
+            "after_severity_rank": {
+              "$ref": "#/$defs/QualityCommand/properties/after_severity_rank"
+            },
             "allowed_task_ids": {
               "allOf": [
                 {
@@ -41216,11 +41255,11 @@
             "frame_filter": {
               "$ref": "#/$defs/QualityCommand/properties/frame_filter"
             },
+            "include_total": {
+              "$ref": "#/$defs/QualityCommand/properties/include_total"
+            },
             "limit": {
               "$ref": "#/$defs/QualityCommand/properties/limit"
-            },
-            "offset": {
-              "$ref": "#/$defs/QualityCommand/properties/offset"
             },
             "project_id": {
               "$ref": "#/$defs/QualityCommand/properties/project_id"
@@ -41251,7 +41290,6 @@
             "schema",
             "action",
             "limit",
-            "offset",
             "project_id"
           ],
           "additionalProperties": false
@@ -41456,11 +41494,17 @@
               "const": "list_point_evaluations",
               "type": "string"
             },
+            "after_created_at": {
+              "$ref": "#/$defs/QualityCommand/properties/after_created_at"
+            },
+            "after_id": {
+              "$ref": "#/$defs/QualityCommand/properties/after_id"
+            },
+            "include_total": {
+              "$ref": "#/$defs/QualityCommand/properties/include_total"
+            },
             "limit": {
               "$ref": "#/$defs/QualityCommand/properties/limit"
-            },
-            "offset": {
-              "$ref": "#/$defs/QualityCommand/properties/offset"
             },
             "project_id": {
               "$ref": "#/$defs/QualityCommand/properties/project_id"
@@ -41473,7 +41517,6 @@
             "schema",
             "action",
             "limit",
-            "offset",
             "project_id"
           ],
           "additionalProperties": false
@@ -42017,6 +42060,7 @@
           "row"
         ],
         "list_point_issues": [
+          "has_more",
           "rows",
           "total"
         ],
@@ -42036,6 +42080,7 @@
           "row"
         ],
         "list_point_evaluations": [
+          "has_more",
           "rows",
           "total"
         ],
@@ -42074,426 +42119,7 @@
         ]
       },
       "$id": "aap-labeling-spatial-quality/v1",
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "x-postgresql-functions": {
-        "aap_labeling_v1.spatial_quality_command(jsonb)": {
-          "actions": [
-            "create_point_evaluation",
-            "create_point_run",
-            "create_video_run",
-            "decide_point_issue",
-            "find_point_run",
-            "find_video_run",
-            "get_point_evaluation",
-            "get_point_issue",
-            "get_point_run",
-            "get_video_run",
-            "list_accepted_video_runs",
-            "list_point_evaluation_samples",
-            "list_point_evaluations",
-            "list_point_issues",
-            "list_video_issues",
-            "list_video_runs",
-            "lock_point_issue",
-            "lock_video_run",
-            "mark_point_issues_stale",
-            "mark_video_runs_stale",
-            "promote_point_evaluation",
-            "read_point_details",
-            "read_point_source",
-            "read_quality_facts",
-            "read_video_annotations",
-            "read_video_boundary",
-            "read_video_chapters",
-            "read_video_task_annotations",
-            "read_video_task_segments",
-            "reconcile_point_run",
-            "replace_video_issues",
-            "update_point_run",
-            "update_video_run",
-            "upsert_point_issue"
-          ],
-          "argument_types": [
-            "jsonb"
-          ],
-          "caller_transaction_required": true,
-          "dependencies": [
-            "aap_assets_v1.workspace_project_query_dataset_ids(uuid)",
-            "aap_assets_v1.video_chapter_facts"
-          ],
-          "fixed_targets": [
-            "public.tasks",
-            "public.annotations",
-            "public.task_dataset_item_links",
-            "public.scene_tracks",
-            "public.scene_track_intervals",
-            "public.video_segments",
-            "public.point_cloud_quality_runs",
-            "public.point_cloud_quality_issues",
-            "public.point_cloud_quality_evaluations",
-            "public.video_track_quality_runs",
-            "public.video_track_quality_issues",
-            "aap_assets_v1.workspace_project_query_dataset_ids(uuid)",
-            "aap_assets_v1.video_chapter_facts"
-          ],
-          "owner": "labeling",
-          "returns": "jsonb",
-          "security_definer": true,
-          "sequences": [],
-          "table_access": {
-            "aap_assets_v1.workspace_project_query_dataset_ids(uuid)": {
-              "execute": true
-            },
-            "public.tasks": {
-              "select": [
-                "id",
-                "project_id",
-                "dataset_item_id",
-                "version",
-                "file_type",
-                "status",
-                "batch_id",
-                "assignee_id",
-                "reviewer_id"
-              ]
-            },
-            "public.annotations": {
-              "select": [
-                "id",
-                "project_id",
-                "task_id",
-                "annotation_type",
-                "is_active",
-                "was_cancelled",
-                "version",
-                "class_name",
-                "track_id",
-                "scene_track_id",
-                "sensor_role",
-                "sensor_dataset_item_id",
-                "sensor_visibility",
-                "calibration_revision",
-                "calibration_digest",
-                "video_segment_id",
-                "tool_unit_id",
-                "geometry"
-              ]
-            },
-            "public.task_dataset_item_links": {
-              "select": [
-                "task_id",
-                "dataset_item_id",
-                "role"
-              ]
-            },
-            "public.scene_tracks": {
-              "select": [
-                "id",
-                "project_id",
-                "scene_id",
-                "track_id",
-                "class_name",
-                "presence_mode",
-                "revision",
-                "retired_at"
-              ]
-            },
-            "public.scene_track_intervals": {
-              "select": [
-                "id",
-                "scene_track_id",
-                "start_frame",
-                "end_frame",
-                "version"
-              ]
-            },
-            "public.video_segments": {
-              "select": [
-                "id",
-                "dataset_item_id",
-                "segment_index",
-                "start_frame",
-                "end_frame",
-                "status"
-              ]
-            },
-            "public.point_cloud_quality_runs": {
-              "select": [
-                "id",
-                "project_id",
-                "async_job_id",
-                "requested_by_id",
-                "status",
-                "progress_pct",
-                "scope_json",
-                "config_revision",
-                "config_digest",
-                "config_snapshot",
-                "source_snapshot",
-                "source_snapshot_digest",
-                "singleflight_key",
-                "summary",
-                "error_message",
-                "started_at",
-                "completed_at",
-                "created_at",
-                "updated_at"
-              ],
-              "insert": [
-                "id",
-                "project_id",
-                "async_job_id",
-                "requested_by_id",
-                "status",
-                "progress_pct",
-                "scope_json",
-                "config_revision",
-                "config_digest",
-                "config_snapshot",
-                "source_snapshot",
-                "source_snapshot_digest",
-                "singleflight_key",
-                "summary"
-              ],
-              "update": [
-                "status",
-                "progress_pct",
-                "summary",
-                "error_message",
-                "started_at",
-                "completed_at",
-                "updated_at"
-              ]
-            },
-            "public.point_cloud_quality_issues": {
-              "select": [
-                "id",
-                "run_id",
-                "last_seen_run_id",
-                "project_id",
-                "scene_id",
-                "task_id",
-                "annotation_id",
-                "annotation_version",
-                "scene_track_id",
-                "track_revision",
-                "related_annotation_ids",
-                "source_versions",
-                "class_name",
-                "code",
-                "rule_version",
-                "severity",
-                "severity_rank",
-                "status",
-                "frame_start",
-                "frame_end",
-                "metric",
-                "threshold",
-                "evidence",
-                "locator",
-                "suggested_command",
-                "dedupe_key",
-                "resolution_reason",
-                "resolved_by_id",
-                "resolved_at",
-                "review_verdict",
-                "review_note",
-                "reviewed_by_id",
-                "reviewed_at",
-                "created_at",
-                "updated_at"
-              ],
-              "insert": [
-                "id",
-                "run_id",
-                "last_seen_run_id",
-                "project_id",
-                "scene_id",
-                "task_id",
-                "annotation_id",
-                "annotation_version",
-                "scene_track_id",
-                "track_revision",
-                "related_annotation_ids",
-                "source_versions",
-                "class_name",
-                "code",
-                "rule_version",
-                "severity",
-                "severity_rank",
-                "status",
-                "frame_start",
-                "frame_end",
-                "metric",
-                "threshold",
-                "evidence",
-                "locator",
-                "suggested_command",
-                "dedupe_key"
-              ],
-              "update": [
-                "run_id",
-                "last_seen_run_id",
-                "task_id",
-                "annotation_id",
-                "annotation_version",
-                "scene_track_id",
-                "track_revision",
-                "related_annotation_ids",
-                "source_versions",
-                "class_name",
-                "severity",
-                "severity_rank",
-                "metric",
-                "threshold",
-                "evidence",
-                "locator",
-                "suggested_command",
-                "status",
-                "resolution_reason",
-                "resolved_by_id",
-                "resolved_at",
-                "review_verdict",
-                "review_note",
-                "reviewed_by_id",
-                "reviewed_at",
-                "updated_at"
-              ]
-            },
-            "public.point_cloud_quality_evaluations": {
-              "select": [
-                "id",
-                "project_id",
-                "created_by_id",
-                "baseline_config_revision",
-                "baseline_config_digest",
-                "baseline_config_snapshot",
-                "candidate_config_digest",
-                "candidate_config_snapshot",
-                "cutoff_at",
-                "sample_count",
-                "sample_snapshot",
-                "summary",
-                "gate_status",
-                "gate_reasons",
-                "promoted_by_id",
-                "promoted_at",
-                "promoted_config_revision",
-                "created_at"
-              ],
-              "insert": [
-                "id",
-                "project_id",
-                "created_by_id",
-                "baseline_config_revision",
-                "baseline_config_digest",
-                "baseline_config_snapshot",
-                "candidate_config_digest",
-                "candidate_config_snapshot",
-                "cutoff_at",
-                "sample_count",
-                "sample_snapshot",
-                "summary",
-                "gate_status",
-                "gate_reasons"
-              ],
-              "update": [
-                "promoted_by_id",
-                "promoted_at",
-                "promoted_config_revision"
-              ]
-            },
-            "public.video_track_quality_runs": {
-              "select": [
-                "id",
-                "task_id",
-                "left_segment_id",
-                "right_segment_id",
-                "async_job_id",
-                "requested_by_id",
-                "status",
-                "progress_pct",
-                "input_snapshot",
-                "input_digest",
-                "sampling_digest",
-                "metrics",
-                "pairs",
-                "error_message",
-                "accepted_by_id",
-                "accepted_at",
-                "stale_at",
-                "started_at",
-                "completed_at",
-                "created_at",
-                "updated_at"
-              ],
-              "insert": [
-                "id",
-                "task_id",
-                "left_segment_id",
-                "right_segment_id",
-                "async_job_id",
-                "requested_by_id",
-                "status",
-                "progress_pct",
-                "input_snapshot",
-                "input_digest",
-                "sampling_digest",
-                "metrics",
-                "pairs"
-              ],
-              "update": [
-                "status",
-                "progress_pct",
-                "metrics",
-                "pairs",
-                "error_message",
-                "accepted_by_id",
-                "accepted_at",
-                "stale_at",
-                "started_at",
-                "completed_at",
-                "updated_at"
-              ]
-            },
-            "public.video_track_quality_issues": {
-              "select": [
-                "id",
-                "run_id",
-                "left_annotation_id",
-                "right_annotation_id",
-                "code",
-                "frame_start",
-                "frame_end",
-                "metric",
-                "created_at"
-              ],
-              "insert": [
-                "id",
-                "run_id",
-                "left_annotation_id",
-                "right_annotation_id",
-                "code",
-                "frame_start",
-                "frame_end",
-                "metric"
-              ],
-              "delete": [
-                "run_id"
-              ]
-            },
-            "aap_assets_v1.video_chapter_facts": {
-              "select": [
-                "id",
-                "dataset_item_id",
-                "title",
-                "start_frame",
-                "end_frame"
-              ]
-            }
-          }
-        }
-      }
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
     },
     "0355_labeling_task_maintenance.schema.json": {
       "$defs": {
@@ -49811,11 +49437,11 @@
             },
             "name": {
               "enum": [
-                "\u622a\u56fe \u00b7 \u5f85\u5206\u6d3e",
-                "\u622a\u56fe \u00b7 \u5f85\u9884\u6807",
-                "\u622a\u56fe \u00b7 \u6807\u6ce8\u4e2d",
-                "\u622a\u56fe \u00b7 \u5f85\u5ba1\u6838",
-                "\u622a\u56fe \u00b7 \u5df2\u5b8c\u6210"
+                "截图 · 待分派",
+                "截图 · 待预标",
+                "截图 · 标注中",
+                "截图 · 待审核",
+                "截图 · 已完成"
               ],
               "title": "Name",
               "type": "string"
@@ -58596,11 +58222,11 @@
             },
             "name": {
               "enum": [
-                "\u622a\u56fe \u00b7 \u5f85\u5206\u6d3e",
-                "\u622a\u56fe \u00b7 \u5f85\u9884\u6807",
-                "\u622a\u56fe \u00b7 \u6807\u6ce8\u4e2d",
-                "\u622a\u56fe \u00b7 \u5f85\u5ba1\u6838",
-                "\u622a\u56fe \u00b7 \u5df2\u5b8c\u6210"
+                "截图 · 待分派",
+                "截图 · 待预标",
+                "截图 · 标注中",
+                "截图 · 待审核",
+                "截图 · 已完成"
               ],
               "title": "Name",
               "type": "string"

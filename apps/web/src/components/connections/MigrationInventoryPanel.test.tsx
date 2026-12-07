@@ -110,7 +110,12 @@ beforeEach(() => {
     },
   );
   login();
-  api.list.mockResolvedValue({ items: [item], total: 21, offset: 0, limit: 20 });
+  api.list.mockResolvedValue({
+    items: [item],
+    next_cursor: "inv-cur-2",
+    has_more: true,
+    total: 21,
+  });
   api.start.mockResolvedValue({ item: { ...item, status: "pending" }, reused: false });
   api.dispatch.mockResolvedValue({ item, reused: true });
   api.cancel.mockResolvedValue({ status: "cancel_requested", id: ID });
@@ -148,9 +153,11 @@ it("submits actual limits then opens shared details, preserving independent list
   expect(screen.getByTestId("url")).toHaveTextContent("other=keep");
   fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   expect(screen.getByTestId("url").textContent).not.toContain("migration_job");
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await waitFor(() => expect(api.list).toHaveBeenCalledWith(20, 20, expect.any(AbortSignal)));
-  expect(screen.getByTestId("url")).toHaveTextContent("migration_page=2");
+  fireEvent.click(screen.getByRole("button", { name: "加载更多清单" }));
+  await waitFor(() =>
+    expect(api.list).toHaveBeenCalledWith("inv-cur-2", 20, expect.any(AbortSignal), false),
+  );
+  expect(screen.getByTestId("url")).not.toHaveTextContent("migration_page=");
   expect(screen.getByTestId("url")).toHaveTextContent("returnTo=");
 });
 
@@ -187,6 +194,8 @@ it("refresh errors retain history but permission rejection clears data and actio
 it("pending tasks dispatch only on explicit request and cancel through the shared endpoint", async () => {
   api.list.mockResolvedValue({
     items: [{ ...item, status: "pending", complete: null, counts: null, report_available: false }],
+    next_cursor: null,
+    has_more: false,
     total: 1,
   });
   mount();
@@ -259,10 +268,10 @@ it("late history cannot surface after session switch or same-session role revoca
   api.list.mockReturnValueOnce(request.promise);
   mount();
   act(() => login("other", "super_admin"));
-  api.list.mockResolvedValue({ items: [], total: 0 });
+  api.list.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
   act(() => login("other", "project_admin"));
   await act(async () => {
-    request.resolve({ items: [item], total: 1 });
+    request.resolve({ items: [item], next_cursor: null, has_more: false, total: 1 });
     await request.promise;
   });
   expect(screen.queryByText("清单完整 · 报告可下载")).not.toBeInTheDocument();

@@ -839,18 +839,20 @@ async def sample_page(
     input_digest,
     *,
     limit,
-    offset,
+    after_task_id,
+    include_total,
     split,
     class_index,
     content_sha256,
     kind,
     selected_contents,
 ):
-    source = func.yoao_learning_v1.training_analysis_sample_page(
+    source = func.yoao_learning_v1.training_analysis_sample_page_cursor(
         version_id,
         input_digest,
         limit,
-        offset,
+        after_task_id,
+        include_total,
         split,
         class_index,
         content_sha256,
@@ -859,9 +861,9 @@ async def sample_page(
             sorted(selected_contents) if selected_contents is not None else None,
             ARRAY(Text),
         ),
-    ).table_valued("total", "items")
+    ).table_valued("total", "items", "has_more")
     row = (await db.execute(select(source))).mappings().one()
-    return row["total"], row["items"]
+    return row["total"], row["items"], bool(row["has_more"])
 
 
 async def read_sample(db, version_id, task_id) -> AnalyzedMember | None:
