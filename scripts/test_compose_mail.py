@@ -82,6 +82,7 @@ class ComposeMailTests(unittest.TestCase):
             "docker-compose.lan-prod.yml",
             "docker-compose.assets-source.yml",
             "docker-compose.identity.yml",
+            "docker-compose.notifications-publisher.yml",
             "docker-compose.assets-cleanup.yml",
         ):
             shutil.copy(ROOT / name, self.root / name)
@@ -677,6 +678,82 @@ class ComposeMailTests(unittest.TestCase):
                                     self.assertNotIn(
                                         target, [v["target"] for v in mounts]
                                     )
+
+    def test_notifications_overlay_moves_publication_to_one_private_consumer(self):
+        base = self.config(production=PRODUCTION, lan=True)
+        self.assertNotIn("notifications-publisher", base)
+        self.assertFalse(
+            base["celery-beat"]["environment"].get("NOTIFICATION_PUBLICATION_URL")
+        )
+
+        secrets = {
+            key: self.root / key.lower()
+            for key in (
+                "NOTIFICATION_PUBLISH_API_TOKEN_FILE",
+                "NOTIFICATION_SUBSCRIBE_REDIS_URL_FILE",
+                "NOTIFICATION_PUBLISH_DATABASE_URL_FILE",
+                "NOTIFICATION_PUBLISH_REDIS_URL_FILE",
+            )
+        }
+        for path in secrets.values():
+            path.write_text("fixture-only", encoding="utf-8")
+        services = self.config(
+            production=PRODUCTION,
+            lan=True,
+            variables=secrets,
+            overlays=("docker-compose.notifications-publisher.yml",),
+        )
+        publisher = services["notifications-publisher"]
+        self.assertEqual(publisher["image"], services["api"]["image"])
+        self.assertEqual(
+            publisher["build"]["dockerfile"], "infra/docker/Dockerfile.api"
+        )
+        self.assertEqual(publisher["command"], ["yoao-notifications-publisher"])
+        self.assertEqual(publisher["user"], "10004:10004")
+        self.assertTrue(publisher["read_only"])
+        self.assertFalse(publisher.get("ports"))
+        self.assertEqual(publisher["cap_drop"], ["ALL"])
+        self.assertEqual(publisher["environment"]["ALEMBIC_AUTO_UPGRADE"], "false")
+        self.assertNotIn("DATABASE_URL", publisher["environment"])
+        self.assertNotIn("REDIS_URL", publisher["environment"])
+        self.assertEqual(
+            {secret["source"] for secret in publisher["secrets"]},
+            {
+                "notification_publish_database_url",
+                "notification_publish_redis_url",
+                "notification_publication_token",
+            },
+        )
+        url = "http://notifications-publisher:8181"
+        self.assertEqual(
+            services["celery-beat"]["environment"]["NOTIFICATION_PUBLICATION_URL"], url
+        )
+        token_target = "/run/secrets/notification_publication_token"
+        for name in ("api", "celery-worker", "celery-worker-export"):
+            service = services[name]
+            self.assertEqual(
+                service["environment"]["NOTIFICATION_PUBLICATION_URL"], url
+            )
+            self.assertEqual(
+                service["environment"]["NOTIFICATION_PUBLICATION_TOKEN_FILE"],
+                token_target,
+            )
+            self.assert_read_only_bind(
+                service, token_target, secrets["NOTIFICATION_PUBLISH_API_TOKEN_FILE"]
+            )
+        subscribe_key = "NOTIFICATION_SUBSCRIBE_REDIS_URL_FILE"
+        self.assert_read_only_bind(
+            services["api"],
+            services["api"]["environment"][subscribe_key],
+            secrets[subscribe_key],
+        )
+        worker = services["celery-worker"]
+        for key in (
+            "NOTIFICATION_PUBLISH_DATABASE_URL_FILE",
+            "NOTIFICATION_PUBLISH_REDIS_URL_FILE",
+        ):
+            self.assertFalse(worker["environment"][key])
+            self.assert_read_only_bind(worker, source_secret_target(key), "/dev/null")
 
     def test_production_capability_files_are_scoped_to_their_hosts(self):
         files = {

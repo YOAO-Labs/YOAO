@@ -1,0 +1,105 @@
+x-publication-env: &publication-env
+  NOTIFICATION_PUBLICATION_URL: http://notifications-publisher:8181
+  NOTIFICATION_PUBLICATION_TOKEN: ""
+  NOTIFICATION_PUBLICATION_TOKEN_FILE: /run/secrets/notification_publication_token
+
+x-publication-token: &publication-token
+  type: bind
+  source: ${NOTIFICATION_PUBLISH_API_TOKEN_FILE:?Set Notifications private publication bearer file}
+  target: /run/secrets/notification_publication_token
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-publication-dependency: &publication-dependency
+  notifications-publisher:
+    condition: service_started
+
+services:
+  api:
+    environment:
+      <<: *publication-env
+      NOTIFICATION_SUBSCRIBE_REDIS_URL: ""
+      NOTIFICATION_SUBSCRIBE_REDIS_URL_FILE: /run/secrets/notification_subscribe_redis_url
+    volumes:
+      - *publication-token
+      - type: bind
+        source: ${NOTIFICATION_SUBSCRIBE_REDIS_URL_FILE:?Set Notifications subscribe-only Redis DSN file}
+        target: /run/secrets/notification_subscribe_redis_url
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on: *publication-dependency
+
+  celery-worker:
+    environment:
+      <<: *publication-env
+      NOTIFICATION_PUBLISH_DATABASE_URL: ""
+      NOTIFICATION_PUBLISH_DATABASE_URL_FILE: ""
+      NOTIFICATION_PUBLISH_REDIS_URL: ""
+      NOTIFICATION_PUBLISH_REDIS_URL_FILE: ""
+    volumes:
+      - *publication-token
+      - type: bind
+        source: /dev/null
+        target: /run/secrets/notification_publish_database_url
+        read_only: true
+      - type: bind
+        source: /dev/null
+        target: /run/secrets/notification_publish_redis_url
+        read_only: true
+    depends_on: *publication-dependency
+
+  celery-worker-export:
+    environment: *publication-env
+    volumes: [*publication-token]
+    depends_on: *publication-dependency
+
+  celery-beat:
+    environment:
+      NOTIFICATION_PUBLICATION_URL: http://notifications-publisher:8181
+
+  notifications-publisher:
+    image: aap-production-api:${AAP_IMAGE_TAG:?Set AAP_IMAGE_TAG to the deployed revision}
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    command: ["yoao-notifications-publisher"]
+    environment:
+      ALEMBIC_AUTO_UPGRADE: "false"
+      NOTIFICATION_PUBLISH_DATABASE_URL_FILE: /run/secrets/notification_publish_database_url
+      NOTIFICATION_PUBLISH_REDIS_URL_FILE: /run/secrets/notification_publish_redis_url
+      NOTIFICATION_PUBLISH_API_TOKEN_FILE: /run/secrets/notification_publication_token
+      NOTIFICATION_PUBLISH_HOST: 0.0.0.0
+      NOTIFICATION_PUBLISH_PORT: "8181"
+    secrets:
+      - notification_publish_database_url
+      - notification_publish_redis_url
+      - notification_publication_token
+    user: "10004:10004"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1
+    networks: [production, shared]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8181/health/ready', timeout=2)"
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+secrets:
+  notification_publish_database_url:
+    file: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:?Set Notifications publisher function-only DSN file}
+  notification_publish_redis_url:
+    file: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:?Set Notifications publish-only Redis DSN file}
+  notification_publication_token:
+    file: ${NOTIFICATION_PUBLISH_API_TOKEN_FILE:?Set Notifications private publication bearer file}

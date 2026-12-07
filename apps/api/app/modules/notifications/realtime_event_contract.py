@@ -111,3 +111,11 @@ def notification_sync_message(*, reason: str) -> dict[str, Any]:
         type="notifications.sync",
         reason=reason,
     ).model_dump(mode="python", exclude_unset=True)
+
+
+def notification_realtime_json_schema() -> dict[str, Any]:
+    schema = _EVENT_ADAPTER.json_schema()
+    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    schema["$id"] = NOTIFICATION_REALTIME_PROTOCOL
+    schema["title"] = "AAP Notifications realtime event protocol"
+    return schema
