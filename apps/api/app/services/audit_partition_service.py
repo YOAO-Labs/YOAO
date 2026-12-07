@@ -14,13 +14,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from yoao_audit.maintenance_config import load_archive_s3_config
-from yoao_audit.maintenance_contract import AuditPartition
-from yoao_audit.maintenance_postgres import (
+from app.modules.audit.maintenance_config import load_archive_s3_config
+from app.modules.audit.maintenance_contract import AuditPartition
+from app.modules.audit.maintenance_postgres import (
     AuditMaintenancePostgresData,
     platform_maintenance,
 )
-from yoao_audit.partitions import AuditPartitionManager
+from app.modules.audit.partitions import AuditPartitionManager
 
 from app.config import settings
 from app.services.storage import storage_service

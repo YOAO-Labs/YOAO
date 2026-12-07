@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 from app.config import settings
 from app.deps import get_db
 from tests.test_asset_storage_cleanup_runtime import (

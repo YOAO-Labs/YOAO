@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.state import InstanceState
 
-from yoao_audit.append_contract import AppendEvent, AppendRequest
-from yoao_audit.postgres import AuditAppendPostgresData
+from app.modules.audit.append_contract import AppendEvent, AppendRequest
+from app.modules.audit.postgres import AuditAppendPostgresData
 
 from app.db.models.audit_log import AuditLog
 from app.db.models.user import User

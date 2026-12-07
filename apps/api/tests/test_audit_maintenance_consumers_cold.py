@@ -19,7 +19,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 from app.config import settings
 from app.db.models.audit_archive_output import AuditArchiveOutput
 from app.services.audit_archive_partitions import catalog, next_month, partition_name
@@ -225,7 +225,7 @@ async def main():
  try:
   async with engine.connect() as db:
    role,database=(await db.execute(text("SELECT current_user,current_database()"))).one()
-  installed=Path(importlib.import_module('yoao_audit.maintenance_postgres').__file__).resolve().is_relative_to(Path(sysconfig.get_paths()['purelib']))
+  installed=Path(importlib.import_module('app.modules.audit.maintenance_postgres').__file__).resolve().is_relative_to(Path(sysconfig.get_paths()['purelib']))
   ensure,archive,refresh=(inspect.signature(task.run) for task in (ensure_future_audit_partitions,archive_old_audit_partitions,refresh_audit_bi_mv))
   assert list(ensure.parameters)==['months_ahead'] and ensure.parameters['months_ahead'].default==3
   assert not archive.parameters and not refresh.parameters

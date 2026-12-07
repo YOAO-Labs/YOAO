@@ -13,10 +13,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="audit",
-    owner_packages=(
-        "yoao-audit",
-        "yoao-audit-contract",
-    ),
+    owner_packages=("yoao-audit-contract",),
     routers=(
         RouterMount(
             module_path="app.api.v1.audit_logs", prefix="/audit-logs", tags=("audit",)

@@ -111,8 +111,6 @@ dependencies = [
     { name = "yoao-assets-mask-content", extra = ["client", "storage"] },
     { name = "yoao-assets-media", extra = ["client", "runtime"] },
     { name = "yoao-assets-source" },
-    { name = "yoao-audit", extra = ["postgres"] },
-    { name = "yoao-audit-contract" },
     { name = "yoao-filesystem-read" },
     { name = "yoao-identity", extra = ["postgres"] },
     { name = "yoao-identity-admission", extra = ["http"] },
@@ -177,8 +175,6 @@ requires-dist = [
     { name = "yoao-assets-mask-content", extras = ["client", "storage"], editable = "../assets-mask-content" },
     { name = "yoao-assets-media", extras = ["client", "runtime"], editable = "../assets-media" },
     { name = "yoao-assets-source", editable = "../assets-source" },
-    { name = "yoao-audit", extras = ["postgres"], editable = "../audit" },
-    { name = "yoao-audit-contract", editable = "../_shared/audit_contract" },
     { name = "yoao-backend-runtime", marker = "extra == 'test'", path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" },
     { name = "yoao-filesystem-read", editable = "../_shared/filesystem_read" },
     { name = "yoao-identity", extras = ["postgres"], editable = "../identity" },
@@ -3088,31 +3084,6 @@ requires-dist = [
     { name = "yoao-audit-contract", editable = "../_shared/audit_contract" },
 ]
 provides-extras = ["client", "server", "importer", "test"]
-
-[[package]]
-name = "yoao-audit"
-version = "0.1.0"
-source = { editable = "../audit" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.optional-dependencies]
-postgres = [
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'runtime'", specifier = ">=0.30.0" },
-    { name = "boto3", marker = "extra == 'runtime'", specifier = ">=1.35.0" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'", specifier = ">=2.0.0" },
-    { name = "yoao-owner-data", marker = "extra == 'runtime'", editable = "../_shared/owner_data" },
-]
-provides-extras = ["postgres", "runtime", "test"]
 
 [[package]]
 name = "yoao-audit-contract"

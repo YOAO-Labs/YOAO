@@ -37,7 +37,7 @@ from yoao_workspace.e2e_fixture_contract import (
     WorkspaceE2EFixtureUnavailable,
     decode_fixture_count,
 )
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 
 from app.config import settings
 from app.core.security import create_access_token

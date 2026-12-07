@@ -12,13 +12,13 @@ from sqlalchemy import String, and_, cast, func, or_, outerjoin, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from yoao_audit import (
+from app.modules.audit import (
     EXPORT_MAX_ROWS,
     AuditQueryAfter,
     AuditQueryFilters,
     AuditQueryRequest,
 )
-from yoao_audit.query_postgres import AuditQueryPostgresData
+from app.modules.audit.query_postgres import AuditQueryPostgresData
 
 from app.core.cursor import (
     CREATED_ID_DESC_ORDER,

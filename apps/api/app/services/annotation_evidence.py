@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from yoao_audit.read_relation_postgres import audit_events
+from app.modules.audit.read_relation_postgres import audit_events
 from yoao_labeling.review_evidence_policy import (
     ReviewActorIneligible,
     ReviewEvidenceUnknown,

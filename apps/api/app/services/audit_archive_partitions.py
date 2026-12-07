@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_audit.maintenance_postgres import platform_maintenance
+from app.modules.audit.maintenance_postgres import platform_maintenance
 
 from app.services import audit_archive_storage as archive_storage
 from app.services import storage_access

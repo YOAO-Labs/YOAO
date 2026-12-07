@@ -53,10 +53,6 @@
       "options": "--extra test --extra runtime"
     },
     {
-      "directory": "apps/audit",
-      "options": "--extra test --extra postgres"
-    },
-    {
       "directory": "apps/notifications",
       "options": "--extra test --extra postgres"
     },

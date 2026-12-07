@@ -4,8 +4,8 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
-from yoao_audit.append_contract import AppendEvent, AppendRequest
-from yoao_audit.postgres import AuditAppendPostgresData
+from app.modules.audit.append_contract import AppendEvent, AppendRequest
+from app.modules.audit.postgres import AuditAppendPostgresData
 
 from app.services.identity_read_relations import account_profiles
 

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 
 from app.db.models.audit_log import AuditLog
 from app.schemas.audit import AuditLogOut

@@ -8,8 +8,8 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from yoao_audit.query_contract import decode_query_reply
-from yoao_audit.query_postgres import AuditQueryPostgresData
+from app.modules.audit.query_contract import decode_query_reply
+from app.modules.audit.query_postgres import AuditQueryPostgresData
 from app.api.v1.audit_logs import export_audit_logs, list_audit_logs
 from app.core.cursor import encode_created_cursor
 from app.db.enums import UserRole

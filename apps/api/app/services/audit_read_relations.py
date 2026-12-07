@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from yoao_audit.read_relation_postgres import audit_events
+from app.modules.audit.read_relation_postgres import audit_events
 from app.db.models.audit_log import AuditLog
 
 audit_event = aliased(AuditLog, audit_events, adapt_on_names=True)

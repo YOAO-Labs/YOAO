@@ -6553,7 +6553,7 @@ def _sql_artifact_path(name: str) -> Path:
     elif name == "0484_notifications_terminal_outbox.sql":
         directory = ROOT / "apps/notifications/src/yoao_notifications/sql"
     elif name == "0485_audit_platform_maintenance.sql":
-        directory = ROOT / "apps/audit/src/yoao_audit/sql"
+        directory = ROOT / "apps/api/app/modules/audit/sql"
     elif name in PACKAGED_CURRENT_SQL:
         directory = ROOT / PACKAGED_CURRENT_SQL[name]
     else:

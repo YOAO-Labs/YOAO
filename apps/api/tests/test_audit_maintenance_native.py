@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from yoao_audit.maintenance_contract import MAINTENANCE_PROTOCOL
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_contract import MAINTENANCE_PROTOCOL
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 
 
 async def test_maintenance_preserves_partition_identity_lock_and_caller_rollback(

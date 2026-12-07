@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import settings
 from app.db.models.fixture_run import FixtureRun
 from app.services import fixture_run_ownership as ownership
-from yoao_audit.maintenance_contract import MAINTENANCE_PROTOCOL
-from yoao_audit.maintenance_postgres import AuditMaintenancePostgresData
+from app.modules.audit.maintenance_contract import MAINTENANCE_PROTOCOL
+from app.modules.audit.maintenance_postgres import AuditMaintenancePostgresData
 
 
 @pytest.fixture(autouse=True)
