@@ -8,6 +8,12 @@ import { toolUnitForTool } from "../stage/tools/toolUnits";
 import type { ThreeDTool, VideoTool } from "../state/useWorkbenchState";
 import { videoToolScopeForTool, type VideoToolScope } from "../stage/videoToolUnits";
 import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolDockOverflow";
+import {
+  isWorkbenchToolIconId,
+  WorkbenchToolIcon,
+  type WorkbenchToolAccentGroup,
+  type WorkbenchToolIconId,
+} from "./WorkbenchToolIcon";
 
 const ROOT_CLASS =
   "relative flex flex-col items-center gap-1.5 border-r border-border bg-card px-1 py-2.5";
@@ -254,6 +260,145 @@ export interface DockTool extends ToolDockEntry {
 
 const ToolDockMenu = lazy(() => import("./ToolDockMenu"));
 
+function resolveDockAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGroup {
+  if (group === "ai" || group === "sam") return "ai";
+  if (group === "track") return "track";
+  return "draw";
+}
+
+function resolveThreeDIconId(id: ThreeDTool): WorkbenchToolIconId | null {
+  if (id === "box") return "3d-box";
+  if (id === "point-mask") return "3d-point-mask";
+  if (id === "measure") return "3d-measure";
+  return null;
+}
+
+function DockToolButton({
+  tool,
+  active,
+  video,
+}: {
+  tool: DockTool;
+  active: boolean;
+  video: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const customId = isWorkbenchToolIconId(tool.id) ? tool.id : null;
+  const button = (
+    <button
+      type="button"
+      onClick={() => {
+        if (!tool.disabledReason) tool.onSelect();
+      }}
+      onMouseEnter={() => {
+        if (!tool.disabledReason) setHovered(true);
+      }}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => {
+        if (!tool.disabledReason) setHovered(true);
+      }}
+      onBlur={() => setHovered(false)}
+      aria-label={tool.label}
+      aria-pressed={active}
+      aria-disabled={!!tool.disabledReason || undefined}
+      disabled={!!tool.disabledReason}
+      data-testid={tool.testId}
+      data-tool-dock-entry={tool.disabledReason ? undefined : tool.id}
+      data-workbench-video-tool-command={video ? "" : undefined}
+      className={cn(
+        TOOL_BTN_CLASS,
+        active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, !tool.disabledReason && TOOL_BTN_HOVER),
+        tool.disabledReason && TOOL_BTN_DISABLED,
+      )}
+    >
+      {customId ? (
+        <WorkbenchToolIcon
+          id={customId}
+          group={resolveDockAccentGroup(tool.group)}
+          size={18}
+          active={active}
+          hovered={hovered}
+        />
+      ) : (
+        <Icon name={tool.icon} size={17} />
+      )}
+      {tool.hotkey?.length === 1 && (
+        <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
+          {tool.hotkey}
+        </span>
+      )}
+    </button>
+  );
+  return (
+    <Tooltip
+      name={tool.label}
+      desc={tool.disabledReason ?? tool.description}
+      hotkey={tool.hotkey}
+      side="right"
+      delay={250}
+    >
+      {tool.disabledReason ? (
+        <span
+          role="group"
+          aria-label={tool.label}
+          tabIndex={0}
+          data-tool-dock-entry={tool.id}
+          data-workbench-video-tool-command={video ? "" : undefined}
+          className="inline-flex shrink-0 cursor-not-allowed rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {button}
+        </span>
+      ) : (
+        button
+      )}
+    </Tooltip>
+  );
+}
+
+function ThreeDToolButton({
+  tool,
+  active,
+  onSelect,
+}: {
+  tool: (typeof THREE_D_TOOLS)[number];
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const customId = resolveThreeDIconId(tool.id);
+  return (
+    <Tooltip name={tool.label} desc={tool.desc} hotkey={tool.hotkey} side="right" delay={250}>
+      <button
+        type="button"
+        onClick={onSelect}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={() => setHovered(true)}
+        onBlur={() => setHovered(false)}
+        aria-label={tool.label}
+        aria-pressed={active}
+        data-testid={`three-d-tool-btn-${tool.id}`}
+        className={cn(TOOL_BTN_CLASS, active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, TOOL_BTN_HOVER))}
+      >
+        {customId ? (
+          <WorkbenchToolIcon
+            id={customId}
+            group="threed"
+            size={18}
+            active={active}
+            hovered={hovered}
+          />
+        ) : (
+          <Icon name={tool.icon} size={17} />
+        )}
+        <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
+          {tool.hotkey}
+        </span>
+      </button>
+    </Tooltip>
+  );
+}
+
 const IMAGE_TOOL_COMMAND: Partial<Record<ToolId, string>> = {
   select: "image.tool.select",
   box: "image.tool.box",
@@ -365,61 +510,9 @@ function AdaptiveToolDock({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
-  const renderTool = (tool: DockTool) => {
-    const active = tool.id === activeId;
-    const button = (
-      <button
-        type="button"
-        onClick={() => {
-          if (!tool.disabledReason) tool.onSelect();
-        }}
-        aria-label={tool.label}
-        aria-pressed={active}
-        aria-disabled={!!tool.disabledReason || undefined}
-        disabled={!!tool.disabledReason}
-        data-testid={tool.testId}
-        data-tool-dock-entry={tool.disabledReason ? undefined : tool.id}
-        data-workbench-video-tool-command={video ? "" : undefined}
-        className={cn(
-          TOOL_BTN_CLASS,
-          active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, !tool.disabledReason && TOOL_BTN_HOVER),
-          tool.disabledReason && TOOL_BTN_DISABLED,
-        )}
-      >
-        <Icon name={tool.icon} size={17} />
-        {tool.hotkey?.length === 1 && (
-          <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
-            {tool.hotkey}
-          </span>
-        )}
-      </button>
-    );
-    return (
-      <Tooltip
-        key={tool.id}
-        name={tool.label}
-        desc={tool.disabledReason ?? tool.description}
-        hotkey={tool.hotkey}
-        side="right"
-        delay={250}
-      >
-        {tool.disabledReason ? (
-          <span
-            role="group"
-            aria-label={tool.label}
-            tabIndex={0}
-            data-tool-dock-entry={tool.id}
-            data-workbench-video-tool-command={video ? "" : undefined}
-            className="inline-flex shrink-0 cursor-not-allowed rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            {button}
-          </span>
-        ) : (
-          button
-        )}
-      </Tooltip>
-    );
-  };
+  const renderTool = (tool: DockTool) => (
+    <DockToolButton key={tool.id} tool={tool} active={tool.id === activeId} video={video} />
+  );
   const frames = visibleTools.filter((tool) => tool.group === "frame");
   const sam = visibleTools.filter((tool) => tool.group === "sam");
   const tracks = visibleTools.filter((tool) => tool.group === "track");
@@ -583,36 +676,14 @@ export function ToolDock({
     });
     return (
       <div className={ROOT_CLASS}>
-        {visibleThreeDTools.map((t) => {
-          const active = threeDTool === t.id;
-          return (
-            <Tooltip
-              key={t.id}
-              name={t.label}
-              desc={t.desc}
-              hotkey={t.hotkey}
-              side="right"
-              delay={250}
-            >
-              <button
-                type="button"
-                onClick={() => onSetThreeDTool?.(t.id)}
-                aria-label={t.label}
-                aria-pressed={active}
-                data-testid={`three-d-tool-btn-${t.id}`}
-                className={cn(
-                  TOOL_BTN_CLASS,
-                  active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, TOOL_BTN_HOVER),
-                )}
-              >
-                <Icon name={t.icon} size={17} />
-                <span aria-hidden className={cn(HOTKEY_BADGE_CLASS, active && HOTKEY_BADGE_ACTIVE)}>
-                  {t.hotkey}
-                </span>
-              </button>
-            </Tooltip>
-          );
-        })}
+        {visibleThreeDTools.map((t) => (
+          <ThreeDToolButton
+            key={t.id}
+            tool={t}
+            active={threeDTool === t.id}
+            onSelect={() => onSetThreeDTool?.(t.id)}
+          />
+        ))}
       </div>
     );
   }

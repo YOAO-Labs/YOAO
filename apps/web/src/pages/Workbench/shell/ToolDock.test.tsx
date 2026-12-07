@@ -305,10 +305,10 @@ describe("ToolDock · video tools", () => {
     const smartBox = screen.getByTestId("video-tool-btn-smart-box");
     const exemplar = screen.getByTestId("video-tool-btn-exemplar");
     const mask = screen.getByTestId("video-tool-btn-mask");
-    expect(smartPoint.querySelector(".lucide-target")).toBeInTheDocument();
-    expect(smartBox.querySelector(".lucide-scan")).toBeInTheDocument();
-    expect(exemplar.querySelector(".lucide-copy")).toBeInTheDocument();
-    expect(mask.querySelector(".lucide-brush")).toBeInTheDocument();
+    expect(smartPoint.querySelector('[data-tool-icon="smart-point"]')).toBeInTheDocument();
+    expect(smartBox.querySelector('[data-tool-icon="smart-box"]')).toBeInTheDocument();
+    expect(exemplar.querySelector('[data-tool-icon="exemplar"]')).toBeInTheDocument();
+    expect(mask.querySelector('[data-tool-icon="mask"]')).toBeInTheDocument();
     rerender(
       <ToolDock
         tool="select"
@@ -322,7 +322,7 @@ describe("ToolDock · video tools", () => {
     const track = screen.getByTestId("video-tool-btn-track");
     const maskTrack = screen.getByTestId("video-tool-btn-mask-track");
     expect(track).toHaveAccessibleName("矩形框轨迹");
-    expect(track.querySelector(".lucide-gallery-horizontal-end")).toBeInTheDocument();
+    expect(track.querySelector('[data-tool-icon="track"]')).toBeInTheDocument();
     expect(maskTrack).toHaveAccessibleName("Mask 轨迹");
     expect(maskTrack.querySelector("svg")?.innerHTML).not.toEqual(
       mask.querySelector("svg")?.innerHTML,

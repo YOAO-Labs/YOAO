@@ -7,6 +7,17 @@ import {
 import { Icon } from "@/components/ui/Icon";
 import { OpenMenuSurface } from "@/components/ui/OpenMenuSurface";
 import type { DockTool } from "./ToolDock";
+import {
+  isWorkbenchToolIconId,
+  WorkbenchToolIcon,
+  type WorkbenchToolAccentGroup,
+} from "./WorkbenchToolIcon";
+
+function resolveMenuAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGroup {
+  if (group === "ai" || group === "sam") return "ai";
+  if (group === "track") return "track";
+  return "draw";
+}
 
 const GROUP_LABELS: Record<DockTool["group"], string> = {
   select: "选择",
@@ -64,7 +75,15 @@ export default function ToolDockMenu({
               data-testid={`tool-overflow-item-${tool.id}`}
               data-workbench-video-tool-command={video ? "" : undefined}
             >
-              <Icon name={tool.icon} size={16} />
+              {isWorkbenchToolIconId(tool.id) ? (
+                <WorkbenchToolIcon
+                  id={tool.id}
+                  group={resolveMenuAccentGroup(tool.group)}
+                  size={16}
+                />
+              ) : (
+                <Icon name={tool.icon} size={16} />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block">{tool.label}</span>
                 {tool.disabledReason && (
