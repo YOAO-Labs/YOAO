@@ -1144,3 +1144,88 @@ async def test_cancel_waiting_for_candidate_commit_retains_that_task_and_stops_n
         await asyncio.gather(
             pending, *([cancellation] if cancellation else []), return_exceptions=True
         )
+
+
+@pytest.mark.parametrize("committed", [0, 1, 2])
+async def test_revoked_batch_settles_committed_receipts_once(
+    commit_world, monkeypatch, committed
+):
+    from app.application import durable_preannotation
+    from app.workers.signals import _mark_cancelled
+
+    world = commit_world
+    async with world.factory() as db:
+        other = await create_task(db, project_id=world.project)
+        other.batch_id = world.batch
+        task_ids = [str(world.task), str(other.id)]
+        await db.commit()
+
+    at_boundary, resume = asyncio.Event(), asyncio.Event()
+    original = durable_preannotation._apply_ready_result
+    applied = []
+
+    async def pause_at_boundary(*args, **kwargs):
+        if committed == 0:
+            at_boundary.set()
+            await resume.wait()
+        value = await original(*args, **kwargs)
+        if value:
+            applied.append(args[3].task_id)
+            if len(applied) == committed:
+                at_boundary.set()
+                await resume.wait()
+        return value
+
+    async def pipeline(task, *args, **kwargs):
+        results = prediction_results(task.id)
+        results[0].meta["total_cost"] = 0.12345
+        results[1].meta["total_cost"] = 0
+        return pipeline_output(results, instance_id=world.backend)
+
+    monkeypatch.setattr(durable_preannotation, "_apply_ready_result", pause_at_boundary)
+    monkeypatch.setattr(
+        "app.application.preannotation_execution._run_task_pipeline", pipeline
+    )
+    async with worker_engine(world.worker_world):
+        delivery = asyncio.create_task(run(world, task_ids=task_ids))
+        try:
+            await asyncio.wait_for(at_boundary.wait(), timeout=10)
+            assert (await cancel(world))["status"] == "cancel_requested"
+            await asyncio.gather(
+                _mark_cancelled(str(world.job)), _mark_cancelled(str(world.job))
+            )
+        finally:
+            resume.set()
+            await asyncio.wait_for(delivery, timeout=10)
+        await run(world, freeze=False, task_ids=task_ids)
+        await _mark_cancelled(str(world.job))
+
+    async with world.factory() as db:
+        job = await db.get(AsyncJob, world.job)
+        assert job.status == "cancelled"
+        assert job.result["success_count"] == len(applied) == committed
+        assert job.result["failed_count"] == 0
+        assert job.result["skipped_count"] == 2 - committed
+        assert job.result["total_cost"] == ("0.0000", "0.1234", "0.2469")[committed]
+        assert job.result["batch_result_scope"]["job_id"] == str(world.job)
+        assert job.result["failed_prediction_ids"] == []
+        assert job.result["failed_prediction_ids_truncated"] is False
+        states = await db.scalars(
+            text(
+                "SELECT state FROM public.batch_result_members WHERE job_id=:id ORDER BY ordinal"
+            ),
+            {"id": world.job},
+        )
+        assert list(states) == ["applied"] * committed + ["skipped"] * (2 - committed)
+        receipts = await db.scalar(
+            text(
+                "SELECT sum(receipt_count) FROM public.batch_result_bundles WHERE job_id=:id"
+            ),
+            {"id": world.job},
+        )
+        assert receipts == 2 * committed
+        assert list(
+            await db.scalars(
+                select(Notification.type).where(Notification.user_id == world.user)
+            )
+        ) == ["job.cancelled"]
