@@ -588,7 +588,7 @@ class LabelingCrossFrameWriteService:
         assert_task_visible=None,
         lock_task_for_write=None,
     ) -> tuple[list[Annotation], bool, list[int]]:
-        from yoao_assets_catalog.spatial_contract import ReadPosesRequest
+        from app.modules.assets_catalog.spatial_contract import ReadPosesRequest
         from app.services.assets_spatial import AssetsSpatialGateway
         from app.services.labeling_scene import (
             get_scene_frame_task_map,

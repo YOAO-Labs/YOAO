@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from yoao_assets_catalog.spatial_values import SensorCalibration
+from app.modules.assets_catalog.spatial_values import SensorCalibration
 
 from yoao_workspace.configuration_values import (
     AttributeField,

@@ -13,7 +13,7 @@ from yoao_assets_source.frame_layout import (
     group_frames,
     source_ingest_logical_path,
 )
-from yoao_assets_catalog.spatial_contract import ReadPreparationRequest
+from app.modules.assets_catalog.spatial_contract import ReadPreparationRequest
 
 from app.services.assets_spatial import AssetsSpatialGateway
 

@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_catalog import (
+from app.modules.assets_catalog import (
     CatalogFailure,
     CatalogItem,
     CreateDatasetRequest,
@@ -29,7 +29,7 @@ from yoao_assets_catalog import (
     UpdateDatasetRequest,
     decode_reply,
 )
-from yoao_assets_catalog.associations_contract import (
+from app.modules.assets_catalog.associations_contract import (
     AssociationFailure,
     DatasetProjectsResult,
     ListDatasetProjectsRequest,

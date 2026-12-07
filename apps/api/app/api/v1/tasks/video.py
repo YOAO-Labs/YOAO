@@ -183,7 +183,7 @@ async def get_point_cloud_manifest(
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
-    from yoao_assets_catalog.spatial_contract import SpatialFailure
+    from app.modules.assets_catalog.spatial_contract import SpatialFailure
     from app.services import media_item_reads
     from app.services.assets_spatial import AssetsSpatialGateway
     from app.services.project_access import get_workspace_project
@@ -258,7 +258,7 @@ async def get_point_cloud_manifest(
     if primary_link is not None:
         primary_item = items_by_id.get(primary_link.dataset_item_id)
         if primary_item is not None and primary_item.scene_id is not None:
-            from yoao_assets_catalog.spatial_contract import GetSceneRequest
+            from app.modules.assets_catalog.spatial_contract import GetSceneRequest
 
             scene = await gateway.get_scene(
                 GetSceneRequest(actor_id=None, scene_id=primary_item.scene_id)

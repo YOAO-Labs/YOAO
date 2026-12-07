@@ -142,7 +142,7 @@ async def test_scene_import_end_to_end(db_session, _patch_calib_read):
     assert len(tasks) == len(lidar_frames)
     assert all(t.file_type == "point_cloud" for t in tasks)
 
-    from yoao_assets_catalog.spatial_values import SensorCalibration
+    from app.modules.assets_catalog.spatial_values import SensorCalibration
 
     _known = set(SensorCalibration.model_fields)
     expected_calib = {

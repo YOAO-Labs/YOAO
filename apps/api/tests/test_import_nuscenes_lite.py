@@ -39,7 +39,10 @@ from app.db.models.task_batch import TaskBatch
 from app.services import labeling_scene
 from app.services.assets_spatial import SameSessionAssetsSpatialGateway
 from app.services.exporting.packaging import build_export_zip
-from yoao_assets_catalog.spatial_contract import CreateSceneRequest, ReadPosesRequest
+from app.modules.assets_catalog.spatial_contract import (
+    CreateSceneRequest,
+    ReadPosesRequest,
+)
 from app.services.exporting.lidar_preflight import preflight_lidar_export
 from app.services.storage import storage_service
 from app.workers.export import _nuscenes_scope_digest

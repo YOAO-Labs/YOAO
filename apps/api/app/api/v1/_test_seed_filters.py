@@ -1202,13 +1202,13 @@ async def _seed_lidar(
     db: AsyncSession, ids: _FilterIds, users: dict[str, Any]
 ) -> FilteringLidarManifest:
     from app.api.v1._test_seed import _make_test_pcd_frames
-    from yoao_assets_catalog.spatial_contract import (
+    from app.modules.assets_catalog.spatial_contract import (
         AssignItemsRequest,
         CreateSceneRequest,
         SceneAssignment,
         UpsertPosesRequest,
     )
-    from yoao_assets_catalog.spatial_values import FramePose
+    from app.modules.assets_catalog.spatial_values import FramePose
     from app.services.assets_spatial import AssetsSpatialGateway
     from app.services.task_dataset_link import link_items
     from app.services.scene_track_domain import ensure_scene_track

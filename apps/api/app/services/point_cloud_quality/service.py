@@ -38,7 +38,7 @@ from app.services.point_cloud_quality.config import (
 )
 from app.services.labeling_scene import resolve_task_scene_frames
 from app.services.labeling_scene import read_spatial_item_facts
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     GetSceneRequest,
     ReadPosesRequest,
     SpatialFailure,

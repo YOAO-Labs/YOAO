@@ -25,7 +25,7 @@ from app.services.exporting.scope import ids_clause
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.annotation import Annotation
-from yoao_assets_catalog.spatial_contract import SpatialItem
+from app.modules.assets_catalog.spatial_contract import SpatialItem
 from app.db.models.prediction import Prediction
 from app.db.models.project import Project
 from app.db.models.scene_track import SceneTrackInterval
@@ -40,7 +40,7 @@ from yoao_workspace_contract import (
 from app.services.prediction import to_internal_shape
 from app.services.labeling_scene import read_spatial_item_facts
 from app.services.assets_spatial_views import spatial_scene_references
-from yoao_assets_catalog.axis_convention import (
+from app.modules.assets_catalog.axis_convention import (
     AxisFrame,
     transform_box_geometry_axis_frame,
 )

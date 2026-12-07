@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 from app.db.models.dataset import Dataset, DatasetItem
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     BackfillScenesRequest,
     CreateSceneRequest,
     ReadItemsRequest,

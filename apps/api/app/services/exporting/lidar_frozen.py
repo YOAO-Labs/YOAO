@@ -21,7 +21,7 @@ from app.schemas._jsonb_types import SensorCalibration
 from app.schemas.native_json import SceneTrackEntry, SceneTrackIntervalEntry
 from app.services.content_snapshot import ContentError
 from app.services.exporting.service import ExportService, _export_annotation_copy
-from yoao_assets_catalog.spatial_values import calibration_digest
+from app.modules.assets_catalog.spatial_values import calibration_digest
 from yoao_workspace_contract import derive_attribute_keys, derive_classes_list
 
 

@@ -10,7 +10,7 @@ import pytest
 from fastapi import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     ApplyPreparationRequest,
     PreparePointcloudRequest,
     PreparationMutationResult,
@@ -350,7 +350,7 @@ async def test_scene_patch_preserves_public_response_and_reuses_idempotency_key(
 @pytest.mark.asyncio
 async def test_read_spatial_item_facts_chunks_at_single_page_limit(monkeypatch):
     from app.services import labeling_scene
-    from yoao_assets_catalog.spatial_contract import ItemFactsPage
+    from app.modules.assets_catalog.spatial_contract import ItemFactsPage
 
     seen_requests = []
 

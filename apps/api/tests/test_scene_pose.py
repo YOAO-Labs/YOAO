@@ -12,8 +12,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.db.models.dataset import Dataset
-from yoao_assets_catalog.spatial_values import FramePose
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_values import FramePose
+from app.modules.assets_catalog.spatial_contract import (
     CreateSceneRequest,
     ReadPosesRequest,
     UpsertPosesRequest,

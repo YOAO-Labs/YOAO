@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from yoao_assets_catalog.spatial_values import FramePose
+from app.modules.assets_catalog.spatial_values import FramePose
 
 
 class TrajectoryResponse(BaseModel):

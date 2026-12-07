@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     GetSceneRequest,
     ReadItemsRequest,
     ReadLayoutRequest,

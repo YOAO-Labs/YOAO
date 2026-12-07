@@ -20,7 +20,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, or_, select, func
-from yoao_assets_catalog.associations_contract import (
+from app.modules.assets_catalog.associations_contract import (
     ListProjectDatasetsRequest,
     ProjectDatasetSummary,
 )

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     SPATIAL_NATIVE_SIGNATURES,
     SPATIAL_NATIVE_ARGUMENTS,
     SPATIAL_OPERATIONS,
@@ -74,7 +74,7 @@ from yoao_assets_catalog.spatial_contract import (
     normalize_calibration_record,
     require_spatial_scope,
 )
-from yoao_assets_catalog.spatial_values import FramePose
+from app.modules.assets_catalog.spatial_values import FramePose
 
 from app.services.assets_catalog import (
     CatalogGatewayError,
@@ -179,8 +179,10 @@ class AssetsSpatialGateway:
         self.db = db
 
     def _spatial_workflow(self):
-        from yoao_assets_catalog.object_signer import SpatialCalibrationSourceReader
-        from yoao_assets_catalog.spatial_workflow import SpatialWorkflow
+        from app.modules.assets_catalog.object_signer import (
+            SpatialCalibrationSourceReader,
+        )
+        from app.modules.assets_catalog.spatial_workflow import SpatialWorkflow
 
         source_reader = SpatialCalibrationSourceReader(
             storage_service.spatial_source_client,
@@ -202,12 +204,14 @@ class AssetsSpatialGateway:
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
-        from yoao_assets_catalog.object_signer import (
+        from app.modules.assets_catalog.object_signer import (
             MAX_CALIBRATION_SOURCE_BYTES,
             SourceObjectFacts,
             SourceObjectTooLarge,
         )
-        from yoao_assets_catalog.spatial_workflow import CalibrationSourceOwnershipError
+        from app.modules.assets_catalog.spatial_workflow import (
+            CalibrationSourceOwnershipError,
+        )
         from yoao_assets_images.contract import OriginalRead
         from yoao_assets_images_runtime.original_read import admitted_original
         from app.services import storage_access

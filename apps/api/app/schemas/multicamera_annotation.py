@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from yoao_assets_catalog.spatial_values import SensorCalibration
+from app.modules.assets_catalog.spatial_values import SensorCalibration
 
 
 CameraVisibility = Literal["visible", "occluded", "truncated", "unknown"]

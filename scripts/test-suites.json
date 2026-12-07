@@ -28,31 +28,72 @@
     }
   ],
   "owner_contracts": [
-    { "directory": "apps/_shared/audit_contract", "options": "--extra test" },
-    { "directory": "apps/_shared/workspace_contract", "options": "--extra test" },
-    { "directory": "apps/_shared/mail_transport", "options": "--with pytest" },
-    { "directory": "apps/jobs", "options": "--extra test" },
-    { "directory": "apps/identity", "options": "--extra test --extra runtime" },
-    { "directory": "apps/workspace", "options": "--extra test --extra runtime" },
-    { "directory": "apps/inference", "options": "--extra test --extra runtime" },
-    { "directory": "apps/audit", "options": "--extra test --extra postgres" },
-    { "directory": "apps/notifications", "options": "--extra test --extra postgres" },
-    { "directory": "apps/labeling", "options": "--extra test --extra runtime" },
-    { "directory": "apps/preannotation-results", "options": "--extra test" },
+    {
+      "directory": "apps/_shared/audit_contract",
+      "options": "--extra test"
+    },
+    {
+      "directory": "apps/_shared/workspace_contract",
+      "options": "--extra test"
+    },
+    {
+      "directory": "apps/_shared/mail_transport",
+      "options": "--with pytest"
+    },
+    {
+      "directory": "apps/jobs",
+      "options": "--extra test"
+    },
+    {
+      "directory": "apps/identity",
+      "options": "--extra test --extra runtime"
+    },
+    {
+      "directory": "apps/workspace",
+      "options": "--extra test --extra runtime"
+    },
+    {
+      "directory": "apps/inference",
+      "options": "--extra test --extra runtime"
+    },
+    {
+      "directory": "apps/audit",
+      "options": "--extra test --extra postgres"
+    },
+    {
+      "directory": "apps/notifications",
+      "options": "--extra test --extra postgres"
+    },
+    {
+      "directory": "apps/labeling",
+      "options": "--extra test --extra runtime"
+    },
+    {
+      "directory": "apps/preannotation-results",
+      "options": "--extra test"
+    },
     {
       "directory": "apps/media-probe",
       "options": "--extra test --extra server",
       "system_packages": "ffmpeg"
     },
-    { "directory": "apps/assets-catalog", "options": "--group dev --extra server" },
-    { "directory": "apps/assets-cleanup", "options": "--group dev --extra worker" },
-    { "directory": "apps/assets-source", "options": "--extra test --extra server" },
+    {
+      "directory": "apps/assets-cleanup",
+      "options": "--group dev --extra worker"
+    },
+    {
+      "directory": "apps/assets-source",
+      "options": "--extra test --extra server"
+    },
     {
       "directory": "apps/assets-media",
       "options": "--extra test --extra runtime --extra server",
       "system_packages": "ffmpeg libvips-tools icc-profiles-free"
     },
-    { "directory": "apps/assets-mask-content", "options": "--extra test" }
+    {
+      "directory": "apps/assets-mask-content",
+      "options": "--extra test"
+    }
   ],
   "other_test_roots": [
     {

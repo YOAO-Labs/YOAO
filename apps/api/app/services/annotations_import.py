@@ -12,8 +12,8 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_assets_catalog.axis_convention import apply_to_psr
-from yoao_assets_catalog.spatial_values import LidarAxisConvention
+from app.modules.assets_catalog.axis_convention import apply_to_psr
+from app.modules.assets_catalog.spatial_values import LidarAxisConvention
 
 from app.services.project_access import get_workspace_project
 from app.schemas.native_json import (

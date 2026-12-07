@@ -37,7 +37,7 @@ from .object_signer import (
 from .spatial_pages import SpatialPage, SpatialPageError, collect_spatial_pages
 from .spatial_values import SensorCalibration
 
-logger = logging.getLogger("yoao_assets_catalog.spatial")
+logger = logging.getLogger("app.modules.assets_catalog.spatial")
 
 
 class SpatialNativeBinding(Protocol):

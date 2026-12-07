@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from app.db.models.dataset import Dataset, DatasetItem
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     AssignItemsRequest,
     CreateSceneRequest,
     GetSceneRequest,

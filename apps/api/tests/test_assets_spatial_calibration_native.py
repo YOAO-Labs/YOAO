@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import func, select, text
 
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     CalibrationMutationResult,
     CalibrationPage,
     CalibrationRecord,
@@ -20,7 +20,10 @@ from yoao_assets_catalog.spatial_contract import (
     decode_spatial_reply,
     normalize_calibration_record,
 )
-from yoao_assets_catalog.spatial_values import SensorCalibration, calibration_digest
+from app.modules.assets_catalog.spatial_values import (
+    SensorCalibration,
+    calibration_digest,
+)
 from app.db.models.audit_log import AuditLog
 from app.db.models.dataset import DatasetItem, SensorCalibrationRevision
 from app.db.models.project import Project

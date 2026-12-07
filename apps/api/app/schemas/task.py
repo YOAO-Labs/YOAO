@@ -3,7 +3,7 @@ from uuid import UUID
 from datetime import datetime
 from typing import Literal
 
-from yoao_assets_catalog.spatial_values import (
+from app.modules.assets_catalog.spatial_values import (
     FramePose,
     LidarAxisConvention,
     SensorCalibration,

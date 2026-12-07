@@ -37,7 +37,7 @@ from app.services.multicamera_annotation import (
 )
 from yoao_workspace_contract.access import ProjectAccess
 from app.services.assets_spatial import AssetsSpatialGateway, AssetsSpatialGatewayError
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     ReadCameraTargetRequest,
     UpdateCalibrationRequest,
 )

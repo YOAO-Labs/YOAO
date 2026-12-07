@@ -43,8 +43,8 @@ from yoao_assets_source.connectors.registry import (
     target_host as connector_target_host,
     validate_source_path as validate_connector_source_path,
 )
-from yoao_assets_catalog import CreateDatasetRequest, GetDatasetRequest
-from yoao_assets_catalog.associations_contract import ListDatasetProjectsRequest
+from app.modules.assets_catalog import CreateDatasetRequest, GetDatasetRequest
+from app.modules.assets_catalog.associations_contract import ListDatasetProjectsRequest
 from app.deps import (
     get_db,
     get_current_user,
@@ -446,7 +446,7 @@ async def sniff_axis_convention(
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(require_roles(*_MANAGERS)),
 ):
-    from yoao_assets_catalog.spatial_contract import SniffAxisRequest
+    from app.modules.assets_catalog.spatial_contract import SniffAxisRequest
     from app.services.assets_spatial import (
         AssetsSpatialGateway,
         AssetsSpatialGatewayError,
@@ -1285,7 +1285,7 @@ async def backfill_scenes_endpoint(
     from app.schemas.scene import InferenceResult
     from app.services.assets_spatial import AssetsSpatialGateway
     from app.services.assets_spatial import AssetsSpatialGatewayError
-    from yoao_assets_catalog.spatial_contract import BackfillScenesRequest
+    from app.modules.assets_catalog.spatial_contract import BackfillScenesRequest
 
     operation_id = idempotency_key or uuid.uuid4()
 

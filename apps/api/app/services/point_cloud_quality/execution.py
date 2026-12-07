@@ -23,7 +23,7 @@ from app.db.models.point_cloud_quality import (
     PointCloudQualityRun,
 )
 from yoao_workspace.point_quality_configuration_values import PointCloudQualityConfig
-from yoao_assets_catalog.spatial_values import SensorCalibration
+from app.modules.assets_catalog.spatial_values import SensorCalibration
 from app.services.jobs_lifecycle_data import job_lock_statement
 from app.services.point_cloud_quality import originals
 from app.services.point_cloud_quality.config import (

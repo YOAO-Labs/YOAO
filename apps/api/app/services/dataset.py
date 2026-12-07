@@ -37,7 +37,7 @@ from app.services.reference_keys import is_reference, PREFIX
 from app.services.dataset_source_access import validate_dataset_write
 from app.services.assets_dataset_data import dataset_metadata
 from app.services.dataset_lifecycle import require_writable
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog.spatial_contract import (
     ProvenanceEntry,
     ReadItemsRequest,
     RecordCalibrationProvenanceRequest,
@@ -330,7 +330,7 @@ class DatasetService:
         operation_id: uuid.UUID | None = None,
         axis_convention=_UNSET,
     ) -> dict | None:
-        from yoao_assets_catalog import DatasetPatch, UpdateDatasetRequest
+        from app.modules.assets_catalog import DatasetPatch, UpdateDatasetRequest
 
         from app.services.assets_catalog import AssetsCatalogGateway
         from app.services.identity_account_lock_data import IdentityAccountLockData

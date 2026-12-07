@@ -13,7 +13,7 @@ from fastapi import Response
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_catalog import (
+from app.modules.assets_catalog import (
     CatalogItem,
     CreateDatasetRequest,
     DatasetPatch,

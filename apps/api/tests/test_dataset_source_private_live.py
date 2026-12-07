@@ -8,13 +8,13 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from yoao_assets_catalog import CreateDatasetRequest, GetDatasetRequest
-from yoao_assets_catalog.spatial_contract import (
+from app.modules.assets_catalog import CreateDatasetRequest, GetDatasetRequest
+from app.modules.assets_catalog.spatial_contract import (
     CreateSceneRequest,
     ReadPosesRequest,
     UpsertPosesRequest,
 )
-from yoao_assets_catalog.spatial_values import FramePose
+from app.modules.assets_catalog.spatial_values import FramePose
 
 from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
 from app.config import settings

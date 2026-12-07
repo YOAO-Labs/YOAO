@@ -28,7 +28,10 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_assets_catalog.spatial_values import LidarAxisConvention, SensorCalibration
+from app.modules.assets_catalog.spatial_values import (
+    LidarAxisConvention,
+    SensorCalibration,
+)
 
 from app.utils.raster_mask_rle import MAX_IMAGE_MASK_DIMENSION
 

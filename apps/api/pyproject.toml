@@ -8,7 +8,6 @@ dependencies = [
     "yoao-inference",
     "yoao-sdk[protocol]",
     "yoao-mail-transport",
-    "yoao-assets-catalog",
     "yoao-assets-media[client,runtime]",
     "yoao-assets-mask-content[client,storage]",
     "yoao-labeling[postgres]",
@@ -62,7 +61,6 @@ yoao-inference = { path = "../inference", editable = true }
 yoao-sdk = { path = "../../packages/python-sdk", editable = true }
 yoao-backend-runtime = { path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" }
 yoao-mail-transport = { path = "../_shared/mail_transport", editable = true }
-yoao-assets-catalog = { path = "../assets-catalog", editable = true }
 yoao-assets-media = { path = "../assets-media", editable = true }
 yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
 yoao-labeling = { path = "../labeling", editable = true }
