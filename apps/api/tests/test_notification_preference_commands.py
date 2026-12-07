@@ -392,7 +392,7 @@ assert not [
             "-S",
             "-c",
             script,
-            str(_API_ROOT.parent / "notifications" / "src"),
+            str(_API_ROOT),
         ],
         check=False,
         capture_output=True,
