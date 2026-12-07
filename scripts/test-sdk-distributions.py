@@ -73,6 +73,7 @@ def main(reports: Path) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
+        run(sys.executable, ROOT / "scripts/fetch-python-artifacts.py")
         run("uv", "build", "--python", sys.executable, "--out-dir", dist, SDK)
         with (reports / "distributions.sha256").open("w") as sums:
             for artifact in sorted((*dist.glob("*.whl"), *dist.glob("*.tar.gz"))):
@@ -89,6 +90,8 @@ def main(reports: Path) -> int:
             SDK,
             "--locked",
             "--all-extras",
+            "--group",
+            "plugin-tests",
             "--no-emit-local",
             "--no-hashes",
             "--output-file",
@@ -130,17 +133,13 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             f"{sdk_wheel}[test,plugins,protocol]",
         )
         run(
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            python,
-            "--no-deps",
+            *install,
             "--find-links",
             ROOT / ".artifacts/python/plugin-sdk",
             "--requirements",
             SHARED / "requirements-plugin-runtime.txt",
         )
+        run("uv", "pip", "check", "--python", python)
         run(python.parent / "yoao", "--version")
 
         sdk = unpack_tests(dist, "yoao_sdk", work)

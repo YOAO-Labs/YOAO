@@ -252,6 +252,9 @@ requires-dist = [
 ]
 provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
 
+[package.metadata.requires-dev]
+plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], path = "../../.artifacts/python/plugin-sdk/yoao_plugin_sdk-0.1.0-py3-none-any.whl" }]
+
 [[package]]
 name = "yoao-training-executor"
 version = "0.1.0"

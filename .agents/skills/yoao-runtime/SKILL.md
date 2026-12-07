@@ -21,7 +21,7 @@ Use `orca.yaml` and `scripts/orca-worktree-setup.sh`, not a second bootstrap rec
 
 The script shares `.env` and optional `.env.local`. It shares the three Node dependency directories only when manifests/lockfiles match the primary checkout and its installed `node_modules/.pnpm/lock.yaml` matches that lockfile. Source manifests alone do not prove the installed graph is current. Before dependency changes, inspect and detach only the intended dependency symlinks; never install through a shared link into another checkout. Preserve existing files and dangling links.
 
-`apps/api/.venv` and `apps/web/src/api/generated` must remain local. Setup runs locked API test-dependency sync and `pnpm codegen`. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
+`apps/api/.venv`, `packages/python-sdk/.venv`, and `apps/web/src/api/generated` must remain local. Setup syncs the locked API and SDK test environments and runs `pnpm codegen`. SDK tests use the pinned Plugin-SDK release. Setup verifies the manifest and wheel in the local or primary checkout and downloads the pinned artifacts when a cache is unavailable. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
 
 A setup fix must exist in the base commit used for future worktrees. Recheck that base's manifests and lockfile; a successful install in one feature branch does not fix the primary branch. For setup-script changes, use `scripts/test-orca-worktree-setup.py`.
 

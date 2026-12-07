@@ -1191,6 +1191,45 @@ def _trusted_media_entry(
     }
 
 
+def write_nuscenes_archive(
+    zf: zipfile.ZipFile,
+    prefix: str,
+    nuscenes_frames: list[LidarFrameExportCtx],
+    nuscenes_media: dict[str, dict[str, Any]],
+    expires_iso: str,
+) -> None:
+    records = build_nuscenes_frame_records(nuscenes_frames)
+    for table_name, rows in records.items():
+        zf.writestr(
+            f"{prefix}v1.0-aap/{table_name}.json",
+            json.dumps(
+                rows,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ),
+        )
+    zf.writestr(f"{prefix}README.txt", _lidar_readme("nuscenes"))
+    zf.writestr(
+        f"{prefix}media_manifest.json",
+        json.dumps(
+            {
+                "contract": "nuscenes-devkit-load-query-keyframes-v1",
+                "media": [nuscenes_media[path] for path in sorted(nuscenes_media)],
+                "expires_at": expires_iso,
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ),
+    )
+    zf.writestr(
+        f"{prefix}fetch_nuscenes_media.py",
+        _FETCH_NUSCENES_MEDIA_TEMPLATE,
+    )
+
+
 async def _build_lidar_export_zip(
     svc: ExportService,
     project: Project,
@@ -1748,37 +1787,8 @@ async def _build_lidar_export_zip(
                 file_count += frame_count
                 continue
             if target == "nuscenes":
-                records = build_nuscenes_frame_records(nuscenes_frames)
-                for table_name, rows in records.items():
-                    zf.writestr(
-                        f"{prefix}v1.0-aap/{table_name}.json",
-                        json.dumps(
-                            rows,
-                            ensure_ascii=False,
-                            sort_keys=True,
-                            separators=(",", ":"),
-                            allow_nan=False,
-                        ),
-                    )
-                zf.writestr(f"{prefix}README.txt", _lidar_readme(target))
-                zf.writestr(
-                    f"{prefix}media_manifest.json",
-                    json.dumps(
-                        {
-                            "contract": "nuscenes-devkit-load-query-keyframes-v1",
-                            "media": [
-                                nuscenes_media[path] for path in sorted(nuscenes_media)
-                            ],
-                            "expires_at": expires_iso,
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                        sort_keys=True,
-                    ),
-                )
-                zf.writestr(
-                    f"{prefix}fetch_nuscenes_media.py",
-                    _FETCH_NUSCENES_MEDIA_TEMPLATE,
+                write_nuscenes_archive(
+                    zf, prefix, nuscenes_frames, nuscenes_media, expires_iso
                 )
                 file_count += len(nuscenes_frames)
                 continue

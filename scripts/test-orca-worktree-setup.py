@@ -1,7 +1,9 @@
 """Run with python3 scripts/test-orca-worktree-setup.py (no installs or services)."""
 
 import hashlib
+import json
 import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -11,15 +13,25 @@ import tomllib
 
 
 script = Path(__file__).with_name("orca-worktree-setup.sh").resolve()
-lock = tomllib.loads((script.parent.parent / "apps/api/uv.lock").read_text())
-matplotlib = next(
-    package for package in lock["package"] if package["name"] == "matplotlib"
-)
-assert any(
-    "cp312-cp312-macosx_" in wheel["url"]
-    and wheel["url"].endswith(("_arm64.whl", "_universal2.whl"))
-    for wheel in matplotlib.get("wheels", [])
-), f"Matplotlib {matplotlib['version']} has no Python 3.12 macOS ARM64 wheel in uv.lock"
+artifact_script = script.with_name("fetch-python-artifacts.py")
+pinned_manifest = runpy.run_path(str(artifact_script))["PLUGIN_MANIFEST_SHA256"]
+for lock_path, dependencies in (
+    (script.parent.parent / "apps/api/uv.lock", {"numpy", "shapely"}),
+    (
+        script.with_name("verify-nuscenes-devkit.py.lock"),
+        {"matplotlib", "numpy", "shapely"},
+    ),
+):
+    packages = tomllib.loads(lock_path.read_text())["package"]
+    for name in sorted(dependencies):
+        package = next(pkg for pkg in packages if pkg["name"] == name)
+        assert any(
+            "cp312-cp312-macosx_" in wheel["url"]
+            and wheel["url"].endswith(("_arm64.whl", "_universal2.whl"))
+            for wheel in package["wheels"]
+        ), (
+            f"{lock_path.name} has no Python 3.12 macOS ARM64 wheel for {name} {package['version']}"
+        )
 
 
 def test_setup(launcher):
@@ -46,6 +58,7 @@ def test_setup(launcher):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("same\n")
             (directory / "apps/api").mkdir()
+            (directory / "packages/python-sdk").mkdir(parents=True)
         for name in dependencies:
             (root / name).mkdir(exist_ok=True)
         (root / "node_modules/.pnpm").mkdir()
@@ -62,20 +75,23 @@ def test_setup(launcher):
         trackeval.parent.mkdir(parents=True)
         trackeval.write_text("# initialized fixture\n")
         wheel_path = Path(
-            ".artifacts/python/plugin-sdk/yoao_backend_runtime-0.2.0-py3-none-any.whl"
+            ".artifacts/python/plugin-sdk/yoao_plugin_sdk-0.2.0-py3-none-any.whl"
         )
         wheel_bytes = b"locked Plugin-SDK wheel\n"
         wheel_hash = hashlib.sha256(wheel_bytes).hexdigest()
-        (worktree / "apps/api/uv.lock").write_text(
-            f'[[package]]\nname = "yoao-backend-runtime"\nversion = "0.2.0"\n'
-            f'source = {{ path = "../../{wheel_path.as_posix()}" }}\n'
-            f'wheels = [{{ filename = "{wheel_path.name}", '
-            f'hash = "sha256:{wheel_hash}" }}]\n'
+        manifest = json.dumps(
+            {"files": [{"file": wheel_path.name, "sha256": wheel_hash}]}
+        ).encode()
+        (worktree / "scripts" / artifact_script.name).write_text(
+            artifact_script.read_text().replace(
+                pinned_manifest, hashlib.sha256(manifest).hexdigest()
+            )
         )
         primary_wheel = root / wheel_path
         local_wheel = worktree / wheel_path
         primary_wheel.parent.mkdir(parents=True)
         primary_wheel.write_bytes(wheel_bytes)
+        (primary_wheel.parent / "manifest.json").write_bytes(manifest)
         calls = base / "calls"
         (binaries / "pnpm").write_text(
             '#!/bin/sh\nprintf "pnpm %s\\n" "$*" >> "$CALLS"\n'
@@ -87,7 +103,7 @@ def test_setup(launcher):
             "    shift 2\n"
             '    exec "$TEST_PYTHON" "$@"\n'
             "fi\n"
-            'if [ ! -f "$LOCKED_WHEEL" ]; then\n'
+            'if [ "$3" = packages/python-sdk ] && [ ! -f "$LOCKED_WHEEL" ]; then\n'
             '    echo "uv sync cannot open locked wheel: $LOCKED_WHEEL" >&2\n'
             "    exit 1\n"
             "fi\n"
@@ -128,9 +144,11 @@ def test_setup(launcher):
             assert (worktree / name).resolve() == (root / name).resolve()
         assert calls.read_text().splitlines() == [
             "uv sync --project apps/api --locked --extra test",
+            "uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol --group plugin-tests",
             "pnpm codegen",
         ]
         assert not (worktree / "apps/api/.venv").is_symlink()
+        assert not (worktree / "packages/python-sdk/.venv").is_symlink()
         (worktree / ".env").write_text("LOCAL_VALUE=preserve\n")
         assert (worktree / ".env.example").read_text() == "EXAMPLE=preserve\n"
         primary_wheel.unlink()
@@ -138,16 +156,12 @@ def test_setup(launcher):
         assert (root / ".env").read_text() == "LOCAL_VALUE=preserve\n"
 
         local_wheel.unlink()
+        (local_wheel.parent / "manifest.json").unlink()
         previous_calls = calls.read_text()
-        result = run()
-        assert result.returncode != 0
-        assert "scripts/fetch-python-artifacts.py" in result.stderr
-        assert calls.read_text() == previous_calls
-
         primary_wheel.write_bytes(b"not the locked wheel\n")
         result = run()
         assert result.returncode != 0
-        assert "does not match apps/api/uv.lock" in result.stderr
+        assert "artifact hash mismatch" in result.stderr
         assert not local_wheel.exists()
         assert calls.read_text() == previous_calls
         primary_wheel.write_bytes(wheel_bytes)
@@ -155,7 +169,7 @@ def test_setup(launcher):
         local_wheel.parent.symlink_to(primary_wheel.parent, target_is_directory=True)
         result = run()
         assert result.returncode != 0
-        assert "must be local to this worktree" in result.stderr
+        assert "must be local to this checkout" in result.stderr
         assert calls.read_text() == previous_calls
         local_wheel.parent.unlink()
 

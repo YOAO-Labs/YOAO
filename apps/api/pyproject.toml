@@ -48,7 +48,6 @@ dependencies = [
 yoao-owner-data = { path = "../_shared/owner_data", editable = true }
 yoao-inference = { path = "../inference", editable = true }
 yoao-sdk = { path = "../../packages/python-sdk", editable = true }
-yoao-backend-runtime = { path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" }
 yoao-assets-media = { path = "../assets-media", editable = true }
 yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
 yoao-assets-source = { path = "../assets-source", editable = true }
@@ -58,14 +57,9 @@ yoao-filesystem-read = { path = "../_shared/filesystem_read", editable = true }
 yoao-site-agent-contract = { path = "../_shared/site_agent_contract", editable = true }
 yoao-workspace-contract = { path = "../_shared/workspace_contract", editable = true }
 
-[tool.uv]
-override-dependencies = ["shapely>=2.0", "matplotlib>=3.9,<4"]
-exclude-dependencies = ["yoao-lifecycle-contract", "yoao-protocol-v2"]
-
 [project.optional-dependencies]
 test = [
-    "yoao-backend-runtime",
-    "nuscenes-devkit==1.1.11",
+    "shapely>=2.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-mock>=3.14.0",

@@ -6,6 +6,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
 
@@ -25,7 +30,7 @@ def checked(data, expected, label):
     return data
 
 
-def fetch(manifest, sha256, output, packages=()):
+def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
     if not isinstance(manifest, str) or not manifest.strip():
         raise ValueError("manifest path or URL is required")
     if not isinstance(sha256, str) or not HEX.fullmatch(sha256):
@@ -47,7 +52,8 @@ def fetch(manifest, sha256, output, packages=()):
     else:
         raise ValueError(f"unsupported manifest URL scheme: {parsed.scheme}")
 
-    document = json.loads(checked(read_artifact(), sha256, "manifest"))
+    manifest_data = checked(read_artifact(), sha256, "manifest")
+    document = json.loads(manifest_data)
     wanted = {canonical(name) for name in packages}
     selected = {}
     for item in document["files"]:
@@ -79,24 +85,113 @@ def fetch(manifest, sha256, output, packages=()):
         for name, digest in selected.values()
     ]
     output.mkdir(parents=True, exist_ok=True)
-    for name, data in verified:
-        (output / name).write_bytes(data)
+    if keep_manifest:
+        verified.append(("manifest.json", manifest_data))
+    with TemporaryDirectory(dir=output) as temporary:
+        for name, data in verified:
+            destination = output / name
+            if (
+                not destination.is_symlink()
+                and destination.is_file()
+                and destination.read_bytes() == data
+            ):
+                continue
+            staged = Path(temporary) / name
+            staged.write_bytes(data)
+            staged.replace(destination)
+    return [output / name for name, _ in verified if name.endswith(".whl")]
+
+
+PLUGIN_REPO = "YOAO-Labs/Plugin-SDK"
+PLUGIN_RELEASE = "python-sdk-085b046de95f"
+PLUGIN_MANIFEST_SHA256 = (
+    "97d0c647cd3f8f05c2f3130f671b7089c2abeee670c0aa53647527cdd3e5915a"
+)
+
+
+def stage_plugin_sdk(output, cache_from=None):
+    output = output.absolute()
+    if output.resolve() != output:
+        raise ValueError(
+            f"Plugin-SDK artifact directory must be local to this checkout: {output}"
+        )
+    options = {"packages": ("yoao-plugin-sdk",), "keep_manifest": True}
+    for directory in (output, cache_from):
+        if directory is None:
+            continue
+        manifest = directory / "manifest.json"
+        if (
+            manifest.is_file()
+            and hashlib.sha256(manifest.read_bytes()).hexdigest()
+            == PLUGIN_MANIFEST_SHA256
+        ):
+            try:
+                return fetch(str(manifest), PLUGIN_MANIFEST_SHA256, output, **options)
+            except FileNotFoundError:
+                continue
+    url = f"https://github.com/{PLUGIN_REPO}/releases/download/{PLUGIN_RELEASE}/manifest.json"
+    try:
+        return fetch(url, PLUGIN_MANIFEST_SHA256, output, **options)
+    except (TimeoutError, URLError):
+        if not shutil.which("gh"):
+            raise
+    with TemporaryDirectory() as temporary:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "download",
+                PLUGIN_RELEASE,
+                "--repo",
+                PLUGIN_REPO,
+                "--dir",
+                temporary,
+                "--pattern",
+                "manifest.json",
+                "--pattern",
+                "yoao_plugin_sdk-*.whl",
+            ],
+            check=True,
+            stdout=sys.stderr,
+        )
+        return fetch(
+            str(Path(temporary) / "manifest.json"),
+            PLUGIN_MANIFEST_SHA256,
+            output,
+            **options,
+        )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--manifest",
-        required=True,
-        help="manifest path or URL; wheels must be alongside it",
+        "--manifest", help="custom manifest path or URL with its wheels alongside it"
     )
-    parser.add_argument("--sha256", required=True, help="SHA256 of the manifest bytes")
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--sha256", help="SHA256 of the custom manifest bytes")
+    parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--package",
         action="append",
         default=[],
-        help="distribution to fetch; repeat to select several",
+        help="distribution from the custom manifest",
+    )
+    parser.add_argument(
+        "--cache-from",
+        type=Path,
+        help="reuse a primary checkout's verified Plugin-SDK artifacts",
     )
     args = parser.parse_args()
-    fetch(args.manifest, args.sha256, args.output, args.package)
+    if args.manifest is not None or args.sha256 is not None or args.package:
+        if not args.manifest or not args.sha256 or args.cache_from or not args.output:
+            parser.error(
+                "a custom selection requires --manifest, --sha256 and --output without --cache-from"
+            )
+        wheels = fetch(args.manifest, args.sha256, args.output, args.package)
+    else:
+        output = (
+            args.output
+            or Path(__file__).resolve().parents[1] / ".artifacts/python/plugin-sdk"
+        )
+        wheels = stage_plugin_sdk(output, args.cache_from)
+    for wheel in wheels:
+        print(wheel.resolve())
