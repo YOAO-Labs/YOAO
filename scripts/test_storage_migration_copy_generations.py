@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_storage_migration_copy import BODY, TARGET, Body, Client, inputs
+from storage_migration_test_support import BODY, TARGET, Body, Client, inputs
 import storage_migration_copy as core
 import copy_storage_migration as cli
 

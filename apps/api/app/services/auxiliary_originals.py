@@ -269,6 +269,19 @@ async def _bind_guard(db, owner):
         await sources._gate(db, owner.location_id, True, bounded=True)
 
 
+async def bind_raw(db, item, owner):
+    _matches(owner, item.dataset_id, "raw_lidar", raw_contract(item.metadata_))
+    await _bind_guard(db, owner)
+    if item.file_type != "point_cloud" or item.nuscenes_raw_original_id not in (
+        None,
+        owner.id,
+    ):
+        reject("contract_changed")
+    _receipt_contract(item.metadata_, owner, "raw_lidar")
+    item.nuscenes_raw_original_id = owner.id
+    await db.flush()
+
+
 async def bind_map(db, scene, owner):
     _matches(owner, scene.dataset_id, "map", map_contract(scene.source_metadata))
     await _bind_guard(db, owner)

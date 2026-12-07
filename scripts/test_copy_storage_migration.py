@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import copy_storage_migration as cli
 from storage_migration_copy import Checkpoint, Limits
-from test_storage_migration_copy import TARGET, inputs
+from storage_migration_test_support import TARGET, inputs
 
 
 class CliTests(unittest.TestCase):

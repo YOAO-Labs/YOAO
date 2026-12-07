@@ -206,6 +206,20 @@ async def _prepared(db, actor_id, claim, expected_revision, native):
     return row, copy, native, token, existing
 
 
+async def preflight_publish(
+    db, actor_id, claim, expected_finalization_revision, native
+):
+    row, copy, _, token, _ = await _prepared(
+        db, actor_id, claim, expected_finalization_revision, native
+    )
+    return {
+        "item": finalizations.item(row),
+        "values": await finalizations.copies.input_values(db, copy),
+        "token": token,
+        "evidence": deepcopy(row.evidence),
+    }
+
+
 def _text(value, maximum, *, empty=False):
     return (
         isinstance(value, str)
@@ -333,6 +347,18 @@ async def status(db, actor_id, claim):
     return item(row)
 
 
+async def _withdraw_owner(db, actor_id, claim):
+    claim = await finalizations._claim(db, actor_id, claim)
+    await finalizations._window(db, uuid.UUID(claim["window_id"]))
+    owner = await finalizations._existing(db, claim)
+    if owner is None:
+        reject("finalization_unknown")
+    row = await _owner(db, owner.id, lock=True)
+    if row is None:
+        reject("read_publication_unknown")
+    return row
+
+
 async def _change(db, row, state):
     stamp = await db.scalar(select(func.statement_timestamp()))
     row.state, row.revision, row.updated_at = state, row.revision + 1, stamp
@@ -341,6 +367,27 @@ async def _change(db, row, state):
     else:
         row.withdrawn_at = stamp
     await db.flush()
+
+
+async def begin_withdrawal(db, actor_id, claim, expected_revision):
+    row = await _withdraw_owner(db, actor_id, claim)
+    _cas(row, expected_revision)
+    if row.state == "active":
+        await _change(db, row, "withdrawing")
+    return item(row)
+
+
+async def finish_withdrawal(db, actor_id, claim, expected_revision):
+    row = await _withdraw_owner(db, actor_id, claim)
+    _cas(row, expected_revision)
+    if row.state == "withdrawn":
+        return item(row)
+    if row.state != "withdrawing":
+        reject("read_publication_changed")
+    if await storage_access.operation_is_open(db, purpose(row.id)):
+        reject("read_publication_unsettled")
+    await _change(db, row, "withdrawn")
+    return item(row)
 
 
 async def _physical(db, row, *, lock=False, expected_revision=None):

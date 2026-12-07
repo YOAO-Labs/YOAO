@@ -33,6 +33,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -463,6 +464,12 @@ def find_postgres_container(anchor: Anchor) -> str:
     raise ValidationError(f"no local container publishes PostgreSQL port {port}")
 
 
+def detect_dump_backend(anchor: Anchor) -> DumpBackend:
+    if shutil.which("pg_dump") and shutil.which("pg_restore"):
+        return DumpBackend("host")
+    return DumpBackend("docker", find_postgres_container(anchor))
+
+
 def _host_pg_env(anchor: Anchor) -> dict:
     environment = dict(os.environ)
     if anchor.url.password:
@@ -479,6 +486,83 @@ def _host_pg_common(anchor: Anchor) -> list[str]:
         "-U",
         anchor.url.username or "postgres",
     ]
+
+
+def pg_dump_database(
+    backend: DumpBackend, anchor: Anchor, database: str, destination: Path
+) -> None:
+    if backend.kind == "host":
+        result = subprocess.run(
+            [
+                "pg_dump",
+                *_host_pg_common(anchor),
+                "--no-owner",
+                "--no-privileges",
+                "-Fc",
+                database,
+            ],
+            capture_output=True,
+            env=_host_pg_env(anchor),
+            timeout=600,
+        )
+    else:
+        result = docker(
+            "exec",
+            "-i",
+            backend.container or "",
+            "pg_dump",
+            "-U",
+            anchor.url.username or "postgres",
+            "--no-owner",
+            "--no-privileges",
+            "-Fc",
+            database,
+        )
+    if result.returncode or not result.stdout:
+        raise ValidationError(f"pg_dump failed for {database} (rc={result.returncode})")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination.write_bytes(result.stdout)
+
+
+def pg_restore_database(
+    backend: DumpBackend, anchor: Anchor, database: str, source: Path
+) -> None:
+    payload = source.read_bytes()
+    if backend.kind == "host":
+        result = subprocess.run(
+            [
+                "pg_restore",
+                *_host_pg_common(anchor),
+                "--no-owner",
+                "--no-privileges",
+                "--exit-on-error",
+                "--dbname",
+                database,
+            ],
+            input=payload,
+            capture_output=True,
+            env=_host_pg_env(anchor),
+            timeout=600,
+        )
+    else:
+        result = docker(
+            "exec",
+            "-i",
+            backend.container or "",
+            "pg_restore",
+            "-U",
+            anchor.url.username or "postgres",
+            "--no-owner",
+            "--no-privileges",
+            "--exit-on-error",
+            "--dbname",
+            database,
+            stdin=payload,
+        )
+    if result.returncode:
+        raise ValidationError(
+            f"pg_restore failed for {database} (rc={result.returncode})"
+        )
 
 
 async def phase_fresh(anchor: Anchor, state: RunState) -> None:

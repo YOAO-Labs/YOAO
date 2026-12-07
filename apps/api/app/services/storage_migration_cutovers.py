@@ -1,6 +1,7 @@
 """Trusted operator transactions; provider work belongs outside these locks."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from jose import JWTError, jwt
@@ -271,6 +272,33 @@ async def prepare_activation(
 
 
 preview = prepare_activation
+
+
+def issue_review(before_context, after_context, capabilities):
+    if before_context != after_context:
+        reject("cutover_preview_changed")
+    if (
+        not isinstance(capabilities, dict)
+        or set(capabilities) != PURPOSES
+        or any(
+            not isinstance(value, dict) or not value for value in capabilities.values()
+        )
+    ):
+        reject("cutover_probe_required")
+    measured = datetime.now(timezone.utc)
+    expires = measured + timedelta(minutes=5)
+    review = {
+        "context": deepcopy(after_context),
+        "capabilities": deepcopy(capabilities),
+        "measured_at": measured.isoformat(),
+        "expires_at": expires.isoformat(),
+    }
+    review["impact_token"] = jwt.encode(
+        {"aud": AUDIENCE, "review": digest(review), "exp": expires},
+        settings.secret_key,
+        algorithm="HS256",
+    )
+    return review
 
 
 def _review(review, *, expired=False):
@@ -586,6 +614,39 @@ async def bind_rollback(db, actor_id, cutover_id, expected_revision, b_claim, na
             facts["generation"],
         )
     await _change(db, row, "rollback_bound")
+    return item(row)
+
+
+async def begin_restoration(
+    db, actor_id, cutover_id, expected_revision, source_release_operation_id
+):
+    try:
+        release_id = uuid.UUID(str(source_release_operation_id))
+    except (TypeError, ValueError, AttributeError):
+        reject("cutover_release_invalid")
+    row, bindings, window, final, pub, source, target = await _control(
+        db, actor_id, cutover_id
+    )
+    if str(release_id) == row.review["context"]["source_claim"]["native_operation_id"]:
+        reject("cutover_release_invalid")
+    _expect_vector(bindings, rollback_bindings(row))
+    if row.state in ("rollback_restoring", "rolled_back"):
+        _replay_revision(
+            row, expected_revision, row.rollback_claim["expected_cutover_revision"] + 1
+        )
+        if row.source_release_operation_id != release_id:
+            reject()
+        return item(row)
+    _cas(row, expected_revision)
+    if (
+        row.state != "rollback_bound"
+        or target.state != "stopped"
+        or target.revision != row.target_gate_revision
+    ):
+        reject()
+    _source_held(row, window, final, pub, source)
+    row.source_release_operation_id = release_id
+    await _change(db, row, "rollback_restoring")
     return item(row)
 
 

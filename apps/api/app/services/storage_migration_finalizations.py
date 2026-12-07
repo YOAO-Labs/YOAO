@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
+from app.db.models.storage_maintenance import StorageMaintenanceGate
 from app.db.models.storage_migration_finalization import (
     StorageMigrationFinalization as Finalization,
 )
@@ -30,7 +31,9 @@ from app.services.identity_account_lock_data import IdentityAccountLockData
 from app.services.storage_migration_guards import (
     frozen_copy as frozen_copy,
     reject as reject,
+    require_finalization_invalidatable,
     require_resumable as require_resumable,
+    require_unpublished,
 )
 
 CLAIM_SCHEMA = "aap.storage-migration-fence-claim/v1"
@@ -514,6 +517,159 @@ async def _verified(db, row, window, copy):
         reject("finalization_verify_required")
     await _settled(db, window)
     return attempt
+
+
+async def begin_seal(db, actor_id, claim, copy_id, expected_revision, native):
+    claim = await _claim(db, actor_id, claim)
+    window = await _window(db, uuid.UUID(claim["window_id"]), context=True)
+    copy = await _copy(db, copy_id, private=True)
+    row = await _existing(db, claim)
+    if row is None:
+        reject("finalization_unknown")
+    _cas(row, expected_revision)
+    _bound(row, window)
+    native = _native(native, claim, window.source, row.native)
+    if row.state not in ("bound", "sealing", "sealed") or row.copy_id not in (
+        None,
+        copy.id,
+    ):
+        reject("finalization_changed")
+    attempt = await _verified(db, row, window, copy)
+    values = await copies.input_values(db, copy)
+    token = _token(copy, attempt, window)
+    if row.token is not None and row.token != token:
+        reject("finalization_checkpoint_changed")
+    if row.state == "bound":
+        await _change(
+            db,
+            row,
+            "sealing",
+            copy_id=copy.id,
+            inventory_job_id=copy.source_inventory_job_id,
+            token=deepcopy(token),
+            native=native,
+        )
+    return {"item": item(row), "values": values, "token": token}
+
+
+async def finish_seal(db, actor_id, claim, expected_revision, token, evidence, native):
+    claim = await _claim(db, actor_id, claim)
+    window = await _window(db, uuid.UUID(claim["window_id"]), context=True)
+    initial = await _existing(db, claim, lock=False)
+    if initial is None or initial.copy_id is None:
+        reject("finalization_unknown")
+    copy = await _copy(db, initial.copy_id, private=True)
+    row = await _existing(db, claim)
+    _cas(row, expected_revision)
+    _bound(row, window)
+    native = _native(native, claim, window.source, row.native)
+    if row.state not in ("sealing", "sealed"):
+        reject("finalization_changed")
+    attempt = await _verified(db, row, window, copy)
+    if token != row.token or token != _token(copy, attempt, window):
+        reject("finalization_checkpoint_changed")
+    keys = {
+        "schema",
+        "evidence_sha256",
+        "source_report_sha256",
+        "catalog_sha256",
+        "baseline_sha256",
+        "counts",
+        "catalog_summary",
+    }
+    if not (
+        isinstance(evidence, dict)
+        and set(evidence) == keys
+        and evidence.get("schema") == EVIDENCE_SCHEMA
+        and _sha(evidence.get("evidence_sha256"))
+        and _counts(evidence.get("counts"))
+        and set(evidence["counts"]) == COUNT_FIELDS
+        and isinstance(evidence.get("catalog_summary"), dict)
+        and len(json.dumps(evidence).encode()) <= 65536
+        and all(
+            evidence.get(key) == token.get(key)
+            for key in ("source_report_sha256", "catalog_sha256", "baseline_sha256")
+        )
+    ):
+        reject("finalization_invalid_evidence")
+    counts = evidence["counts"]
+    if copy.summary["counts"]["verified"] != counts["copied_objects"] or any(
+        native["counts"].get(actual) != counts[expected]
+        for actual, expected in (
+            ("buckets", "source_buckets"),
+            ("versions", "current_objects"),
+            ("delete_markers", "current_delete_markers"),
+        )
+    ):
+        reject("finalization_invalid_evidence")
+    if row.state == "sealed":
+        if row.evidence != evidence:
+            reject("finalization_changed")
+        return item(row)
+    await _change(
+        db,
+        row,
+        "sealed",
+        evidence=deepcopy(evidence),
+        native=native,
+        sealed_at=await db.scalar(select(func.statement_timestamp())),
+    )
+    return item(row)
+
+
+async def begin_invalidation(db, actor_id, claim, expected_revision):
+    claim = await _claim(db, actor_id, claim)
+    window = await _window(db, uuid.UUID(claim["window_id"]))
+    row = await _existing(db, claim)
+    await require_finalization_invalidatable(db, uuid.UUID(claim["finalization_id"]))
+    await require_unpublished(db, uuid.UUID(claim["finalization_id"]))
+    if row is None:
+        if claim["reserved"]:
+            reject("finalization_unknown")
+        if type(expected_revision) is not int or expected_revision != 0:
+            reject("finalization_changed")
+        gate = await _lock(
+            db,
+            select(StorageMaintenanceGate).where(
+                StorageMaintenanceGate.location_id == window.source_location_id
+            ),
+        )
+        if gate is None:
+            reject("finalization_changed")
+        await _settled(db, window)
+        row = _new(window, actor_id, claim, {}, state="invalidated")
+        row.invalidated_at = await db.scalar(select(func.statement_timestamp()))
+        db.add(row)
+        await db.flush()
+        return item(row)
+    _cas(row, expected_revision)
+    if row.state not in ("invalidating", "invalidated"):
+        await _change(db, row, "invalidating")
+    return item(row)
+
+
+async def finish_invalidation(db, actor_id, claim, expected_revision):
+    claim = await _claim(db, actor_id, claim)
+    window = await _window(db, uuid.UUID(claim["window_id"]))
+    await windows.gate(db, window, exclusive=True)
+    row = await _existing(db, claim)
+    if row is None:
+        reject("finalization_unknown")
+    await require_finalization_invalidatable(db, row.id)
+    await require_unpublished(db, row.id)
+    _cas(row, expected_revision)
+    if row.state == "invalidated":
+        return item(row)
+    if row.state != "invalidating":
+        reject("finalization_changed")
+    await _settled(db, window)
+    await _change(
+        db,
+        row,
+        "invalidated",
+        invalidated_at=await db.scalar(select(func.statement_timestamp())),
+    )
+    return item(row)
 
 
 async def status(db, actor_id, claim):
