@@ -16,7 +16,7 @@ from app.modules.notifications.delivery_config import NotificationPublisherSetti
 from app.modules.notifications.notification_delivery_contract import (
     NOTIFICATION_DELIVERY_POLICY,
 )
-from app.modules.notifications import publication_contract
+from app.modules.notifications import publication_contract, realtime_event_contract
 from app.modules.notifications.publication_contract import (
     IMMEDIATE_PUBLICATION_PROTOCOL,
 )
@@ -323,6 +323,16 @@ def test_frozen_publication_schema_matches_the_wire_contract():
     assert (
         json.loads(frozen.read_text())
         == publication_contract.notification_publication_json_schema()
+    )
+
+
+def test_frozen_realtime_schema_matches_the_websocket_contract():
+    frozen = Path(realtime_event_contract.__file__).with_name(
+        "realtime_event.schema.json"
+    )
+    assert (
+        json.loads(frozen.read_text())
+        == realtime_event_contract.notification_realtime_json_schema()
     )
 
 

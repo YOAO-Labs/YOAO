@@ -28,6 +28,7 @@ COPY scripts/fixture_suite_coordinator.py scripts/worktree_env.py /opt/yoao-fixt
 RUN test -f /app/app/vendor/TrackEval/trackeval_metrics/metrics.py \
   || (echo "ERROR: TrackEval submodule is missing; run git submodule update --init --recursive before building." >&2; exit 1)
 RUN chmod +x /app/scripts/entrypoint.sh \
+    && ln -s /app/scripts/yoao-audit-maintenance /opt/venv/bin/yoao-audit-maintenance \
     && ln -s /app/scripts/yoao-notifications-publisher /opt/venv/bin/yoao-notifications-publisher
 EXPOSE 8000
 ENTRYPOINT ["/app/scripts/entrypoint.sh"]
