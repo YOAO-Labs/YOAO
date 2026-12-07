@@ -112,7 +112,6 @@ function SceneFilterOwner({
         hasMore={Boolean(optionsQuery.hasNextPage)}
         onLoadMore={() => void optionsQuery.fetchNextPage()}
         loadMoreLabel="加载更多 Scene"
-        total={total ?? undefined}
         className="w-full"
       />
       <p id={hint} className="mt-2 text-xs leading-relaxed text-muted-foreground">

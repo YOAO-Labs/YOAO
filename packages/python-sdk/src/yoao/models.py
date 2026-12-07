@@ -44,15 +44,6 @@ class _SDKModel(BaseModel):
     )
 
 
-class Page(_SDKModel, Generic[T]):
-    """limit/offset 分页响应 (datasets 等)。"""
-
-    items: list[T]
-    total: int
-    limit: int
-    offset: int
-
-
 class CursorPage(_SDKModel, Generic[T]):
     """通用纯游标分页响应。"""
 

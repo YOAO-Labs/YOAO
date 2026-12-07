@@ -616,7 +616,6 @@ function EvaluationContent({
                           : undefined
                       }
                       loading={list.isLoading}
-                      total={evaluationTotal}
                       hasMore={Boolean(list.hasNextPage)}
                       loadingMore={list.isFetchingNextPage}
                       onLoadMore={() => void list.fetchNextPage()}

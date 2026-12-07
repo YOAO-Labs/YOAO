@@ -9,10 +9,7 @@ const SCRIPT_PATH = import.meta.url.startsWith("file:")
 export const WEB_ROOT = resolve(SCRIPT_PATH, "../..");
 export const SRC_ROOT = resolve(WEB_ROOT, "src");
 
-export const LEGACY_ALLOWLIST = new Map([
-  ["hooks/useListPageState.ts::render-phase-set-state::useListPageState:setState", 1],
-  ["hooks/useOffsetListPagination.ts::render-phase-set-state::useOffsetListPagination:setState", 1],
-]);
+export const LEGACY_ALLOWLIST = new Map();
 
 const NON_SETTER_GLOBALS = new Set(["setTimeout", "setInterval", "setImmediate"]);
 

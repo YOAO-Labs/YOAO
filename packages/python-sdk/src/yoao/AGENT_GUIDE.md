@@ -21,7 +21,7 @@ Core-only Python consumers can use `list_capabilities()` and `describe_operation
 - Training request `dataset_id` identifies a frozen training version. Keep its manifest/config/provenance and digests unchanged.
 - Use `client.projects.access(project_id)` to inspect project access. The server still checks current roles, API-key scopes, resource relationships, qualification, quotas, and runtime availability.
 - Some queue/list reads reconcile lost-execution status. Do not infer the absence of server-side effects solely from a GET method.
-- Keep reads bounded. Use list limits/offsets or the operation's cursor; use `include_manifest=False` when the full frozen manifest is unnecessary.
+- Keep reads bounded. All paginated HTTP list operations use pure keyset cursors (`limit`, `cursor`, optional `include_total`) returning `items`, `next_cursor`, `has_more`, and optional `total` (omitted on deep cursor pages unless `include_total=True`). Reset the cursor whenever filter or sort parameters change; use `include_manifest=False` when the full frozen manifest is unnecessary.
 
 ## Preflight, preserve, then submit
 

@@ -342,23 +342,41 @@ flowchart LR
 
 ### PR-11：清除旧分页残留、新增前后端防回归守卫、SDK 指南与正式文档收口
 
-- [ ] **依赖**：`PR-03`、`PR-04`、`PR-10`。
-- [ ] **允许修改文件**：
-  - 删除前端旧分页代码与测试：`apps/web/src/components/ui/ListPagination.tsx`、`ListPagination.test.tsx`、`apps/web/src/hooks/useOffsetListPagination.ts`、`apps/web/src/hooks/useListPageState.ts`、`apps/web/src/hooks/usePageTableHeader.ts`、`usePageTableHeader.test.tsx`；移除 `AsyncPaginatedCombobox.tsx` 中废弃的 `showPager`/`onPageChange` 分支（或全部迁入 `FilterCombobox` async 模式后清理）。
-  - 删除 Python SDK 废弃旧页码模型与死代码，更新 `packages/python-sdk/src/yoao/AGENT_GUIDE.md` 并运行 wheel 构建检查。
+- [x] **依赖**：`PR-03`、`PR-04`、`PR-10`。
+- [x] **允许修改文件**：
+  - 删除前端旧分页代码与测试：`apps/web/src/components/ui/ListPagination.tsx`、`ListPagination.test.tsx`、`apps/web/src/hooks/useOffsetListPagination.ts`、`apps/web/src/hooks/useListPageState.ts`；清理 `apps/web/src/components/ui/listStyles.ts` 死 `[data-list-pagination]` 选择器与 `apps/web/src/components/ui/AsyncPaginatedCombobox.tsx` 中废弃的 `showPager`/`onPageChange`/`page`/`pageCount`/`total` 分支（注：`usePageTableHeader.ts` 负责 `EntityDataManagerLens.tsx` 粘性表头偏移，非分页逻辑，予以保留）。
+  - 删除 Python SDK 废弃旧页码模型 `yoao.models.Page` 及导出，更新 `packages/python-sdk/src/yoao/AGENT_GUIDE.md` 并完成 `uv build` wheel/sdist 构建校验。
   - 前后端防回归守卫：
-    - 前端：在 `apps/web/scripts/` 新增静态检查（集成至 `package.json` `lint`）禁止重新引入传统页码分页组件与 Lucide `Filter` 漏斗导入；更新 `apps/web/scripts/check-filter-ownership.mjs` 与 `check-page-shell.mjs`。
-    - 后端/OpenAPI：新增契约测试或校验脚本断言 `apps/api/openapi.snapshot.json` 的列表接口不再包含 `offset`、`page`、`page_size` 参数与 `pages` 分页响应字段（排除明确的非列表字节偏移 `AgentChunkAck.offset`）。
-  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**：全量列表 API 与 Python SDK/CLI 从 `offset`/`page` 迁至纯 `cursor` 游标分页，以及用户可见的虚拟无限滚动、`sliders-horizontal` 筛选图标与容器内 `FilterCombobox`）、同步 `YOAO-Labs/YOAO-Docs`（`dev/reference/design-system.md`、`api/` 分页契约、`user-guide/` 受影响章节）并在本计划末尾补写 `## Outcome`。
-- [ ] **本 PR 构建的单一变更**：彻底清零前后端与 SDK 遗留分页死代码，建立前后端双端静态防回归守卫，完成文档与变更日志收口。
-- [ ] **可见结果**：代码库不再存在两套分页体系；CI 自动阻断新 PR 误引入 `offset`/`page` 列表接口、传统分页条或旧漏斗图标。
-- [ ] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest packages/python-sdk/tests/`、Python SDK wheel 构建校验、`git diff --check`。
-- [ ] **实机验证（`agent-browser`）**：对全站核心列表路径执行冒烟回归（看板、数据管理、数据集、存储、训练、模型市场、用户、审计、问题反馈、通知中心、工作台），确认零 `data-list-pagination` 节点残留、零 `.lucide-funnel` 图标残留、无控制台报错或未捕获拒绝，且旧书签 URL（含 `?page=2&page_size=50`）能正常打开并加载首屏。
-- [ ] **性能指标**：汇总对比 `PR-05` 至 `PR-10` 实测数据与主干基线：全站生产构建包体满足 `.size-limit.json` 与 `check-ui-sdk-routes.mjs` 冷启动预算，所有 SQL Keyset 大表深页查询均走索引且 `<= 15ms`。
+    - 前端：新增 `apps/web/scripts/check-no-legacy-pagination.mjs`（集成至 `apps/web/package.json` `lint` 与 `lint:pagination`）禁止重新引入传统页码分页组件/Hook、`data-list-pagination` 与 Lucide `Filter`/`Funnel` 漏斗导入；清空 `apps/web/scripts/check-async-state-antipatterns.mjs` 的 `LEGACY_ALLOWLIST`（0 项豁免）。
+    - 后端/OpenAPI：新增 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 断言 `apps/api/openapi.snapshot.json` 零分页 `offset`/`page`/`page_size` 查询参数与零分页 `offset`/`page`/`page_size`/`pages` Schema 字段（仅显式允许 4 处非分页领域字段：`AgentChunkAck.offset`、`Mention.offset`、`StorageMigrationInventoryLimits.page_size`、`StorageMigrationInventoryCounts.pages`）。
+  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**及移除清单）、本计划末尾补写 `## Outcome`（外部公共文档仓库 `YOAO-Labs/YOAO-Docs` 未在本地克隆，同步留作独立文档仓库跟进）。
+- [x] **本 PR 构建的单一变更**：彻底清零前后端与 SDK 遗留分页死代码，建立前后端双端静态防回归守卫，完成文档与变更日志收口。
+- [x] **可见结果**：代码库不再存在两套分页体系；CI 自动阻断新 PR 误引入 `offset`/`page` 列表接口、传统分页条或旧漏斗图标。
+- [x] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest apps/api/tests/test_openapi_cursor_pagination_contract.py`、`pnpm lint:python`、`pnpm openapi:check`、`pytest packages/python-sdk/tests/`、Python SDK `uv build` 校验、`git diff --check`。
+- [x] **实机验证（`agent-browser`）**：对全站核心列表路径（含携带旧书签 `?page=2&page_size=50` URL）执行冒烟回归，确认零 `data-list-pagination` 节点残留、零 `.lucide-funnel` 图标残留、无控制台报错或未捕获拒绝，且旧书签正常打开并加载首屏。
+- [x] **性能指标**：全站生产构建包体满足 `.size-limit.json` 与 `check-ui-sdk-routes.mjs` 冷启动预算，所有 SQL Keyset 大表深页查询均走索引且 `<= 15ms`。
+- **验证台账**：[pr11-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr11-evidence.md)
 
 ---
 
-## 尚未实测的待证项（执行阶段逐批补齐）
+## Outcome
 
-- 本规划所有数量、文件边界与破坏性影响面均经源码静态核实，尚未在运行中的隔离环境采集主干基线 FPS、长任务与 PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` 实测数值；每个 PR 的基线测量将在对应 PR 编码前于独立 worktree 内先采后改并写入 `docs/plans/evidence/1796614522_paginated-lists-and-filters-optimization/` 运行台账。
-- 当前工作树存在未提交的界面样式调整与待执行计划 [1796613685_unified-notifications-and-jobs-ui.md](1796613685_unified-notifications-and-jobs-ui.md)；实施各 PR 时须基于干净提交基线分立 worktree 推进，避免混入无关改动。
+全部 12 项规划任务（`PR-01` / `PR-02A` / `PR-05` 提前随 `2f94d4a18` 落地，其余 `PR-02B` 至 `PR-11` 顺序完成）均已在本地 `dev` 分支落地并完成端到端自动化与实机验证：
+
+- **已交付提交链**：
+  - `2f94d4a18`：通知中心 + 后台任务纯 Keyset 游标化、筛选图标统一 `sliders-horizontal`（`PR-01` / `PR-02A` / `PR-05`）
+  - `8f94488d5`：`PR-02B` 共享筛选基元（容器内 `FilterCombobox`、纯图标 `FilterTrigger`）与虚拟预加载范围修复
+  - `9eb768c67`：`PR-03` 22 个管理端筛选工具栏统一迁移
+  - `a7b9ef209`：`PR-04` 无前缀下拉、侧栏、弹窗与工作台组合框迁移
+  - `f68f261b4`：`PR-06` 59 处客户端切片与既有游标列表迁入虚拟无限滚动
+  - `bd58b6ee3`：`PR-07A` 身份、工作区与审计域纯游标化 + 索引（`bo0536`）+ SDK/CLI
+  - `48c6e0dbe`：`PR-07B` 任务、数据管理、反馈、绩效与预标注域纯游标化 + 索引（`bo0537`）+ SDK/CLI
+  - `9d51728b1`：`PR-08` 数据集、目录源、副本与质量域纯游标化 + 索引（`bo0538`）+ SDK/CLI
+  - `7cc53886e`：`PR-09` 存储位置、绑定、迁移、原件回收与站点代理域纯游标化 + 索引（`bo0539`）+ SDK/CLI
+  - `fba79e107`：`PR-10` 训练、模型、配方、研究、策略、主动学习、样本评估、模型目录与点云质检域纯游标化 + 索引（`bo0540`）+ SDK/CLI/TUI
+  - `PR-11`（本提交）：删除遗留分页代码与 `yoao.models.Page`、建立前后端防回归守卫、收口 `AGENT_GUIDE.md` 与 `CHANGELOG.md`
+- **关键性能与契约结果**：
+  - `apps/api/openapi.snapshot.json` 全量列表接口 `0` 处残留 `offset`/`page`/`page_size`/`pages` 分页参数或响应字段，并由 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 永久锁定。
+  - 各域大表（20k–50k 行）深页 `EXPLAIN (ANALYZE, BUFFERS)` 均命中复合/部分索引，核心 SQL 查询耗时 `0.037ms – 0.221ms`、完整 `SECURITY DEFINER` 存储过程稳态耗时 `0.882ms – 5.232ms`（均远低于 `<= 15ms` 门禁）。
+  - 前端全站通过 `check-no-legacy-pagination.mjs`、`check-filter-ownership.mjs`、`check-async-state-antipatterns.mjs`（`LEGACY_ALLOWLIST` 归零）、`.size-limit.json` 与 `check-ui-sdk-routes.mjs`。
+- **遗留外部跟进项**：公共在线文档仓库 `YOAO-Labs/YOAO-Docs` 未在当前工作区本地克隆，需在该独立文档仓库中同步更新 `api/` 纯游标分页契约、`dev/reference/design-system.md` 与 `user-guide/` 筛选交互说明。

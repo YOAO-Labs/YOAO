@@ -249,7 +249,6 @@ function InsightsContent({
     () => baselineChoices.data?.pages.flatMap((p) => p.items) ?? [],
     [baselineChoices.data],
   );
-  const baselineChoiceTotal = baselineChoices.data?.pages[0]?.total ?? null;
   const baselineOverview = useQuery({
     queryKey: [...key, "baseline-overview", baselineId],
     queryFn: ({ signal }) => trainingDatasetsApi.insights(projectId, baselineId, { signal }),
@@ -293,7 +292,6 @@ function InsightsContent({
     () => filterClasses.data?.pages.flatMap((p) => p.items) ?? [],
     [filterClasses.data],
   );
-  const filterClassTotal = filterClasses.data?.pages[0]?.total ?? null;
   const selectedClass = useQuery({
     queryKey: [...key, "selected-class", sampleVersionId, classIndex],
     queryFn: ({ signal }) =>
@@ -807,7 +805,6 @@ function InsightsContent({
                   hasMore={Boolean(baselineChoices.hasNextPage)}
                   onLoadMore={() => void baselineChoices.fetchNextPage()}
                   loadMoreLabel="加载更多基线"
-                  total={baselineChoiceTotal ?? undefined}
                   className="w-full"
                 />
               </div>
@@ -1064,7 +1061,6 @@ function InsightsContent({
                     hasMore={Boolean(filterClasses.hasNextPage)}
                     onLoadMore={() => void filterClasses.fetchNextPage()}
                     loadMoreLabel="加载更多类别"
-                    total={filterClassTotal ?? undefined}
                   />
                 </div>
               </FilterPanel>

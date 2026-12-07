@@ -47,6 +47,8 @@
 
 ### Changed
 
+- **破坏性变更（全量列表纯游标分页与无限滚动）**：全平台所有分页 HTTP 列表接口（覆盖身份、工作区、审计、任务、Data Manager、问题反馈、绩效、AI 预标注、数据集与质量、存储位置/迁移/原件回收/站点代理、在线训练/模型/配方/研究/策略/主动学习/样本评估、模型市场目录及点云质检）与 Python SDK / CLI / TUI 统一移除 `offset`、`page`、`page_size` 参数及响应中的 `offset`、`page`、`page_size`、`pages` 字段，切换为纯 Keyset 游标分页契约（`cursor`、`limit`、`include_total` → `items`、`next_cursor`、`has_more`、`total`）并补齐全部复合索引；前端全站列表、表格与卡片网格统一升级为 `@tanstack/react-virtual` 虚拟滚动与近底自动预加载（保留加载骨架、失败重试与结束提示，并静默兼容忽略旧书签中的 `?page=`/`?page_size=` 参数）。
+- **列表工具栏与筛选交互统一**：全站筛选图标统一为 `sliders-horizontal`，管理端、侧栏、弹窗与工作台筛选下拉统一升级为容器内兼承描述与搜索的 `FilterCombobox`（单行对齐 `30px` 工具栏高度：常用筛选以不超过 2 组左对齐分段器呈现，搜索框与纯图标筛选按钮右对齐）。
 - 一二级侧栏全面重构与体验升级：一级图标轨全部接入 Animate UI 语义悬浮动效图标（概览、工作区、智能、资产、分析、通知、设置）并统一预热提示气泡；将「设置」独立提至一级边栏直达统一「系统与设置」面板（进入审计日志、Bug 反馈或系统健康不再塌陷，员工仅见扁平 5 项设置；原「系统设置」更名为「高级设置」），保留点击头像弹出小卡片并补入「退出登录」及离线同步保护；二级边栏改为无硬分割线顶栏与可多组同时展开的深层路由树（接入 Animate UI 跨组滑动高亮与逐项交错展开，激活竖条贴合左侧导轨线），将标注工作、AI 预标注、模型市场、训练队列、存储管理、数据集详情、Data Manager、训练与血缘及项目设置等深层视图收拢到标题展开中并移除重复页内顶层页签，支持 `Ctrl/⌘ B` 收放、接通真实待审核计数、扁平化单行省略项目切换头与极窄 320px 抽屉适配。
 - 侧栏底部的「通知」与「后台任务」合并为单一「通知」入口，支持主墨色未读计数与运行中任务指示点并存；弹层与窄屏抽屉内以「通知」「后台任务」分栏页签承载站内通知流、AI 预标注实时进度与异步任务操作，提供全部/未读筛选、类型组合框筛选、通知偏好设置快捷入口与虚拟无限滚动；工作台顶栏关闭态保持零闲置轮询，全站筛选图标统一为滑块样式。
 - `GET /api/v1/notifications` 与 `GET /api/v1/async-jobs` 移除 `offset` 分页参数并切换为纯 Keyset 游标协议（`cursor`、`limit`、`include_total`），补齐复合索引以消除深页扫描开销；同步更新 OpenAPI 快照、Python SDK / CLI / TUI 与前端调用点（AI 预标注历史页同步迁入虚拟无限滚动）。
@@ -85,6 +87,7 @@
 
 ### Removed
 
+- 移除了所有分页列表 HTTP 接口与 Python SDK/CLI 中的传统偏移/页码分页参数（`offset`、`page`、`page_size`）、响应字段（`offset`、`page`、`page_size`、`pages`）与废弃模型 `yoao.models.Page`，并移除前端旧页码分页组件与 Hook（`ListPagination`、`TrainingListPagination`、`PickerPage`、`useOffsetListPagination`、`useListPageState`）及旧漏斗筛选图标键。
 - 移除了旧版内置训练器和 `TRAINING_CATALOG_JSON` 配置。升级后须安装并启用对应的训练器插件，才能继续使用 Ultralytics 或 LibreYOLO 训练。
 
 ### Fixed

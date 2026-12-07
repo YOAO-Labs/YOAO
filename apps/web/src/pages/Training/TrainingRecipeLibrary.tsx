@@ -296,7 +296,6 @@ export function TrainingRecipeSave({
                   clearable
                   clearLabel="改回新建项目配方"
                   loading={recipes.isLoading}
-                  total={recipes.data?.pages[0]?.total ?? undefined}
                   hasMore={Boolean(recipes.hasNextPage)}
                   loadingMore={recipes.isFetchingNextPage}
                   onLoadMore={() => void recipes.fetchNextPage()}

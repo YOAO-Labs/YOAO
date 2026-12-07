@@ -307,7 +307,6 @@ function ComparisonSide({
                   hasMore={Boolean(query.hasNextPage)}
                   onLoadMore={() => void query.fetchNextPage()}
                   loadMoreLabel="加载更多成员"
-                  total={total}
                   className="w-full"
                 />
               </div>
