@@ -137,7 +137,7 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
           setTarget(undefined);
         }}
         placeholder="搜索项目…"
-        className="h-8"
+        className="h-(--sc-ctrl-h-sm)"
       />
       <div role="status" className={cn("text-xs text-muted-foreground", message && "py-2")}>
         {message}

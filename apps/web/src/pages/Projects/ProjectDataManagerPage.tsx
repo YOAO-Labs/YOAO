@@ -948,7 +948,10 @@ function TaskDataManagerPage({
 
   if (schemaQ.isError)
     return (
-      <div role="alert" className="p-6 text-center text-sm text-destructive">
+      <div
+        role="alert"
+        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
+      >
         <p>无法加载 Data Manager 筛选字段。</p>
         <Button size="sm" variant="ghost" className="mt-3" onClick={() => void schemaQ.refetch()}>
           <Icon name="refresh" size={12} />
@@ -1424,7 +1427,7 @@ function TaskDataManagerPage({
                         onChange={(event) => setKeyword(event.target.value)}
                         placeholder="搜索任务编号或文件名"
                         aria-label="搜索任务编号或文件名"
-                        className="h-9 pl-8"
+                        className="h-(--sc-ctrl-h-sm) pl-8"
                       />
                     </div>
                     <Select
@@ -1554,17 +1557,17 @@ function TaskDataManagerPage({
                       {tasksQ.isError && (
                         <div
                           role="alert"
-                          className="col-span-full p-8 text-center text-sm text-destructive"
+                          className="col-span-full px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
                         >
                           无法加载任务，请刷新重试
                         </div>
                       )}
                       {!tasksQ.isLoading && !tasksQ.isError && !tasks.length && (
-                        <div className="col-span-full p-8 text-center text-sm text-muted-foreground">
+                        <div className="col-span-full px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                           {hasActiveFilters ? (
                             <div
                               data-testid="data-manager-filter-empty"
-                              className="flex flex-col items-center justify-center p-6 text-center"
+                              className="flex flex-col items-center justify-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
                             >
                               <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                                 <Icon name="filter" size={18} />
@@ -1765,7 +1768,7 @@ function TaskDataManagerPage({
                           <tr>
                             <td
                               colSpan={Math.max(2, columns.length + 2)}
-                              className="py-16 text-center text-destructive"
+                              className="py-(--sc-pad-empty-y) text-center text-destructive"
                             >
                               无法加载任务，请刷新重试
                             </td>
@@ -1775,7 +1778,7 @@ function TaskDataManagerPage({
                           <tr>
                             <td
                               colSpan={Math.max(2, columns.length + 2)}
-                              className="py-12 text-center text-muted-foreground"
+                              className="py-(--sc-pad-empty-y) text-center text-muted-foreground"
                             >
                               {hasActiveFilters ? (
                                 <div

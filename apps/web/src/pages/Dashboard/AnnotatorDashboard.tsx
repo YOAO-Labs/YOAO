@@ -204,7 +204,9 @@ export function AnnotatorDashboard() {
             </div>
           )}
           {projectsLoading ? (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">加载中...</div>
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+              加载中...
+            </div>
           ) : projectsInitialPaused ? (
             <div className="p-4">
               <QueryPausedState resource="项目列表" compact />
@@ -218,7 +220,7 @@ export function AnnotatorDashboard() {
               />
             </div>
           ) : noProjects ? (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
               <Icon name="folder" size={28} className="mb-2 opacity-25" />
               <div>暂无分配项目</div>
               <div className="mt-1 text-xs">请联系项目管理员将你加入项目成员</div>
@@ -324,7 +326,11 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
   }
 
   if (statsLoading || !stats) {
-    return <div className="px-7 py-15 text-center text-muted-foreground">加载中...</div>;
+    return (
+      <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+        加载中...
+      </div>
+    );
   }
 
   const weeklyTarget = stats.weekly_target ?? 200;

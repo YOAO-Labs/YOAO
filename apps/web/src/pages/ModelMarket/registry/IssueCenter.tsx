@@ -109,7 +109,7 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
           placeholder="按 code 搜索（如 circuit_open）"
           value={url.issueQ}
           onChange={(e) => patchUrl({ issueQ: e.target.value })}
-          className="h-8 w-56 text-xs"
+          className="h-(--sc-ctrl-h-sm) w-56 text-xs"
         />
         <FilterSelect
           aria-label="按严重度筛选"

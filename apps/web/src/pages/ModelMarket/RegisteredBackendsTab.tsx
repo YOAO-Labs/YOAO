@@ -453,7 +453,7 @@ function maxSeverityOf(diagnostics: Array<{ severity: Severity }>): Severity | n
 function LoadingShell({ label }: { label: string }): ReactNode {
   return (
     <Card>
-      <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground">
+      <div className="flex items-center justify-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground">
         <Icon name="loader2" size={16} className="spin" />
         {label}
       </div>
@@ -464,7 +464,7 @@ function LoadingShell({ label }: { label: string }): ReactNode {
 function ErrorShell({ message, onRetry }: { message: string; onRetry: () => void }): ReactNode {
   return (
     <Card>
-      <div className="flex flex-col items-center gap-2 p-12 text-center text-sm text-status-danger">
+      <div className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-status-danger">
         <Icon name="warning" size={20} />
         <div>
           <CopyableError message={message} />

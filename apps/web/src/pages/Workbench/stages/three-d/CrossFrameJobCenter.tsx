@@ -203,7 +203,7 @@ export function CrossFrameJobCenter({
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium text-foreground">对象范围</legend>
-              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-sm text-foreground">
+              <label className="flex min-h-(--sc-ctrl-h-md) cursor-pointer items-center justify-between rounded-md border border-border px-(--sc-ctrl-px-md) py-1 text-sm text-foreground">
                 <span>已选择对象 ({selectedAnnotationIds.length})</span>
                 <input
                   type="radio"
@@ -214,7 +214,7 @@ export function CrossFrameJobCenter({
                   onChange={() => setScope("selected")}
                 />
               </label>
-              <label className="flex cursor-pointer items-center justify-between rounded-md border border-border px-3 py-2 text-sm text-foreground">
+              <label className="flex min-h-(--sc-ctrl-h-md) cursor-pointer items-center justify-between rounded-md border border-border px-(--sc-ctrl-px-md) py-1 text-sm text-foreground">
                 <span>当前帧全部框 ({boxCount})</span>
                 <input
                   type="radio"

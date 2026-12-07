@@ -461,7 +461,7 @@ function StatusBadge({ status }: { status: VideoTrackerJobStatus }) {
 
 function EmptyState() {
   return (
-    <div className="flex flex-col items-center gap-2 p-8 px-4 text-center text-muted-foreground">
+    <div className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
       <Icon name="sparkles" size={28} />
       <div className="text-xs text-muted-foreground">暂无视频追踪任务</div>
       <div className="text-xs">去视频工作台发起追踪，任务与候选审阅状态会出现在这里。</div>

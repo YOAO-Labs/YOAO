@@ -635,7 +635,7 @@ function MembersToolbar({
               }}
               placeholder="姓名或邮箱"
               aria-label="搜索成员姓名或邮箱"
-              className="h-8 pl-7 text-sm"
+              className="h-(--sc-ctrl-h-sm) pl-7 text-sm"
             />
           </div>
         </label>
@@ -734,7 +734,7 @@ function MembersToolbar({
               value={customFrom}
               max={maximumDate}
               onChange={(event) => setCustomFrom(event.target.value)}
-              className="h-8 w-36 text-sm"
+              className="h-(--sc-ctrl-h-sm) w-36 text-sm"
               aria-label="自定义开始日期"
             />
           </label>
@@ -745,7 +745,7 @@ function MembersToolbar({
               value={customTo}
               max={maximumDate}
               onChange={(event) => setCustomTo(event.target.value)}
-              className="h-8 w-36 text-sm"
+              className="h-(--sc-ctrl-h-sm) w-36 text-sm"
               aria-label="自定义结束日期"
             />
           </label>
@@ -971,7 +971,7 @@ function MembersTable({
               <tr>
                 <td
                   colSpan={workType === "annotation" ? 8 : 6}
-                  className="px-3 py-10 text-center text-sm text-muted-foreground"
+                  className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
                 >
                   没有符合条件的成员
                 </td>
@@ -1691,12 +1691,16 @@ function DetailSkeleton() {
 }
 
 function EmptyDetail({ text }: { text: string }) {
-  return <div className="px-3 py-8 text-center text-xs text-muted-foreground">{text}</div>;
+  return (
+    <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
+      {text}
+    </div>
+  );
 }
 
 function ErrorState({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="rounded-md border border-status-danger/30 bg-status-danger-soft px-3 py-8 text-center">
+    <div className="rounded-md border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
       <p className="text-sm font-medium text-status-danger">成员绩效暂时无法加载</p>
       <p className="mt-1 text-xs text-muted-foreground">请检查权限或稍后重试。</p>
       <Button type="button" size="sm" variant="default" className="mt-3" onClick={onRetry}>
@@ -1710,7 +1714,7 @@ function InvalidState({ issues }: { issues: Array<{ key: string; message: string
   return (
     <div
       role="alert"
-      className="rounded-md border border-status-caution/30 bg-status-caution-soft px-3 py-8 text-center"
+      className="rounded-md border border-status-caution/30 bg-status-caution-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
     >
       <p className="text-sm font-medium text-status-caution">无法应用成员绩效筛选</p>
       <p className="mt-1 text-xs text-muted-foreground">请修正时间范围或 URL 参数后重试。</p>
@@ -1727,7 +1731,7 @@ function DetailError({ onRetry }: { onRetry: () => void }) {
   return (
     <div
       role="alert"
-      className="rounded-md border border-status-danger/30 bg-status-danger-soft px-3 py-8 text-center"
+      className="rounded-md border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
     >
       <p className="text-sm font-medium text-status-danger">成员详情加载失败</p>
       <Button type="button" size="sm" variant="default" className="mt-3" onClick={onRetry}>

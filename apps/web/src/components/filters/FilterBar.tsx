@@ -155,7 +155,7 @@ export function FilterBar({
                     key={field.key}
                     value={field.key}
                     label={`${field.label} ${field.key}`}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-left text-sm font-normal text-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                    className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1 text-left text-sm font-normal text-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                   >
                     <span>{field.label}</span>
                     <span className="truncate font-mono text-xs text-muted-foreground">

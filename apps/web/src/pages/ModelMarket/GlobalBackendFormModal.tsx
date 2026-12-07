@@ -35,7 +35,7 @@ interface Props {
 
 const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 const MONO_INPUT_CLASS = "font-mono text-xs";
 const HELP_CLASS = "mt-1 text-xs leading-normal text-muted-foreground";
 const MANAGED_LABELS: Record<string, string> = {
@@ -627,7 +627,11 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
               onChange={(e) => setExtraText(e.target.value)}
               placeholder='{ "model_size": "large" }'
               rows={4}
-              className={clsx(INPUT_CLASS, MONO_INPUT_CLASS, "mt-1.5 resize-y")}
+              className={clsx(
+                "box-border w-full resize-y appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-1.5 text-sm text-foreground outline-none [font-family:inherit]",
+                MONO_INPUT_CLASS,
+                "mt-1.5",
+              )}
             />
           )}
           {isEdit && <div className={HELP_CLASS}>编辑时留空不会清除服务已有的 extra_params。</div>}

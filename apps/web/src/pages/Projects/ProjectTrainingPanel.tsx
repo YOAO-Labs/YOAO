@@ -420,7 +420,7 @@ export function ProjectTrainingPanel({
               <TrainingLoading label="正在加载实验详情…" rows={5} />
             </div>
           ) : (
-            <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-border bg-card p-8 text-center">
+            <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
               <div className="mb-4 flex size-11 items-center justify-center rounded-xl bg-muted">
                 <FlaskConical aria-hidden="true" className="size-5 text-muted-foreground" />
               </div>

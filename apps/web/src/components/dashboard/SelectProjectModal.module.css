@@ -1,5 +1,5 @@
 .empty {
-  padding: 24px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   color: var(--sc-muted-foreground);
   text-align: center;
 }

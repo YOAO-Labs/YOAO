@@ -525,7 +525,7 @@ function InsightsContent({
         </p>
       )}
       {ready && overview.isLoading && (
-        <p role="status" className="py-8 text-sm text-muted-foreground">
+        <p role="status" className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
           正在分析冻结数据…
         </p>
       )}

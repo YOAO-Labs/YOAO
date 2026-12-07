@@ -70,7 +70,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
     <FilterPanel
       open={open}
       onOpenChange={onOpenChange}
-      trigger={<FilterTrigger size="md" count={count} countLabel="附加筛选条件（不含状态标签）" />}
+      trigger={<FilterTrigger size="sm" count={count} countLabel="附加筛选条件（不含状态标签）" />}
       title="高级筛选"
       description="组合条件，点击应用后更新项目列表。"
       className="w-[28rem]"
@@ -168,7 +168,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
             placeholder="搜索成员姓名或邮箱"
             value={memberQuery}
             onChange={(event) => setMemberQuery(event.target.value)}
-            className="h-8"
+            className="h-(--sc-ctrl-h-sm)"
           />
           <ScrollArea className="max-h-36 overflow-y-auto rounded-md border border-border">
             {usersQuery.isError ? (
@@ -190,7 +190,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
                 <label
                   key={user.id}
                   className={cn(
-                    "flex cursor-pointer items-center gap-2 border-b border-border px-2.5 py-2 text-sm last:border-b-0",
+                    "flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 border-b border-border px-(--sc-ctrl-px-sm) py-1 text-sm last:border-b-0",
                     draft.member_id === user.id ? "bg-selected" : "hover:bg-accent",
                   )}
                 >
@@ -224,7 +224,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
               onChange={(event) =>
                 setDraft({ ...draft, created_from: event.target.value || undefined })
               }
-              className="h-8 min-w-0 text-xs"
+              className="h-(--sc-ctrl-h-sm) min-w-0 text-xs"
             />
             <span className="text-xs text-muted-foreground">至</span>
             <Input
@@ -234,7 +234,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
               onChange={(event) =>
                 setDraft({ ...draft, created_to: event.target.value || undefined })
               }
-              className="h-8 min-w-0 text-xs"
+              className="h-(--sc-ctrl-h-sm) min-w-0 text-xs"
             />
           </div>
           {invalidDateRange && (

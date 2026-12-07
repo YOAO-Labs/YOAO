@@ -18,7 +18,7 @@ import { validIssueFrameRange } from "../state/videoIssueContext";
 import { issueObjectLabel } from "../stage/issuePinVisuals";
 
 const FIELD_BASE =
-  "appearance-none rounded border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "h-(--sc-ctrl-h-sm) appearance-none rounded border border-border bg-muted px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const SEVERITY_TEXT: Record<FeedbackSeverity, string> = {
   info: "text-status-info-alt",
@@ -265,7 +265,7 @@ export default function IssueCreateDialogContent({
           </label>
           <textarea
             aria-label="问题详情"
-            className={cn(FIELD_BASE, "min-h-[60px] resize-y")}
+            className="min-h-[60px] resize-y appearance-none rounded border border-border bg-muted px-(--sc-ctrl-px-sm) py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             value={body}
             onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setBody(e.target.value)}
             placeholder="描述问题位置 / 现象 / 期望行为"

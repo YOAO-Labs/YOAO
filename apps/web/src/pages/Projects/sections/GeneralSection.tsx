@@ -17,7 +17,7 @@ const STATUS_OPTIONS = [
 
 const READONLY_VALUE_CLASS = "text-sm text-foreground";
 const CONTROL_CLASS =
-  "h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm";
+  "h-(--sc-ctrl-h-md) w-full min-w-0 rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none";
 const PROGRESS_CHIP_CLASS =
   "rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground";
 

@@ -40,7 +40,7 @@ export function ProjectSearch({
       <span className="sr-only">搜索项目</span>
       <Icon
         name="search"
-        size={13}
+        size={14}
         aria-hidden="true"
         className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
       />
@@ -50,7 +50,7 @@ export function ProjectSearch({
         placeholder="搜索项目..."
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 ps-8 text-xs md:text-xs sm:w-56"
+        className="h-(--sc-ctrl-h-sm) ps-7 text-xs md:text-xs sm:w-56"
       />
     </label>
   );
@@ -114,7 +114,7 @@ export function ProjectResults({
   }, [loading, projects.length, view]);
   if (!loading && projects.length === 0) {
     return (
-      <Empty className="gap-4 px-4 py-10 md:px-4 md:py-10">
+      <Empty className="gap-3">
         <EmptyHeader>
           <EmptyMedia className="mb-0 text-muted-foreground">
             <Icon name={filtered ? "search" : "folderKanban"} size={20} />

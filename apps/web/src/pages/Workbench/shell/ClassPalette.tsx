@@ -5,7 +5,7 @@ import { classColor } from "../stage/colors";
 const RECENT_BUTTON_CLASS =
   "flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-full border border-border bg-background px-2 py-1 text-left text-sm text-foreground";
 const CLASS_ROW_BASE =
-  "flex cursor-pointer items-center gap-2 rounded-sm border border-transparent px-2 py-1.5 text-sm";
+  "flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm border border-transparent px-2 py-1 text-sm";
 const SHORTCUT_CLASS =
   "inline-block shrink-0 rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs text-muted-foreground";
 
@@ -89,7 +89,7 @@ export function ClassPalette({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索类别..."
-          className="appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none"
+          className="h-(--sc-ctrl-h-sm) appearance-none rounded-sm border border-border bg-background px-2 py-0 text-sm leading-none text-foreground outline-none"
         />
       )}
 

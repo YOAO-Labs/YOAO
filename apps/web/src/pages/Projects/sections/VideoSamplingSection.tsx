@@ -8,7 +8,7 @@ import { LABEL_CLASS } from "./formClasses";
 
 const ROW_CLASS = "flex flex-col gap-1.5 py-2.5";
 const INPUT_CLASS =
-  "w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none";
+  "h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none";
 
 type SamplingMode = "none" | "fps" | "step";
 

@@ -19,7 +19,7 @@ export function ProjectFilterControl(props: Props) {
   const loading = requested || open;
   const trigger = (
     <FilterTrigger
-      size="md"
+      size="sm"
       count={count}
       countLabel="附加筛选条件（不含状态标签）"
       aria-haspopup="dialog"

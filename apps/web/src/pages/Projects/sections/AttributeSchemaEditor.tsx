@@ -5,7 +5,7 @@ import { AttributeOptionsEditor } from "./AttributeOptionsEditor";
 import { LABEL_CLASS } from "./formClasses";
 
 const CONTROL_CLASS =
-  "box-border w-full appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border h-(--sc-ctrl-h-sm) w-full appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 
 const FIELD_TYPES: { value: AttributeFieldType; label: string }[] = [
   { value: "text", label: "文本" },
@@ -60,7 +60,7 @@ export function AttributeSchemaEditor({
   return (
     <div className="flex flex-col gap-2.5">
       {value.length === 0 && (
-        <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+        <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
           {emptyHint}
         </div>
       )}

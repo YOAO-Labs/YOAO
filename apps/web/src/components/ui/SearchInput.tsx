@@ -29,24 +29,24 @@ export function SearchInput({
       ref={rootRef}
       onClick={onClick}
       className={cn(
-        "surface-shadow-sm inline-flex items-center gap-1.5 rounded-md border border-input bg-card px-2.5 py-1.5 transition-colors duration-200 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring",
+        "surface-shadow-sm inline-flex h-(--sc-ctrl-h-sm) items-center gap-(--sc-ctrl-gap-sm) rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) py-0 leading-none transition-colors duration-200 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring",
         onClick && "hover:border-strong hover:bg-accent",
         onClick && "cursor-pointer",
       )}
     >
-      <Icon name="search" size={13} className="text-muted-foreground" />
+      <Icon name="search" size={14} className="text-muted-foreground" />
       <input
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange?.(e.target.value)}
         readOnly={readOnly}
         className={cn(
-          "min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground",
+          "min-w-0 flex-1 border-0 bg-transparent text-sm leading-none text-foreground outline-none placeholder:text-muted-foreground",
           onClick && "cursor-pointer",
         )}
       />
       {kbd && (
-        <span className="rounded border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs leading-none text-muted-foreground">
+        <span className="inline-flex h-5 items-center rounded border border-b-2 border-border bg-muted px-1.5 font-mono text-xs leading-none text-muted-foreground">
           {kbd}
         </span>
       )}

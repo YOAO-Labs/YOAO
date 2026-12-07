@@ -207,7 +207,7 @@ export function ProjectModelList({
         </ScrollArea>
       ) : (
         models && (
-          <div className="px-5 py-10 text-center">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
             <Layers aria-hidden="true" className="mx-auto mb-3 size-6 text-muted-foreground" />
             <h3 className="text-sm font-medium">
               {filtered

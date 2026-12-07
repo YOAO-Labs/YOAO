@@ -155,7 +155,11 @@ export function ReviewerDashboard() {
   }
 
   if (statsLoading || !stats) {
-    return <div className="px-7 py-15 text-center text-muted-foreground">加载中...</div>;
+    return (
+      <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+        加载中...
+      </div>
+    );
   }
 
   return (
@@ -290,7 +294,7 @@ export function ReviewerDashboard() {
         </div>
 
         {stats.pending_tasks.length === 0 ? (
-          <div className="px-4 py-12 text-center text-muted-foreground">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
             <Icon name="check" size={36} className="mb-2.5 opacity-25" />
             <div className="mb-1 text-sm">暂无待审核任务</div>
           </div>
@@ -402,7 +406,9 @@ export function ReviewerDashboard() {
             </div>
           )}
           {recentReviewsLoading ? (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">加载中...</div>
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+              加载中...
+            </div>
           ) : recentReviewsInitialPaused ? (
             <div className="p-4">
               <QueryPausedState resource="最近审核记录" compact />
@@ -416,7 +422,9 @@ export function ReviewerDashboard() {
               />
             </div>
           ) : recentReviews.length === 0 ? (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">暂无审核记录</div>
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+              暂无审核记录
+            </div>
           ) : (
             <div>
               {recentReviews.map((r) => (

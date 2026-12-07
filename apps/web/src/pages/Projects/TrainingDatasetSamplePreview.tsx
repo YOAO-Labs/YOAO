@@ -209,7 +209,10 @@ function SamplePreviewContent({
       </p>
       {value && <TrainingDatasetSourceLineage lineage={value.source_lineage} />}
       {mediaLoading && (
-        <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+        >
           正在读取并校验冻结图片…
         </p>
       )}

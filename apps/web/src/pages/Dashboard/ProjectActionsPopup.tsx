@@ -31,7 +31,7 @@ function Action({
     <MenuItem
       label={children}
       onSelect={onSelect}
-      className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       <MenuItemIcon>
         <Icon name={icon} size={13} />

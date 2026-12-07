@@ -80,7 +80,7 @@ export function Modal({
         className="flex max-h-[calc(100vh-48px)] max-w-[calc(100%-48px)] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 sm:max-w-[calc(100%-48px)]"
       >
         {title !== undefined ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
             <DialogTitle className="min-w-0 break-words text-foreground workbench:leading-[var(--sc-leading-md)]">
               {title}
             </DialogTitle>
@@ -94,11 +94,13 @@ export function Modal({
         ) : (
           <DialogTitle className="sr-only">对话框</DialogTitle>
         )}
-        <ScrollArea className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4">
+        <ScrollArea className="min-h-0 overflow-y-auto overscroll-contain p-(--sc-pad-panel)">
           {children}
         </ScrollArea>
         {footer != null && (
-          <div className="shrink-0 border-t border-border px-4 py-3">{footer}</div>
+          <div className="shrink-0 border-t border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
+            {footer}
+          </div>
         )}
       </DialogContent>
     </Dialog>

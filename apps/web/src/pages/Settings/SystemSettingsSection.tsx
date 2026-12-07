@@ -53,11 +53,11 @@ interface SystemSettingsSectionProps {
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none";
 const BUTTON_CLASS =
-  "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center gap-(--sc-ctrl-gap-md) rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed disabled:opacity-60";
 const PRIMARY_BUTTON_CLASS =
-  "inline-flex w-auto cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center gap-(--sc-ctrl-gap-md) rounded-md border border-transparent bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60";
 const GROUP_HEADER_CLASS = "flex items-start justify-between gap-3 px-4 pt-3";
 const FIELD_LABEL_CLASS = "mb-1 text-xs font-medium text-muted-foreground";
 const BYTES_PER_GIB = 1_073_741_824n;
@@ -1053,7 +1053,9 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
       {GROUPS.map(renderGroup)}
       {search.trim() && visibleDefinitions.length === 0 && !matchesSmtpSearch(search) && (
-        <p className="p-6 text-center text-sm text-muted-foreground">没有匹配的系统设置</p>
+        <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+          没有匹配的系统设置
+        </p>
       )}
     </div>
   );

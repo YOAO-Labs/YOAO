@@ -252,7 +252,7 @@ export function AdminPeoplePage() {
             </label>
             <FilterSelect
               id={`${toolbarId}-project`}
-              className="h-9 w-full truncate px-2.5"
+              className="h-(--sc-ctrl-h-sm) w-full truncate px-(--sc-ctrl-px-sm)"
               value={project}
               onChange={(e) => patch({ project: e.currentTarget.value }, { replace: false })}
             >
@@ -270,7 +270,7 @@ export function AdminPeoplePage() {
             </label>
             <FilterSelect
               id={`${toolbarId}-sort`}
-              className="h-9 w-full px-2.5"
+              className="h-(--sc-ctrl-h-sm) w-full px-(--sc-ctrl-px-sm)"
               value={sort}
               onChange={(e) => {
                 const next = SORT_OPTS.find(({ v }) => v === e.currentTarget.value);
@@ -306,7 +306,7 @@ export function AdminPeoplePage() {
                   if (e.key === "Enter")
                     patch({ q: e.currentTarget.value.trim() }, { replace: true });
                 }}
-                className="h-9 w-full rounded-md border border-input bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground"
+                className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-background pr-(--sc-ctrl-px-sm) pl-8 text-sm leading-none placeholder:text-muted-foreground"
               />
             </div>
           </div>
@@ -315,9 +315,11 @@ export function AdminPeoplePage() {
 
       <ScrollArea className={listStyles.viewport}>
         {isLoading ? (
-          <div className="p-15 text-center text-muted-foreground">加载中...</div>
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+            加载中...
+          </div>
         ) : items.length === 0 ? (
-          <div className="px-4 py-12 text-center text-muted-foreground">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
             <Icon name="users" size={36} className="mb-2.5 opacity-25" />
             <div className="mb-1 text-sm">暂无成员数据</div>
             <div className="text-xs text-muted-foreground">调整筛选条件重试</div>
@@ -542,7 +544,9 @@ function PersonDrawer({
 
         <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-4">
           {isLoading || !data ? (
-            <div className="p-8 text-center text-muted-foreground">加载中...</div>
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+              加载中...
+            </div>
           ) : (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">

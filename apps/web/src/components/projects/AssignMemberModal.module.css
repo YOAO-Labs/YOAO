@@ -23,7 +23,7 @@
 }
 
 .emptyState {
-  padding: 24px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   text-align: center;
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-sm);

@@ -22,7 +22,7 @@ const CAM_PANEL_BAR = "flex justify-end gap-1 px-1 py-0.5 border-b border-border
 const FLOAT_TOGGLE_BTN =
   "appearance-none px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const CAM_PANEL_TAB =
-  "appearance-none px-2.5 py-1.5 border-0 bg-transparent text-secondary-foreground cursor-pointer text-sm whitespace-nowrap hover:bg-accent hover:text-foreground";
+  "inline-flex h-(--sc-ctrl-h-sm) appearance-none items-center px-(--sc-ctrl-px-sm) py-0 border-0 bg-transparent text-secondary-foreground cursor-pointer text-sm leading-none whitespace-nowrap hover:bg-accent hover:text-foreground";
 
 interface FloatingCameraPanelProps {
   role: string;

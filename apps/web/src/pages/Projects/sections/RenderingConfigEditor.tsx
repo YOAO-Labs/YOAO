@@ -16,9 +16,9 @@ const INLINE_CHOICE_CLASS = "inline-flex gap-2 text-sm";
 const FOLLOWS_HINT_CLASS = "text-xs italic text-muted-foreground";
 const CHECKBOX_CLASS = "cursor-pointer accent-primary";
 const TEXT_INPUT_CLASS =
-  "w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none [font:inherit]";
+  "h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none [font:inherit]";
 const NUMBER_INPUT_CLASS =
-  "w-full appearance-none rounded-md border border-border bg-muted px-2 py-2 text-sm text-foreground outline-none";
+  "h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-2 py-0 text-sm leading-none text-foreground outline-none";
 
 const DEFAULTS: Required<{
   [K in keyof ProjectRenderingConfig]: NonNullable<ProjectRenderingConfig[K]>;

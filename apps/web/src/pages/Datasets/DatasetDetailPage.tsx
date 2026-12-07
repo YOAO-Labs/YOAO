@@ -190,7 +190,10 @@ function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
   return (
     <Page>
       {result.isLoading && (
-        <p role="status" className="p-6 text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+        >
           正在加载数据集详情…
         </p>
       )}
@@ -620,7 +623,10 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
               </div>
             )}
             {(files.isLoading || state.restoreSavedView) && (
-              <p role="status" className="p-6 text-sm text-muted-foreground">
+              <p
+                role="status"
+                className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+              >
                 {state.restoreSavedView
                   ? "等待恢复个人视图；不可用时请重新选择视图。"
                   : "正在加载样本…"}
@@ -710,7 +716,7 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
               !files.isLoading &&
               !files.error &&
               !files.data?.items.length && (
-                <p className="p-6 text-center text-sm text-muted-foreground">
+                <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   {Object.keys(state.filters).length
                     ? "没有匹配的样本，调整筛选后重试"
                     : "暂无已登记样本；扫描中时请等待来源任务完成"}
@@ -941,7 +947,9 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
               </div>
             ))}
             {!versions.isLoading && !versions.error && !versions.data?.items.length && (
-              <p className="p-6 text-xs text-muted-foreground">暂无可见的关联训练版本</p>
+              <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-xs text-muted-foreground">
+                暂无可见的关联训练版本
+              </p>
             )}
           </ScrollArea>
           <ListPagination

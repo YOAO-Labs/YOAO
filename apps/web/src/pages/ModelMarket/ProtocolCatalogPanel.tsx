@@ -68,7 +68,7 @@ export function ProtocolCatalogPanel() {
               value={q}
               onChange={(event) => update("protocol_q", event.target.value)}
               placeholder="任务名称、协议标识或参考模型"
-              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+              className="mt-1 h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none text-foreground"
             />
           </label>
           <label className="text-xs text-muted-foreground">
@@ -76,7 +76,7 @@ export function ProtocolCatalogPanel() {
             <select
               value={task}
               onChange={(event) => update("protocol_task", event.target.value)}
-              className="mt-1 block h-9 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              className="mt-1 block h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-xs text-foreground"
             >
               <option value="">全部任务</option>
               {protocol.data?.tasks.map((item) => (
@@ -88,7 +88,10 @@ export function ProtocolCatalogPanel() {
           </label>
         </div>
         {protocol.isPending && (
-          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+          >
             正在读取协议能力…
           </p>
         )}
@@ -182,7 +185,7 @@ export function ProtocolCatalogPanel() {
                 </article>
               ))}
               {!tasks.length && (
-                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   没有匹配的协议能力。
                 </p>
               )}

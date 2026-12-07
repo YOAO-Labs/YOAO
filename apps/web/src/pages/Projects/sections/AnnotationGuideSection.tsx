@@ -12,7 +12,7 @@ import type { GuideAssetEntry, ProjectResponse, ProjectUpdatePayload } from "@/a
 
 const DESCRIPTION_CLASS = "m-0 text-xs leading-relaxed text-muted-foreground";
 const PLACEHOLDER_CLASS =
-  "rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground";
+  "rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground";
 const AUTO_SAVE_DELAY_MS = 1000;
 
 const MarkdownEditor = lazy(() =>

@@ -69,7 +69,7 @@ export function ListPagination({
         onPageChange(nextPage - 1);
       }}
       className={cn(
-        "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 px-3 py-3 text-xs text-muted-foreground sm:px-4",
+        "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-muted-foreground",
         className,
       )}
     >
@@ -86,7 +86,7 @@ export function ListPagination({
             value={pageSize}
             disabled={loading}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="h-7 min-w-14 rounded-md border border-border bg-background px-2 text-xs tabular-nums text-foreground disabled:opacity-50"
+            className="h-(--sc-ctrl-h-xs) min-w-14 rounded-md border border-border bg-background px-(--sc-ctrl-px-xs) text-xs tabular-nums text-foreground disabled:opacity-50"
           >
             {sizes.map((size) => (
               <option key={size} value={size}>

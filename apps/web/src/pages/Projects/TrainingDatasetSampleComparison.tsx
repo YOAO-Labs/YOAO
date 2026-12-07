@@ -265,7 +265,10 @@ function ComparisonSide({
         )}
       </header>
       {query.isLoading && (
-        <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+        >
           正在查找冻结成员…
         </p>
       )}
@@ -283,7 +286,7 @@ function ComparisonSide({
         </div>
       )}
       {data?.total === 0 && (
-        <p className="py-8 text-center text-sm text-muted-foreground">
+        <p className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           {unknownContents !== 0
             ? `该版本已知身份中未找到匹配；内容身份未知 ${unknownContents ?? "待确认"} 张，新增或移除尚不能完全确认。`
             : opposite?.total === 0

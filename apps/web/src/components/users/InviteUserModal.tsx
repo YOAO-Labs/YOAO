@@ -207,7 +207,7 @@ export function InviteUserModal({ open, onClose }: Props) {
                       <AutocompleteItem
                         key={group.id}
                         value={group.name}
-                        className="cursor-pointer rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                        className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center rounded-sm px-(--sc-ctrl-px-sm) py-1 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                       >
                         {group.name}
                       </AutocompleteItem>
@@ -260,7 +260,7 @@ export function InviteUserModal({ open, onClose }: Props) {
                       value={project.id}
                       label={project.name}
                       keywords={[project.display_id, project.id]}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                      className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center justify-between gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-sm text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                     >
                       <span className="truncate">{project.name}</span>
                       <span className="font-mono text-xs text-muted-foreground">

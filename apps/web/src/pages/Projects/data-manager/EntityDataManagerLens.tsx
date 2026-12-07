@@ -822,7 +822,10 @@ export function EntityDataManagerLens({
 
   if (schemaQ.isError) {
     return (
-      <div role="alert" className="p-6 text-center text-sm text-destructive">
+      <div
+        role="alert"
+        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
+      >
         <p>无法加载 Data Manager 筛选字段。</p>
         <Button size="sm" variant="ghost" className="mt-3" onClick={() => void schemaQ.refetch()}>
           <Icon name="refresh" size={12} />
@@ -1005,7 +1008,7 @@ export function EntityDataManagerLens({
                       onChange={(event) => setKeyword(event.target.value)}
                       placeholder="搜索任务、文件或 Scene"
                       aria-label="搜索任务、文件或 Scene"
-                      className="h-9 pl-8"
+                      className="h-(--sc-ctrl-h-sm) pl-8"
                     />
                   </div>
                   <Select

@@ -290,7 +290,7 @@ export function TrainingQueuePanel({
           </>
         )}
         {query.data?.items.length === 0 && !query.error && (
-          <div className="px-5 py-12 text-center sm:py-16">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
             <div className="mx-auto mb-4 flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
               <ListStart aria-hidden="true" className="size-5" />
             </div>

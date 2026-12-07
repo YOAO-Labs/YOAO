@@ -213,7 +213,9 @@ export function DatasetQualityPanel({
   }
   if (!canManage)
     return (
-      <p className="py-8 text-sm text-muted-foreground">需要数据集管理权限才能检测和复核质量。</p>
+      <p className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
+        需要数据集管理权限才能检测和复核质量。
+      </p>
     );
   const active = qualityActive(run.data);
   return (

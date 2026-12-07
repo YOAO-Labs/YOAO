@@ -32,7 +32,7 @@ function TooltipContent({
     <SdkTooltipContent
       data-tooltip-instant={instant ? "" : undefined}
       className={cn(
-        "z-tooltip w-fit max-w-[min(24rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-popover px-3 py-1.5 text-xs text-balance text-popover-foreground shadow-md sc-tooltip-surface",
+        "z-tooltip w-fit max-w-[min(24rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-popover px-2 py-1 text-xs leading-snug text-balance text-popover-foreground shadow-md sc-tooltip-surface",
         className,
       )}
       {...props}

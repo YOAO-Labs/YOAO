@@ -25,7 +25,7 @@ export function ProjectGrid({ projects, canManage, onSettings, returnTo }: Props
         const manage = canManage(project);
         return (
           <Card key={project.id}>
-            <div className="flex min-h-full flex-col gap-3 p-3.5">
+            <div className="flex min-h-full flex-col gap-2.5 p-(--sc-pad-box-x)">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <ProjectIdentity project={project} canManage={manage} />

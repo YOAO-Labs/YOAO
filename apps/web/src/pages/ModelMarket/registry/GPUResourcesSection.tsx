@@ -134,7 +134,7 @@ export function GPUResourcesSection({
             placeholder="搜索资源 ID / 节点 / 设备"
             value={url.gpuQ}
             onChange={(e) => patchUrl({ gpuQ: e.target.value })}
-            className="h-8 w-56 pl-7 text-xs"
+            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
           />
         </div>
         <UrlIssueChips issues={urlIssuesForView(urlIssues, "gpu")} onDismiss={() => undefined} />
@@ -177,7 +177,7 @@ export function GPUResourcesSection({
             {rows.length === 0 && (
               <TableRow>
                 <TableCell colSpan={7}>
-                  <div className="p-6 text-center text-sm text-muted-foreground">
+                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                     没有匹配的 GPU 资源
                   </div>
                 </TableCell>

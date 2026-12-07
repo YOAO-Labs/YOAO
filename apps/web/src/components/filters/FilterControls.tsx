@@ -88,8 +88,8 @@ export const FilterSelect = forwardRef<
       ref={ref}
       data-filter-select=""
       className={cn(
-        "h-8 min-w-0 max-w-full cursor-pointer rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground transition-colors enabled:hover:border-strong enabled:hover:bg-accent disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
-        compact && "h-7",
+        "h-(--sc-ctrl-h-sm) min-w-0 max-w-full cursor-pointer rounded-md border border-input bg-background px-(--sc-ctrl-px-sm-icon) py-0 text-sm leading-none text-foreground transition-colors enabled:hover:border-strong enabled:hover:bg-accent disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
+        compact && "h-(--sc-ctrl-h-xs)",
         className,
       )}
       {...props}

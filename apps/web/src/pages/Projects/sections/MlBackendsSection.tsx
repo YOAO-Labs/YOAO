@@ -41,7 +41,7 @@ function cn(...xs: Array<string | false | null | undefined>): string {
 }
 
 const CONTROL_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 const TABLE_HEAD_CELL =
   "whitespace-nowrap border-b border-border bg-muted px-3 py-1.5 text-left text-xs font-medium text-muted-foreground";
 const TABLE_CELL = "border-b border-border px-3 py-2 align-middle";
@@ -73,7 +73,7 @@ function ManageBackendsPanel({
         勾选本项目要启用的模型服务，并可按项目调整阈值；全局模型服务 由超管在「模型市场」注册。
       </div>
       {items.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           <Icon name="bot" size={28} className="mb-1.5 opacity-25" />
           <div>暂无可用的全局模型服务</div>
           <div className="mt-1 text-xs">请由超管在「模型市场」注册模型服务后，在此勾选启用</div>
@@ -372,16 +372,20 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
       </div>
 
       <div className="p-3">
-        {isLoading && <div className="p-6 text-center text-sm text-muted-foreground">加载中…</div>}
+        {isLoading && (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中…
+          </div>
+        )}
         {isError && (
-          <div className="p-6 text-center text-sm text-status-danger">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-status-danger">
             <Icon name="warning" size={14} className="mr-1.5" />
             加载失败：
             <CopyableError message={(error as Error)?.message ?? "未知错误"} />
           </div>
         )}
         {!isLoading && !isError && enabledItems.length === 0 && (
-          <div className="p-8 text-center text-sm text-muted-foreground">
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
             <Icon name="bot" size={28} className="mb-1.5 opacity-25" />
             <div>本项目暂未启用任何模型服务</div>
             <div className="mt-1 text-xs">

@@ -139,7 +139,7 @@ export default function VideoKeyframesPropagateDialogContent({
                 aria-pressed={count === preset}
                 onClick={() => setCount(preset)}
                 className={cn(
-                  "cursor-pointer rounded-md border py-1.5 text-sm text-foreground",
+                  "inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-md border px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground",
                   count === preset
                     ? "border-strong bg-selected shadow-[inset_0_-2px_0_var(--sc-foreground)]"
                     : "border-border bg-background",

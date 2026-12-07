@@ -140,7 +140,7 @@
 }
 
 .dropZone {
-  padding: 28px 16px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   text-align: center;
   background: var(--sc-muted);
   border: 2px dashed var(--sc-border);

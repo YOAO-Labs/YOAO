@@ -43,14 +43,14 @@ function DialogContent({
         data-modal=""
         data-surface-role={surfaceRole}
         className={cn(
-          "fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg outline-none sc-dialog-surface sm:max-w-lg",
+          "fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-lg border bg-popover p-(--sc-pad-panel) text-popover-foreground shadow-lg outline-none sc-dialog-surface sm:max-w-lg",
           className,
         )}
         {...props}
       >
         {children}
         {showCloseButton && (
-          <DialogClose className="absolute top-4 right-4 rounded-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
+          <DialogClose className="absolute top-3 right-3 rounded-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
             <XIcon />
             <span className="sr-only">关闭</span>
           </DialogClose>

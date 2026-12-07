@@ -302,7 +302,7 @@ function EvaluationContent({
                   </Link>
                 ))}
                 {list.data.total === 0 && (
-                  <p className="p-8 text-center text-sm text-muted-foreground">
+                  <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                     还没有逐样本评估。选择已安装候选和冻结验证成员，开始核对误差。
                   </p>
                 )}

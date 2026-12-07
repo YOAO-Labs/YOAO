@@ -121,6 +121,12 @@ const RAW_Z_INDEX_RE =
 const SHADCN_CSS = "src/styles/shadcn.css";
 const ALLOWED_SHADCN_TAILWIND_PALETTE_RE =
   /^--color-(rose|amber|emerald|violet|sky)-(400|500|600)$/;
+const AUTH_LAYOUT_RE = /^src\/pages\/(?:Login|Register|Unauthorized)\//;
+const OVERSIZED_PAD_RE =
+  /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?(?:p-(?:[6-9]|[1-9]\d+)(?:\.\d+)?|px-(?:[6-9]|[1-9]\d+)(?:\.\d+)?|py-(?:[8-9]|[1-9]\d+)(?:\.\d+)?|(?:sm:|md:|lg:)py-7(?:\.\d+)?)!?)(?=$|[\s"'`])/g;
+const CSS_OVERSIZED_PADDING_RE =
+  /^\s*padding\s*:([^;{}]*\b(?:2[4-9]|[3-9]\d|\d{3,})px\b[^;{}]*);/gm;
+const STRING_LITERAL_RE = /"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`/g;
 
 function checkChunk(value) {
   const issues = [];
@@ -219,6 +225,43 @@ function checkTypography(text, file) {
   }));
 }
 
+function checkSpacingRules(text, file) {
+  const findings = [];
+
+  if (!AUTH_LAYOUT_RE.test(file)) {
+    for (const match of text.matchAll(OVERSIZED_PAD_RE)) {
+      findings.push({
+        file,
+        line: lineOf(text, match.index),
+        kind: "container-padding",
+        detail: `${match[1]} 超出容器内边距规范，请使用 --sc-pad-shell / box / panel / page / empty token`,
+      });
+    }
+  }
+
+  for (const match of text.matchAll(STRING_LITERAL_RE)) {
+    const value = match[1] ?? match[2] ?? match[3] ?? "";
+    const isInteractiveControl = /\b(?:cursor-pointer|appearance-none|inline-flex)\b/.test(value);
+    if (
+      isInteractiveControl &&
+      /(?:^|\s)text-sm(?=$|\s)/.test(value) &&
+      /(?:^|\s)py-(?:1\.5|2)(?=$|\s)/.test(value) &&
+      /\b(?:border|bg-card|rounded-md|rounded-sm|rounded)\b/.test(value) &&
+      !/(?:^|\s)(?:(?:min-)?h-\S+|leading-none|flex-col|flex-wrap|resize-y)(?=$|\s)/.test(value)
+    ) {
+      findings.push({
+        file,
+        line: lineOf(text, match.index),
+        kind: "control-line-height",
+        detail:
+          "单行控件同时使用 text-sm 与 py-1.5/py-2 且未设 h-(--sc-ctrl-h-*) 或 leading-none，会导致正文行高撑高控件",
+      });
+    }
+  }
+
+  return findings;
+}
+
 function checkCss() {
   const files = walkSourceFiles(SCAN_DIR, (name) => name.endsWith(".css"));
   const usages = [];
@@ -227,6 +270,16 @@ function checkCss() {
     const filePath = relative(ROOT, file).replaceAll(sep, "/");
     const text = stripComments(readFileSync(file, "utf8"));
     usages.push(...checkTypography(text, filePath));
+    if (!AUTH_LAYOUT_RE.test(filePath) && !filePath.startsWith("src/styles/")) {
+      for (const match of text.matchAll(CSS_OVERSIZED_PADDING_RE)) {
+        usages.push({
+          kind: "container-padding",
+          detail: `padding:${match[1]} 超出容器内边距规范，请改用 var(--sc-pad-*) token`,
+          file: filePath,
+          line: lineOf(text, match.index),
+        });
+      }
+    }
     for (const match of text.matchAll(/var\(\s*(--color-[a-z0-9-]+)/g)) {
       if (filePath === SHADCN_CSS && ALLOWED_SHADCN_TAILWIND_PALETTE_RE.test(match[1])) {
         continue;
@@ -255,6 +308,7 @@ function main() {
     const filePath = relative(ROOT, file).replaceAll(sep, "/");
     const text = stripComments(readFileSync(file, "utf8"));
     findings.push(...checkTypography(text, filePath));
+    findings.push(...checkSpacingRules(text, filePath));
     if (!file.endsWith(".tsx")) continue;
     for (const { value, index } of extractClassNameChunks(text)) {
       const issues = checkChunk(value);
@@ -286,7 +340,7 @@ function main() {
   if (findings.length === 0) {
     printWarnings(warnings);
     console.log(
-      "✓ check-tw-tokens: className 无裸色 / 任意色值，字号与字重符合规范，CSS 无旧 --color-* 引用。",
+      "✓ check-tw-tokens: className 无裸色 / 任意色值，字号、字重与间距符合规范，CSS 无旧 --color-* 引用。",
     );
     process.exit(0);
   }
@@ -301,6 +355,8 @@ function main() {
     "font-scale": "非 Workbench 界面超出字号规范",
     "font-weight": "字重超出 400 / 500 / 600 规范",
     "legacy-css-token": "CSS 引用了旧 --color-* token",
+    "container-padding": "容器内边距超出 --sc-pad-* 分层规范",
+    "control-line-height": "单行控件叠加正文行高与 py-* 导致高度虚胖",
   };
 
   printWarnings(warnings);
@@ -312,6 +368,8 @@ function main() {
     "font-scale",
     "font-weight",
     "legacy-css-token",
+    "container-padding",
+    "control-line-height",
   ]) {
     const list = byKind[kind];
     if (!list?.length) continue;

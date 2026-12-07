@@ -62,7 +62,10 @@ export function TrainingPreviewImage(props: Props) {
     <figure className="min-w-0 rounded-lg border border-border bg-card p-3">
       <figcaption className="mb-2 break-all text-xs font-medium">{title}</figcaption>
       {!image && !error && (
-        <p role="status" className="py-8 text-center text-xs text-muted-foreground">
+        <p
+          role="status"
+          className="py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground"
+        >
           正在校验图片…
         </p>
       )}

@@ -38,7 +38,7 @@ export function SkipTaskModal({ open, isSubmitting, onClose, onConfirm }: SkipTa
           <label
             key={r}
             className={cn(
-              "flex cursor-pointer items-center gap-2 rounded-md border border-border bg-transparent px-2.5 py-2 text-sm text-foreground",
+              "flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-md border border-border bg-transparent px-(--sc-ctrl-px-sm) py-1 text-sm text-foreground",
               reason === r && "border-foreground/30 bg-muted",
             )}
             data-testid={`skip-reason-${r}`}

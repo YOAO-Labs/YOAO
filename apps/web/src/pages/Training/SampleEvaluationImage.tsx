@@ -152,7 +152,7 @@ export function SampleEvaluationImage({
       {!url && !error && (
         <p
           role="status"
-          className="rounded-md bg-muted p-10 text-center text-xs text-muted-foreground"
+          className="rounded-md bg-muted px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground"
         >
           正在校验并读取冻结图片…
         </p>

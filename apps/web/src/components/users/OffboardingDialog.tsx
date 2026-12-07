@@ -97,7 +97,7 @@ function previewErrorCopy(error: unknown) {
 function ErrorPanel({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const copy = previewErrorCopy(error);
   return (
-    <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-muted px-4 py-10 text-center">
+    <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-muted px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
       <Icon
         name={copy.kind === "warning" ? "shieldAlert" : "warning"}
         size={22}
@@ -578,7 +578,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
       {!user ? null : result ? (
         <CommitResult result={result} onClose={onClose} />
       ) : previewPaused && !preview ? (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-status-caution/30 bg-status-caution-soft px-4 py-10 text-center text-sm">
+        <div className="flex flex-col items-center gap-2 rounded-lg border border-status-caution/30 bg-status-caution-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm">
           <Icon name="monitor" size={22} className="text-status-caution" />
           <div className="font-medium">暂时离线，等待网络恢复</div>
           <div className="max-w-md text-xs text-muted-foreground">
@@ -586,7 +586,7 @@ export function OffboardingDialog({ open, user, onClose }: OffboardingDialogProp
           </div>
         </div>
       ) : previewQuery.isLoading ? (
-        <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
+        <div className="flex flex-col items-center gap-2 py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           <Icon
             name="loader2"
             size={22}

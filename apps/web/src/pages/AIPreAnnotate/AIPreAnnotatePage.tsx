@@ -72,7 +72,7 @@ export default function AIPreAnnotatePage() {
             placeholder="搜索项目、编号或推理服务"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="h-8 sm:w-64"
+            className="h-(--sc-ctrl-h-sm) sm:w-64"
           />
           <Button
             size="sm"
@@ -114,7 +114,7 @@ export default function AIPreAnnotatePage() {
       )}
       <ScrollArea className={listStyles.viewport}>
         {items.length > 0 && filteredItems.length === 0 ? (
-          <div className="space-y-2 p-8 text-center">
+          <div className="space-y-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
             <p className="text-sm font-medium">没有匹配的项目</p>
             <p className="text-xs text-muted-foreground">
               换一个项目名称、编号或推理服务名称试试。

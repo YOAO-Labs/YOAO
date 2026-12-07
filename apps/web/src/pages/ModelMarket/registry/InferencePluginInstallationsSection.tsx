@@ -395,7 +395,7 @@ export function InferencePluginInstallationsSection({
           placeholder="搜索名称 / 插件 ID / 版本"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-8 w-56 pl-7 text-xs"
+          className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
         />
       </div>
       <FilterGroup label="运行模式" hideLabel compact>
@@ -507,12 +507,12 @@ export function InferencePluginInstallationsSection({
       )}
 
       {listQ.isLoading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground">
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground">
           <Icon name="loader2" size={14} className="spin" />
           加载推理插件安装列表…
         </div>
       ) : listQ.isError && !listQ.data ? (
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-card p-8 text-center text-sm text-status-danger">
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-status-danger">
           <Icon name="warning" size={18} />
           <CopyableError message={formatInferencePluginError(listQ.error)} />
           <Button size="sm" variant="ghost" onClick={() => listQ.refetch()}>
@@ -521,7 +521,7 @@ export function InferencePluginInstallationsSection({
           </Button>
         </div>
       ) : installations.length === 0 ? (
-        <div className="flex flex-col items-center gap-1.5 rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
+        <div className="flex flex-col items-center gap-1.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           <Icon name="box" size={28} className="opacity-25" />
           <div>尚无已安装的推理插件</div>
           <div className="text-xs">
@@ -583,7 +583,7 @@ export function InferencePluginInstallationsSection({
             {filteredItems.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6}>
-                  <div className="p-6 text-center text-sm text-muted-foreground">
+                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                     没有匹配的推理插件安装
                   </div>
                 </TableCell>

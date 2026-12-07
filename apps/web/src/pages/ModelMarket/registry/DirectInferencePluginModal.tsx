@@ -32,7 +32,7 @@ type SourceTierValue = NonNullable<RegisterDirectPluginRequest["source_tier"]>;
 
 const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 const MONO_INPUT_CLASS = "font-mono text-xs";
 const HELP_CLASS = "mt-1 text-xs leading-normal text-muted-foreground";
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
@@ -459,7 +459,7 @@ export function DirectInferencePluginModal({
                   maxLength={280}
                   rows={2}
                   disabled={submitting}
-                  className={clsx(INPUT_CLASS, "resize-y")}
+                  className="box-border w-full resize-y appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-1.5 text-sm text-foreground outline-none [font-family:inherit]"
                 />
               </div>
 
@@ -591,7 +591,7 @@ export function DirectInferencePluginModal({
                             aria-label={`删除兼容项 ${index + 1}`}
                             onClick={() => removeCompatRow(row.rowKey)}
                             disabled={submitting}
-                            className="h-9 text-muted-foreground hover:text-status-danger"
+                            className="h-(--sc-ctrl-h-md) text-muted-foreground hover:text-status-danger"
                           >
                             <Icon name="trash" size={13} />
                           </Button>

@@ -503,7 +503,7 @@ function ChangeOwner({
                   value={selected?.location_id ?? ""}
                   disabled={applying}
                   onChange={(event) => select(event.target.value)}
-                  className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground disabled:opacity-50"
+                  className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none text-foreground disabled:opacity-50"
                 >
                   <option value="" disabled hidden />
                   {choices.map((option) => (

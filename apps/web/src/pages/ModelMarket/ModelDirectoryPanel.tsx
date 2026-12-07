@@ -27,7 +27,8 @@ import {
   type ModelDirectoryGroup,
 } from "./modelDirectoryGroups";
 
-const selectClass = "h-9 rounded-md border border-input bg-background px-2 text-xs text-foreground";
+const selectClass =
+  "h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-xs text-foreground";
 const publicationLabels: Record<string, string> = {
   builtin: "内置",
   candidate: "候选",
@@ -92,7 +93,7 @@ export function ModelDirectoryPanel() {
           <label className="min-w-48 flex-1 text-xs text-muted-foreground">
             搜索模型
             <input
-              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+              className="mt-1 h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none text-foreground"
               value={q}
               onChange={(event) => update("model_q", event.target.value)}
               placeholder="模型名称、系列或规格"
@@ -157,7 +158,10 @@ export function ModelDirectoryPanel() {
           </label>
         </div>
         {catalog.isPending && (
-          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+          >
             正在读取模型目录…
           </p>
         )}
@@ -264,7 +268,7 @@ export function ModelDirectoryPanel() {
                 </table>
               </ScrollArea>
               {!groups.length && (
-                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   没有匹配的模型。可调整筛选，或在项目的模型管理中注册训练结果。
                 </p>
               )}

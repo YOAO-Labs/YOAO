@@ -143,7 +143,7 @@ function DatasetsList() {
                 状态
                 <FilterSelect
                   aria-label="数据集状态"
-                  className="h-9"
+                  className="h-(--sc-ctrl-h-sm)"
                   value={state.state}
                   onChange={(event) =>
                     patch({ state: event.target.value as typeof state.state, page: 0 })
@@ -158,7 +158,7 @@ function DatasetsList() {
                 类型
                 <FilterSelect
                   aria-label="数据类型"
-                  className="h-9"
+                  className="h-(--sc-ctrl-h-sm)"
                   value={state.data_type ?? ""}
                   onChange={(e) =>
                     patch({
@@ -213,7 +213,10 @@ function DatasetsList() {
               <tbody>
                 {result.isLoading && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                    <td
+                      colSpan={6}
+                      className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+                    >
                       正在加载数据集…
                     </td>
                   </tr>
@@ -260,7 +263,10 @@ function DatasetsList() {
                 ))}
                 {!result.isLoading && !result.error && !rows.length && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                    <td
+                      colSpan={6}
+                      className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+                    >
                       {state.query ||
                       state.data_type ||
                       state.location_id ||

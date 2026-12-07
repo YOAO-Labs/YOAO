@@ -60,7 +60,7 @@
 .fileDrop {
   border: 1px dashed var(--sc-border);
   border-radius: 8px;
-  padding: 24px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   text-align: center;
   cursor: pointer;
   color: var(--sc-muted-foreground);

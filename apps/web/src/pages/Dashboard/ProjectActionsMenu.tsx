@@ -96,7 +96,7 @@ export function ProjectActionsMenu({
         variant={settingsAction ? "ghost" : undefined}
         className={
           settingsAction
-            ? "size-8 px-0 text-muted-foreground has-[>svg]:px-0 aria-expanded:bg-accent aria-expanded:text-accent-foreground"
+            ? "size-(--sc-ctrl-h-sm) px-0 text-muted-foreground has-[>svg]:px-0 aria-expanded:bg-accent aria-expanded:text-accent-foreground"
             : undefined
         }
         title="更多操作"

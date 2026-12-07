@@ -35,7 +35,7 @@ export function EmployeeDashboard() {
     return (
       <Page>
         <PageHeader title={NAV.projects.label} description="查看分配的标注与质检任务" />
-        <div className="rounded-lg border border-border bg-card px-6 py-15 text-center">
+        <div className="rounded-lg border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="folder" size={36} className="mx-auto mb-3 opacity-25" />
           <h2 className="text-heading font-semibold">等待分配项目</h2>
           <p className="mt-2 text-sm text-muted-foreground">

@@ -1,7 +1,7 @@
 .appShell {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(48px, max-content) minmax(0, 1fr);
+  grid-template-rows: minmax(44px, max-content) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--sc-background);
@@ -17,7 +17,7 @@
 }
 
 .placeholder {
-  padding: 60px 28px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   text-align: center;
   color: var(--sc-muted-foreground);
 }

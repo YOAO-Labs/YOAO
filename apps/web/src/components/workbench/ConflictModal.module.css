@@ -11,7 +11,7 @@
 .modal {
   min-width: 360px;
   max-width: 420px;
-  padding: 24px 28px;
+  padding: var(--sc-pad-panel);
   background: var(--sc-card);
   border-radius: var(--radius-lg);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);

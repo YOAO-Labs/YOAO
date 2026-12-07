@@ -20,7 +20,7 @@ function PopoverContent({
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        "z-popover w-72 origin-(--transform-origin) overscroll-contain rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden sc-popover-surface",
+        "z-popover w-72 origin-(--transform-origin) overscroll-contain rounded-md border bg-popover p-(--sc-pad-box-x) text-popover-foreground shadow-md outline-hidden sc-popover-surface",
         className,
       )}
       {...props}

@@ -35,7 +35,7 @@ import { ProtocolCapabilityListTable } from "./ProtocolCapabilityListTable";
 
 const NOTE_CLASS = "p-4 text-xs text-muted-foreground";
 const EMPTY_STATE_CLASS =
-  "flex flex-col items-center gap-1.5 p-8 text-center text-sm text-muted-foreground";
+  "flex flex-col items-center gap-1.5 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground";
 const RETRY_BTN_CLASS =
   "ml-1 cursor-pointer appearance-none rounded-md border border-border bg-card px-3 py-1 text-xs text-foreground";
 const SELECT_CLASS =

@@ -43,7 +43,7 @@ export function Select<T extends string>({
       <SelectTrigger
         aria-label={label}
         className={cn(
-          "flex h-9 w-fit items-center justify-between gap-2 rounded-md border border-input bg-card px-3 py-2 text-sm whitespace-nowrap enabled:hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground",
+          "flex h-(--sc-ctrl-h-md) w-fit items-center justify-between gap-(--sc-ctrl-gap-md) rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none whitespace-nowrap enabled:hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground",
           className,
         )}
       >
@@ -60,7 +60,7 @@ export function Select<T extends string>({
             key={item.value}
             value={item.value}
             disabled={item.disabled}
-            className="relative flex w-full cursor-default items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
+            className="relative flex min-h-(--sc-ctrl-h-sm) w-full cursor-default items-center rounded-sm py-1 pr-8 pl-2 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
           >
             {item.label}
             <SelectItemIndicator className="absolute right-2">

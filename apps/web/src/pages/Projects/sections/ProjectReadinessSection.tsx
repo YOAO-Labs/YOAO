@@ -33,7 +33,9 @@ export function ProjectReadinessSection({ project }: { project: ProjectResponse 
   if (readinessQuery.isLoading && !readinessQuery.data) {
     return (
       <Card>
-        <div className="p-6 text-center text-sm text-muted-foreground">正在读取开工准备…</div>
+        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+          正在读取开工准备…
+        </div>
       </Card>
     );
   }

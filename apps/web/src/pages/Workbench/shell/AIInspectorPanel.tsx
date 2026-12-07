@@ -359,7 +359,7 @@ export function AIInspectorPanel({
         <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
           <button
             type="button"
-            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-sm font-semibold text-foreground hover:bg-muted"
+            className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-(--sc-pad-box-x) py-1 text-left text-sm font-semibold text-foreground hover:bg-muted"
             onClick={toggleAttrCollapsed}
             aria-expanded={!attrCollapsed}
             title={attrCollapsed ? "展开属性" : "折叠属性"}
@@ -403,7 +403,7 @@ export function AIInspectorPanel({
         <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
           <button
             type="button"
-            className="flex w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-3.5 py-2 text-left text-sm font-semibold text-foreground hover:bg-muted"
+            className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-(--sc-pad-box-x) py-1 text-left text-sm font-semibold text-foreground hover:bg-muted"
             onClick={toggleAttrCollapsed}
             aria-expanded={!attrCollapsed}
             title={attrCollapsed ? "展开属性审阅" : "折叠属性审阅"}

@@ -318,7 +318,7 @@ function NarrowWorkbenchEntry({ mode }: { mode: WorkbenchMode }) {
   return (
     <main
       aria-labelledby="workbench-entry-title"
-      className="mx-auto flex min-h-dvh max-w-md flex-col items-start justify-center gap-4 px-6 py-8 text-foreground"
+      className="mx-auto flex min-h-dvh max-w-md flex-col items-start justify-center gap-4 px-(--sc-pad-page-x) py-(--sc-pad-empty-y) text-foreground"
     >
       <h1
         id="workbench-entry-title"

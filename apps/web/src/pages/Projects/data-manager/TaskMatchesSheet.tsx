@@ -116,7 +116,7 @@ export function TaskMatchesSheet({
               </article>
             ))}
             {!matchesQ.isLoading && !matchesQ.isError && !matchesQ.data?.items.length && (
-              <div className="py-12 text-center text-sm text-muted-foreground">
+              <div className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                 当前条件没有对象级明细
               </div>
             )}

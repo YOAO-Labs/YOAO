@@ -455,7 +455,7 @@ export function AuditPage() {
                     syncingTextDrafts.current.targetId = false;
                     setTargetIdDraft(e.target.value);
                   }}
-                  className="h-8"
+                  className="h-(--sc-ctrl-h-sm)"
                 />
               </label>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
@@ -469,7 +469,7 @@ export function AuditPage() {
                     syncingTextDrafts.current.detailKey = false;
                     setDetailKeyDraft(e.target.value);
                   }}
-                  className="h-8"
+                  className="h-(--sc-ctrl-h-sm)"
                 />
               </label>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
@@ -484,7 +484,7 @@ export function AuditPage() {
                     setDetailValueDraft(e.target.value);
                   }}
                   disabled={!detailKey}
-                  className="h-8"
+                  className="h-(--sc-ctrl-h-sm)"
                 />
               </label>
             </div>

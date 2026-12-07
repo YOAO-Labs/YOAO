@@ -123,7 +123,7 @@ export default function DropdownFormPanel({
                   disabled={item.disabled}
                   onClick={() => item.onSelect?.()}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm text-muted-foreground enabled:hover:bg-accent disabled:opacity-50",
+                    "flex min-h-(--sc-ctrl-h-sm) w-full items-center gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-left text-sm text-muted-foreground enabled:hover:bg-accent disabled:opacity-50",
                     item.active && "bg-selected font-semibold text-foreground",
                   )}
                 >

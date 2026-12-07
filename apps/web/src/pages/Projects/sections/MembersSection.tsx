@@ -18,7 +18,8 @@ import { PROJECT_ROLE_LABELS, ROLE_LABELS } from "@/constants/roles";
 import type { ProjectResponse, ProjectMemberResponse } from "@/api/projects";
 import type { PlatformRole, ProjectRole } from "@/types";
 
-const PLACEHOLDER_CLASS = "p-8 text-center text-sm text-muted-foreground";
+const PLACEHOLDER_CLASS =
+  "px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground";
 const HEAD_CELL_BASE =
   "border-b border-border bg-muted px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground";
 

@@ -32,7 +32,8 @@ const TABLE_HEAD_CELL_CLASS =
   "border-b border-border bg-muted px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground [&:first-child]:pl-4";
 const TABLE_CELL_CLASS =
   "border-b border-border px-3 py-3 align-middle [&:first-child]:pl-4 [&:nth-child(3)]:whitespace-nowrap [&:nth-child(4)]:whitespace-nowrap";
-const EMPTY_CELL_CLASS = "p-10 text-center text-muted-foreground";
+const EMPTY_CELL_CLASS =
+  "px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground";
 
 export function ViewerDashboard() {
   const [filter, setFilter] = useState<string>("全部");

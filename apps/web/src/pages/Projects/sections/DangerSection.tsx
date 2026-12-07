@@ -57,7 +57,7 @@ export function DangerSection({ project }: { project: ProjectResponse }) {
           value={confirmText}
           onChange={(e) => setConfirmText(e.target.value)}
           placeholder={project.name}
-          className="mb-4 w-full appearance-none rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none"
+          className="mb-4 h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none"
         />
         <div className="flex justify-end gap-2">
           <Button

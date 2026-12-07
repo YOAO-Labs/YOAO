@@ -200,7 +200,7 @@ export function ProjectBindingsSection({
             {filteredProjectBindings.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5}>
-                  <div className="p-6 text-center text-sm text-muted-foreground">
+                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                     没有匹配的项目
                   </div>
                 </TableCell>
@@ -225,7 +225,7 @@ export function ProjectBindingsSection({
             {filteredPoolBindings.length === 0 && (
               <TableRow>
                 <TableCell colSpan={4}>
-                  <div className="p-6 text-center text-sm text-muted-foreground">
+                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                     没有匹配的服务池
                   </div>
                 </TableCell>
@@ -271,7 +271,7 @@ function BindingToolbar({
             placeholder={isByProject ? "搜索项目名称 / ID" : "搜索服务池名称 / ID"}
             value={url.projectQ}
             onChange={(e) => patchUrl({ projectQ: e.target.value })}
-            className="h-8 w-56 pl-7 text-xs"
+            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
           />
         </div>
         <span className="text-xs text-muted-foreground">视图</span>

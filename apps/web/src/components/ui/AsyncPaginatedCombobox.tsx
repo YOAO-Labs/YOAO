@@ -191,7 +191,7 @@ export function AsyncPaginatedCombobox({
               aria-describedby={describedBy}
               placeholder={placeholder}
               className={cn(
-                "h-9 w-full min-w-0 border-0 bg-transparent py-1.5 pl-2.5 pr-12 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+                "h-(--sc-ctrl-h-md) w-full min-w-0 border-0 bg-transparent py-0 pl-(--sc-ctrl-px-md-icon) pr-12 text-sm leading-none text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
                 inputClassName,
               )}
             />
@@ -231,7 +231,7 @@ export function AsyncPaginatedCombobox({
                 label={opt.label}
                 disabled={opt.disabled}
                 keywords={opt.keywords}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-popover-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50 not-data-disabled:data-selected:bg-selected not-data-disabled:data-highlighted:bg-accent not-data-disabled:data-highlighted:text-accent-foreground"
+                className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center justify-between gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-sm text-popover-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50 not-data-disabled:data-selected:bg-selected not-data-disabled:data-highlighted:bg-accent not-data-disabled:data-highlighted:text-accent-foreground"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{opt.label}</span>

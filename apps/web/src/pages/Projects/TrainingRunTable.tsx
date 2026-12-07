@@ -107,7 +107,7 @@ export function TrainingRunTable({
           </tbody>
         </table>
         {!loading && !failed && !data?.items.length && (
-          <p className="p-8 text-center text-xs text-muted-foreground">
+          <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
             没有符合条件的实验，请调整筛选或新建实验。
           </p>
         )}

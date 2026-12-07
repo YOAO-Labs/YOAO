@@ -233,7 +233,7 @@ export function ProjectTrainingDataVersions({
         </table>
       </ScrollArea>
       {data?.items.length === 0 && !loading && !error && (
-        <div className="flex items-center gap-3 border-t border-border p-6 text-xs">
+        <div className="flex items-center gap-3 border-t border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-xs">
           <Database aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
           <div>
             <h3 className="font-medium">

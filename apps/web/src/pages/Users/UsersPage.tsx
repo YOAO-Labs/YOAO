@@ -631,7 +631,10 @@ function UsersPageContent() {
                     )}
                     {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
                       <tr>
-                        <td colSpan={9} className="p-10 text-center">
+                        <td
+                          colSpan={9}
+                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
+                        >
                           <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
                             <Icon name="monitor" size={22} className="text-status-caution" />
                             <span className="font-medium">暂时离线，等待网络恢复</span>
@@ -644,14 +647,20 @@ function UsersPageContent() {
                     )}
                     {isLoading && (
                       <tr>
-                        <td colSpan={9} className="p-10 text-center text-muted-foreground">
+                        <td
+                          colSpan={9}
+                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground"
+                        >
                           加载中...
                         </td>
                       </tr>
                     )}
                     {usersError && !isLoading && !usersPaused && (
                       <tr>
-                        <td colSpan={9} className="p-10 text-center">
+                        <td
+                          colSpan={9}
+                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
+                        >
                           <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
                             <Icon
                               name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
@@ -679,7 +688,10 @@ function UsersPageContent() {
                     )}
                     {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="p-10 text-center text-sm text-muted-foreground">
+                        <td
+                          colSpan={9}
+                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+                        >
                           {queryDraft || selectedRole !== "全部" || groupFilter
                             ? "没有匹配的账号。"
                             : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
@@ -958,7 +970,7 @@ function UsersPageContent() {
           <section aria-label="数据组列表" className={listStyles.pane}>
             <ScrollArea className={`${listStyles.viewport} px-4`}>
               {groupsData.length === 0 && (
-                <div className="p-7.5 text-center text-sm text-muted-foreground">
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   暂无数据组。
                   <Can permission="group.manage">
                     <button

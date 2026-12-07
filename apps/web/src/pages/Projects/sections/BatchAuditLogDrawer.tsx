@@ -70,9 +70,15 @@ export function BatchAuditLogDrawer({
             操作记录加载失败，请重新打开后重试。
           </div>
         )}
-        {isLoading && <div className="p-6 text-center text-sm text-muted-foreground">加载中…</div>}
+        {isLoading && (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中…
+          </div>
+        )}
         {!isLoading && logs.length === 0 && (
-          <div className="p-6 text-center text-sm text-muted-foreground">暂无操作记录</div>
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            暂无操作记录
+          </div>
         )}
         {!isLoading && logs.length > 0 && (
           <ScrollArea className="max-h-[60vh] overflow-y-auto pr-1">

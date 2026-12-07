@@ -314,7 +314,7 @@ export function DataManagerProjectOverview({
     return (
       <section
         role="alert"
-        className="rounded-lg border border-status-danger/30 bg-status-danger-soft p-6"
+        className="rounded-lg border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
       >
         <div className="flex items-start gap-3">
           <Icon name="warning" size={18} className="mt-0.5 shrink-0 text-status-danger" />
@@ -393,7 +393,7 @@ export function DataManagerProjectOverview({
       </section>
 
       {!summaryQ.isLoading && !visible && (
-        <section className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
+        <section className="rounded-lg border border-dashed border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="inbox" size={24} className="mx-auto text-muted-foreground" />
           <h2 className="mt-3 text-sm font-semibold">项目中还没有可见任务</h2>
           <p className="mt-1 text-xs text-muted-foreground">

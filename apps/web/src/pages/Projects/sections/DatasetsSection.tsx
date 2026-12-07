@@ -59,11 +59,13 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
           </div>
 
           {isLoading && (
-            <div className="p-8 text-center text-sm text-muted-foreground">加载中...</div>
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+              加载中...
+            </div>
           )}
 
           {!isLoading && linked.length === 0 && (
-            <div className="p-8 text-center text-sm text-muted-foreground">
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
               尚未关联任何数据集。点击右上角「关联数据集」开始。
             </div>
           )}
@@ -365,7 +367,7 @@ function UnlinkConfirmModal({
               aria-describedby={hintId}
               autoFocus
               className={cn(
-                "box-border w-full appearance-none rounded-md border border-border bg-muted px-2.5 py-2 text-sm text-foreground [font-family:inherit]",
+                "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground [font-family:inherit]",
                 canSubmit && "border-status-success",
               )}
             />

@@ -81,7 +81,7 @@ export function StatCard({
   const displayValue = typeof value === "number" ? value.toLocaleString() : value;
 
   return (
-    <div className="min-w-0 px-4 py-3 first:pl-0 last:pr-0">
+    <div className="min-w-0 px-(--sc-pad-box-x) py-(--sc-pad-box-y) first:pl-0 last:pr-0">
       <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         {icon && <Icon name={icon} size={13} className="shrink-0" />}
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
@@ -137,7 +137,7 @@ export function StatStrip({
     <div
       data-slot="stat-strip"
       className={cn(
-        "mb-5 grid grid-cols-2 divide-border border-y border-border max-lg:[&>*:nth-child(even)]:pr-0 max-lg:[&>*:nth-child(odd)]:pl-0 sm:divide-x lg:grid-cols-4",
+        "mb-3.5 grid grid-cols-2 divide-border border-y border-border max-lg:[&>*:nth-child(even)]:pr-0 max-lg:[&>*:nth-child(odd)]:pl-0 sm:divide-x lg:grid-cols-4",
         className,
       )}
     >

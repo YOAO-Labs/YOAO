@@ -732,7 +732,7 @@ function NotificationsPanel({
             <button
               type="button"
               onClick={() => void notificationsQ.refetch()}
-              className="cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-xs workbench:text-sm text-secondary-foreground hover:bg-accent"
+              className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) text-xs leading-none workbench:text-sm text-secondary-foreground hover:bg-accent"
             >
               重试
             </button>
@@ -769,7 +769,7 @@ function NotificationsPanel({
         <div className="shrink-0 border-t border-border px-3.5 py-2.5">
           <button
             type="button"
-            className="w-full cursor-pointer appearance-none rounded-sm border border-border bg-muted px-2.5 py-2 text-xs workbench:text-sm text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
+            className="inline-flex h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) text-xs leading-none workbench:text-sm text-secondary-foreground enabled:hover:bg-accent disabled:cursor-not-allowed disabled:text-muted-foreground"
             disabled={notificationsQ.isFetchingNextPage}
             onClick={() => notificationsQ.fetchNextPage()}
           >

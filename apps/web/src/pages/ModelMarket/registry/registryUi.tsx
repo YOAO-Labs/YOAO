@@ -13,7 +13,7 @@ export function NullCell({ children = "—" }: { children?: ReactNode }): ReactN
 
 export function LoadingState({ label = "加载中…" }: { label?: string }): ReactNode {
   return (
-    <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
+    <div className="flex items-center justify-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground">
       <Icon name="loader2" size={14} className="spin" />
       {label}
     </div>
@@ -30,7 +30,7 @@ export function EmptyState({
   hint?: string;
 }): ReactNode {
   return (
-    <div className="flex flex-col items-center gap-1 p-8 text-center text-sm text-muted-foreground">
+    <div className="flex flex-col items-center gap-1 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
       <Icon name={icon} size={28} className="opacity-25" />
       <div>{message}</div>
       {hint && <div className="text-xs">{hint}</div>}
@@ -46,7 +46,7 @@ export function ErrorState({
   onRetry?: () => void;
 }): ReactNode {
   return (
-    <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-status-danger">
+    <div className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-status-danger">
       <Icon name="warning" size={18} />
       <div>
         <CopyableError message={message} />

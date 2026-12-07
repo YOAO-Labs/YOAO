@@ -227,7 +227,7 @@ export function MaskRepairSheet({
 
         <ScrollArea className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
           {dryRun.isPending && (
-            <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+            <div className="flex items-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground">
               <Spinner data-icon="inline-start" /> 正在计算精确变更…
             </div>
           )}

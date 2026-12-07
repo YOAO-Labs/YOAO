@@ -282,7 +282,7 @@ export function PointCloudQualityPanel({
             </div>
           )}
           {!issuesQuery.isLoading && !issuesQuery.isError && issues.length === 0 && (
-            <div className="p-6 text-center text-sm text-muted-foreground">
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
               当前筛选下没有质量问题
             </div>
           )}

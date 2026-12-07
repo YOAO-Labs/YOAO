@@ -39,7 +39,7 @@ function AlertDialogContent({
         data-surface-role="modal"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg outline-none sc-dialog-surface data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg",
+          "group/alert-dialog-content fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-lg border bg-popover p-(--sc-pad-panel) text-popover-foreground shadow-lg outline-none sc-dialog-surface data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg",
           className,
         )}
         {...props}

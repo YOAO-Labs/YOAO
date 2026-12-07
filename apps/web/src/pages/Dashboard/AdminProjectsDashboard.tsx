@@ -161,7 +161,7 @@ export function AdminProjectsDashboard() {
   const filtered = Boolean(currentUrl.query || advanced.status || advancedActiveCount);
   const createProject = (
     <Button variant="primary" size="sm" onClick={openWizard} data-testid="new-project-btn">
-      <Icon name="plus" size={13} />
+      <Icon name="plus" size={14} />
       新建项目
     </Button>
   );
@@ -175,7 +175,7 @@ export function AdminProjectsDashboard() {
         actions={
           <>
             <Button size="sm" onClick={() => setImportOpen(true)}>
-              <Icon name="upload" size={13} />
+              <Icon name="upload" size={14} />
               导入数据集
             </Button>
             <ImportDatasetWizard
@@ -222,9 +222,13 @@ export function AdminProjectsDashboard() {
               size="sm"
               onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
               title={viewMode === "grid" ? "切换到列表视图" : "切换到网格视图"}
-              className={viewMode === "grid" ? "bg-muted" : undefined}
+              className={
+                viewMode === "grid"
+                  ? "w-(--sc-ctrl-h-sm) bg-muted px-0 has-[>svg]:px-0"
+                  : "w-(--sc-ctrl-h-sm) px-0 has-[>svg]:px-0"
+              }
             >
-              <Icon name={viewMode === "grid" ? "list" : "grid"} size={13} />
+              <Icon name={viewMode === "grid" ? "list" : "grid"} size={14} />
             </Button>
           </div>
         </div>
@@ -247,7 +251,7 @@ export function AdminProjectsDashboard() {
         {isError && !projectPage ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-center gap-3 px-4 py-10 text-sm text-muted-foreground"
+            className="flex flex-wrap items-center justify-center gap-3 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
           >
             项目列表暂时无法加载
             <Button size="xs" onClick={() => void refetch()}>

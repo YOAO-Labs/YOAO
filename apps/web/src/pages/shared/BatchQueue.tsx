@@ -246,7 +246,7 @@ export function BatchQueueEmpty({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-32 flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
+    <div className="flex min-h-32 flex-1 flex-col items-center justify-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
       <Icon name={icon} size={24} className="text-muted-foreground" />
       <p className="text-sm font-medium">{title}</p>
       {children}
@@ -256,7 +256,10 @@ export function BatchQueueEmpty({
 
 export function BatchQueueLoading() {
   return (
-    <p role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">
+    <p
+      role="status"
+      className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+    >
       加载中…
     </p>
   );
@@ -309,7 +312,10 @@ export function BatchQueueError({
     );
   }
   return (
-    <div role="alert" className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+    <div
+      role="alert"
+      className="flex flex-col items-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
+    >
       <Icon name="warning" size={24} className="text-status-danger" />
       <p className="text-sm font-semibold">无法加载{resource}</p>
       <CopyableError message={message} className="max-w-sm text-xs text-muted-foreground" />

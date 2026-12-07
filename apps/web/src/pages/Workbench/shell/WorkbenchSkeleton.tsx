@@ -49,8 +49,8 @@ export function WorkbenchSkeleton() {
           <Block w={120} h={26} />
           <Block w={80} h={26} />
         </div>
-        <div className="relative flex-1 p-10">
-          <div className="absolute inset-10 rounded-md animate-pulse motion-reduce:animate-none bg-muted" />
+        <div className="relative flex-1 p-(--sc-pad-panel)">
+          <div className="absolute inset-4 rounded-md animate-pulse motion-reduce:animate-none bg-muted" />
         </div>
         <div className="p-2 border-t border-border bg-card">
           <Block w="40%" h={11} />

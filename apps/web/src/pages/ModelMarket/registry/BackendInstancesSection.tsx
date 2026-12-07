@@ -218,7 +218,9 @@ export function BackendInstancesSection({
           {rows.length === 0 && (
             <TableRow>
               <TableCell colSpan={6}>
-                <div className="p-6 text-center text-sm text-muted-foreground">没有匹配的实例</div>
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                  没有匹配的实例
+                </div>
               </TableCell>
             </TableRow>
           )}
@@ -266,7 +268,7 @@ function InstanceToolbar({
             placeholder="搜索名称 / ID / URL"
             value={url.instanceQ}
             onChange={(e) => patchUrl({ instanceQ: e.target.value })}
-            className="h-8 w-56 pl-7 text-xs"
+            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
           />
         </div>
         <FilterGroup label="健康" hideLabel compact>
@@ -631,7 +633,7 @@ function InstanceActionsMenu({
                 label={item.label}
                 disabled={item.disabled}
                 onSelect={item.onSelect}
-                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+                className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
               >
                 <MenuItemIcon>
                   <Icon name={item.icon} size={13} />

@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-(--sc-ctrl-gap-md) rounded-md text-sm leading-none font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -17,14 +17,14 @@ const buttonVariants = cva(
         link: "text-foreground underline decoration-strong underline-offset-4 transition-colors hover:decoration-current",
       },
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs workbench:text-sm has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5",
-        lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
-        icon: "size-9",
-        "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8",
-        "icon-lg": "size-10",
+        default: "h-(--sc-ctrl-h-md) px-(--sc-ctrl-px-md) has-[>svg]:px-(--sc-ctrl-px-md-icon)",
+        xs: "h-(--sc-ctrl-h-xs) gap-(--sc-ctrl-gap-xs) rounded-md px-(--sc-ctrl-px-xs) text-xs workbench:text-sm has-[>svg]:px-(--sc-ctrl-px-xs-icon) [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-(--sc-ctrl-h-sm) gap-(--sc-ctrl-gap-sm) rounded-md px-(--sc-ctrl-px-sm) has-[>svg]:px-(--sc-ctrl-px-sm-icon) [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-(--sc-ctrl-h-lg) rounded-md px-(--sc-ctrl-px-lg) has-[>svg]:px-(--sc-ctrl-px-lg-icon)",
+        icon: "size-(--sc-ctrl-h-md)",
+        "icon-xs": "size-(--sc-ctrl-h-xs) rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-(--sc-ctrl-h-sm) [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-lg": "size-(--sc-ctrl-h-lg)",
       },
     },
     defaultVariants: {

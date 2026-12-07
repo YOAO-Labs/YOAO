@@ -116,10 +116,12 @@ function VideoAssetFailuresPanel() {
           </div>
         )}
         {isLoading ? (
-          <div className="px-4 py-8.5 text-center text-sm text-muted-foreground">加载中...</div>
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中...
+          </div>
         ) : isError && !data ? null : items.length === 0 ? (
           !isError && (
-            <div className="px-4 py-8.5 text-center text-sm text-muted-foreground">
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
               <Icon name="check" size={26} className="mx-auto mb-2 opacity-[0.28]" />
               <div>当前可见范围暂无视频资产失败记录</div>
             </div>

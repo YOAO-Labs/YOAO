@@ -317,7 +317,7 @@ export default function OfflineQueueDrawerContent({
 
         <ScrollArea className="flex-1 overflow-y-auto px-0 py-2">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
               <Icon name="check" size={18} className="mb-2 text-status-positive" />
               <div>{items.length === 0 ? "暂无离线操作" : "当前筛选无匹配项"}</div>
               <div className="mt-1 text-xs">
@@ -338,7 +338,7 @@ export default function OfflineQueueDrawerContent({
                     aria-expanded={!isCollapsed}
                     onClick={() => setCollapsed((c) => ({ ...c, [tid]: !isCollapsed }))}
                     className={cn(
-                      "flex w-full cursor-pointer appearance-none items-center gap-2 border-0 border-b border-border px-4 py-2 text-left text-sm font-semibold text-foreground",
+                      "flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-2 border-0 border-b border-border px-(--sc-pad-panel) py-1 text-left text-sm font-semibold text-foreground",
                       isCurrent ? "bg-muted" : "bg-transparent",
                     )}
                   >
@@ -430,7 +430,7 @@ export default function OfflineQueueDrawerContent({
             type="button"
             disabled={items.length === 0}
             onClick={handleClearAll}
-            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-border bg-transparent px-3 py-1.5 text-sm text-status-danger disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"
+            className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-[var(--radius-sm)] border border-border bg-transparent px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-status-danger disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"
           >
             全部丢弃
           </button>
@@ -438,7 +438,7 @@ export default function OfflineQueueDrawerContent({
             type="button"
             disabled={items.length === 0 || flushAllBusy}
             onClick={handleFlushAll}
-            className="cursor-pointer appearance-none rounded-[var(--radius-sm)] border border-primary bg-primary px-3.5 py-1.5 text-sm font-semibold text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-[var(--radius-sm)] border border-primary bg-primary px-(--sc-ctrl-px-sm) py-0 text-sm leading-none font-semibold text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {flushAllBusy ? "同步中…" : "立即同步全部"}
           </button>

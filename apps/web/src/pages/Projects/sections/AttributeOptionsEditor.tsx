@@ -5,7 +5,7 @@ import type { AttributeFieldOption } from "@/api/projects";
 import { LABEL_CLASS } from "./formClasses";
 
 const CONTROL_CLASS =
-  "box-border w-full appearance-none rounded-sm border border-border bg-muted px-2.5 py-1.5 text-sm text-foreground outline-none [font-family:inherit]";
+  "box-border h-(--sc-ctrl-h-sm) w-full appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
 
 export function parseOptionToken(raw: string): AttributeFieldOption | null {
   const s = raw.trim();
@@ -101,7 +101,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
           rows={Math.min(Math.max(parsed.length + 1, 3), 14)}
           placeholder={"car:小车\ntruck:卡车"}
           aria-label="批量编辑选项"
-          className={`${CONTROL_CLASS} resize-y font-mono text-xs leading-relaxed`}
+          className="box-border w-full resize-y appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-1.5 font-mono text-xs leading-relaxed text-foreground outline-none"
         />
         <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <span>{parsed.length} 个选项</span>

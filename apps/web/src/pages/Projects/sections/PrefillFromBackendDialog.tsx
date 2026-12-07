@@ -158,17 +158,17 @@ export function PrefillFromBackendDialog({
         </p>
 
         {capsLoading && (
-          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+          <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
             正在加载本项目模型服务能力…
           </div>
         )}
         {capsError && (
-          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-status-danger">
+          <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-status-danger">
             加载模型服务能力失败，请稍后重试。
           </div>
         )}
         {!capsLoading && !capsError && entries.length === 0 && (
-          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+          <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
             已接入的模型服务均未声明类别或输出属性。需要接入提供类别（如 YOLO 检测）或属性（如
             ONNXTools 车辆属性）的模型服务后才能预填。
           </div>

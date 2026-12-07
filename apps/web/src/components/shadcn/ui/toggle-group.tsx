@@ -11,18 +11,20 @@ import {
 import { cn } from "@/lib/utils";
 
 const groupClass =
-  "sc-segmented inline-flex w-fit max-w-full flex-nowrap items-center overflow-x-auto rounded-[18px] border border-border bg-card p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-[orientation=vertical]:flex-col";
+  "sc-segmented group/segmented inline-flex w-fit max-w-full flex-nowrap items-center overflow-x-auto rounded-[18px] border border-border bg-card p-(--sc-pad-shell) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-[orientation=vertical]:flex-col";
 const itemClass =
-  "sc-segmented-item relative z-local-1 inline-flex h-7 min-w-0 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-transparent px-2.5 text-sm font-normal text-muted-foreground hover:text-foreground aria-checked:font-medium aria-checked:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:z-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+  "sc-segmented-item relative z-local-1 inline-flex h-(--sc-segmented-item-h) min-w-0 shrink-0 cursor-pointer items-center justify-center gap-(--sc-ctrl-gap-sm) whitespace-nowrap rounded-full bg-transparent px-(--sc-ctrl-px-sm) text-sm leading-none font-normal text-muted-foreground hover:text-foreground aria-checked:font-medium aria-checked:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:z-base group-data-[size=md]/segmented:h-[calc(var(--sc-ctrl-h-md)-6px)] group-data-[size=md]/segmented:px-(--sc-ctrl-px-md) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
 
 type SegmentProps<P> = Omit<P, "className" | "render"> & { className?: string };
 
 function SegmentedControl<T extends string>({
   children,
   className,
+  size = "sm",
   ...props
 }: Omit<SegmentProps<ComponentProps<typeof SegmentedRoot<T>>>, "children"> & {
   children?: ReactNode;
+  size?: "sm" | "md";
 }) {
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
 
@@ -40,7 +42,7 @@ function SegmentedControl<T extends string>({
   }, []);
 
   return (
-    <SegmentedRoot<T> className={cn(groupClass, className)} {...props}>
+    <SegmentedRoot<T> data-size={size} className={cn(groupClass, className)} {...props}>
       <SegmentedControlIndicator ref={indicatorRef} className="sc-segmented-indicator" />
       {children}
     </SegmentedRoot>

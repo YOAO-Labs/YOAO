@@ -34,7 +34,7 @@ export function QueryPausedState({
     <div
       role="status"
       aria-live="polite"
-      className={`flex flex-col items-center gap-2 text-center text-muted-foreground ${compact ? "p-4" : "p-10"}`}
+      className={`flex flex-col items-center gap-2 text-center text-muted-foreground ${compact ? "p-4" : "px-(--sc-pad-empty-x) py-(--sc-pad-empty-y)"}`}
     >
       <Icon name="pause" size={compact ? 20 : 28} className="text-status-caution" />
       <div className="text-sm font-semibold text-foreground">等待网络连接</div>

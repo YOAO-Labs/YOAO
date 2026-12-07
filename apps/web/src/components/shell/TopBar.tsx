@@ -15,7 +15,7 @@ const CommandPalette = lazy(() =>
 );
 
 const ICON_BTN_CLASS =
-  "inline-flex size-[30px] cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground sc-press hover:bg-accent hover:text-foreground";
+  "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground sc-press hover:bg-accent hover:text-foreground";
 const WHATS_NEW_LABEL = `YOAO：查看 v${appVersion} 更新内容`;
 
 export interface SidebarToggleProps {
@@ -97,7 +97,7 @@ export function TopBar({
     <>
       <header
         data-app-topbar=""
-        className="surface-shadow-sm z-base col-[1/-1] flex items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-1 max-sm:py-1"
+        className="surface-shadow-sm z-base col-[1/-1] flex min-h-11 items-center justify-between border-b border-border bg-card/95 px-4 py-1.5 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-1 max-sm:py-1"
       >
         <div className="flex min-w-0 shrink-0 items-center gap-6 max-sm:gap-1">
           {showHamburger && (
@@ -162,14 +162,14 @@ export function TopBar({
             className={
               showHamburger
                 ? ICON_BTN_CLASS
-                : "surface-shadow-sm flex w-full max-w-[360px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-card px-2.5 py-1.5 text-sm text-muted-foreground hover:border-strong hover:bg-accent"
+                : "surface-shadow-sm flex h-(--sc-ctrl-h-sm) w-full max-w-[360px] cursor-pointer items-center gap-(--sc-ctrl-gap-sm) rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-muted-foreground hover:border-strong hover:bg-accent"
             }
           >
-            <Icon name="search" size={showHamburger ? 16 : 13} />
+            <Icon name="search" size={showHamburger ? 16 : 14} />
             {!showHamburger && (
               <>
                 <span className="flex-1 truncate text-left">搜索项目、任务、数据集、成员…</span>
-                <kbd className="rounded border border-border bg-muted px-1.5 font-mono text-xs">
+                <kbd className="inline-flex h-5 items-center rounded border border-border bg-muted px-1.5 font-mono text-xs leading-none">
                   Ctrl/⌘ K
                 </kbd>
               </>

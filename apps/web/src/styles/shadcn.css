@@ -219,6 +219,33 @@
   --sc-leading-md: 1.5rem;
   --sc-text-heading: 1.5rem;
   --sc-leading-heading: 2rem;
+
+  --sc-ctrl-h-xs: 24px;
+  --sc-ctrl-h-sm: 30px;
+  --sc-ctrl-h-md: 32px;
+  --sc-ctrl-h-lg: 36px;
+  --sc-ctrl-px-xs: 8px;
+  --sc-ctrl-px-xs-icon: 6px;
+  --sc-ctrl-px-sm: 10px;
+  --sc-ctrl-px-sm-icon: 8px;
+  --sc-ctrl-px-md: 12px;
+  --sc-ctrl-px-md-icon: 10px;
+  --sc-ctrl-px-lg: 14px;
+  --sc-ctrl-px-lg-icon: 12px;
+  --sc-ctrl-gap-xs: 4px;
+  --sc-ctrl-gap-sm: 6px;
+  --sc-ctrl-gap-md: 6px;
+  --sc-segmented-item-h: 24px;
+
+  --sc-pad-shell: 2px;
+  --sc-pad-box-x: 12px;
+  --sc-pad-box-y: 10px;
+  --sc-pad-panel: 16px;
+  --sc-pad-panel-bar-y: 10px;
+  --sc-pad-page-x: 20px;
+  --sc-pad-page-y: 16px;
+  --sc-pad-empty-x: 16px;
+  --sc-pad-empty-y: 24px;
   --font: var(--sc-font-sans);
   --font-mono: var(--sc-font-mono);
   --radius-pill: 9999px;
@@ -530,6 +557,17 @@
   --sc-leading-xs: 16px;
   --sc-text-sm: 13px;
   --sc-leading-sm: 18px;
+  --sc-ctrl-h-xs: 24px;
+  --sc-ctrl-h-sm: 28px;
+  --sc-ctrl-h-md: 30px;
+  --sc-ctrl-h-lg: 34px;
+  --sc-ctrl-px-xs: 6px;
+  --sc-ctrl-px-xs-icon: 5px;
+  --sc-ctrl-px-sm: 8px;
+  --sc-ctrl-px-sm-icon: 6px;
+  --sc-ctrl-px-md: 10px;
+  --sc-ctrl-px-md-icon: 8px;
+  --sc-segmented-item-h: 22px;
   --sc-workbench-meta: var(--sc-text-xs);
   --sc-workbench-body: var(--sc-text-sm);
   --sc-workbench-title: var(--sc-text-md);
@@ -652,7 +690,7 @@ select:has(> option[disabled][hidden]) > option:disabled {
   [data-slot="tabs-tab"],
   [data-slot="tabs-trigger"],
   .tab-trigger {
-    @apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 border-transparent bg-transparent px-2 text-sm font-medium text-muted-foreground no-underline transition-colors;
+    @apply inline-flex h-(--sc-ctrl-h-md) shrink-0 items-center justify-center gap-(--sc-ctrl-gap-sm) whitespace-nowrap border-b-2 border-transparent bg-transparent px-2 text-sm leading-none font-medium text-muted-foreground no-underline transition-colors;
 
     &:hover {
       @apply text-foreground;

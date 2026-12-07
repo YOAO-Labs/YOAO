@@ -171,7 +171,7 @@ export function AvatarPickerDialog({
         <DialogFooter>
           <button
             type="button"
-            className="w-auto cursor-pointer rounded-md border border-border bg-card px-3.5 py-2 text-sm text-foreground disabled:cursor-not-allowed"
+            className="inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed"
             disabled={pending || !currentRef}
             onClick={onClear}
           >

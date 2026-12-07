@@ -401,7 +401,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
               <MenuItem
                 label="导出属性配置 (JSON)"
                 onSelect={onExportJson}
-                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
               >
                 <MenuItemIcon>
                   <Icon name="download" size={13} />
@@ -411,7 +411,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
               <MenuItem
                 label="导入属性配置 (JSON)"
                 onSelect={() => importInputRef.current?.click()}
-                className="flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm px-(--sc-ctrl-px-sm) py-1 text-left text-sm font-normal text-popover-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground"
               >
                 <MenuItemIcon>
                   <Icon name="upload" size={13} />

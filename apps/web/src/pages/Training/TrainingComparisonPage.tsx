@@ -307,7 +307,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
         ))}
       </div>
       {experiments.length < 2 ? (
-        <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+        <p className="rounded-xl border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           {experiments.length ? "再加入一个实验即可开始比较。" : "从上方列表加入需要比较的实验。"}
         </p>
       ) : (

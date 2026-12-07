@@ -9,7 +9,7 @@ import { ClassRowViewport } from "./ClassRowViewport";
 import { cn } from "@/lib/utils";
 
 const CONTROL_CLASS =
-  "box-border min-w-0 w-full appearance-none rounded-sm border border-border bg-muted px-2 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
+  "box-border h-(--sc-ctrl-h-sm) min-w-0 w-full appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 export interface ClassRow {
   name: string;
@@ -140,7 +140,7 @@ export function ClassEditor({
   return (
     <div className={cn("@container flex min-w-0 flex-col gap-2.5", className)}>
       {value.length === 0 && (
-        <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+        <div className="rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground">
           {emptyHint}
         </div>
       )}

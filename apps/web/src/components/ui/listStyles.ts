@@ -15,5 +15,5 @@ export const listStyles = {
   row: "border-b border-border px-3 py-2.5 transition-colors last:border-b-0 hover:bg-muted/40 data-[selected=true]:bg-selected data-[selected=true]:hover:bg-selected sm:px-4",
   header:
     "border-b border-border bg-muted/50 px-3 py-2 text-xs font-medium text-muted-foreground sm:px-4",
-  empty: "px-4 py-10 text-center text-sm text-muted-foreground",
+  empty: "px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground",
 } as const;

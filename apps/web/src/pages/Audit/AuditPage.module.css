@@ -36,12 +36,14 @@
 }
 
 .control {
-  padding: 5px 8px;
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
   background: var(--sc-card);
   color: var(--sc-foreground);
   font-size: var(--sc-text-sm);
+  line-height: 1;
 }
 
 .actorControl {
@@ -352,7 +354,7 @@
 }
 
 .emptyState {
-  padding: 32px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-empty-x);
   color: var(--sc-muted-foreground);
   text-align: center;
 }
@@ -515,7 +517,7 @@
 
 @media (max-width: 720px) {
   .page {
-    padding: 16px 14px 32px;
+    padding: var(--sc-pad-page-y) var(--sc-pad-panel);
   }
 
   .header,

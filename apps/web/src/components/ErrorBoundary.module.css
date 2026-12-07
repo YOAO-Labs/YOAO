@@ -3,14 +3,14 @@
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: 24px;
+  padding: var(--sc-pad-page-y) var(--sc-pad-page-x);
   background: var(--sc-background);
 }
 
 .card {
   width: 100%;
   max-width: 560px;
-  padding: 28px;
+  padding: var(--sc-pad-panel);
   background: var(--sc-card);
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-lg);

@@ -317,7 +317,7 @@ export function TrackOperationsPanel({
                     setSecondaryTrackId(event.target.value);
                     setPreview(null);
                   }}
-                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                  className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground"
                 >
                   <option value="" disabled hidden>
                     {candidatesQuery.isLoading
@@ -371,7 +371,7 @@ export function TrackOperationsPanel({
                         setResumeFrame(Number(event.target.value));
                         setPreview(null);
                       }}
-                      className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                      className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground"
                     />
                   </label>
                 )}
@@ -395,7 +395,7 @@ export function TrackOperationsPanel({
                     setResumeFrame(Number(event.target.value));
                     setPreview(null);
                   }}
-                  className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                  className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground"
                 />
                 <span className="block text-xs">
                   从当前所选框复制几何，在缺席帧创建新的人工关键帧；不会猜测成新对象。

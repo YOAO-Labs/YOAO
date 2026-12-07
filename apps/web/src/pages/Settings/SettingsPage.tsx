@@ -56,9 +56,9 @@ const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
 const GROUP_LABEL_CLASS = "mb-2 text-xs font-medium text-muted-foreground";
 const INPUT_CLASS =
-  "box-border w-full appearance-none rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none";
 const INPUT_BUTTON_CLASS =
-  "w-auto cursor-pointer rounded-md border border-border bg-card px-3.5 py-2 text-sm text-foreground disabled:cursor-not-allowed";
+  "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed";
 const ACTIONS_END_CLASS = "flex justify-end";
 const SECTION_HEADER_CLASS = "flex items-center justify-between px-4 py-3";
 
@@ -370,7 +370,7 @@ function DangerZoneCard() {
                   onChange={(e) => setReason(e.target.value)}
                   maxLength={500}
                   placeholder="如：不再使用 / 切换账号 / 隐私顾虑..."
-                  className={clsx(INPUT_CLASS, "resize-y [font:inherit]")}
+                  className="box-border w-full resize-y appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-1.5 text-sm text-foreground outline-none [font:inherit]"
                 />
               </Field>
               <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
@@ -390,7 +390,7 @@ function DangerZoneCard() {
                     setAcknowledged(false);
                     setReason("");
                   }}
-                  className="w-auto cursor-pointer rounded-md border border-border bg-card px-3.5 py-2 text-sm text-foreground"
+                  className="inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground"
                 >
                   取消
                 </button>
@@ -398,7 +398,7 @@ function DangerZoneCard() {
                   type="button"
                   disabled={!acknowledged || requestMut.isPending}
                   onClick={submit}
-                  className="cursor-pointer rounded-md border-0 bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground enabled:hover:bg-destructive/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-destructive px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-destructive-foreground enabled:hover:bg-destructive/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                 >
                   {requestMut.isPending ? "提交中..." : "确认申请注销"}
                 </button>
@@ -413,7 +413,7 @@ function DangerZoneCard() {
                 <button
                   type="button"
                   onClick={() => setConfirmOpen(true)}
-                  className="cursor-pointer rounded-md border border-rose-500 bg-transparent px-3.5 py-2 text-sm font-medium text-status-danger"
+                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border border-rose-500 bg-transparent px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-status-danger"
                 >
                   申请注销账号
                 </button>
@@ -798,7 +798,7 @@ function ErrorBanner({ msg }: { msg: string }) {
 }
 
 const PRIMARY_BUTTON_CLASS =
-  "cursor-pointer rounded-md border-0 bg-primary px-4 py-2 text-sm font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
 
 function severityClassName(severity: string) {
   switch (severity) {

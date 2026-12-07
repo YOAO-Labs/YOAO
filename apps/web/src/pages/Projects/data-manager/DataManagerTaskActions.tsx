@@ -996,7 +996,7 @@ function AssignmentSelect({
     <label className="flex flex-col gap-1.5 text-sm">
       {label}
       <select
-        className="h-9 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+        className="h-(--sc-ctrl-h-md) rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground"
         value={value}
         disabled={loading}
         onChange={(event) => onChange(event.target.value)}

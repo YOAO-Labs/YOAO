@@ -43,7 +43,9 @@ export function AdminDashboard() {
           <Button onClick={() => void refetch()}>重新加载</Button>
         </div>
       ) : isLoading || !stats ? (
-        <div className="py-16 text-center text-sm text-muted-foreground">加载中...</div>
+        <div className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+          加载中...
+        </div>
       ) : (
         <>
           <StatStrip>

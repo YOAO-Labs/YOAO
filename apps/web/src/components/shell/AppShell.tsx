@@ -86,7 +86,7 @@ export function AppShell() {
       <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
         <a
           href="#workspace-content"
-          className="fixed start-2 top-2 z-dropdown -translate-y-[calc(100%+1rem)] rounded-md bg-card px-3 py-2 text-sm font-medium focus:translate-y-0"
+          className="fixed start-2 top-2 z-dropdown inline-flex h-(--sc-ctrl-h-md) -translate-y-[calc(100%+1rem)] items-center rounded-md bg-card px-(--sc-ctrl-px-md) text-sm leading-none font-medium focus:translate-y-0"
         >
           跳到主要内容
         </a>

@@ -81,7 +81,7 @@ export function OwnerSection({ project }: { project: ProjectResponse }) {
           </div>
           <ScrollArea className="max-h-80 overflow-y-auto rounded-md border border-border">
             {candidates.length === 0 ? (
-              <div className="p-6 text-center text-sm text-muted-foreground">
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                 暂无可选 project_admin
               </div>
             ) : (

@@ -75,7 +75,7 @@ export function OverviewAttentionBar({
           key={item.key}
           to={item.to}
           className={cn(
-            "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-(--sc-ctrl-gap-sm) rounded-md px-(--sc-ctrl-px-sm) py-0 text-sm leading-none font-medium no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
             TONE_CLASS[item.tone],
           )}
         >

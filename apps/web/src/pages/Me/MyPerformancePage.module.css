@@ -85,7 +85,7 @@
   gap: 8px;
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-  padding: 24px 12px;
+  padding: var(--sc-pad-empty-y) var(--sc-pad-box-x);
   text-align: center;
 }
 
@@ -112,7 +112,7 @@
 
 @media (max-width: 760px) {
   .page {
-    padding: 16px 16px 28px;
+    padding: var(--sc-pad-page-y) var(--sc-pad-panel);
   }
 
   .header {

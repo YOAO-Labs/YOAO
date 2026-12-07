@@ -340,7 +340,7 @@ function SavedPresets({ controls }: { controls: NamedPresetControls }) {
           type="button"
           disabled={blocked || !name.trim()}
           onClick={submit}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icon name="save" size={13} />
           {overwrites ? "覆盖同名预设" : "保存当前布局"}
@@ -490,7 +490,7 @@ export function WorkbenchLayoutSettings({
       </div>
       {namedPresets && <SavedPresets controls={namedPresets} />}
       <details className="group border-t border-border pt-3">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer list-none items-center justify-between gap-3 rounded-md py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <span>面板与高级布局</span>
           <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
             {panels.filter((item) => item.active).length} / {panels.length} 已显示
@@ -546,7 +546,7 @@ export function WorkbenchLayoutSettings({
                 type="button"
                 disabled={reset.disabled}
                 onClick={reset.onSelect}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-(--sc-ctrl-gap-sm) rounded-md px-(--sc-ctrl-px-sm-icon) py-0 text-sm leading-none text-muted-foreground hover:bg-accent hover:text-foreground active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
                 <Icon name="rotate-ccw" size={13} />
                 {reset.label}

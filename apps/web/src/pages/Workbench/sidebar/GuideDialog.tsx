@@ -65,7 +65,7 @@ export default function GuideDialog({
           "data-workbench-guide": "",
         }}
       >
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 md:px-8 md:py-5">
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
           <div className="flex min-w-0 flex-col gap-1">
             <DialogTitle className="text-md font-semibold leading-6 text-foreground">
               标注指引
@@ -83,7 +83,7 @@ export default function GuideDialog({
             <Icon name="x" size={16} />
           </DialogClose>
         </header>
-        <ScrollArea className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-8 md:py-7">
+        <ScrollArea className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-(--sc-pad-panel)">
           <div className="mx-auto w-full max-w-3xl">
             <Suspense
               fallback={
@@ -104,7 +104,7 @@ export default function GuideDialog({
 
         <footer
           data-testid="wb-guide-footer"
-          className="flex shrink-0 flex-col gap-3 border-t border-border bg-card px-4 py-3.5 md:flex-row md:items-center md:justify-between md:px-8"
+          className="flex shrink-0 flex-col gap-3 border-t border-border bg-card px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y) md:flex-row md:items-center md:justify-between"
         >
           <div className="min-w-0 text-sm text-muted-foreground">
             {guideRead ? "已确认阅读当前版本" : "阅读完整指引后确认，指南更新后需重新确认"}

@@ -261,7 +261,7 @@ export function TrainingPage() {
                   ))}
                 </div>
                 {projects.data?.items.length === 0 && !projects.error && (
-                  <div className="px-5 py-12 text-center">
+                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
                     <FolderOpen className="mx-auto mb-3 size-7 text-muted-foreground" />
                     <h3 className="text-sm font-medium">
                       {search ? "没有匹配的项目" : "暂无可管理的训练项目"}
@@ -414,7 +414,7 @@ export function TrainingPage() {
             </>
           )}
           {catalog.data?.items.length === 0 && (
-            <p className="py-8 text-sm text-muted-foreground">
+            <p className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
               尚无可用训练仓库，请联系管理员配置。
             </p>
           )}

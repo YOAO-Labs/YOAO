@@ -772,7 +772,7 @@ export function HotkeyCheatSheet({
                 placeholder="搜索动作 / 按键 / 生效条件…"
                 value={query}
                 onFocus={cancelRecording}
-                className="h-9 w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-background pl-9 pr-8 text-sm leading-none text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 onChange={(event) => {
                   setQuery(event.target.value);
                   if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -783,7 +783,7 @@ export function HotkeyCheatSheet({
                   type="button"
                   aria-label="清空搜索"
                   onClick={() => setQuery("")}
-                  className="absolute right-0 top-0 flex h-9 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="absolute right-0 top-0 flex h-(--sc-ctrl-h-md) w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -825,7 +825,7 @@ export function HotkeyCheatSheet({
             )}
           </aside>
           <TabsContent value={category} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 md:px-8 md:py-5">
+            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
               <div className="flex min-w-0 flex-col gap-1">
                 <h2 className="text-sm font-semibold">
                   {q ? "搜索结果" : (HOTKEY_CATEGORY_LABEL[category as HotkeyCategory] ?? category)}
@@ -843,7 +843,7 @@ export function HotkeyCheatSheet({
             </header>
             <ScrollArea
               ref={scrollRef}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 md:px-8 md:py-4"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-(--sc-pad-panel)"
             >
               {actionError && (
                 <div role="alert" className="mb-3 text-sm text-status-danger">
@@ -869,14 +869,14 @@ export function HotkeyCheatSheet({
                 </div>
               )}
               {shortcuts?.loadError ? (
-                <div className="py-8 text-center">
+                <div className="py-(--sc-pad-empty-y) text-center">
                   <p className="text-sm text-muted-foreground">无法加载快捷键偏好</p>
                   <Button variant="outline" className="mt-2" onClick={() => shortcuts.retryLoad()}>
                     重试
                   </Button>
                 </div>
               ) : searchNoResult ? (
-                <div className="py-8 text-center">
+                <div className="py-(--sc-pad-empty-y) text-center">
                   <p className="text-sm text-muted-foreground">没有匹配的快捷键</p>
                   <div className="mt-2 flex justify-center gap-2">
                     <Button variant="outline" size="sm" onClick={() => setQuery("")}>
@@ -913,7 +913,7 @@ export function HotkeyCheatSheet({
                 </>
               )}
             </ScrollArea>
-            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-muted-foreground md:px-8">
+            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y) pb-[max(10px,env(safe-area-inset-bottom))] text-xs text-muted-foreground">
               <span
                 className={
                   saveState?.kind === "error"

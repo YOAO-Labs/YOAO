@@ -185,7 +185,9 @@ export function MyBatchesCard() {
           <div className="border-b border-border px-4 py-3.5">
             <h3 className="m-0 text-sm font-semibold">我的批次</h3>
           </div>
-          <div className="px-4 py-8 text-center text-sm text-muted-foreground">加载中...</div>
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中...
+          </div>
         </Card>
       </div>
     );

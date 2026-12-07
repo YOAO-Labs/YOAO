@@ -606,11 +606,15 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             </div>
 
             {isLoading && (
-              <div className="p-8 text-center text-sm text-muted-foreground">加载中...</div>
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                加载中...
+              </div>
             )}
 
             {!isLoading && batches.length === 0 && (
-              <div className="p-8 text-center text-sm text-muted-foreground">暂无批次</div>
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                暂无批次
+              </div>
             )}
 
             {unclassifiedCount > 0 && (
@@ -1050,7 +1054,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
               max={100}
               value={nBatches}
               onChange={(e) => setNBatches(Number(e.target.value))}
-              className="w-20 appearance-none rounded-sm border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+              className="h-(--sc-ctrl-h-sm) w-20 appearance-none rounded-sm border border-border bg-background px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground"
             />
           </label>
           {nBatches === 1 && (
@@ -1061,7 +1065,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             <input
               value={namePrefix}
               onChange={(e) => setNamePrefix(e.target.value)}
-              className="appearance-none rounded-sm border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+              className="h-(--sc-ctrl-h-sm) appearance-none rounded-sm border border-border bg-background px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground"
               placeholder={nBatches === 1 ? "例如：第 1 批" : "Batch"}
             />
           </label>

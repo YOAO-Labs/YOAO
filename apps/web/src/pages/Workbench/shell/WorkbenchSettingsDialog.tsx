@@ -285,7 +285,7 @@ export function WorkbenchSettingsDialog({
             </footer>
           </aside>
           <TabsContent value={category} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-5 md:px-8 md:py-6">
+            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
               <div className="flex min-w-0 flex-col gap-1">
                 <h2 className="text-sm font-semibold">
                   {searching ? "搜索结果" : WORKBENCH_SETTING_GROUPS[category].label}
@@ -302,7 +302,7 @@ export function WorkbenchSettingsDialog({
             </header>
             <ScrollArea
               ref={scrollRef}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 md:px-8 md:py-4"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-(--sc-pad-panel)"
             >
               {loaded && !loadError && category === "layout" && !searching && layoutSettings}
               {category === "notifications" && !searching ? (
@@ -317,7 +317,7 @@ export function WorkbenchSettingsDialog({
                   </Button>
                 </Empty>
               ) : !loaded ? (
-                <p role="status" className="py-8 text-sm text-muted-foreground">
+                <p role="status" className="py-(--sc-pad-empty-y) text-sm text-muted-foreground">
                   正在加载设置…
                 </p>
               ) : !resultGroups.length && !notificationSearchMatch ? (

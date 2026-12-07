@@ -38,7 +38,7 @@ export function ProjectDirectorySummary({ stats }: { stats: ProjectStatsResponse
     <dl
       aria-label="可访问项目的任务概览"
       data-slot="stat-strip"
-      className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4"
+      className="mb-3.5 grid grid-cols-2 gap-3 md:grid-cols-4"
     >
       {cards.map(({ label, value, detail, series, color }) => {
         const values = statSparkValues(series);
@@ -46,7 +46,7 @@ export function ProjectDirectorySummary({ stats }: { stats: ProjectStatsResponse
         return (
           <div
             key={label}
-            className="min-h-24 min-w-0 rounded-lg border border-border bg-card px-4 py-3"
+            className="min-w-0 rounded-lg border border-border bg-card px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
           >
             <dt className="text-xs text-muted-foreground">{label}</dt>
             <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 tabular-nums">

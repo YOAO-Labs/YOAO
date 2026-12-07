@@ -95,7 +95,7 @@ export function ContinuousCreationControls({
                 disabled={readOnly}
                 onClick={() => onPickClass(cls)}
                 className={cn(
-                  "w-full cursor-pointer appearance-none break-words rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center break-words rounded-sm border border-transparent bg-transparent px-2 py-1 text-left text-sm text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
                   activeClass === cls && "bg-muted font-medium",
                 )}
               >

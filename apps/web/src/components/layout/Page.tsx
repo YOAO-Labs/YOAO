@@ -18,7 +18,7 @@ export function Page({ layout = "flow", width = "standard", className, ...rest }
   return (
     <div
       className={cn(
-        "mx-auto w-full min-w-0 px-7 pb-10 pt-5 text-foreground max-[900px]:px-4 max-[900px]:pb-6 max-[900px]:pt-4",
+        "mx-auto w-full min-w-0 px-(--sc-pad-page-x) pb-6 pt-(--sc-pad-page-y) text-foreground max-[900px]:px-4 max-[900px]:pb-5 max-[900px]:pt-3",
         PAGE_WIDTHS[width],
         layout === "fill" && "flex h-full min-h-0 flex-col",
         className,
@@ -48,7 +48,7 @@ export function PageHeader({
   return (
     <header
       data-slot="page-header"
-      className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-3 max-[900px]:flex-col max-[900px]:items-start"
+      className="mb-3.5 flex shrink-0 flex-wrap items-end justify-between gap-3 max-[900px]:flex-col max-[900px]:items-start"
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">

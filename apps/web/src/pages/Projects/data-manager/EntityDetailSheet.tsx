@@ -104,7 +104,7 @@ export function EntityDetailSheet({
             </div>
           )}
           {isError && (
-            <div className="py-12 text-center text-sm text-destructive">
+            <div className="py-(--sc-pad-empty-y) text-center text-sm text-destructive">
               详情不可用。实体可能已删除，或不在当前可见范围内。
             </div>
           )}
