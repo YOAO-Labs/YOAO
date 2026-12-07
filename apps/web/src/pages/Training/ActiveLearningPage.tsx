@@ -8,6 +8,7 @@ import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
 import { Page } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 import { PickerPage } from "./SampleEvaluationCreate";
@@ -17,7 +18,6 @@ import {
   runningStates,
   useActiveLearningScope,
 } from "./useActiveLearning";
-import { trainingInputClass } from "./TrainingParameterField";
 import { trainingTaskLabel } from "./trainingPresentation";
 
 export function ActiveLearningPage() {
@@ -101,21 +101,20 @@ function RoundList({
       <p className="mb-5 text-sm text-muted-foreground">
         用固定模型提出下一批人工标注建议，保留等量随机对照。所有接纳任务仍走普通标注与审核流程。
       </p>
-      <label className="mb-4 grid w-fit gap-2 text-xs">
-        选样任务
-        <select
-          className={trainingInputClass}
+      <div className="mb-4 flex items-center">
+        <SegmentedControl
+          aria-label="选样任务"
           value={task ?? ""}
-          onChange={(event) => {
+          onValueChange={(value) => {
             setPage(0);
-            onTask((event.target.value || undefined) as SelectionTask | undefined);
+            onTask((value || undefined) as SelectionTask | undefined);
           }}
         >
-          <option value="">全部任务</option>
-          <option value="detect">图片目标检测</option>
-          <option value="segment">图片实例分割</option>
-        </select>
-      </label>
+          <SegmentedControlItem value="">全部任务</SegmentedControlItem>
+          <SegmentedControlItem value="detect">图片目标检测</SegmentedControlItem>
+          <SegmentedControlItem value="segment">图片实例分割</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
       <ScrollArea className={`${listStyles.viewport} divide-y divide-border`}>
         {list.isPending && <p role="status">加载选样轮次…</p>}
         {list.error && (

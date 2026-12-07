@@ -1,7 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
@@ -11,6 +11,10 @@ import {
   type EvaluationSampleResult,
   type SampleEvaluationOut,
 } from "@/api/sampleEvaluations";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Modal } from "@/components/ui/Modal";
@@ -79,73 +83,144 @@ export function SampleEvaluationGallery({
     const first = samples.error ? undefined : samples.data?.items[0];
     if (state.ordinal === undefined && first) update({ sample: String(first.ordinal) }, true);
   }, [state.ordinal, samples.data, samples.error, update]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const classOptions = useMemo<FilterComboboxOption[]>(
+    () => run.spec.classes.map((name, index) => ({ value: String(index), label: name })),
+    [run.spec.classes],
+  );
+  const errorOptions = useMemo<FilterComboboxOption[]>(
+    () => Object.entries(errorLabels).map(([value, label]) => ({ value, label })),
+    [],
+  );
+  const activeFilterCount =
+    Number(state.filters.class_index != null) +
+    Number(Boolean(state.filters.error)) +
+    Number(state.filters.confidence_min != null) +
+    Number(state.filters.confidence_max != null);
   const filter = (key: string, value: string) =>
     update({ [key]: value || undefined, page: undefined, sample: undefined });
   return (
     <section className="mt-5 min-w-0" aria-labelledby="evaluation-gallery-title">
-      <div className="mb-4">
-        <h2 id="evaluation-gallery-title" className="text-sm font-semibold">
-          逐样本误差
-        </h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <label className="space-y-1 text-xs">
-            类别
-            <select
-              className={trainingInputClass}
-              value={state.filters.class_index ?? ""}
-              onChange={(e) => filter("class", e.target.value)}
-            >
-              <option value="">全部类别</option>
-              {run.spec.classes.map((name, index) => (
-                <option key={index} value={index}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
-            误差类型
-            <select
-              className={trainingInputClass}
-              value={state.filters.error ?? ""}
-              onChange={(e) => filter("error", e.target.value)}
-            >
-              <option value="">全部样本</option>
-              {Object.entries(errorLabels).map(([key, name]) => (
-                <option key={key} value={key}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
-            证据置信度下限
-            <input
-              className={trainingInputClass}
-              type="number"
-              min="0"
-              max="1"
-              step="0.01"
-              placeholder="不限"
-              value={state.filters.confidence_min ?? ""}
-              onChange={(e) => filter("confidence_min", e.target.value)}
-            />
-          </label>
-          <label className="space-y-1 text-xs">
-            证据置信度上限
-            <input
-              className={trainingInputClass}
-              type="number"
-              min="0"
-              max="1"
-              step="0.01"
-              placeholder="不限"
-              value={state.filters.confidence_max ?? ""}
-              onChange={(e) => filter("confidence_max", e.target.value)}
-            />
-          </label>
+      <div className="mb-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="evaluation-gallery-title" className="text-sm font-semibold">
+            逐样本误差
+          </h2>
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={activeFilterCount} />}
+            title="筛选逐样本误差"
+            className="w-80"
+            footer={
+              activeFilterCount > 0 ? (
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      update({
+                        class: undefined,
+                        error: undefined,
+                        confidence_min: undefined,
+                        confidence_max: undefined,
+                        page: undefined,
+                        sample: undefined,
+                      })
+                    }
+                  >
+                    清除筛选
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <div className="space-y-3">
+              <FilterCombobox
+                label="类别"
+                placeholder="全部类别"
+                options={classOptions}
+                value={state.filters.class_index != null ? String(state.filters.class_index) : null}
+                emptyValue=""
+                onValueChange={(next) => filter("class", next ?? "")}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="误差类型"
+                placeholder="全部样本"
+                options={errorOptions}
+                value={state.filters.error ?? null}
+                emptyValue=""
+                onValueChange={(next) => filter("error", next ?? "")}
+                className="w-full"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  aria-label="证据置信度下限"
+                  placeholder="置信度下限"
+                  className={trainingInputClass}
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={state.filters.confidence_min ?? ""}
+                  onChange={(e) => filter("confidence_min", e.target.value)}
+                />
+                <input
+                  aria-label="证据置信度上限"
+                  placeholder="置信度上限"
+                  className={trainingInputClass}
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={state.filters.confidence_max ?? ""}
+                  onChange={(e) => filter("confidence_max", e.target.value)}
+                />
+              </div>
+            </div>
+          </FilterPanel>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        {activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="已应用筛选">
+            {state.filters.class_index != null && (
+              <ActiveFilterChip
+                label="类别"
+                value={
+                  run.spec.classes[state.filters.class_index] ?? String(state.filters.class_index)
+                }
+                onClick={() => setFilterOpen(true)}
+                onRemove={() => filter("class", "")}
+              />
+            )}
+            {state.filters.error && (
+              <ActiveFilterChip
+                label="误差类型"
+                value={errorLabels[state.filters.error] ?? state.filters.error}
+                onClick={() => setFilterOpen(true)}
+                onRemove={() => filter("error", "")}
+              />
+            )}
+            {state.filters.confidence_min != null && (
+              <ActiveFilterChip
+                label="置信度下限"
+                value={String(state.filters.confidence_min)}
+                onClick={() => setFilterOpen(true)}
+                onRemove={() => filter("confidence_min", "")}
+              />
+            )}
+            {state.filters.confidence_max != null && (
+              <ActiveFilterChip
+                label="置信度上限"
+                value={String(state.filters.confidence_max)}
+                onClick={() => setFilterOpen(true)}
+                onRemove={() => filter("confidence_max", "")}
+              />
+            )}
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-muted-foreground">
           筛选发生在分页前，只查找已匹配的证据。FN
           没有置信度，漏检筛选忽略置信度范围。更改匹配口径需新建评估。
         </p>

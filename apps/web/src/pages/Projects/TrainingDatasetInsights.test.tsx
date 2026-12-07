@@ -141,10 +141,9 @@ describe("frozen training data insights", () => {
       total: 2,
     });
     mount(`&data_view=compare&data_baseline=${insightVersion.id}`);
-    const select = await screen.findByLabelText("选择比较基线");
+    const select = await screen.findByRole("combobox", { name: "选择比较基线" });
     await waitFor(() => expect(trainingDatasetsApi.list).toHaveBeenCalled());
-    expect(select).toHaveValue(insightVersion.id);
-    expect(select).toHaveDisplayValue(`${insightVersion.name}（不能作为自身基线）`);
+    expect(select).toHaveValue(`${insightVersion.name}（不能作为自身基线）`);
   });
   it("clears the baseline and dependent filters while preserving the selected data version", async () => {
     const user = userEvent.setup();
@@ -260,8 +259,10 @@ describe("frozen training data insights", () => {
       limit: 20,
       offset: 0,
     });
-    await user.selectOptions(screen.getByLabelText("样本类型"), "negative");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "筛选" }));
+    await user.click(await screen.findByRole("combobox", { name: "样本类型" }));
+    await user.click(await screen.findByRole("option", { name: "空标注样本" }));
+    expect(screen.queryByRole("dialog", { name: /预览/ })).not.toBeInTheDocument();
     expect(await screen.findByText("没有符合当前条件的冻结样本。")).toBeVisible();
   });
   it("displays explicit partial counts, analysis failures and unavailable labels", async () => {

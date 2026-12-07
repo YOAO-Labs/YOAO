@@ -16,7 +16,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { ListPagination } from "@/components/ui/ListPagination";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import {
   clampDatasetPage,
@@ -33,6 +36,9 @@ const typeLabels: Record<string, string> = {
   multimodal: "多模态",
   other: "其他",
 };
+const typeFilterOptions: FilterComboboxOption[] = Object.entries(typeLabels)
+  .filter(([key]) => key !== "other")
+  .map(([value, label]) => ({ value, label }));
 export function DatasetsPage() {
   const revision = useSessionRevision();
   const [params] = useSearchParams();
@@ -53,6 +59,7 @@ function DatasetsList() {
   const canManage = role === "super_admin" || role === "project_admin";
   const client = useQueryClient();
   const [referenceOpen, setReferenceOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const createdReference = useRef<string | null>(null);
   const importOpen = ["1", "new"].includes(params.get("import") ?? "");
   const [query, setQuery] = useState(state.query);
@@ -137,56 +144,52 @@ function DatasetsList() {
       )}
       <Card className={listStyles.pane}>
         <ScrollArea className={`${listStyles.viewport} @container`}>
-          <div className="grid grid-cols-1 items-end gap-3 p-3 @lg:grid-cols-[max-content_minmax(0,15rem)] @lg:justify-between">
-            <FilterGroup label="数据集筛选" hideLabel className="gap-3">
-              <label className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
-                状态
-                <FilterSelect
-                  aria-label="数据集状态"
-                  className="h-(--sc-ctrl-h-sm)"
-                  value={state.state}
-                  onChange={(event) =>
-                    patch({ state: event.target.value as typeof state.state, page: 0 })
-                  }
-                >
-                  <option value="active">活动</option>
-                  <option value="archived">已归档</option>
-                  <option value="all">全部</option>
-                </FilterSelect>
-              </label>
-              <label className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
-                类型
-                <FilterSelect
-                  aria-label="数据类型"
-                  className="h-(--sc-ctrl-h-sm)"
-                  value={state.data_type ?? ""}
-                  onChange={(e) =>
-                    patch({
-                      data_type: (e.target.value as typeof state.data_type) || undefined,
-                      page: 0,
-                    })
-                  }
-                >
-                  <option value="">全部类型</option>
-                  {Object.entries(typeLabels)
-                    .filter(([key]) => key !== "other")
-                    .map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                </FilterSelect>
-              </label>
-            </FilterGroup>
-            <SearchInput
-              placeholder="搜索数据集..."
-              value={query}
-              onChange={(value) => {
-                setQuery(value);
-                patch({ query: value, page: 0 });
-              }}
-              width="100%"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <SegmentedControl
+              aria-label="数据集状态"
+              value={state.state}
+              onValueChange={(value) => patch({ state: value as typeof state.state, page: 0 })}
+            >
+              <SegmentedControlItem value="active">活动</SegmentedControlItem>
+              <SegmentedControlItem value="archived">已归档</SegmentedControlItem>
+              <SegmentedControlItem value="all">全部</SegmentedControlItem>
+            </SegmentedControl>
+            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+              <SearchInput
+                ariaLabel="搜索数据集"
+                placeholder="搜索数据集..."
+                value={query}
+                onChange={(value) => {
+                  setQuery(value);
+                  patch({ query: value, page: 0 });
+                }}
+                width={240}
+              />
+              <FilterPanel
+                open={filterOpen}
+                onOpenChange={setFilterOpen}
+                trigger={<FilterTrigger count={state.data_type ? 1 : 0} />}
+                title="筛选数据集"
+                className="w-72"
+              >
+                <div className="space-y-3">
+                  <FilterCombobox
+                    label="数据类型"
+                    placeholder="全部类型"
+                    options={typeFilterOptions}
+                    value={state.data_type ?? null}
+                    emptyValue={null}
+                    onValueChange={(next) =>
+                      patch({
+                        data_type: (next as typeof state.data_type) || undefined,
+                        page: 0,
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </FilterPanel>
+            </div>
           </div>
           {result.error && (
             <div

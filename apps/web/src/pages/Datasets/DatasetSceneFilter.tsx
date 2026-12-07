@@ -79,9 +79,11 @@ function SceneFilterOwner({
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="pt-3">
+    <div className="space-y-1.5">
       <AsyncPaginatedCombobox
         label="Scene 筛选"
+        hideLabel
+        size="sm"
         value={sceneId ?? ""}
         onValueChange={(next) => onChange(next || undefined)}
         staticOptions={[{ value: "", label: "全部 Scene" }]}
@@ -104,7 +106,7 @@ function SceneFilterOwner({
         onPageChange={(nextPage) => setOffset(nextPage * PAGE_SIZE)}
         previousPageLabel="上一页 Scene"
         nextPageLabel="下一页 Scene"
-        className="max-w-md"
+        className="w-full"
       />
       <p id={hint} className="mt-2 text-xs leading-relaxed text-muted-foreground">
         Scene 条件按场景 ID 筛选，包含同场景的多模态与校准成员。查找或翻页只改变选项，保留当前筛选。

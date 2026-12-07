@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FilterGroup, FilterToggle } from "@/components/filters/FilterControls";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
@@ -14,6 +14,10 @@ interface FilterToolbarProps {
   familyFilter: Set<string>;
   infraFilter: Set<string>;
   modalityFilter: Set<string>;
+  onSetTask: (values: string[]) => void;
+  onSetFamily: (values: string[]) => void;
+  onSetInfra: (values: string[]) => void;
+  onSetModality: (values: string[]) => void;
   onToggleTask: (v: string) => void;
   onToggleFamily: (v: string) => void;
   onToggleInfra: (v: string) => void;
@@ -25,104 +29,124 @@ interface FilterToolbarProps {
   matchedCount: number;
   totalCount: number;
   categoryCount: number | null;
+  triggerOnly?: boolean;
+  summaryOnly?: boolean;
 }
 
 export function FilterToolbar(p: FilterToolbarProps) {
   const [open, setOpen] = useState(false);
   const groups: {
     label: string;
+    placeholder: string;
     values: string[];
     active: Set<string>;
+    setValues: (values: string[]) => void;
     toggle: (v: string) => void;
     render: (v: string) => string;
   }[] = [
     {
       label: "任务",
+      placeholder: "筛选任务",
       values: p.facets.tasks,
       active: p.taskFilter,
+      setValues: p.onSetTask,
       toggle: p.onToggleTask,
       render: taskLabel,
     },
     {
       label: "模态",
+      placeholder: "筛选模态",
       values: p.facets.modalities,
       active: p.modalityFilter,
+      setValues: p.onSetModality,
       toggle: p.onToggleModality,
       render: modalityLabel,
     },
     {
       label: "模型族",
+      placeholder: "筛选模型族",
       values: p.facets.families,
       active: p.familyFilter,
+      setValues: p.onSetFamily,
       toggle: p.onToggleFamily,
       render: (v) => v,
     },
     {
       label: "推理框架",
+      placeholder: "筛选推理框架",
       values: p.facets.infras,
       active: p.infraFilter,
+      setValues: p.onSetInfra,
       toggle: p.onToggleInfra,
       render: infraLabel,
     },
   ];
 
   const anyFacet = groups.some((group) => group.values.length > 0);
-  if (!anyFacet && !p.issues?.length) return null;
-  const renderGroup = (group: (typeof groups)[number]) => (
-    <div key={group.label} className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="shrink-0 text-xs font-medium text-muted-foreground">{group.label}</span>
-      <div className="flex flex-wrap gap-1">
-        {group.values.map((value) => (
-          <FilterToggle
-            key={value}
-            active={group.active.has(value)}
-            onClick={() => group.toggle(value)}
-          >
-            {group.render(value)}
-          </FilterToggle>
-        ))}
-      </div>
-    </div>
-  );
-  return (
-    <div className="space-y-2 border-b border-border px-4 py-3">
-      <FilterGroup label="筛选" hideLabel>
-        {groups
-          .filter((group) => group.label === "任务" || group.label === "模态")
-          .filter((group) => group.values.length > 0)
-          .map(renderGroup)}
-        <FilterPanel
-          open={open}
-          onOpenChange={setOpen}
-          trigger={
-            <FilterTrigger count={Number(p.familyFilter.size > 0) + Number(p.infraFilter.size > 0)}>
-              更多筛选
-            </FilterTrigger>
-          }
-          title="模型筛选"
-          description="即时生效 · 按模型族和推理框架进一步筛选。"
-          align="start"
-          footer={
-            <div className="flex justify-end">
-              <Button size="sm" onClick={() => setOpen(false)}>
-                完成
-              </Button>
-            </div>
-          }
-        >
-          <div className="space-y-4">
-            {groups
-              .filter((group) => group.label === "模型族" || group.label === "推理框架")
-              .filter((group) => group.values.length > 0)
-              .map(renderGroup)}
-          </div>
-        </FilterPanel>
-        {p.hasActiveFilter && (
-          <Button size="sm" variant="ghost" onClick={p.onClear}>
-            清除条件
+  const activeCount = groups.filter((group) => group.active.size > 0).length;
+
+  const panel = anyFacet ? (
+    <FilterPanel
+      open={open}
+      onOpenChange={setOpen}
+      trigger={<FilterTrigger count={activeCount}>更多筛选</FilterTrigger>}
+      title="模型筛选"
+      description="按任务、模态、模型族或推理框架筛选。"
+      align="end"
+      className="w-80"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          {p.hasActiveFilter ? (
+            <Button size="sm" variant="ghost" onClick={p.onClear}>
+              清除条件
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button size="sm" onClick={() => setOpen(false)}>
+            完成
           </Button>
-        )}
-      </FilterGroup>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        {groups
+          .filter((group) => group.values.length > 0)
+          .map((group) => (
+            <FilterCombobox
+              key={group.label}
+              mode="multiple"
+              label={group.label}
+              placeholder={group.placeholder}
+              options={group.values.map((value) => ({
+                value,
+                label: group.render(value),
+                keywords: [value],
+              }))}
+              value={[...group.active]}
+              onValueChange={group.setValues}
+              className="w-full"
+            />
+          ))}
+      </div>
+    </FilterPanel>
+  ) : null;
+
+  if (p.triggerOnly) return panel;
+  if (!anyFacet && !p.issues?.length) return null;
+
+  return (
+    <div className="space-y-2 border-b border-border pb-3">
+      {!p.summaryOnly && panel && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {panel}
+          {p.hasActiveFilter && (
+            <Button size="sm" variant="ghost" onClick={p.onClear}>
+              清除条件
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="text-xs text-muted-foreground" data-testid="catalog-result-count">
@@ -145,6 +169,11 @@ export function FilterToolbar(p: FilterToolbarProps) {
             ))}
           </div>
         )}
+        {p.hasActiveFilter && (
+          <Button size="xs" variant="ghost" onClick={p.onClear}>
+            清除条件
+          </Button>
+        )}
       </div>
       {(p.taskFilter.size > 0 ||
         p.modalityFilter.size > 0 ||
@@ -159,9 +188,6 @@ export function FilterToolbar(p: FilterToolbarProps) {
                   key={`${group.label}:${value}`}
                   label={group.label}
                   value={group.render(value)}
-                  onClick={() => {
-                    if (group.label === "模型族" || group.label === "推理框架") setOpen(true);
-                  }}
                   onRemove={() => group.toggle(value)}
                 />
               )),

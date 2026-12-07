@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -203,7 +204,7 @@ describe("CapabilityCatalogPanel · 协议双层视图", () => {
     });
     renderUI();
     await screen.findByText("SAM 2");
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "backend" } });
+    fireEvent.click(screen.getByRole("radio", { name: "模型服务" }));
     expect(screen.getByText("SAM 2")).toBeInTheDocument();
     const card = screen.getByText("SAM 2").parentElement!.parentElement!;
     expect(within(card).getByText("检测")).toBeVisible();
@@ -294,8 +295,7 @@ describe("CapabilityCatalogPanel · 协议双层视图", () => {
       ],
     });
     renderUI();
-    const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "backend" } });
+    fireEvent.click(await screen.findByRole("radio", { name: "模型服务" }));
     expect(await screen.findByText("YOLOv8 · 目标检测")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /详情/ }));
     expect(await screen.findByText("class")).toBeInTheDocument();
@@ -345,8 +345,7 @@ describe("CapabilityCatalogPanel · 协议双层视图", () => {
       ],
     });
     renderUI();
-    const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "backend" } });
+    fireEvent.click(await screen.findByRole("radio", { name: "模型服务" }));
     fireEvent.click(screen.getByTitle("列表视图"));
     await screen.findByText("项目甲 +2");
     expect(mlBackendsApi.capabilities).toHaveBeenCalledTimes(1);
@@ -409,8 +408,7 @@ describe("CapabilityCatalogPanel · 协议双层视图", () => {
       ],
     });
     renderUI();
-    const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "backend" } });
+    fireEvent.click(await screen.findByRole("radio", { name: "模型服务" }));
     await screen.findByText("⚠ 协议 1");
   });
 
@@ -452,13 +450,14 @@ describe("CapabilityCatalogPanel · 协议双层视图", () => {
         },
       ],
     });
+    const user = userEvent.setup();
     renderUI();
     expect(await screen.findByText("SAM 检测")).toBeInTheDocument();
     expect(screen.getByText("YOLO 检测")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "更多筛选" }));
-    fireEvent.click(screen.getByRole("button", { name: "sam" }));
-    expect(screen.getByRole("button", { name: "sam" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "更多筛选" }));
+    await user.click(await screen.findByRole("combobox", { name: "模型族" }));
+    await user.click(await screen.findByRole("option", { name: "sam" }));
     expect(screen.getByText("SAM 检测")).toBeInTheDocument();
     expect(screen.queryByText("YOLO 检测")).not.toBeInTheDocument();
   });

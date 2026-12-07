@@ -2,6 +2,11 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { randomId } from "@/utils/id";
@@ -29,8 +34,13 @@ import { datasetComparisonReason, datasetParentReason } from "./datasetCompatibi
 import { instanceMaskBridge } from "../Training/trainingDatasetBridges";
 import { useTrainingSessionRevision } from "../Training/trainingViewOwner";
 
-const inputClass =
-  "w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground";
+const sampleKindOptions: FilterComboboxOption[] = [
+  { value: "all", label: "全部包内样本" },
+  { value: "positive", label: "有目标" },
+  { value: "negative", label: "空标注样本" },
+  { value: "excluded", label: "冻结排除记录" },
+  { value: "unavailable", label: "标注元数据不可用" },
+];
 const changes: Record<DatasetSampleChange, string> = {
   all: "全部包内样本",
   added: "新增内容",
@@ -183,6 +193,7 @@ function InsightsContent({
   const classPage = listPage(params.get("data_class_page"));
   const setClassPage = (value: number) => update({ data_class_page: String(value) });
   const [filterSearch, setFilterSearch] = useState("");
+  const [sampleFilterOpen, setSampleFilterOpen] = useState(false);
   const filterPage = listPage(params.get("data_filter_page"));
   const setFilterPage = (value: number) => update({ data_filter_page: String(value) });
   const baselinePage = listPage(params.get("data_baseline_page"));
@@ -574,18 +585,16 @@ function InsightsContent({
             >
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">类别分布</h3>
-                <label className="text-xs text-muted-foreground">
-                  搜索类别
-                  <input
-                    className={`${inputClass} mt-1`}
-                    value={classSearch}
-                    onChange={(event) => {
-                      setClassSearch(event.target.value);
-                      setClassPage(0);
-                    }}
-                    placeholder="按冻结类别名称查找"
-                  />
-                </label>
+                <SearchInput
+                  ariaLabel="搜索类别"
+                  value={classSearch}
+                  onChange={(value) => {
+                    setClassSearch(value);
+                    setClassPage(0);
+                  }}
+                  placeholder="按冻结类别名称查找"
+                  width={220}
+                />
               </div>
               <p className="mb-2 text-xs text-muted-foreground">
                 “图片”表示出现该类的图片项数；一张图片可能包含多个实例。
@@ -770,61 +779,44 @@ function InsightsContent({
       {ready && view === "compare" && (
         <div className="mt-4 space-y-4">
           <div className="rounded-lg bg-muted p-4">
-            <div className="flex items-end gap-2">
-              <label className="grid min-w-0 flex-1 gap-2 text-xs font-medium">
-                选择比较基线
-                <select
-                  className={inputClass}
-                  value={baselineId}
-                  onChange={(event) =>
-                    update({
-                      data_baseline: event.target.value,
-                      data_class: "",
-                      data_page: "0",
-                      data_change: "all",
-                    })
-                  }
-                >
-                  <option value="" disabled hidden>
-                    选择已就绪版本
-                  </option>
-                  {baselineId &&
-                    !baselineChoices.data?.items.some(
-                      (item) =>
-                        item.id === baselineId &&
-                        item.id !== version.id &&
-                        (item.task ?? "detect") === (version.task ?? "detect"),
-                    ) && (
-                      <option
-                        value={baselineId}
-                        disabled={baselineId === version.id}
-                        hidden={baselineId === version.id}
-                      >
-                        {baselineId === version.id
-                          ? `${version.name}（不能作为自身基线）`
-                          : (baseline.data?.name ?? "当前基线")}
-                      </option>
-                    )}
-                  {baselineChoices.data?.items
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <FilterCombobox
+                  label="选择比较基线"
+                  placeholder="选择已就绪版本"
+                  options={(baselineChoices.data?.items ?? [])
                     .filter(
                       (item) =>
                         item.id !== version.id &&
                         (item.task ?? "detect") === (version.task ?? "detect"),
                     )
-                    .map((item) => (
-                      <option
-                        key={item.id}
-                        value={item.id}
-                        disabled={!!datasetComparisonReason(version, item)}
-                      >
-                        {item.name}
-                        {datasetComparisonReason(version, item)
-                          ? ` · ${datasetComparisonReason(version, item)}`
-                          : ""}
-                      </option>
-                    ))}
-                </select>
-              </label>
+                    .map((item) => {
+                      const reason = datasetComparisonReason(version, item);
+                      return {
+                        value: item.id,
+                        label: reason ? `${item.name} · ${reason}` : item.name,
+                        disabled: Boolean(reason),
+                      };
+                    })}
+                  value={baselineId || null}
+                  emptyValue=""
+                  clearable={Boolean(baselineId)}
+                  selectedFallbackLabel={
+                    baselineId === version.id
+                      ? `${version.name}（不能作为自身基线）`
+                      : (baseline.data?.name ?? "当前基线")
+                  }
+                  onValueChange={(next) =>
+                    update({
+                      data_baseline: next ?? "",
+                      data_class: "",
+                      data_page: "0",
+                      data_change: "all",
+                    })
+                  }
+                  className="w-full"
+                />
+              </div>
               {baselineId && (
                 <Button
                   type="button"
@@ -978,100 +970,137 @@ function InsightsContent({
               历史排除记录未保留；这里只能列出仍保留的冻结任务入包记录。
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="grid gap-1.5 text-xs">
-              分区
-              <select
-                className={inputClass}
-                value={split ?? ""}
-                onChange={(event) => update({ data_split: event.target.value, data_page: "0" })}
-              >
-                <option value="">训练与验证</option>
-                <option value="train">训练集</option>
-                <option value="val">验证集</option>
-              </select>
-            </label>
-            <label className="grid gap-1.5 text-xs">
-              样本类型
-              <select
-                className={inputClass}
-                value={kind}
-                onChange={(event) => update({ data_kind: event.target.value, data_page: "0" })}
-              >
-                <option value="all">全部包内样本</option>
-                <option value="positive">有目标</option>
-                <option value="negative">空标注样本</option>
-                <option value="excluded">冻结排除记录</option>
-                <option value="unavailable">标注元数据不可用</option>
-              </select>
-            </label>
-            <label className="grid gap-1.5 text-xs">
-              变化类别
-              <select
-                className={inputClass}
-                value={change}
-                onChange={(event) =>
-                  update({ data_change: event.target.value, data_class: "", data_page: "0" })
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl
+              aria-label="分区"
+              value={split ?? ""}
+              onValueChange={(value) => update({ data_split: value ?? "", data_page: "0" })}
+            >
+              <SegmentedControlItem value="">训练与验证</SegmentedControlItem>
+              <SegmentedControlItem value="train">训练集</SegmentedControlItem>
+              <SegmentedControlItem value="val">验证集</SegmentedControlItem>
+            </SegmentedControl>
+            <div className="flex items-center gap-2">
+              {(kind !== "all" || change !== "all" || Boolean(rawClass) || Boolean(split)) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    update({
+                      data_class: "",
+                      data_split: "",
+                      data_kind: "all",
+                      data_change: "all",
+                      data_page: "0",
+                    })
+                  }
+                >
+                  清除样本筛选
+                </Button>
+              )}
+              <FilterPanel
+                open={sampleFilterOpen}
+                onOpenChange={setSampleFilterOpen}
+                trigger={
+                  <FilterTrigger
+                    count={
+                      Number(kind !== "all") + Number(change !== "all") + Number(Boolean(rawClass))
+                    }
+                  />
+                }
+                title="筛选冻结样本"
+                className="w-80"
+                footer={
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        update({
+                          data_class: "",
+                          data_split: "",
+                          data_kind: "all",
+                          data_change: "all",
+                          data_page: "0",
+                        })
+                      }
+                    >
+                      清除样本筛选
+                    </Button>
+                  </div>
                 }
               >
-                {Object.entries(changes).map(([value, label]) => (
-                  <option key={value} value={value} disabled={value !== "all" && !baselineId}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <AsyncPaginatedCombobox
-              label="冻结类别"
-              value={rawClass}
-              onValueChange={(next) => update({ data_class: next ?? "", data_page: "0" })}
-              staticOptions={[{ value: "", label: "全部冻结类别" }]}
-              selectedFallbackLabel={
-                classIndex !== undefined
-                  ? (selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`)
-                  : undefined
-              }
-              options={(filterClasses.data?.items ?? []).map((row) => ({
-                value: String(row.index),
-                label: row.name,
-              }))}
-              placeholder="搜索或选择冻结类别"
-              clearable={Boolean(rawClass)}
-              clearLabel="清除冻结类别筛选"
-              search={filterSearch}
-              onSearchChange={(next) => {
-                setFilterSearch(next);
-                setFilterPage(0);
-              }}
-              loading={filterClasses.isFetching}
-              page={filterPage}
-              pageCount={Math.max(1, Math.ceil((filterClasses.data?.total ?? 0) / filterPageSize))}
-              total={filterClasses.data?.total ?? 0}
-              onPageChange={setFilterPage}
-              previousPageLabel="上一页筛选类别"
-              nextPageLabel="下一页筛选类别"
-            />
+                <div className="space-y-3">
+                  <FilterCombobox
+                    label="样本类型"
+                    placeholder="全部包内样本"
+                    options={sampleKindOptions}
+                    value={kind ?? "all"}
+                    emptyValue="all"
+                    onValueChange={(next) => update({ data_kind: next ?? "all", data_page: "0" })}
+                    className="w-full"
+                  />
+                  <FilterCombobox
+                    label="变化类别"
+                    placeholder="全部包内样本"
+                    options={Object.entries(changes).map(([value, label]) => ({
+                      value,
+                      label,
+                      disabled: value !== "all" && !baselineId,
+                    }))}
+                    value={change}
+                    emptyValue="all"
+                    onValueChange={(next) =>
+                      update({
+                        data_change: next ?? "all",
+                        data_class: "",
+                        data_page: "0",
+                      })
+                    }
+                    className="w-full"
+                  />
+                  <AsyncPaginatedCombobox
+                    label="冻结类别"
+                    hideLabel
+                    size="sm"
+                    value={rawClass}
+                    onValueChange={(next) => update({ data_class: next ?? "", data_page: "0" })}
+                    staticOptions={[{ value: "", label: "全部冻结类别" }]}
+                    selectedFallbackLabel={
+                      classIndex !== undefined
+                        ? (selectedClass.data?.items[0]?.name ?? `类别 ${rawClass}`)
+                        : undefined
+                    }
+                    options={(filterClasses.data?.items ?? []).map((row) => ({
+                      value: String(row.index),
+                      label: row.name,
+                    }))}
+                    placeholder="搜索或选择冻结类别"
+                    clearable={Boolean(rawClass)}
+                    clearLabel="清除冻结类别筛选"
+                    search={filterSearch}
+                    onSearchChange={(next) => {
+                      setFilterSearch(next);
+                      setFilterPage(0);
+                    }}
+                    loading={filterClasses.isFetching}
+                    page={filterPage}
+                    pageCount={Math.max(
+                      1,
+                      Math.ceil((filterClasses.data?.total ?? 0) / filterPageSize),
+                    )}
+                    total={filterClasses.data?.total ?? 0}
+                    onPageChange={setFilterPage}
+                    previousPageLabel="上一页筛选类别"
+                    nextPageLabel="下一页筛选类别"
+                  />
+                </div>
+              </FilterPanel>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">
-              筛选在服务端分页前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                update({
-                  data_class: "",
-                  data_split: "",
-                  data_kind: "all",
-                  data_change: "all",
-                  data_page: "0",
-                })
-              }
-            >
-              清除样本筛选
-            </Button>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            筛选在服务端分页前执行。变化计数按唯一内容，列表展示实际图片项。图片只在打开预览时读取。
+          </p>
           {invalidFilters && (
             <p role="alert" className="text-xs text-status-danger">
               URL 中的类别或页码无效，请清除样本筛选。

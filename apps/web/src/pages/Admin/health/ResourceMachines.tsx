@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Cpu, Server } from "lucide-react";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { summarize } from "./topology";
 import type { Frame } from "./statsFrame";
 import { ServiceTable } from "./service-table";
@@ -19,32 +20,31 @@ export function ResourceMachines({ frames }: { frames: readonly Frame[] }) {
   const { machines, nodes, boards, serviceCount } = useMemo(() => summarize(frames), [frames]);
   const [selected, setSelected] = useState("");
   const filter = nodes > 1 && machines.some((m) => m.id === selected) ? selected : "";
+  const hostOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      machines
+        .filter((m): m is typeof m & { id: string } => m.id !== null)
+        .map((m) => ({ value: m.id, label: m.id })),
+    [machines],
+  );
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
           <Stat label="已确认宿主机" value={`${nodes} 台`} />
           <Stat label="物理 GPU" value={`${boards.size} 张`} />
           <Stat label="推理服务" value={`${serviceCount} 个`} />
         </dl>
         {nodes > 1 && (
-          <label className="grid gap-1 text-xs text-muted-foreground">
-            宿主机范围
-            <select
-              value={filter}
-              onChange={(e) => setSelected(e.target.value)}
-              className="health-host-select rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground"
-            >
-              <option value="">全部宿主机</option>
-              {machines
-                .filter((m) => m.id !== null)
-                .map((m) => (
-                  <option key={m.id} value={m.id ?? ""}>
-                    {m.id}
-                  </option>
-                ))}
-            </select>
-          </label>
+          <FilterCombobox
+            label="宿主机范围"
+            placeholder="全部宿主机"
+            options={hostOptions}
+            value={filter || null}
+            emptyValue=""
+            onValueChange={(next) => setSelected(next ?? "")}
+            className="w-56"
+          />
         )}
       </div>
       <div className="space-y-8">

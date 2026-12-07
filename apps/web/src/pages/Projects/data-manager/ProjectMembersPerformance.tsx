@@ -41,6 +41,11 @@ import { useToastStore } from "@/components/ui/Toast";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { Input } from "@/components/shadcn/ui/input";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
 import {
   Sheet,
   SheetContent,
@@ -599,10 +604,28 @@ function MembersToolbar({
   onUpdate: (update: Partial<ProjectMembersPerformanceUrlState>) => void;
   onReset: () => void;
 }) {
+  const [filterOpen, setFilterOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(state.preset === "custom");
   const [customFrom, setCustomFrom] = useState(state.from);
   const [customTo, setCustomTo] = useState(state.to);
   const customRangeIssue = validateProjectMembersDateRange(customFrom, customTo, maximumDate);
+
+  const accountStatusOptions = useMemo<FilterComboboxOption[]>(
+    () => Object.entries(ACCOUNT_STATUS_LABELS).map(([value, label]) => ({ value, label })),
+    [],
+  );
+  const sortOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      Object.entries(SORT_LABELS).flatMap(([sort, label]) => [
+        { value: `${sort}:desc`, label: `${label} ↓` },
+        { value: `${sort}:asc`, label: `${label} ↑` },
+      ]),
+    [],
+  );
+  const activeFilterCount =
+    Number(state.accountStatus !== "all") +
+    Number(state.sort !== "name" || state.direction !== "asc") +
+    Number(state.includeHistorical);
 
   useEffect(() => {
     setCustomFrom(state.from);
@@ -616,114 +639,108 @@ function MembersToolbar({
   };
 
   return (
-    <div className="rounded-md border border-border bg-card p-2.5">
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="flex min-w-32 flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground sm:max-w-56">
-          搜索成员
-          <div className="relative">
-            <Icon
-              name="search"
-              size={14}
-              className="pointer-events-none absolute top-2 left-2 text-muted-foreground"
-            />
-            <Input
-              type="search"
-              value={queryDraft}
-              onChange={(event) => onQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") onQueryCommit(event.currentTarget.value);
-              }}
-              placeholder="姓名或邮箱"
-              aria-label="搜索成员姓名或邮箱"
-              className="h-(--sc-ctrl-h-sm) pl-7 text-sm"
-            />
-          </div>
-        </label>
-        <label className="flex min-w-28 flex-col gap-1 text-xs font-medium text-muted-foreground">
-          工作类型
-          <select
-            value={state.workType}
-            onChange={(event) =>
-              onUpdate({ workType: event.target.value as ProjectMembersWorkType })
-            }
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+    <div className="space-y-2 border-b border-border pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
             aria-label="工作类型"
+            value={state.workType}
+            onValueChange={(value) => onUpdate({ workType: value as ProjectMembersWorkType })}
           >
-            <option value="annotation">标注</option>
-            <option value="review">审核</option>
-          </select>
-        </label>
-        <label className="flex min-w-28 flex-col gap-1 text-xs font-medium text-muted-foreground">
-          账号状态
-          <select
-            value={state.accountStatus}
-            onChange={(event) =>
-              onUpdate({ accountStatus: event.target.value as ProjectMembersAccountStatus })
-            }
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-            aria-label="账号状态"
-          >
-            {Object.entries(ACCOUNT_STATUS_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex min-w-28 flex-col gap-1 text-xs font-medium text-muted-foreground">
-          时间范围
-          <select
+            <SegmentedControlItem value="annotation">标注</SegmentedControlItem>
+            <SegmentedControlItem value="review">审核</SegmentedControlItem>
+          </SegmentedControl>
+          <SegmentedControl
+            aria-label="绩效时间范围"
             value={state.preset}
-            onChange={(event) => {
-              const preset = event.target.value as ProjectMembersDatePreset;
+            onValueChange={(value) => {
+              const preset = value as ProjectMembersDatePreset;
               setCustomOpen(preset === "custom");
               onUpdate(preset === "custom" ? { preset } : { preset, from: "", to: "" });
             }}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-            aria-label="绩效时间范围"
           >
             {Object.entries(PRESET_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
+              <SegmentedControlItem key={value} value={value}>
                 {label}
-              </option>
+              </SegmentedControlItem>
             ))}
-          </select>
-        </label>
-        <label className="flex min-w-36 flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground sm:max-w-52">
-          排序
-          <select
-            value={`${state.sort}:${state.direction}`}
-            onChange={(event) => {
-              const [sort, direction] = event.target.value.split(":") as [
-                ProjectMembersSort,
-                ProjectMembersSortDirection,
-              ];
-              onUpdate({ sort, direction });
+          </SegmentedControl>
+        </div>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <SearchInput
+            type="search"
+            ariaLabel="搜索成员姓名或邮箱"
+            placeholder="姓名或邮箱"
+            value={queryDraft}
+            onChange={onQueryChange}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onQueryCommit(event.currentTarget.value);
             }}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-            aria-label="成员绩效排序"
-          >
-            {Object.entries(SORT_LABELS).flatMap(([sort, label]) => [
-              <option key={`${sort}:desc`} value={`${sort}:desc`}>
-                {label} ↓
-              </option>,
-              <option key={`${sort}:asc`} value={`${sort}:asc`}>
-                {label} ↑
-              </option>,
-            ])}
-          </select>
-        </label>
-        <label className="flex h-8 items-center gap-2 whitespace-nowrap rounded-md border border-border px-2 text-xs text-foreground">
-          <input
-            type="checkbox"
-            checked={state.includeHistorical}
-            onChange={(event) => onUpdate({ includeHistorical: event.target.checked })}
+            width={220}
           />
-          包含历史贡献者
-        </label>
-        <Button type="button" size="sm" variant="ghost" onClick={onReset}>
-          重置
-        </Button>
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={activeFilterCount} />}
+            title="筛选成员绩效"
+            className="w-80"
+            footer={
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    onReset();
+                    setFilterOpen(false);
+                  }}
+                >
+                  重置
+                </Button>
+              </div>
+            }
+          >
+            <div className="space-y-3">
+              <FilterCombobox
+                label="账号状态"
+                placeholder="全部账号"
+                options={accountStatusOptions}
+                value={state.accountStatus}
+                emptyValue="all"
+                onValueChange={(next) =>
+                  onUpdate({
+                    accountStatus: (next ?? "all") as ProjectMembersAccountStatus,
+                  })
+                }
+                className="w-full"
+              />
+              <FilterCombobox
+                label="成员绩效排序"
+                placeholder="选择排序方式"
+                options={sortOptions}
+                value={`${state.sort}:${state.direction}`}
+                clearable={false}
+                onValueChange={(next) => {
+                  if (!next) return;
+                  const [sort, direction] = next.split(":") as [
+                    ProjectMembersSort,
+                    ProjectMembersSortDirection,
+                  ];
+                  onUpdate({ sort, direction });
+                }}
+                className="w-full"
+              />
+              <label className="flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={state.includeHistorical}
+                  onChange={(event) => onUpdate({ includeHistorical: event.target.checked })}
+                />
+                包含历史贡献者
+              </label>
+            </div>
+          </FilterPanel>
+        </div>
       </div>
       {customOpen && (
         <div className="mt-2 flex flex-wrap items-end gap-2">

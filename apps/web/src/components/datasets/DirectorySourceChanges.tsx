@@ -9,6 +9,7 @@ import type {
   SourceMoveCandidate,
 } from "@/api/generated/types.gen";
 import { listStyles } from "@/components/ui/listStyles";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 
@@ -20,6 +21,10 @@ const labels: Record<string, string> = {
   excluded: "本轮排除",
   unreadable: "核验失败",
 };
+const kindOptions: FilterComboboxOption[] = Object.entries(labels).map(([value, label]) => ({
+  value,
+  label,
+}));
 const reasons: Record<string, string> = {
   content_changed: "内容摘要不同，不覆盖旧样本",
   observation_changed: "内容相同，文件观测已变化，等待人工重新核验",
@@ -90,22 +95,15 @@ export function DirectorySourceChanges({
               </div>
             ))}
           </dl>
-          <label>
-            差异类型{" "}
-            <select
-              aria-label="差异类型"
-              className="rounded-md border border-input bg-background px-2 py-1"
-              value={kind}
-              onChange={(e) => onKind(e.target.value)}
-            >
-              <option value="">全部差异</option>
-              {Object.entries(labels).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FilterCombobox
+            label="差异类型"
+            placeholder="全部差异"
+            options={kindOptions}
+            value={kind || null}
+            emptyValue=""
+            onValueChange={(next) => onKind(next ?? "")}
+            className="w-56"
+          />
           {error ? (
             <p role="alert" className="mt-2 text-status-danger">
               {verifiedContentError(error)}

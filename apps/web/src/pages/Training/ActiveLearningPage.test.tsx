@@ -91,7 +91,7 @@ it("resets round pagination within the same owner and ignores a late response fr
       20,
     ),
   );
-  fireEvent.change(screen.getByLabelText("选样任务"), { target: { value: "segment" } });
+  fireEvent.click(screen.getByRole("radio", { name: "图片实例分割" }));
   expect(await screen.findByText("分割轮次")).toBeVisible();
   expect(activeLearningApi.list).toHaveBeenLastCalledWith(
     "p1",
@@ -108,7 +108,7 @@ it("resets round pagination within the same owner and ignores a late response fr
   );
   expect(screen.queryByText("迟到旧轮次")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "选样轮次上一页" })).toBeDisabled();
-  expect(screen.getByLabelText("选样任务")).toHaveValue("segment");
+  expect(screen.getByRole("radio", { name: "图片实例分割" })).toBeChecked();
 });
 it("withholds a mismatched task response from a segmentation filter", async () => {
   vi.mocked(activeLearningApi.list).mockResolvedValue({

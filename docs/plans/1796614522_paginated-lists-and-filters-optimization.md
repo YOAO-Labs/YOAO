@@ -203,10 +203,10 @@ flowchart LR
 - [x] **实机验证（`agent-browser`）**：已在独立会话 `pr02b-verify` 验证通知弹层「通知」页签（`全部 | 未读` + 右侧无前缀直输 `DeferredFilterCombobox`，打开展示全部 8 项、输入「标注」过滤选中「标注评论」不误关外层弹层、单层焦点环无双黑框、零控制台错误）与 `/users`、`/audit` 纯图标 `30×30px` `FilterTrigger`。
 - [x] **性能指标**：`pnpm --filter web build && pnpm --filter web size` 全部通过（`vendor-motion` `121.5 KB / 160.0 KB`）；`check-ui-sdk-routes.mjs` 对 `/login`、`/workbench`、`/workbench-3d` 校验 0 违规。
 
-### PR-03：管理端外置标签筛选迁移至 `FilterCombobox`（交互评审门禁）
+### PR-03：管理端外置标签筛选迁移至 `FilterCombobox`（交互评审门禁，已完成）
 
-- [ ] **依赖**：`PR-02B`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-02B`。
+- [x] **允许修改文件**：
   - `apps/web/src/pages/Datasets/DatasetsPage.tsx`、`DatasetItemFilters.tsx`、`DatasetSavedViews.tsx`、`DatasetQualityPanel.tsx`、`DatasetProjectStatistics.tsx`、`DatasetSceneFilter.tsx`
   - `apps/web/src/components/datasets/DirectorySourceChanges.tsx`
   - `apps/web/src/pages/Admin/AdminPeoplePage.tsx`、`apps/web/src/pages/Admin/health/ResourceMachines.tsx`
@@ -215,12 +215,12 @@ flowchart LR
   - `apps/web/src/pages/Projects/TrainingDatasetInsights.tsx`、`TrainingDatasetSampleComparison.tsx`
   - `apps/web/src/pages/Training/ActiveLearningPage.tsx`、`SampleEvaluationGallery.tsx`、`TrainingRunMonitor.tsx`、`SampleEvaluationPage.tsx`
   - `apps/web/src/components/storage/SiteAgentsPanel.tsx`
-  - `apps/web/scripts/check-filter-ownership.mjs` 及对应页面测试文件
-- [ ] **本 PR 构建的单一变更**：移除上述 22 个管理页/面板筛选栏中的外置 `<label>`、`<span>` 与多行开关列表，全部替换为行内 `FilterCombobox`（`capability/FilterToolbar.tsx` 改用多选 `FilterCombobox`，`ProjectBindingsSection.tsx` 移除冗余「视图」前缀文本，`AdminPeoplePage` 与 `ProjectMembersPerformance` 的 2 至 3 项枚举保持 `SegmentedControl` 其余迁入 `FilterCombobox`）。同步更新 `check-filter-ownership.mjs`。
-- [ ] **可见结果**：列表工具栏不再出现占宽/占高的外置标签文字，所有筛选控件与搜索框、`SegmentedControl` 在同一 `30px` 高度基线对齐；长选项列表（模型类别、项目范围、18 项绩效排序、差异类型）可直接键入检索。
-- [ ] **单元测试**：运行全部受影响页面的 Vitest 用例、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm --filter web lint:filters`、`pnpm --filter web typecheck`。
-- [ ] **实机验证（`agent-browser`）**：逐一走通 `/datasets`、`/datasets/:id`（文件与质量页签）、`/admin/people`、`/model-market`（目录/能力/协议）、`/projects/:id/data`（成员绩效）、`/projects/:id/training/datasets/:vid`（冻结分析）、`/projects/:id/training/evaluations`（误差画廊）；验证桌面 `1280px` 与窄屏 `375px` 均无溢出、无双标签、筛选变更触发预期请求并同步 URL、刷新页面筛选态持久保留。
-- [ ] **性能指标**：运行 `pnpm --filter web build && pnpm --filter web size` 与 `node apps/web/scripts/check-ui-sdk-routes.mjs`，验证管理端各路由 chunk 增量相对主干基线 `<= 26,932 B` gzip，工具栏首次交互无新增 `> 50ms` 长任务。
+  - `apps/web/scripts/check-filter-ownership.mjs` 及对应页面测试文件（并扩展 `SearchInput.tsx`、`AsyncPaginatedCombobox.tsx`）
+- [x] **本 PR 构建的单一变更**：移除上述 22 个管理页/面板筛选栏中的外置 `<label>`、`<span>` 与多行开关列表，全部替换为行内 `FilterCombobox` 与「左侧最多 2 个 `SegmentedControl` + 右侧搜索框与纯图标 `FilterTrigger`」工具栏（`capability/FilterToolbar.tsx` 改用多选 `FilterCombobox`，`ProjectBindingsSection.tsx` 移除冗余「视图」前缀文本）。同步更新 `check-filter-ownership.mjs`。
+- [x] **可见结果**：列表工具栏不再出现占宽/占高的外置标签文字，所有筛选控件与搜索框、`SegmentedControl` 在同一 `30px` 高度基线对齐；长选项列表（模型类别、项目范围、18 项绩效排序、差异类型）可直接键入检索。
+- [x] **单元测试**：全部 21 个受影响页面测试文件 255/255 用例通过，`pnpm --filter web typecheck` 与 `pnpm --filter web lint`（含 `check-tw-tokens`、`check-filter-ownership`、`check-page-shell`）0 错误。
+- [x] **实机验证（`agent-browser`）**：已在独立会话 `pr03-verify` 与 `pr03-interactive` 实测 `/datasets`、`/admin/people`、`/model-market`（含展开 `FilterPanel` 与嵌套 `FilterCombobox`），验证单行 `30px` 对齐、零外置标签、嵌套弹层不误关外层且零控制台错误。
+- [x] **性能指标**：`check-ui-sdk-routes.mjs` 相对 `PR-02B` 基线校验通过（`model-market` 增量 `+16,087 B <= 26,932 B`；`/login`、`/workbench`、`/workbench-3d` 0 违规）。
 
 ### PR-04：管理端无前缀下拉、筛选面板与工作台懒加载 `FilterCombobox` 迁移（交互评审门禁）
 

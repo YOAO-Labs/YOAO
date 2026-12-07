@@ -12,6 +12,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { getAuthSessionRevision } from "@/stores/authSession";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { Modal } from "@/components/ui/Modal";
 import { TrainingDatasetSamplePanel } from "./TrainingDatasetSamplePreview";
 import { useTrainingSessionRevision } from "../Training/trainingViewOwner";
@@ -300,30 +301,31 @@ function ComparisonSide({
       )}
       {data && data.total > 0 && (
         <>
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-            <div className="flex w-full min-w-0 items-end gap-2">
-              <label className="grid min-w-0 flex-1 gap-1.5 text-xs text-muted-foreground">
-                选择冻结成员
-                <select
-                  aria-label={`${label}冻结成员`}
-                  className="h-8 w-full min-w-0 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none"
-                  value={selected?.task_id ?? ""}
-                  disabled={query.isFetching || !data.items.length}
-                  onChange={(event) => select(event.target.value)}
-                >
-                  {data.items.map((sample, index) => (
-                    <option key={sample.task_id} value={sample.task_id}>
-                      样本 {page * pageSize + index + 1} ·{" "}
-                      {sample.split === "val"
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex w-full min-w-0 items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <FilterCombobox
+                  label={`${label}冻结成员`}
+                  placeholder="选择冻结成员"
+                  options={data.items.map((sample, index) => ({
+                    value: sample.task_id,
+                    label: `样本 ${page * pageSize + index + 1} · ${
+                      sample.split === "val"
                         ? "验证集"
                         : sample.split === "train"
                           ? "训练集"
-                          : "划分未知"}{" "}
-                      · {sample.instances == null ? "实例未知" : `${sample.instances} 个实例`}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                          : "划分未知"
+                    } · ${sample.instances == null ? "实例未知" : `${sample.instances} 个实例`}`,
+                  }))}
+                  value={selected?.task_id ?? null}
+                  clearable={false}
+                  disabled={query.isFetching || !data.items.length}
+                  onValueChange={(next) => {
+                    if (next) select(next);
+                  }}
+                  className="w-full"
+                />
+              </div>
               <CopyValueButton
                 value={selected?.task_id}
                 kind="id"

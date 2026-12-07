@@ -57,6 +57,8 @@ export interface AsyncPaginatedComboboxProps {
   className?: string;
   inputClassName?: string;
   trailing?: ReactNode;
+  hideLabel?: boolean;
+  size?: "sm" | "md";
 }
 
 export function AsyncPaginatedCombobox({
@@ -91,6 +93,8 @@ export function AsyncPaginatedCombobox({
   className,
   inputClassName,
   trailing,
+  hideLabel = false,
+  size = "md",
 }: AsyncPaginatedComboboxProps) {
   const autoId = useId();
   const inputId = id ?? autoId;
@@ -177,21 +181,25 @@ export function AsyncPaginatedCombobox({
       >
         <ComboboxLabel
           htmlFor={inputId}
-          className="mb-1 block text-xs font-medium text-muted-foreground"
+          className={hideLabel ? "sr-only" : "mb-1 block text-xs font-medium text-muted-foreground"}
         >
           {label}
         </ComboboxLabel>
         <div className="flex items-center gap-2">
           <div
             ref={setAnchorEl}
-            className="relative flex min-w-0 flex-1 items-center rounded-md border border-input bg-background has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring"
+            className="surface-shadow-sm relative flex min-w-0 flex-1 items-center rounded-md border border-input bg-card has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring"
           >
             <ComboboxInput
               id={inputId}
+              aria-label={label}
               aria-describedby={describedBy}
               placeholder={placeholder}
               className={cn(
-                "h-(--sc-ctrl-h-md) w-full min-w-0 border-0 bg-transparent py-0 pl-(--sc-ctrl-px-md-icon) pr-12 text-sm leading-none text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+                size === "sm"
+                  ? "h-(--sc-ctrl-h-sm) pl-(--sc-ctrl-px-sm)"
+                  : "h-(--sc-ctrl-h-md) pl-(--sc-ctrl-px-md-icon)",
+                "w-full min-w-0 border-0 bg-transparent py-0 pr-12 text-sm leading-none text-foreground outline-none focus-visible:outline-none! placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
                 inputClassName,
               )}
             />

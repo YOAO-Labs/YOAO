@@ -1,10 +1,11 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { DatasetWorkbenchProject } from "@/api/datasets";
 import { taskViewsApi, type DataManagerSummary } from "@/api/taskViews";
 import { useDatasetOwner } from "@/hooks/useDatasets";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { ListPagination } from "@/components/ui/ListPagination";
@@ -30,6 +31,10 @@ export function DatasetProjectStatistics({
       ? projects[0]
       : projects.find((value) => value.id === selectedProjectId);
   const invalidSelection = selectedProjectId !== undefined && !project;
+  const projectOptions = useMemo<FilterComboboxOption[]>(
+    () => projects.map((value) => ({ value: value.id, label: value.name })),
+    [projects],
+  );
   const scope = JSON.stringify([datasetId, project?.id, ...owner.key]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
@@ -58,28 +63,21 @@ export function DatasetProjectStatistics({
     <section aria-label="项目标签统计" className="rounded-lg border border-border bg-card p-4">
       <h2 className="text-sm font-medium">项目标签统计</h2>
       {(projects.length > 0 || invalidSelection) && (
-        <div className="mt-3 grid max-w-md gap-2">
-          <label htmlFor={selectId} className="text-sm">
-            统计项目
-          </label>
-          <select
+        <div className="mt-3 grid max-w-md gap-1.5">
+          <FilterCombobox
             id={selectId}
-            aria-describedby={hintId}
-            className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground"
-            value={project?.id ?? selectedProjectId ?? ""}
-            onChange={(event) => onProjectChange(event.target.value)}
-          >
-            {invalidSelection && (
-              <option value={selectedProjectId} disabled>
-                不可用项目
-              </option>
-            )}
-            {projects.map((value) => (
-              <option key={value.id} value={value.id}>
-                {value.name}
-              </option>
-            ))}
-          </select>
+            label="统计项目"
+            placeholder={invalidSelection ? "不可用项目" : "选择统计项目"}
+            options={projectOptions}
+            value={project?.id ?? (selectedProjectId || null)}
+            clearable={false}
+            selectedFallbackLabel={invalidSelection ? "不可用项目" : undefined}
+            describedBy={hintId}
+            onValueChange={(next) => {
+              if (next) onProjectChange(next);
+            }}
+            className="w-full"
+          />
           <p id={hintId} className="text-xs leading-relaxed text-muted-foreground">
             仅统计本数据集在所选项目中你可见的任务；切换项目后重新统计。
           </p>

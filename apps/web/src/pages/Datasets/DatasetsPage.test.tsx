@@ -168,10 +168,8 @@ it("restores archived filters and resets pagination when the status changes", as
     expect.objectContaining({ state: "archived", offset: 40 }),
     expect.anything(),
   );
-  expect(screen.getByRole("combobox", { name: "数据集状态" })).toHaveValue("archived");
-  fireEvent.change(screen.getByRole("combobox", { name: "数据集状态" }), {
-    target: { value: "all" },
-  });
+  expect(screen.getByRole("radio", { name: "已归档" })).toBeChecked();
+  fireEvent.click(screen.getByRole("radio", { name: "全部" }));
   await waitFor(() =>
     expect(datasetsApi.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ state: "all", offset: 0 }),

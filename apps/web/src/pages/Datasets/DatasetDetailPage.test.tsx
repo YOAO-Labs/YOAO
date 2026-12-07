@@ -349,8 +349,9 @@ describe("Dataset detail workbench", () => {
     await user.type(search, "car");
     expect(search).toHaveFocus();
     expect(search).toHaveValue("car");
-    await user.click(screen.getByText("更多筛选"));
-    await user.selectOptions(screen.getByRole("combobox", { name: "媒体类型" }), "image");
+    await user.click(screen.getByRole("button", { name: "更多筛选" }));
+    await user.click(await screen.findByRole("combobox", { name: "媒体类型" }));
+    await user.click(await screen.findByRole("option", { name: "图片" }));
     await user.type(screen.getByRole("textbox", { name: "文件扩展名" }), "JPEG");
     await user.type(screen.getByRole("spinbutton", { name: "最小宽度" }), "640");
     await user.type(screen.getByRole("spinbutton", { name: "最大宽度" }), "320");
@@ -372,15 +373,18 @@ describe("Dataset detail workbench", () => {
       ),
     );
     expect(screen.getByTestId("location")).toHaveTextContent("min_width=640");
-    expect(screen.getByRole("combobox", { name: "个人视图" })).toHaveValue("__custom__");
+    expect(screen.getByRole("combobox", { name: "个人视图" })).toHaveAttribute(
+      "placeholder",
+      "自定义筛选",
+    );
   });
 
   it("clears unapplied advanced drafts as well as active conditions", async () => {
     const user = userEvent.setup();
     mount();
     await screen.findByRole("textbox", { name: "搜索样本" });
-    await user.click(screen.getByText("更多筛选"));
-    const extension = screen.getByRole("textbox", { name: "文件扩展名" });
+    await user.click(screen.getByRole("button", { name: "更多筛选" }));
+    const extension = await screen.findByRole("textbox", { name: "文件扩展名" });
     await user.type(extension, "png");
     await user.click(screen.getByRole("button", { name: "清除更多条件" }));
     expect(extension).toHaveValue("");
@@ -429,8 +433,9 @@ describe("Dataset detail workbench", () => {
     });
     mount("/datasets/dataset-one?page=2&view=grid&availability=changed");
     const picker = await screen.findByRole("combobox", { name: "个人视图" });
-    await screen.findByRole("option", { name: "宽幅图片" });
-    await user.selectOptions(picker, "saved-one");
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "宽幅图片" }));
     await waitFor(() =>
       expect(datasetsApi.listItems).toHaveBeenLastCalledWith(
         "dataset-one",
@@ -609,7 +614,7 @@ describe("Dataset detail workbench", () => {
     const user = userEvent.setup();
     mount("/datasets/dataset-one?tab=projects&stats_project=p-two&project_page=1");
     const select = await screen.findByRole("combobox", { name: "统计项目" });
-    expect(select).toHaveValue("p-two");
+    expect(select).toHaveValue("路口复查");
     await waitFor(() =>
       expect(taskViewsApi.summary).toHaveBeenCalledWith(
         "p-two",
@@ -621,10 +626,11 @@ describe("Dataset detail workbench", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    await user.selectOptions(select, "p-one");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "车辆检测" }));
     expect(screen.getByTestId("location")).toHaveTextContent("stats_project=p-one");
     await user.click(screen.getByRole("button", { name: "返回先前筛选" }));
-    expect(screen.getByRole("combobox", { name: "统计项目" })).toHaveValue("p-two");
+    expect(screen.getByRole("combobox", { name: "统计项目" })).toHaveValue("路口复查");
     expect(screen.getByTestId("location")).toHaveTextContent("stats_project=p-two");
   });
   it.each(["", "unlinked-project"])(
@@ -774,12 +780,14 @@ describe("Dataset detail workbench", () => {
 });
 
 it("keeps Scene identity through advanced-filter clearing", async () => {
+  const user = userEvent.setup();
   vi.mocked(datasetsApi.sceneOptions).mockResolvedValue({
     items: [{ id: "scene-a", display_id: "S1", name: "街道 A" }],
     total: 1,
     selected: { id: "scene-a", display_id: "S1", name: "街道 A" },
   });
   mount("/datasets/dataset-one?scene_id=scene-a&extension=png");
+  await user.click(await screen.findByRole("button", { name: "更多筛选" }));
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A"),
   );
@@ -788,10 +796,13 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
     expect.objectContaining({ scene_id: "scene-a", extension: "png" }),
     expect.anything(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "清除更多条件" }));
+  await user.click(screen.getByRole("button", { name: "清除更多条件" }));
   await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("extension="));
   expect(screen.getByTestId("location")).toHaveTextContent("scene_id=scene-a");
-  expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A");
+  await user.click(screen.getByRole("button", { name: "更多筛选" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Scene 筛选" })).toHaveValue("街道 A"),
+  );
 });
 
 it("offers the complete current filter in a centered project choice", async () => {

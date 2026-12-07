@@ -18,10 +18,12 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { useListPagination } from "@/hooks/useListPagination";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -94,10 +96,13 @@ const SORT_OPTS = [
   { v: "activity", label: "活跃" },
   { v: "weekly_compare", label: "周环比" },
 ] satisfies FilterOption<PeopleSort>[];
+const SORT_COMBOBOX_OPTIONS: FilterComboboxOption[] = SORT_OPTS.map(({ v, label }) => ({
+  value: v,
+  label,
+}));
 
 type FilterOption<Value extends string> = { v: Value; label: string };
 
-const FILTER_LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
 const SECTION_TITLE_CLASS = "border-b border-border px-3.5 py-2.5 text-xs font-semibold";
 const SECTION_TITLE_META_CLASS = "ml-2 text-xs font-normal text-muted-foreground";
 const DISTRIBUTION_ROW_CLASS = "flex justify-between px-3.5 py-1.5 text-sm";
@@ -105,7 +110,7 @@ const DISTRIBUTION_LINK_CLASS = `${DISTRIBUTION_ROW_CLASS} w-full cursor-pointer
 
 export function AdminPeoplePage() {
   const navigate = useNavigate();
-  const toolbarId = useId();
+  const [filterOpen, setFilterOpen] = useState(false);
   const authOwnerId = useAuthStore((state) => state.user?.id);
   const urlState = useUrlFilterState({
     codec: adminPeopleUrlCodec,
@@ -228,12 +233,8 @@ export function AdminPeoplePage() {
         }
       />
 
-      <FilterGroup
-        label="绩效筛选"
-        hideLabel
-        className="@container mb-4 block shrink-0 border-b border-border pb-4"
-      >
-        <div className="grid grid-cols-2 gap-x-3 gap-y-3 @min-[22rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] @min-[39rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.25fr)] @min-[55rem]:grid-cols-[max-content_max-content_minmax(11rem,1fr)_8rem_minmax(11rem,1fr)] @min-[55rem]:gap-x-4">
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+        <div className="flex flex-wrap items-center gap-2">
           <PeopleFilterOptions
             label="角色"
             options={ROLE_OPTS}
@@ -246,72 +247,63 @@ export function AdminPeoplePage() {
             value={period}
             onChange={(period) => patch({ period }, { replace: false })}
           />
-          <div className="min-w-0">
-            <label htmlFor={`${toolbarId}-project`} className={FILTER_LABEL_CLASS}>
-              项目范围
-            </label>
-            <FilterSelect
-              id={`${toolbarId}-project`}
-              className="h-(--sc-ctrl-h-sm) w-full truncate px-(--sc-ctrl-px-sm)"
-              value={project}
-              onChange={(e) => patch({ project: e.currentTarget.value }, { replace: false })}
-            >
-              {!isProjectAdmin && <option value="">全部项目</option>}
-              {projectOpts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </FilterSelect>
-          </div>
-          <div className="min-w-0">
-            <label htmlFor={`${toolbarId}-sort`} className={FILTER_LABEL_CLASS}>
-              排序（降序）
-            </label>
-            <FilterSelect
-              id={`${toolbarId}-sort`}
-              className="h-(--sc-ctrl-h-sm) w-full px-(--sc-ctrl-px-sm)"
-              value={sort}
-              onChange={(e) => {
-                const next = SORT_OPTS.find(({ v }) => v === e.currentTarget.value);
-                if (next) patch({ sort: next.v }, { replace: false });
-              }}
-            >
-              {SORT_OPTS.map(({ v, label }) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </FilterSelect>
-          </div>
-          <div className="col-span-full min-w-0 @min-[39rem]:col-span-2 @min-[55rem]:col-span-1">
-            <label htmlFor={`${toolbarId}-search`} className={FILTER_LABEL_CLASS}>
-              搜索成员
-            </label>
-            <div className="relative">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+        </div>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <SearchInput
+            type="search"
+            ariaLabel="搜索成员"
+            placeholder="姓名 / 邮箱"
+            value={queryDraft}
+            onChange={(value) => {
+              syncingQueryDraft.current = false;
+              setQueryDraft(value);
+            }}
+            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+              if (e.key === "Enter") patch({ q: e.currentTarget.value.trim() }, { replace: true });
+            }}
+            width={220}
+          />
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={
+              <FilterTrigger
+                count={Number(!isProjectAdmin && Boolean(project)) + Number(sort !== "throughput")}
               />
-              <input
-                id={`${toolbarId}-search`}
-                type="search"
-                placeholder="姓名 / 邮箱"
-                value={queryDraft}
-                onChange={(e) => {
-                  syncingQueryDraft.current = false;
-                  setQueryDraft(e.target.value);
+            }
+            title="筛选绩效"
+            className="w-80"
+          >
+            <div className="space-y-3">
+              <FilterCombobox
+                label="项目范围"
+                placeholder="全部项目"
+                options={[
+                  ...(!isProjectAdmin ? [{ value: "", label: "全部项目" }] : []),
+                  ...projectOpts.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                value={project || ""}
+                emptyValue=""
+                clearable={!isProjectAdmin}
+                onValueChange={(next) => patch({ project: next ?? "" }, { replace: false })}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="排序（降序）"
+                placeholder="排序方式"
+                options={SORT_COMBOBOX_OPTIONS}
+                value={sort}
+                clearable={false}
+                onValueChange={(next) => {
+                  const found = SORT_OPTS.find(({ v }) => v === next);
+                  if (found) patch({ sort: found.v }, { replace: false });
                 }}
-                onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-                  if (e.key === "Enter")
-                    patch({ q: e.currentTarget.value.trim() }, { replace: true });
-                }}
-                className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-background pr-(--sc-ctrl-px-sm) pl-8 text-sm leading-none placeholder:text-muted-foreground"
+                className="w-full"
               />
             </div>
-          </div>
+          </FilterPanel>
         </div>
-      </FilterGroup>
+      </div>
 
       <ScrollArea className={listStyles.viewport}>
         {isLoading ? (
@@ -366,28 +358,21 @@ function PeopleFilterOptions<Value extends string>({
   value: string;
   onChange: (value: Value) => void;
 }) {
-  const labelId = useId();
   return (
-    <div className="col-span-full min-w-0 @min-[22rem]:col-span-1">
-      <span id={labelId} className={FILTER_LABEL_CLASS}>
-        {label}
-      </span>
-      <SegmentedControl
-        aria-labelledby={labelId}
-        value={value}
-        onValueChange={(next) => {
-          const option = options.find(({ v }) => v === next);
-          if (option) onChange(option.v);
-        }}
-        className="w-full min-w-0"
-      >
-        {options.map(({ v, label }) => (
-          <SegmentedControlItem key={v} value={v} className="h-7 flex-1 px-2">
-            {label}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
-    </div>
+    <SegmentedControl
+      aria-label={label}
+      value={value}
+      onValueChange={(next) => {
+        const option = options.find(({ v }) => v === next);
+        if (option) onChange(option.v);
+      }}
+    >
+      {options.map(({ v, label: optionLabel }) => (
+        <SegmentedControlItem key={v} value={v}>
+          {optionLabel}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   );
 }
 

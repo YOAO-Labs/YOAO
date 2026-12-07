@@ -12,6 +12,10 @@ import {
   useQualityRuns,
 } from "@/hooks/useDatasetQuality";
 import { Button } from "@/components/ui/Button";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
@@ -36,6 +40,10 @@ const findings: Record<string, string> = {
   exact_duplicate: "精确重复",
   skipped: "未检测",
 };
+const findingOptions: FilterComboboxOption[] = Object.entries(findings).map(([value, label]) => ({
+  value,
+  label,
+}));
 const reviews: Record<string, string> = {
   open: "待复核",
   confirmed: "已确认",
@@ -87,6 +95,7 @@ export function DatasetQualityPanel({
   canManage: boolean;
 }) {
   const [url, setUrl] = useSearchParams();
+  const [filterOpen, setFilterOpen] = useState(false);
   const owner = useDatasetOwner();
   const client = useQueryClient();
   const alive = useRef(true);
@@ -326,58 +335,61 @@ export function DatasetQualityPanel({
               </dl>
             )}
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex min-w-40 flex-col gap-1.5 text-xs text-muted-foreground">
-              检测结果
-              <select
-                className={input}
-                value={finding}
-                onChange={(e) =>
-                  patch({ quality_finding: e.target.value, quality_page: undefined })
-                }
-              >
-                <option value="">全部结果</option>
-                {Object.entries(findings).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex min-w-36 flex-col gap-1.5 text-xs text-muted-foreground">
-              复核状态
-              <select
-                className={input}
-                value={review}
-                onChange={(e) => patch({ quality_review: e.target.value, quality_page: undefined })}
-              >
-                <option value="">全部状态</option>
-                {Object.entries(reviews).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {sha && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl
+              aria-label="复核状态"
+              value={review}
+              onValueChange={(value) =>
+                patch({ quality_review: value ?? "", quality_page: undefined })
+              }
+            >
+              <SegmentedControlItem value="">全部状态</SegmentedControlItem>
+              {Object.entries(reviews).map(([key, label]) => (
+                <SegmentedControlItem key={key} value={key}>
+                  {label}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {sha && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => patch({ quality_sha: undefined, quality_page: undefined })}
+                >
+                  退出重复组
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => patch({ quality_sha: undefined, quality_page: undefined })}
+                onClick={() => {
+                  void run.refetch();
+                  void results.refetch();
+                }}
               >
-                退出重复组
+                刷新结果
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                void run.refetch();
-                void results.refetch();
-              }}
-            >
-              刷新结果
-            </Button>
+              <FilterPanel
+                open={filterOpen}
+                onOpenChange={setFilterOpen}
+                trigger={<FilterTrigger count={finding ? 1 : 0} />}
+                title="筛选检测结果"
+                className="w-72"
+              >
+                <FilterCombobox
+                  label="检测结果"
+                  placeholder="全部结果"
+                  options={findingOptions}
+                  value={finding || null}
+                  emptyValue=""
+                  onValueChange={(next) =>
+                    patch({ quality_finding: next ?? "", quality_page: undefined })
+                  }
+                  className="w-full"
+                />
+              </FilterPanel>
+            </div>
           </div>
           <DatasetQualityBulkReview
             key={selectionContext}

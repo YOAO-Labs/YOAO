@@ -112,9 +112,6 @@
   }
 }
 @container health-stage (max-width: 34rem) {
-  .health-host-select {
-    font-size: var(--sc-text-sm);
-  }
   .health-name-column {
     width: 34%;
   }

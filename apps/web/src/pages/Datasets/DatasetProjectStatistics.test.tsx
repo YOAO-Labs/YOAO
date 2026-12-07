@@ -102,7 +102,8 @@ describe("Dataset project statistics", () => {
       { field: "dataset.dataset_id", op: "eq", value: "dataset-one" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(screen.getByRole("combobox", { name: "统计项目" })).toHaveValue("p-one");
+    const user = userEvent.setup();
+    expect(screen.getByRole("combobox", { name: "统计项目" })).toHaveValue("检测项目");
     expect(screen.queryByText("999")).not.toBeInTheDocument();
     const count = screen.getByText("已保存标注对象").closest("div")!;
     expect(within(count).getByText("9")).toBeVisible();
@@ -112,7 +113,8 @@ describe("Dataset project statistics", () => {
       "text-xs",
       "text-muted-foreground",
     );
-    await userEvent.setup().selectOptions(select, "p-two");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "复查项目" }));
     expect(mounted.onProjectChange).toHaveBeenCalledWith("p-two");
   });
 

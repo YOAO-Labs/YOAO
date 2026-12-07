@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ResourceMachines } from "./ResourceMachines";
 import type { Report } from "./statsFrame";
@@ -67,7 +68,8 @@ describe("推理资源表", () => {
       "false",
     );
   });
-  it("机器消失时不保留不可见筛选；CPU 服务与未确认的设备不画整卡趋势", () => {
+  it("机器消失时不保留不可见筛选；CPU 服务与未确认的设备不画整卡趋势", async () => {
+    const user = userEvent.setup();
     const cpu = {
       ...source,
       gpu_info: null,
@@ -81,7 +83,8 @@ describe("推理资源表", () => {
       gpu_info: { ...source.gpu_info, physical_device_token: "GPU-a10" },
     };
     const { rerender } = render(<ResourceMachines frames={frame(source, cpu)} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "west" } });
+    await user.click(screen.getByRole("combobox", { name: "宿主机范围" }));
+    await user.click(await screen.findByRole("option", { name: "west" }));
     expect(screen.queryByRole("button", { name: "目标检测" })).not.toBeInTheDocument();
     rerender(<ResourceMachines frames={frame(legacy)} />);
     expect(screen.getByRole("heading", { name: "宿主机未确认" })).toBeInTheDocument();

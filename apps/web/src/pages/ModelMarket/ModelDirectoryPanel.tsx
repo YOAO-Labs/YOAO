@@ -1,7 +1,11 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
 import {
   classSourceLabel,
   isImageDetectionEntry,
@@ -27,8 +31,6 @@ import {
   type ModelDirectoryGroup,
 } from "./modelDirectoryGroups";
 
-const selectClass =
-  "h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-xs text-foreground";
 const publicationLabels: Record<string, string> = {
   builtin: "内置",
   candidate: "候选",
@@ -36,11 +38,15 @@ const publicationLabels: Record<string, string> = {
   previous: "曾发布",
   archived: "已停用",
 };
+const publicationOptions: FilterComboboxOption[] = Object.entries(publicationLabels).map(
+  ([value, label]) => ({ value, label }),
+);
 
 export function ModelDirectoryPanel() {
   const [search, setSearch] = useSearchParams();
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
   const projectId = search.get("model_project") ?? "";
   const task = search.get("model_task") ?? "";
@@ -61,6 +67,24 @@ export function ModelDirectoryPanel() {
   const detail = detailGroup ? selected(detailGroup) : undefined;
   const taskLabel = (id: string) =>
     protocol.data?.tasks.find((item) => item.id === id)?.label ?? id;
+  const projectFilterOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      (projectOptions.data?.projects ?? []).map((project) => ({
+        value: project.id,
+        label: project.name,
+      })),
+    [projectOptions.data?.projects],
+  );
+  const taskFilterOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      (protocol.data?.tasks ?? []).map((item) => ({
+        value: item.id,
+        label: item.label,
+      })),
+    [protocol.data?.tasks],
+  );
+  const activeFilterCount =
+    Number(Boolean(projectId)) + Number(Boolean(task)) + Number(Boolean(status));
 
   function update(key: string, value: string) {
     setDetailGroupId(null);
@@ -89,73 +113,62 @@ export function ModelDirectoryPanel() {
         <p className="text-sm text-muted-foreground">
           同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
         </p>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-48 flex-1 text-xs text-muted-foreground">
-            搜索模型
-            <input
-              className="mt-1 h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none text-foreground"
-              value={q}
-              onChange={(event) => update("model_q", event.target.value)}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedControl
+            aria-label="来源"
+            value={source}
+            onValueChange={(value) => update("model_source", value ?? "")}
+          >
+            <SegmentedControlItem value="">全部来源</SegmentedControlItem>
+            <SegmentedControlItem value="builtin">内置模型</SegmentedControlItem>
+            <SegmentedControlItem value="project_trained">项目训练</SegmentedControlItem>
+          </SegmentedControl>
+          <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+            <SearchInput
+              ariaLabel="搜索模型"
               placeholder="模型名称、系列或规格"
+              value={q}
+              onChange={(value) => update("model_q", value)}
+              width={260}
             />
-          </label>
-          <label className="text-xs text-muted-foreground">
-            项目
-            <select
-              className={`${selectClass} mt-1 block max-w-64`}
-              value={projectId}
-              onChange={(event) => update("model_project", event.target.value)}
+            <FilterPanel
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              trigger={<FilterTrigger count={activeFilterCount} />}
+              title="筛选模型"
+              className="w-80"
             >
-              <option value="">全部可管理项目</option>
-              {projectOptions.data?.projects?.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-muted-foreground">
-            任务
-            <select
-              className={`${selectClass} mt-1 block`}
-              value={task}
-              onChange={(event) => update("model_task", event.target.value)}
-            >
-              <option value="">全部任务</option>
-              {protocol.data?.tasks.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-muted-foreground">
-            来源
-            <select
-              className={`${selectClass} mt-1 block`}
-              value={source}
-              onChange={(event) => update("model_source", event.target.value)}
-            >
-              <option value="">全部来源</option>
-              <option value="builtin">内置模型</option>
-              <option value="project_trained">项目训练</option>
-            </select>
-          </label>
-          <label className="text-xs text-muted-foreground">
-            发布状态
-            <select
-              className={`${selectClass} mt-1 block`}
-              value={status}
-              onChange={(event) => update("model_status", event.target.value)}
-            >
-              <option value="">全部状态</option>
-              {Object.entries(publicationLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <div className="space-y-3">
+                <FilterCombobox
+                  label="项目"
+                  placeholder="全部可管理项目"
+                  options={projectFilterOptions}
+                  value={projectId || null}
+                  emptyValue=""
+                  onValueChange={(next) => update("model_project", next ?? "")}
+                  className="w-full"
+                />
+                <FilterCombobox
+                  label="任务"
+                  placeholder="全部任务"
+                  options={taskFilterOptions}
+                  value={task || null}
+                  emptyValue=""
+                  onValueChange={(next) => update("model_task", next ?? "")}
+                  className="w-full"
+                />
+                <FilterCombobox
+                  label="发布状态"
+                  placeholder="全部状态"
+                  options={publicationOptions}
+                  value={status || null}
+                  emptyValue=""
+                  onValueChange={(next) => update("model_status", next ?? "")}
+                  className="w-full"
+                />
+              </div>
+            </FilterPanel>
+          </div>
         </div>
         {catalog.isPending && (
           <p

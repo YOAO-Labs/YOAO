@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { TrainingLoading } from "./TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import type { ModelReturnEligibility, TrainingRegisteredModel } from "@/api/generated/types.gen";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -314,22 +315,20 @@ export function TrainingRunMonitor({
       </header>
       <div className="pt-4 sm:pt-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            查看执行
-            <select
-              aria-label="查看执行记录"
-              value={selectedAttemptId}
-              onChange={(event) => onAttemptChange(event.target.value)}
-              className="min-w-0 max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground"
-            >
-              {attempts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  第 {item.ordinal} 次 · {trainingStatusLabels[item.status] ?? item.status}
-                  {item.resume_from_id ? " · 续训" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FilterCombobox
+            label="查看执行记录"
+            placeholder="选择执行记录"
+            options={attempts.map((item) => ({
+              value: item.id,
+              label: `第 ${item.ordinal} 次 · ${trainingStatusLabels[item.status] ?? item.status}${item.resume_from_id ? " · 续训" : ""}`,
+            }))}
+            value={selectedAttemptId || null}
+            clearable={false}
+            onValueChange={(next) => {
+              if (next) onAttemptChange(next);
+            }}
+            className="w-64"
+          />
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Clock3 className="size-3.5" />
             执行耗时 {formatDuration(attempt?.started_at, attempt?.completed_at, now)}

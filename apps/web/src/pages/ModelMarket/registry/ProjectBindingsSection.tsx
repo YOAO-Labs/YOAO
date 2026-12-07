@@ -15,9 +15,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/shadcn/ui/table";
-import { Input } from "@/components/shadcn/ui/input";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { SearchInput } from "@/components/ui/SearchInput";
 
 import { duplicateNameOrdinals, type DuplicateNameOrdinal } from "./registryShared";
 import { EmptyState, LoadingState, NullCell, UrlIssueChips } from "./registryUi";
@@ -259,22 +259,7 @@ function BindingToolbar({
 }): ReactNode {
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative">
-          <Icon
-            name="search"
-            size={12}
-            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            aria-label={isByProject ? "搜索项目" : "搜索服务池"}
-            placeholder={isByProject ? "搜索项目名称 / ID" : "搜索服务池名称 / ID"}
-            value={url.projectQ}
-            onChange={(e) => patchUrl({ projectQ: e.target.value })}
-            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
-          />
-        </div>
-        <span className="text-xs text-muted-foreground">视图</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           aria-label="关联视图"
           value={isByProject ? "by-project" : "by-pool"}
@@ -285,14 +270,21 @@ function BindingToolbar({
           <SegmentedControlItem value="by-project">按项目</SegmentedControlItem>
           <SegmentedControlItem value="by-pool">按服务池</SegmentedControlItem>
         </SegmentedControl>
-        <span
-          className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground"
-          title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
-        >
-          <Icon name="info" size={11} />
-          依据已启用实例关联
-        </span>
+        <SearchInput
+          ariaLabel={isByProject ? "搜索项目" : "搜索服务池"}
+          placeholder={isByProject ? "搜索项目名称 / ID" : "搜索服务池名称 / ID"}
+          value={url.projectQ}
+          onChange={(value) => patchUrl({ projectQ: value })}
+          width={240}
+        />
       </div>
+      <span
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+        title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
+      >
+        <Icon name="info" size={11} />
+        依据已启用实例关联
+      </span>
       {url.bindingPool && (
         <div className="flex flex-wrap items-center gap-2">
           <ActiveFilterChip

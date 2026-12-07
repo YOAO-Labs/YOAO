@@ -11,13 +11,13 @@ import {
   type EvaluationComparison,
 } from "@/api/sampleEvaluations";
 import { Page } from "@/components/layout/Page";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { LineageOriginLink } from "./LineageOriginLink";
 import { useAuthStore } from "@/stores/authStore";
-import { trainingInputClass } from "./TrainingParameterField";
 import {
   activeEvaluationStates,
   evaluationStatus,
@@ -425,30 +425,28 @@ function EvaluationContent({
                     </dd>
                   </div>
                 </dl>
-                <div className="mt-4 max-w-xl space-y-1 text-xs">
-                  <label htmlFor="evaluation-attempt">查看执行尝试</label>
+                <div className="mt-4 max-w-xl">
                   <div className="flex items-center gap-2">
-                    <select
-                      id="evaluation-attempt"
-                      className={`${trainingInputClass} min-w-0 flex-1`}
-                      value={state.attemptId ?? ""}
-                      onChange={(e) =>
-                        update({ attempt: e.target.value, sample: undefined, page: undefined })
-                      }
-                    >
-                      <option value="" disabled hidden>
-                        选择执行尝试
-                      </option>
-                      {state.attemptId && !attempt && (
-                        <option value={state.attemptId}>链接中的尝试不存在</option>
-                      )}
-                      {run.attempts.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          第 {item.ordinal} 次 · {evaluationStatus[item.status]}
-                          {item.id === run.current_attempt_id ? " · 当前" : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="min-w-0 flex-1">
+                      <FilterCombobox
+                        id="evaluation-attempt"
+                        label="查看执行尝试"
+                        placeholder="选择执行尝试"
+                        options={run.attempts.map((item) => ({
+                          value: item.id,
+                          label: `第 ${item.ordinal} 次 · ${evaluationStatus[item.status]}${item.id === run.current_attempt_id ? " · 当前" : ""}`,
+                        }))}
+                        value={state.attemptId ?? null}
+                        clearable={false}
+                        selectedFallbackLabel={
+                          state.attemptId && !attempt ? "链接中的尝试不存在" : undefined
+                        }
+                        onValueChange={(next) => {
+                          if (next) update({ attempt: next, sample: undefined, page: undefined });
+                        }}
+                        className="w-full"
+                      />
+                    </div>
                     {state.attemptId && (
                       <CopyValueButton
                         value={state.attemptId}
@@ -540,40 +538,31 @@ function EvaluationContent({
                 <p className="mt-2 text-xs text-muted-foreground">
                   只在冻结基准、类别、用途、匹配设置和推理环境一致时显示差值。差值为第二候选减当前候选，不提供自动排名。
                 </p>
-                <div className="mt-3 flex max-w-xl items-end gap-2">
-                  <label className="min-w-0 flex-1 space-y-1 text-xs">
-                    第二个明确评估
-                    <select
-                      className={trainingInputClass}
-                      value={state.secondId ?? ""}
-                      onChange={(e) => update({ second: e.target.value || undefined })}
-                    >
-                      <option value="" disabled hidden>
-                        选择第二个评估
-                      </option>
-                      {state.secondId &&
-                        !list.data?.items.some(
-                          (item) => item.id === state.secondId && item.id !== run.id,
-                        ) && (
-                          <option
-                            value={state.secondId}
-                            disabled={state.secondId === run.id}
-                            hidden={state.secondId === run.id}
-                          >
-                            {state.secondId === run.id
-                              ? `${run.name}（不能与自身比较）`
-                              : state.secondId}
-                          </option>
-                        )}
-                      {list.data?.items
+                <div className="mt-3 flex max-w-xl items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <FilterCombobox
+                      label="第二个明确评估"
+                      placeholder="选择第二个评估"
+                      options={(list.data?.items ?? [])
                         .filter((item) => item.id !== run.id)
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} · {evaluationStatus[item.status]}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+                        .map((item) => ({
+                          value: item.id,
+                          label: `${item.name} · ${evaluationStatus[item.status]}`,
+                        }))}
+                      value={state.secondId ?? null}
+                      emptyValue=""
+                      clearable={Boolean(state.secondId)}
+                      selectedFallbackLabel={
+                        state.secondId
+                          ? state.secondId === run.id
+                            ? `${run.name}（不能与自身比较）`
+                            : state.secondId
+                          : undefined
+                      }
+                      onValueChange={(next) => update({ second: next || undefined })}
+                      className="w-full"
+                    />
+                  </div>
                   {state.secondId && (
                     <Button
                       type="button"

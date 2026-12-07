@@ -1,8 +1,12 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useProtocolCapabilities, type ProtocolTask } from "@/api/mlCapabilities";
 import { useModelCatalog } from "@/api/modelCatalog";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
@@ -21,9 +25,14 @@ export function ProtocolCatalogPanel() {
   const models = useModelCatalog({ page_size: 1 });
   const [search, setSearch] = useSearchParams();
   const [detail, setDetail] = useState<ProtocolTask | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
   const q = search.get("protocol_q") ?? "";
   const task = search.get("protocol_task") ?? "";
+  const taskOptions = useMemo<FilterComboboxOption[]>(
+    () => (protocol.data?.tasks ?? []).map((item) => ({ value: item.id, label: item.label })),
+    [protocol.data?.tasks],
+  );
   const tasks =
     protocol.data?.tasks.filter(
       (item) =>
@@ -61,31 +70,31 @@ export function ProtocolCatalogPanel() {
         <p className="text-sm text-muted-foreground">
           先按任务了解输入与输出，再到模型目录选择具体型号。协议支持范围不代表已有可运行的模型。
         </p>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="block min-w-48 max-w-md flex-1 text-xs text-muted-foreground">
-            搜索协议能力
-            <input
-              value={q}
-              onChange={(event) => update("protocol_q", event.target.value)}
-              placeholder="任务名称、协议标识或参考模型"
-              className="mt-1 h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none text-foreground"
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SearchInput
+            ariaLabel="搜索协议能力"
+            placeholder="任务名称、协议标识或参考模型"
+            value={q}
+            onChange={(value) => update("protocol_q", value)}
+            width={280}
+          />
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={task ? 1 : 0} />}
+            title="筛选协议能力"
+            className="w-72"
+          >
+            <FilterCombobox
+              label="任务"
+              placeholder="全部任务"
+              options={taskOptions}
+              value={task || null}
+              emptyValue=""
+              onValueChange={(next) => update("protocol_task", next ?? "")}
+              className="w-full"
             />
-          </label>
-          <label className="text-xs text-muted-foreground">
-            任务
-            <select
-              value={task}
-              onChange={(event) => update("protocol_task", event.target.value)}
-              className="mt-1 block h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-xs text-foreground"
-            >
-              <option value="">全部任务</option>
-              {protocol.data?.tasks.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          </FilterPanel>
         </div>
         {protocol.isPending && (
           <p

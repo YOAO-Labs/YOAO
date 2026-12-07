@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
@@ -324,15 +325,18 @@ describe("AdminPeoplePage", () => {
   });
 
   it("点击「导出 CSV」调用 exportPeople（带当前筛选）", async () => {
+    const user = userEvent.setup();
     mockUseAdminPeople.mockReturnValue({
       data: { items: [basePerson], total: 1, period: "7d" },
       isLoading: false,
     });
     renderUI("/admin/people?role=annotator&sort=quality");
-    const sort = screen.getByRole("combobox", { name: "排序（降序）" });
-    expect(sort).toHaveValue("quality");
-    fireEvent.change(sort, { target: { value: "activity" } });
-    fireEvent.click(screen.getByRole("button", { name: /导出 CSV/ }));
+    await user.click(screen.getByRole("button", { name: "筛选" }));
+    const sort = await screen.findByRole("combobox", { name: "排序（降序）" });
+    expect(sort).toHaveValue("质量");
+    await user.click(sort);
+    await user.click(await screen.findByRole("option", { name: "活跃" }));
+    await user.click(screen.getByRole("button", { name: /导出 CSV/ }));
     await waitFor(() =>
       expect(mockExportPeople).toHaveBeenCalledWith(
         expect.objectContaining({ role: "annotator", sort: "activity" }),
@@ -353,15 +357,17 @@ describe("AdminPeoplePage", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/review?project=p1&assignee=u1");
   });
 
-  it("super_admin 项目下拉含「全部项目」+ 项目选项", () => {
+  it("super_admin 项目下拉含「全部项目」+ 项目选项", async () => {
+    const user = userEvent.setup();
     mockUseAdminPeople.mockReturnValue({
       data: { items: [], total: 0, period: "7d" },
       isLoading: false,
     });
     renderUI();
-    const select = screen.getByRole("combobox", { name: "项目范围" });
-    expect(within(select).getByRole("option", { name: "全部项目" })).toBeInTheDocument();
-    expect(within(select).getByRole("option", { name: "下拉项目" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "筛选" }));
+    await user.click(await screen.findByRole("combobox", { name: "项目范围" }));
+    expect(await screen.findByRole("option", { name: "全部项目" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "下拉项目" })).toBeInTheDocument();
   });
 
   it("项目模式下点 reject 原因行 → 下钻调 tasksApi（带 project+assignee+reason）", async () => {

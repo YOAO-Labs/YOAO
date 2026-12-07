@@ -269,9 +269,11 @@ describe("managed project training", () => {
       "href",
       expect.stringContaining("register_attempt=attempt"),
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "查看执行记录" }), "older");
+    await user.click(screen.getByRole("combobox", { name: "查看执行记录" }));
+    await user.click(await screen.findByRole("option", { name: /第 1 次/ }));
     expect(await screen.findByRole("button", { name: "已回流到项目模型" })).toBeDisabled();
-    await user.selectOptions(screen.getByRole("combobox", { name: "查看执行记录" }), "attempt");
+    await user.click(screen.getByRole("combobox", { name: "查看执行记录" }));
+    await user.click(await screen.findByRole("option", { name: /第 2 次/ }));
     expect(await screen.findByRole("link", { name: "回流到项目模型" })).toBeVisible();
   });
   it("does not offer model registration for an unfinished execution", async () => {
@@ -684,8 +686,10 @@ describe("managed project training", () => {
     mount();
     await user.click(await screen.findByRole("tab", { name: "产物与记录" }));
     await user.click(screen.getByRole("button", { name: "删除实验" }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "查看执行记录" }), "old");
-    await user.selectOptions(screen.getByRole("combobox", { name: "查看执行记录" }), "attempt");
+    await user.click(screen.getByRole("combobox", { name: "查看执行记录" }));
+    await user.click(await screen.findByRole("option", { name: /第 1 次/ }));
+    await user.click(screen.getByRole("combobox", { name: "查看执行记录" }));
+    await user.click(await screen.findByRole("option", { name: /第 2 次/ }));
     await act(async () => confirm(true));
     expect(trainingRunsApi.remove).not.toHaveBeenCalled();
   });
@@ -714,7 +718,9 @@ describe("managed project training", () => {
       metric_definitions: {},
     }));
     const mounted = mount("old");
-    expect(await screen.findByRole("combobox", { name: "查看执行记录" })).toHaveValue("old");
+    expect(await screen.findByRole("combobox", { name: "查看执行记录" })).toHaveValue(
+      "第 1 次 · 训练失败",
+    );
     mounted.unmount();
     mount("missing");
     await screen.findByRole("alert");

@@ -107,9 +107,11 @@ describe("协议能力信息层级", () => {
   it("支持按参考模型搜索，任务筛选可见且可清除", async () => {
     const user = userEvent.setup();
     renderPanel("/model-market?tab=protocol&protocol_task=pose");
-    expect(screen.getByRole("combobox", { name: "任务" })).toHaveValue("pose");
     expect(screen.queryByRole("heading", { name: /目标检测/ })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "任务" }), "");
+    await user.click(screen.getByRole("button", { name: "筛选" }));
+    expect(await screen.findByRole("combobox", { name: "任务" })).toHaveValue("关键点");
+    await user.click(screen.getByRole("button", { name: "清空任务" }));
+    await user.keyboard("{Escape}");
     await user.type(screen.getByRole("textbox", { name: "搜索协议能力" }), "yolo");
     expect(screen.getByRole("heading", { name: /目标检测/ })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /关键点/ })).not.toBeInTheDocument();

@@ -231,10 +231,9 @@ describe("frozen content comparison", () => {
       within(baseline).getByRole("combobox", { name: "每页基线版本成员数" }),
       "10",
     );
-    await userEvent.selectOptions(
-      within(baseline).getByLabelText("基线版本冻结成员"),
-      "baseline-7",
-    );
+    const user = userEvent.setup();
+    await user.click(within(baseline).getByRole("combobox", { name: "基线版本冻结成员" }));
+    await user.click(await screen.findByRole("option", { name: /样本 8 / }));
     await waitFor(() =>
       expect(trainingDatasetsApi.sample).toHaveBeenCalledWith(
         "project-1",
@@ -245,7 +244,7 @@ describe("frozen content comparison", () => {
         20,
       ),
     );
-    await userEvent.click(within(baseline).getByRole("button", { name: "下一页成员" }));
+    await user.click(within(baseline).getByRole("button", { name: "下一页成员" }));
     expect(await within(baseline).findByText("11–12 / 12 个成员")).toBeVisible();
     await waitFor(() =>
       expect(trainingDatasetsApi.sample).toHaveBeenCalledWith(
@@ -257,7 +256,9 @@ describe("frozen content comparison", () => {
         20,
       ),
     );
-    expect(within(baseline).getByLabelText("基线版本冻结成员")).toHaveValue("baseline-10");
+    expect(within(baseline).getByRole("combobox", { name: "基线版本冻结成员" })).toHaveValue(
+      "样本 11 · 训练集 · 1 个实例",
+    );
     expect(
       vi.mocked(trainingDatasetsApi.sampleMedia).mock.calls.filter((call) => call[1] === "target"),
     ).toHaveLength(1);

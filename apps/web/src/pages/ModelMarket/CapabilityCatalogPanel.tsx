@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
 import { adminMlIntegrationsApi, type MLBackendItem } from "@/api/adminMlIntegrations";
 import { mlBackendsApi, type MLBackendCapability, type MLModelCapability } from "@/api/ml-backends";
@@ -38,8 +39,6 @@ const EMPTY_STATE_CLASS =
   "flex flex-col items-center gap-1.5 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground";
 const RETRY_BTN_CLASS =
   "ml-1 cursor-pointer appearance-none rounded-md border border-border bg-card px-3 py-1 text-xs text-foreground";
-const SELECT_CLASS =
-  "appearance-none rounded-md border border-border bg-muted px-2 py-1 text-xs text-foreground";
 
 interface BackendResult {
   backend: MLBackendItem;
@@ -389,6 +388,12 @@ export function CapabilityCatalogPanel() {
       return { ...prev, [key]: [...next] };
     });
   };
+  const setCatalogFacet = (
+    key: "catalogTask" | "catalogFamily" | "catalogInfra" | "catalogModality",
+    values: string[],
+  ) => {
+    patchCatalog({ [key]: values });
+  };
   const toggleGroup = (key: string) => {
     if (flatModels.length > 30) {
       setExpandedGroups((groups) => toggle(groups, key));
@@ -423,63 +428,92 @@ export function CapabilityCatalogPanel() {
   const distinctBackendCount = backendRefs.length + envOnlyCount;
 
   const primaryToolbar = (
-    <div className="flex flex-wrap items-center gap-2.5 py-3">
-      <label className="inline-flex min-w-[220px] flex-[1_1_280px] items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5 text-muted-foreground">
-        <Icon name="search" size={13} />
-        <input
-          value={search}
-          onChange={(e) => patchCatalog({ catalogQ: e.target.value })}
-          placeholder="搜索模型、ID、模型族、任务或来源"
-          className="w-full min-w-0 appearance-none border-0 bg-transparent text-xs text-foreground outline-none"
-        />
-      </label>
-      <SegmentedControl
-        aria-label="模型目录视图"
-        value={viewMode}
-        onValueChange={(next) => {
-          if (next !== null) patchCatalog({ catalogView: next });
-        }}
-      >
-        <SegmentedControlItem
-          value="cards"
-          aria-label="卡片视图"
-          title="卡片视图"
-          className="size-7 px-0"
-        >
-          <Icon name="grid" size={13} />
-        </SegmentedControlItem>
-        <SegmentedControlItem
-          value="list"
-          aria-label="列表视图"
-          title="列表视图"
-          className="size-7 px-0"
-        >
-          <Icon name="list" size={13} />
-        </SegmentedControlItem>
-      </SegmentedControl>
-      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-        分组
-        <select
+    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          aria-label="分组"
           value={groupBy}
-          onChange={(e) => patchCatalog({ catalogGroup: e.target.value as CatalogGroupBy })}
-          className={SELECT_CLASS}
+          onValueChange={(next) => {
+            if (next !== null) patchCatalog({ catalogGroup: next as CatalogGroupBy });
+          }}
         >
-          <option value="task">协议能力</option>
-          <option value="backend">模型服务</option>
-          <option value="infra">推理框架</option>
-          <option value="none">不分组</option>
-        </select>
-      </label>
-      <Button
-        size="sm"
-        className="ml-auto"
-        onClick={onRefresh}
-        disabled={refreshing || backendRefs.length === 0}
-        title="重新探测已在项目中启用的模型服务并刷新能力目录"
-      >
-        <Icon name="refresh" size={11} className={refreshing ? "spin" : undefined} />
-        刷新
-      </Button>
+          <SegmentedControlItem value="task">协议能力</SegmentedControlItem>
+          <SegmentedControlItem value="backend">模型服务</SegmentedControlItem>
+          <SegmentedControlItem value="infra">推理框架</SegmentedControlItem>
+          <SegmentedControlItem value="none">不分组</SegmentedControlItem>
+        </SegmentedControl>
+        <SegmentedControl
+          aria-label="模型目录视图"
+          value={viewMode}
+          onValueChange={(next) => {
+            if (next !== null) patchCatalog({ catalogView: next });
+          }}
+        >
+          <SegmentedControlItem
+            value="cards"
+            aria-label="卡片视图"
+            title="卡片视图"
+            className="size-7 px-0"
+          >
+            <Icon name="grid" size={13} />
+          </SegmentedControlItem>
+          <SegmentedControlItem
+            value="list"
+            aria-label="列表视图"
+            title="列表视图"
+            className="size-7 px-0"
+          >
+            <Icon name="list" size={13} />
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+        <SearchInput
+          ariaLabel="搜索模型"
+          value={search}
+          onChange={(value) => patchCatalog({ catalogQ: value })}
+          placeholder="搜索模型、ID、模型族、任务或来源"
+          width={260}
+        />
+        <FilterToolbar
+          facets={facets}
+          taskFilter={taskFilter}
+          familyFilter={familyFilter}
+          infraFilter={infraFilter}
+          modalityFilter={modalityFilter}
+          onSetTask={(v) => setCatalogFacet("catalogTask", v)}
+          onSetFamily={(v) => setCatalogFacet("catalogFamily", v)}
+          onSetInfra={(v) => setCatalogFacet("catalogInfra", v)}
+          onSetModality={(v) => setCatalogFacet("catalogModality", v)}
+          onToggleTask={(v) => toggleCatalogFacet("catalogTask", v)}
+          onToggleFamily={(v) => toggleCatalogFacet("catalogFamily", v)}
+          onToggleInfra={(v) => toggleCatalogFacet("catalogInfra", v)}
+          onToggleModality={(v) => toggleCatalogFacet("catalogModality", v)}
+          hasActiveFilter={hasActiveFilter}
+          onClear={clearFilters}
+          issues={catalogIssues}
+          onDismissIssue={(key) => {
+            if (key === MARKET_URL_KEYS.catalogGroup) {
+              patchCatalog({ catalogGroup: CATALOG_URL_DEFAULTS.catalogGroup });
+            } else if (key === MARKET_URL_KEYS.catalogView) {
+              patchCatalog({ catalogView: CATALOG_URL_DEFAULTS.catalogView });
+            }
+          }}
+          matchedCount={renderedModelCount}
+          totalCount={flatModels.length}
+          categoryCount={groupBy === "task" && protocolView ? renderedCategoryCount : null}
+          triggerOnly
+        />
+        <Button
+          size="sm"
+          onClick={onRefresh}
+          disabled={refreshing || backendRefs.length === 0}
+          title="重新探测已在项目中启用的模型服务并刷新能力目录"
+        >
+          <Icon name="refresh" size={11} className={refreshing ? "spin" : undefined} />
+          刷新
+        </Button>
+      </div>
     </div>
   );
 
@@ -532,6 +566,10 @@ export function CapabilityCatalogPanel() {
               familyFilter={familyFilter}
               infraFilter={infraFilter}
               modalityFilter={modalityFilter}
+              onSetTask={(v) => setCatalogFacet("catalogTask", v)}
+              onSetFamily={(v) => setCatalogFacet("catalogFamily", v)}
+              onSetInfra={(v) => setCatalogFacet("catalogInfra", v)}
+              onSetModality={(v) => setCatalogFacet("catalogModality", v)}
               onToggleTask={(v) => toggleCatalogFacet("catalogTask", v)}
               onToggleFamily={(v) => toggleCatalogFacet("catalogFamily", v)}
               onToggleInfra={(v) => toggleCatalogFacet("catalogInfra", v)}
@@ -549,6 +587,7 @@ export function CapabilityCatalogPanel() {
               matchedCount={renderedModelCount}
               totalCount={flatModels.length}
               categoryCount={groupBy === "task" && protocolView ? renderedCategoryCount : null}
+              summaryOnly
             />
 
             {results.some((r) => r.isError) && (

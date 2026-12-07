@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -525,18 +526,17 @@ describe("frozen evaluation evidence navigation", () => {
           resolve = yes;
         }),
     );
+    const user = userEvent.setup();
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "恢复未完成成员" }));
     await waitFor(() => expect(sampleEvaluationsApi.retry).toHaveBeenCalledTimes(1));
-    fireEvent.change(screen.getByRole("combobox", { name: "查看执行尝试" }), {
-      target: { value: historical },
-    });
+    await user.click(screen.getByRole("combobox", { name: "查看执行尝试" }));
+    await user.click(await screen.findByRole("option", { name: /第 1 次/ }));
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(`attempt=${historical}`),
     );
-    fireEvent.change(screen.getByRole("combobox", { name: "查看执行尝试" }), {
-      target: { value: attempt },
-    });
+    await user.click(screen.getByRole("combobox", { name: "查看执行尝试" }));
+    await user.click(await screen.findByRole("option", { name: /第 2 次/ }));
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(`attempt=${attempt}`),
     );
@@ -578,8 +578,7 @@ describe("frozen evaluation evidence navigation", () => {
   it("keeps an invalid self comparison visible as the requested selection", async () => {
     mount(`attempt=${attempt}&second=${evaluation}`);
     await screen.findByText("须选择两个不同的评估。");
-    expect(screen.getByLabelText("第二个明确评估")).toHaveValue(evaluation);
-    expect(screen.getByLabelText("第二个明确评估")).toHaveDisplayValue(
+    expect(screen.getByRole("combobox", { name: "第二个明确评估" })).toHaveValue(
       "冻结路口评估（不能与自身比较）",
     );
   });

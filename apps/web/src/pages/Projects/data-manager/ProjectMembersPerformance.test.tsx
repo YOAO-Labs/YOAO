@@ -214,18 +214,16 @@ describe("ProjectMembersPerformance", () => {
 
   it("restores discrete member scope changes through browser history", () => {
     renderPage();
-    fireEvent.change(screen.getByRole("combobox", { name: "工作类型" }), {
-      target: { value: "review" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: "审核" }));
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
     expect(screen.getByRole("heading", { name: "Ada Lovelace" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("history-back"));
     expect(screen.queryByRole("heading", { name: "Ada Lovelace" })).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "工作类型" })).toHaveValue("review");
+    expect(screen.getByRole("radio", { name: "审核" })).toBeChecked();
     fireEvent.click(screen.getByTestId("history-back"));
-    expect(screen.getByRole("combobox", { name: "工作类型" })).toHaveValue("annotation");
+    expect(screen.getByRole("radio", { name: "标注" })).toBeChecked();
     fireEvent.click(screen.getByTestId("history-forward"));
-    expect(screen.getByRole("combobox", { name: "工作类型" })).toHaveValue("review");
+    expect(screen.getByRole("radio", { name: "审核" })).toBeChecked();
   });
 
   it("blocks future custom ranges from queries and export", () => {
@@ -308,9 +306,7 @@ describe("ProjectMembersPerformance", () => {
 
   it("switches between annotation and review work without changing the member scope", () => {
     renderPage();
-    fireEvent.change(screen.getByRole("combobox", { name: "工作类型" }), {
-      target: { value: "review" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: "审核" }));
     expect(screen.getByRole("columnheader", { name: "审核决策" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "当前待审" })).toBeInTheDocument();
     expect(mocks.list).toHaveBeenCalled();
@@ -386,8 +382,11 @@ describe("ProjectMembersPerformance", () => {
       fireEvent.click(screen.getByRole("button", { name: "下一页活动依据" }));
       expect(screen.getByText("next-events")).toBeInTheDocument();
       if (filter === "account status") {
-        fireEvent.change(screen.getByLabelText("账号状态"), { target: { value: "inactive" } });
+        fireEvent.click(screen.getByRole("button", { name: "筛选", hidden: true }));
+        fireEvent.click(screen.getByRole("combobox", { name: "账号状态", hidden: true }));
+        fireEvent.click(screen.getByRole("option", { name: "仅停用", hidden: true }));
       } else if (filter === "historical roster") {
+        fireEvent.click(screen.getByRole("button", { name: "筛选", hidden: true }));
         fireEvent.click(screen.getByLabelText("包含历史贡献者"));
       } else {
         const search = screen.getByPlaceholderText("姓名或邮箱");

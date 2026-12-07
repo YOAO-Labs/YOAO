@@ -51,8 +51,12 @@ it("项目管理员仅用目录和协议的只读接口就能浏览模型，不�
   );
   const user = userEvent.setup();
   renderWithProviders(<ModelMarketPage />, { initialEntries: ["/model-market?tab=runtime"] });
-  expect(await screen.findByRole("option", { name: "仅我管理的项目" })).toBeInTheDocument();
   expect(await screen.findByText(/没有匹配的模型/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "筛选" }));
+  await user.click(await screen.findByRole("combobox", { name: "项目" }));
+  expect(await screen.findByRole("option", { name: "仅我管理的项目" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}");
   expect(screen.queryByRole("tab", { name: /运行时观测/ })).not.toBeInTheDocument();
   expect(screen.getByRole("tab", { name: /注册管理/ })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: /协议能力/ }));

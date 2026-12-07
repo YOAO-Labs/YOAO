@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
-import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { StorageLocationAccessFields } from "@/components/connections/StorageLocationAccessFields";
 import { StorageCacheFields } from "@/components/connections/StorageCacheFields";
@@ -128,6 +128,7 @@ function SiteAgentsOwner() {
   const pageSize = listPageSize(params.get("agents_page_size"));
   const [locationPage, setLocationPage] = useState(0);
   const [locationPageSize, setLocationPageSize] = useState(20);
+  const [siteSearch, setSiteSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -302,31 +303,40 @@ function SiteAgentsOwner() {
             </Button>
           </div>
         </div>
-        <div className="grid gap-2 p-4 sm:max-w-md">
-          <div className="grid gap-1 text-sm">
-            <AsyncPaginatedCombobox
-              label="站点筛选"
-              value={siteId || null}
-              onValueChange={(next) => patch({ agent_site: next || null, agents_page: null })}
-              options={siteOptions.map((site) => ({
+        <div className="grid gap-1.5 p-4 sm:max-w-md">
+          <FilterCombobox
+            mode="async"
+            label="站点筛选"
+            value={siteId || null}
+            emptyValue={null}
+            onValueChange={(next) => patch({ agent_site: next || null, agents_page: null })}
+            options={siteOptions
+              .filter((site) => {
+                const needle = siteSearch.trim().toLocaleLowerCase();
+                if (!needle) return true;
+                return `${site.name} ${site.id}`.toLocaleLowerCase().includes(needle);
+              })
+              .map((site) => ({
                 value: site.id,
                 label: site.name,
                 keywords: [site.id],
               }))}
-              selectedFallbackLabel={siteId || undefined}
-              placeholder="全部站点"
-              emptyText="没有匹配的站点"
-              describedBy={siteHint}
-              clearable
-              clearLabel="清除站点筛选"
-              loading={sites.isPending}
-              loadingMore={sites.isFetchingNextPage}
-              hasMore={!!sites.hasNextPage}
-              onLoadMore={() => void sites.fetchNextPage()}
-              loadMoreLabel="加载更多站点"
-              error={sites.error ? `无法读取站点。${errorMessage(sites.error)}` : null}
-            />
-          </div>
+            selectedFallbackLabel={siteId || undefined}
+            placeholder="全部站点"
+            emptyText="没有匹配的站点"
+            describedBy={siteHint}
+            clearable
+            clearLabel="清除站点筛选"
+            search={siteSearch}
+            onSearchChange={setSiteSearch}
+            loading={sites.isPending}
+            loadingMore={sites.isFetchingNextPage}
+            hasMore={!!sites.hasNextPage}
+            onLoadMore={() => void sites.fetchNextPage()}
+            loadMoreLabel="加载更多站点"
+            error={sites.error ? `无法读取站点。${errorMessage(sites.error)}` : null}
+            className="w-full"
+          />
           <p id={siteHint} className={hint}>
             站点按页加载；未找到目标时可继续加载站点。
           </p>

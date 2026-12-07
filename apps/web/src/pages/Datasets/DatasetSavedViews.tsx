@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DatasetItemFilters, DatasetSavedView } from "@/api/datasets";
 import {
   useDatasetSavedViews,
@@ -6,6 +6,7 @@ import {
   useSaveDatasetView,
 } from "@/hooks/useDatasets";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -68,38 +69,36 @@ export function DatasetSavedViews({
     setDialog(kind);
   };
   const apply = (view: DatasetSavedView) => onApply(view.query as DatasetItemFilters, view.id);
+  const hasFilters = Object.keys(filters).length > 0;
+  const viewOptions = useMemo<FilterComboboxOption[]>(
+    () => [
+      { value: "", label: "全部样本" },
+      ...(views.data?.items ?? []).map((view) => ({ value: view.id, label: view.name })),
+    ],
+    [views.data?.items],
+  );
   return (
     <div className="space-y-2 p-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 basis-full space-y-1 sm:max-w-xs sm:flex-1 sm:basis-auto">
-          <label className="text-xs text-muted-foreground" htmlFor="dataset-saved-view">
-            个人视图
-          </label>
-          <select
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-auto">
+          <FilterCombobox
             id="dataset-saved-view"
-            className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground"
-            value={selectedId ?? (Object.keys(filters).length ? "__custom__" : "")}
+            label="个人视图"
+            placeholder={hasFilters && !selectedId ? "自定义筛选" : "全部样本"}
+            options={viewOptions}
+            value={selectedId ?? (hasFilters ? null : "")}
+            emptyValue=""
+            clearable={Boolean(selectedId)}
+            selectedFallbackLabel={selectedId && !selected ? "视图不可用" : undefined}
             disabled={!views.data}
-            aria-describedby="dataset-saved-view-hint"
-            onChange={(e) => {
-              const view = views.data?.items.find((v) => v.id === e.target.value);
+            describedBy="dataset-saved-view-hint"
+            onValueChange={(next) => {
+              const view = views.data?.items.find((v) => v.id === next);
               if (view) apply(view);
               else onApply({});
             }}
-          >
-            <option value="">全部样本</option>
-            {Object.keys(filters).length > 0 && !selectedId && (
-              <option value="__custom__" disabled hidden>
-                自定义筛选
-              </option>
-            )}
-            {selectedId && !selected && <option value={selectedId}>视图不可用</option>}
-            {views.data?.items.map((view) => (
-              <option key={view.id} value={view.id}>
-                {view.name}
-              </option>
-            ))}
-          </select>
+            className="w-full"
+          />
         </div>
         <Button size="sm" disabled={restore} onClick={(e) => open("save", e.currentTarget)}>
           保存为新视图
