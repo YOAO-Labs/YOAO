@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useMatch } from "react-router-dom";
+import { AppMotionProvider } from "@/components/motion/AppMotionProvider";
 import { usePermissions } from "@/hooks/usePermissions";
 import { getVisibleNavSections, resolveSidebarRoutePanel } from "./navigation";
 import { Sidebar } from "./Sidebar";
@@ -308,5 +309,44 @@ describe("Sidebar layout", () => {
       "href",
       `/projects/project-a/${view}`,
     );
+  });
+
+  it("toggles data-dragging during pointer resize and marks collapsed panel inert under AppMotionProvider", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <AppMotionProvider>
+            <SidebarHarness drawer={false} />
+          </AppMotionProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const shell = sidebar();
+    const separator = handle();
+    separator.setPointerCapture = vi.fn();
+    separator.releasePointerCapture = vi.fn();
+    const pointer = (type: string, clientX: number) =>
+      fireEvent(separator, new MouseEvent(type, { bubbles: true, button: 0, clientX }));
+
+    expect(shell).not.toHaveAttribute("data-dragging");
+    pointer("pointerdown", 220);
+    expect(shell).toHaveAttribute("data-dragging", "true");
+    pointer("pointermove", 260);
+    expect(shell).toHaveAttribute("data-dragging", "true");
+    pointer("pointerup", 260);
+    expect(shell).not.toHaveAttribute("data-dragging");
+
+    const panel = document.getElementById("test-sidebar-panel");
+    expect(panel).not.toBeNull();
+    expect(panel).not.toHaveAttribute("inert");
+
+    fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "收起侧边栏" }));
+    expect(shell).toHaveStyle({ width: "56px" });
+    expect(panel).toHaveAttribute("inert");
+
+    fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "展开侧边栏" }));
+    expect(panel).not.toHaveAttribute("inert");
+    expect(screen.getByRole("link", { name: /质检审核.*4 待审核/ })).toBeVisible();
   });
 });

@@ -4,6 +4,8 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
+import type { ComponentPropsWithRef } from "react";
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { Icon } from "@/components/ui/Icon";
 import type { IconName } from "@/components/ui/Icon";
 import {
@@ -331,6 +333,79 @@ function NotifRow({ item, onClick, onDelete, deletePending }: NotifRowProps) {
   );
 }
 
+interface NotificationsBellTriggerProps extends Omit<ComponentPropsWithRef<"button">, "children"> {
+  surface: "standalone" | "rail" | "drawer";
+  compact: boolean;
+  open: boolean;
+  triggerLabel: string;
+  badgeText: string | null;
+}
+
+function NotificationsBellTrigger({
+  surface,
+  compact,
+  open,
+  triggerLabel,
+  badgeText,
+  ...buttonProps
+}: NotificationsBellTriggerProps) {
+  const appMotion = useAppMotion();
+  const iconSize = surface === "standalone" ? (compact ? 14 : 15) : 18;
+  const bellIcon = appMotion ? (
+    <appMotion.BellIcon size={iconSize} aria-hidden />
+  ) : (
+    <Icon name="bell" size={iconSize} />
+  );
+
+  const triggerNode =
+    surface === "standalone" ? (
+      <button
+        type="button"
+        title={triggerLabel}
+        aria-label={triggerLabel}
+        data-shell-popover-trigger="notifications"
+        data-testid="notifications-trigger"
+        className={clsx(
+          "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
+          compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
+          open && "bg-muted",
+        )}
+        {...buttonProps}
+      >
+        {bellIcon}
+        {badgeText !== null && (
+          <span
+            data-testid="notifications-unread-badge"
+            aria-hidden="true"
+            className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
+          >
+            {badgeText}
+          </span>
+        )}
+      </button>
+    ) : (
+      <RailUtilityTrigger
+        utility="notifications"
+        label={triggerLabel}
+        shortLabel="通知"
+        open={open}
+        badge={badgeText ?? undefined}
+        testId="notifications-trigger"
+        {...buttonProps}
+      >
+        {bellIcon}
+      </RailUtilityTrigger>
+    );
+
+  return appMotion ? (
+    <appMotion.AnimateIcon animateOnHover asChild>
+      {triggerNode}
+    </appMotion.AnimateIcon>
+  ) : (
+    triggerNode
+  );
+}
+
 export function NotificationsPopover({
   navigate: navigateExternal,
   compact = false,
@@ -472,42 +547,13 @@ export function NotificationsPopover({
         open={open}
         onOpenChange={setOpen}
         trigger={
-          surface === "standalone" ? (
-            <button
-              type="button"
-              title={triggerLabel}
-              aria-label={triggerLabel}
-              data-shell-popover-trigger="notifications"
-              data-testid="notifications-trigger"
-              className={clsx(
-                "relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground",
-                compact ? "h-7 w-7 hover:bg-muted hover:text-foreground" : "h-[30px] w-[30px]",
-                open && "bg-muted",
-              )}
-            >
-              <Icon name="bell" size={compact ? 14 : 15} />
-              {badgeText !== null && (
-                <span
-                  data-testid="notifications-unread-badge"
-                  aria-hidden="true"
-                  className="absolute right-[-3px] top-[-3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-card bg-status-danger px-[3px] text-center text-xs font-semibold leading-[13px] text-primary-foreground"
-                >
-                  {badgeText}
-                </span>
-              )}
-            </button>
-          ) : (
-            <RailUtilityTrigger
-              utility="notifications"
-              label={triggerLabel}
-              shortLabel="通知"
-              open={open}
-              badge={badgeText ?? undefined}
-              testId="notifications-trigger"
-            >
-              <Icon name="bell" size={18} />
-            </RailUtilityTrigger>
-          )
+          <NotificationsBellTrigger
+            surface={surface}
+            compact={compact}
+            open={open}
+            triggerLabel={triggerLabel}
+            badgeText={badgeText}
+          />
         }
       >
         <NotificationsPanel

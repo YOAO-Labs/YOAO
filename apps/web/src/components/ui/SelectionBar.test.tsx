@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppMotionProvider } from "@/components/motion/AppMotionProvider";
 import { SelectionBar, SelectionCheckbox } from "./SelectionBar";
 
 afterEach(cleanup);
@@ -147,6 +148,45 @@ describe("<SelectionBar />", () => {
     screen.getByRole("button", { name: "内部菜单" }).focus();
     await user.keyboard("{Escape}");
     expect(onClear).not.toHaveBeenCalled();
+  });
+
+  it("marks the bar inert while exiting and restores interactivity on immediate re-selection", () => {
+    const onClear = vi.fn();
+    const { rerender } = render(
+      <AppMotionProvider>
+        <SelectionBar count={2} label="已选 2 项" onClear={onClear}>
+          <button type="button">批量删除</button>
+        </SelectionBar>
+      </AppMotionProvider>,
+    );
+
+    const bar = screen.getByRole("region", { name: "批量操作" });
+    expect(bar).not.toHaveAttribute("inert");
+    expect(bar).not.toHaveAttribute("data-exiting");
+
+    rerender(
+      <AppMotionProvider>
+        <SelectionBar count={0} label="已选 0 项" onClear={onClear}>
+          <button type="button">批量删除</button>
+        </SelectionBar>
+      </AppMotionProvider>,
+    );
+
+    expect(bar).toHaveAttribute("inert");
+    expect(bar).toHaveAttribute("data-exiting");
+
+    rerender(
+      <AppMotionProvider>
+        <SelectionBar count={1} label="已选 1 项" onClear={onClear}>
+          <button type="button">批量删除</button>
+        </SelectionBar>
+      </AppMotionProvider>,
+    );
+
+    const restored = screen.getByRole("region", { name: "批量操作" });
+    expect(restored).not.toHaveAttribute("inert");
+    expect(restored).not.toHaveAttribute("data-exiting");
+    expect(restored).toHaveTextContent("已选 1 项");
   });
 });
 

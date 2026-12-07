@@ -2,6 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Suspense, lazy, useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { WorkspaceNavigation } from "@/components/shell/WorkspaceNavigation";
+import { AppMotionProvider } from "@/components/motion/AppMotionProvider";
 import { NAV, systemHealthPath } from "@/components/shell/navigation";
 import { Toaster } from "@/components/shadcn/ui/sonner";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
@@ -81,31 +82,33 @@ export function AppShell() {
   }, [canOpenHealth, navigate, pathname, search]);
 
   return (
-    <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
-      <a
-        href="#workspace-content"
-        className="fixed start-2 top-2 z-dropdown -translate-y-[calc(100%+1rem)] rounded-md bg-card px-3 py-2 text-sm font-medium focus:translate-y-0"
-      >
-        跳到主要内容
-      </a>
-      <WorkspaceNavigation compact={compact} />
-      <ScrollArea as="main" id="workspace-content" tabIndex={-1} className={styles.main}>
-        <Suspense fallback={<PageLoader />}>
-          <Outlet />
-        </Suspense>
-      </ScrollArea>
-      <Toaster />
-      <DecisionDialogHost />
-      <BugReportFAB onClick={() => openBugDrawer()} />
-      {bugDrawerOpen && (
-        <Suspense fallback={null}>
-          <BugReportDrawer
-            open={bugDrawerOpen}
-            focusBugId={bugDrawerFocusId}
-            onClose={closeBugDrawer}
-          />
-        </Suspense>
-      )}
-    </div>
+    <AppMotionProvider>
+      <div className={compact ? `${styles.appShell} ${styles.appShellCompact}` : styles.appShell}>
+        <a
+          href="#workspace-content"
+          className="fixed start-2 top-2 z-dropdown -translate-y-[calc(100%+1rem)] rounded-md bg-card px-3 py-2 text-sm font-medium focus:translate-y-0"
+        >
+          跳到主要内容
+        </a>
+        <WorkspaceNavigation compact={compact} />
+        <ScrollArea as="main" id="workspace-content" tabIndex={-1} className={styles.main}>
+          <Suspense fallback={<PageLoader />}>
+            <Outlet />
+          </Suspense>
+        </ScrollArea>
+        <Toaster />
+        <DecisionDialogHost />
+        <BugReportFAB onClick={() => openBugDrawer()} />
+        {bugDrawerOpen && (
+          <Suspense fallback={null}>
+            <BugReportDrawer
+              open={bugDrawerOpen}
+              focusBugId={bugDrawerFocusId}
+              onClose={closeBugDrawer}
+            />
+          </Suspense>
+        )}
+      </div>
+    </AppMotionProvider>
   );
 }

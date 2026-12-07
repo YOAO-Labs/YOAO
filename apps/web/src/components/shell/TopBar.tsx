@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { clsx } from "clsx";
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useTheme, type Resolved } from "@/hooks/useTheme";
@@ -41,6 +42,7 @@ export function TopBar({
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const [searchOpener, setSearchOpener] = useState<HTMLElement | null>(null);
   const { resolved, setTheme } = useTheme();
+  const appMotion = useAppMotion();
   const [themeSwap, setThemeSwap] = useState<{
     prev: Resolved;
     tick: number;
@@ -176,13 +178,27 @@ export function TopBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 max-sm:ms-auto max-sm:max-w-full max-sm:flex-wrap max-sm:justify-end max-sm:gap-0.5">
-          <button type="button" title="刷新" onClick={handleRefresh} className={ICON_BTN_CLASS}>
-            <Icon
-              name="refresh"
-              size={15}
-              className={isFetching > 0 ? "animate-spin motion-reduce:animate-pulse" : undefined}
-            />
-          </button>
+          {appMotion ? (
+            <appMotion.AnimateIcon animateOnHover={isFetching === 0} asChild>
+              <button type="button" title="刷新" onClick={handleRefresh} className={ICON_BTN_CLASS}>
+                <appMotion.RefreshCwIcon
+                  size={15}
+                  className={
+                    isFetching > 0 ? "animate-spin motion-reduce:animate-pulse" : undefined
+                  }
+                  aria-hidden
+                />
+              </button>
+            </appMotion.AnimateIcon>
+          ) : (
+            <button type="button" title="刷新" onClick={handleRefresh} className={ICON_BTN_CLASS}>
+              <Icon
+                name="refresh"
+                size={15}
+                className={isFetching > 0 ? "animate-spin motion-reduce:animate-pulse" : undefined}
+              />
+            </button>
+          )}
 
           <button
             type="button"

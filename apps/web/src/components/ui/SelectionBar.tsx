@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { cn } from "@/lib/utils";
 
 import { Button } from "./Button";
@@ -113,7 +114,10 @@ export function SelectionBar({
   children,
   className,
 }: SelectionBarProps) {
-  if (count <= 0) return null;
+  const appMotion = useAppMotion();
+  const open = count > 0;
+
+  if (!appMotion && !open) return null;
 
   const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== "";
   const hasActions = Boolean(children) && Children.toArray(children).length > 0;
@@ -125,46 +129,75 @@ export function SelectionBar({
     }
   };
 
+  const wrapperClassName = getWrapperClassName(placement, compact);
+  const surfaceClassName = cn(
+    "flex max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 text-xs text-foreground",
+    placement === "inline"
+      ? "border-b border-border sm:px-4"
+      : cn(
+          "pointer-events-auto rounded-lg border border-strong bg-popover/95 shadow-lg backdrop-blur-overlay",
+          !appMotion &&
+            "animate-in fade-in-0 slide-in-from-bottom-2 duration-150 motion-reduce:animate-none",
+        ),
+    compact && "gap-x-2 px-2.5 py-1",
+    className,
+  );
+
+  const innerContent = (
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="font-sans font-medium tabular-nums text-foreground">{label}</span>
+        {hasHint ? <span className="text-muted-foreground">{hint}</span> : null}
+      </div>
+      {hasActions ? (
+        <>
+          <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:block" />
+          <div className="flex flex-wrap items-center gap-1.5">{children}</div>
+        </>
+      ) : null}
+      {onClear ? (
+        <Button
+          {...clearButtonProps}
+          type="button"
+          size={compact ? "xs" : "sm"}
+          variant="ghost"
+          disabled={clearDisabled}
+          aria-label={clearAriaLabel}
+          onClick={onClear}
+        >
+          {clearLabel}
+        </Button>
+      ) : null}
+    </>
+  );
+
+  if (appMotion) {
+    return (
+      <appMotion.SelectionBarMotion
+        open={open}
+        wrapperClassName={wrapperClassName}
+        placement={placement}
+        role={role}
+        ariaLabel={ariaLabel}
+        className={surfaceClassName}
+        onKeyDown={handleKeyDown}
+      >
+        {innerContent}
+      </appMotion.SelectionBarMotion>
+    );
+  }
+
   return (
-    <div className={getWrapperClassName(placement, compact)}>
+    <div className={wrapperClassName}>
       <div
         role={role}
         aria-label={ariaLabel}
         data-slot="selection-bar"
         data-placement={placement}
         onKeyDown={handleKeyDown}
-        className={cn(
-          "flex max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 text-xs text-foreground",
-          placement === "inline"
-            ? "border-b border-border sm:px-4"
-            : "pointer-events-auto rounded-lg border border-strong bg-popover/95 shadow-lg backdrop-blur-overlay animate-in fade-in-0 slide-in-from-bottom-2 duration-150 motion-reduce:animate-none",
-          compact && "gap-x-2 px-2.5 py-1",
-          className,
-        )}
+        className={surfaceClassName}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="font-sans font-medium tabular-nums text-foreground">{label}</span>
-          {hasHint ? <span className="text-muted-foreground">{hint}</span> : null}
-        </div>
-        {hasActions ? (
-          <>
-            <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:block" />
-            <div className="flex flex-wrap items-center gap-1.5">{children}</div>
-          </>
-        ) : null}
-        {onClear ? (
-          <Button
-            {...clearButtonProps}
-            type="button"
-            size={compact ? "xs" : "sm"}
-            variant="ghost"
-            disabled={clearDisabled}
-            aria-label={clearAriaLabel}
-            onClick={onClear}
-          >
-            {clearLabel}
-          </Button>
-        ) : null}
+        {innerContent}
       </div>
     </div>
   );

@@ -24,6 +24,12 @@ const config: Parameters<typeof defineConfig>[0] = {
       output: {
         manualChunks(id) {
           if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return "vendor-react";
+          if (
+            /\/node_modules\/(?:motion|framer-motion|motion-dom|motion-utils|@animate-ui\/react)\//.test(
+              id,
+            )
+          )
+            return "vendor-motion";
           if (/\/node_modules\/(?:dockview|dockview-core|dockview-react)\//.test(id))
             return "vendor-dockview";
           if (/\/node_modules\/(?:konva|react-konva)\//.test(id)) return "vendor-konva";

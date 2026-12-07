@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppMotionProvider } from "@/components/motion/AppMotionProvider";
 import { copyToClipboard } from "@/lib/clipboard";
 import { CopyValueButton } from "./CopyValueButton";
 import { useToastStore } from "./Toast";
@@ -94,5 +95,49 @@ describe("CopyValueButton", () => {
     render(<CopyValueButton value={value} />);
     expect(screen.getByText("—")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("keeps focus, announces copied status in a live region, and resets after 2 seconds under AppMotionProvider", async () => {
+    vi.useFakeTimers();
+    try {
+      const push = vi.fn();
+      useToastStore.setState({ push });
+      vi.mocked(copyToClipboard).mockResolvedValue(true);
+
+      render(
+        <AppMotionProvider>
+          <CopyValueButton value="task-123" kind="id" label="复制任务 ID" />
+        </AppMotionProvider>,
+      );
+
+      const button = screen.getByRole("button", { name: "复制任务 ID" });
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("");
+      expect(button).not.toHaveAttribute("data-copied");
+
+      act(() => {
+        button.focus();
+      });
+      expect(button).toHaveFocus();
+
+      await act(async () => {
+        fireEvent.click(button);
+        await Promise.resolve();
+      });
+
+      expect(button).toHaveFocus();
+      expect(button).toHaveAttribute("data-copied", "true");
+      expect(status).toHaveTextContent("已复制 ID");
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(button).toHaveFocus();
+      expect(button).not.toHaveAttribute("data-copied");
+      expect(status).toHaveTextContent("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

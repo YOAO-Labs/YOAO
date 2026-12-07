@@ -51,7 +51,16 @@ export default tseslint.config(
         "error",
         {
           paths: ["radix-ui"],
-          patterns: ["radix-ui/*", "@radix-ui/*"],
+          patterns: [
+            "radix-ui/*",
+            "@radix-ui/*",
+            "@animate-ui/react/primitives/radix-ui",
+            "@animate-ui/react/primitives/radix-ui/*",
+            "@animate-ui/react/primitives/base-ui",
+            "@animate-ui/react/primitives/base-ui/*",
+            "@animate-ui/react/primitives/react-aria",
+            "@animate-ui/react/primitives/react-aria/*",
+          ],
         },
       ],
     },
