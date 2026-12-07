@@ -7,11 +7,11 @@ import uuid
 
 from fastapi import HTTPException
 
-from yoao_workspace.contract import (
+from app.modules.workspace.contract import (
     MembershipUnavailable,
     decode_membership_request,
 )
-from yoao_workspace.manager import MembershipManager
+from app.modules.workspace.manager import MembershipManager
 from app.config import settings
 from app.middleware.request_id import request_id_var
 from app.services.workspace_membership_data import WorkspaceMembershipData

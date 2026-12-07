@@ -25,7 +25,7 @@ from app.services.dataset_storage_keys import (
     dataset_item_relative_path,
 )
 from app.services.project_kind import dataset_has_scenes
-from yoao_workspace.configuration_policy import (
+from app.modules.workspace.configuration_policy import (
     dataset_kind,
     kind_mismatch_detail,
     media_kind_aliases,

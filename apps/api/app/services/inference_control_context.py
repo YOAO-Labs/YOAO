@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from yoao_inference_contract.backend_control_client import BackendControlHttpClient
 from yoao_inference_contract.backend_endpoint import BackendEndpointBinding
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 
 from app.config import settings
 from app.services.ml_routing.authority import RoutingAuthority, lifecycle_control

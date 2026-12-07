@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.configuration_contract import configuration_request
-from yoao_workspace.template_query_contract import (
+from app.modules.workspace.configuration_contract import configuration_request
+from app.modules.workspace.template_query_contract import (
     materialize_template_query_data,
     template_query_request,
 )

@@ -74,7 +74,7 @@ from app.schemas.data_manager import (
     DataManagerSummaryResponse,
 )
 from app.services.assets_spatial_views import labeling_dataset_item_facts
-from yoao_workspace.configuration_policy import project_kind
+from app.modules.workspace.configuration_policy import project_kind
 from app.services.prediction import to_internal_shape
 from app.services.project_access import is_privileged_for_project
 from app.services.feedback import unresolved_issue_count_sq

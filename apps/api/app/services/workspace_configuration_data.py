@@ -8,13 +8,13 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from yoao_workspace.configuration import ConfigurationCommandFailure
-from yoao_workspace.configuration_contract import (
+from app.modules.workspace.configuration import ConfigurationCommandFailure
+from app.modules.workspace.configuration_contract import (
     ConfigurationError,
     ConfigurationUnavailable,
     decode_configuration_policy,
 )
-from yoao_workspace.configuration_postgres import configuration_busy_error
+from app.modules.workspace.configuration_postgres import configuration_busy_error
 
 
 def _guide_patch(request_json):

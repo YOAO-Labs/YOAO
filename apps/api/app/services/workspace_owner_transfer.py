@@ -7,8 +7,8 @@ import uuid
 
 from fastapi import HTTPException
 
-from yoao_workspace.owner_transfer import OwnerTransferManager
-from yoao_workspace.owner_transfer_contract import (
+from app.modules.workspace.owner_transfer import OwnerTransferManager
+from app.modules.workspace.owner_transfer_contract import (
     OwnerTransferSuccess,
     OwnerTransferUnavailable,
     decode_owner_transfer_request,

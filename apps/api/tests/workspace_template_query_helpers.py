@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 from sqlalchemy.engine import make_url
 
-from yoao_workspace.template_query_contract import (
+from app.modules.workspace.template_query_contract import (
     TemplateQueryReply,
     TemplateQueryRequest,
     decode_template_query_reply,

@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.project_maintenance_contract import (
+from app.modules.workspace.project_maintenance_contract import (
     PROTOCOL,
     ProjectMaintenanceUnavailable,
     decode_import_project_reference,
@@ -110,7 +110,7 @@ async def test_descriptor_and_function_only_login_match_exact_capabilities(test_
         json.loads(
             (
                 ROOT
-                / "apps/workspace/src/yoao_workspace/project_maintenance_protocol.schema.json"
+                / "apps/workspace/src/app.modules.workspace/project_maintenance_protocol.schema.json"
             ).read_text()
         )
         == expected

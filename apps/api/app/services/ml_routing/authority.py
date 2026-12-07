@@ -31,7 +31,7 @@ from yoao_inference_contract.video_execution import (
     VideoScopeRejected,
     decode_video_execution_status_request,
 )
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 
 from app.config import settings
 

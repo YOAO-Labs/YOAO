@@ -45,10 +45,6 @@
       "options": "--extra test --extra runtime"
     },
     {
-      "directory": "apps/workspace",
-      "options": "--extra test --extra runtime"
-    },
-    {
       "directory": "apps/inference",
       "options": "--extra test --extra runtime"
     },

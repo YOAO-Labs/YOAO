@@ -23,7 +23,7 @@ from yoao_inference_contract.routing import (
     RoutingScopeView,
 )
 from yoao_inference_contract.plugin import plugin_is_active
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 
 from app.config import settings
 from app.observability.metrics import observe_ml_backend

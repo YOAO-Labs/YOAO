@@ -8,11 +8,11 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.directory_query_contract import (
+from app.modules.workspace.directory_query_contract import (
     DirectoryQueryUnavailable,
     directory_query_request,
 )
-from yoao_workspace.directory_query_values import (
+from app.modules.workspace.directory_query_values import (
     decode_directory_query_reply,
     materialize_directory_query_data,
 )

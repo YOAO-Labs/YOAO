@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from yoao_workspace.template_query_contract import (
+from app.modules.workspace.template_query_contract import (
     TemplateQueryUnavailable,
     decode_template_query_policy,
 )
-from yoao_workspace.template_query_postgres import (
+from app.modules.workspace.template_query_postgres import (
     TEMPLATE_QUERY_SCHEMA,
     template_query_step_arguments,
 )

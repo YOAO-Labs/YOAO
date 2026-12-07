@@ -24,7 +24,7 @@ from yoao_inference_contract.health_observation import (
 from yoao_inference_contract.health_observation_outcome import (
     decode_health_observation_outcome,
 )
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 from app.config import settings
 
 _ENDPOINT_CAPTURE = text(

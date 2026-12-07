@@ -339,7 +339,9 @@ class AnnotationService:
             return
         if class_name == "__unknown":
             return
-        from yoao_workspace.configuration_policy import lookup_classes_for_tool_unit
+        from app.modules.workspace.configuration_policy import (
+            lookup_classes_for_tool_unit,
+        )
         from fastapi import HTTPException
 
         project = await get_workspace_project(self.db, project_id=project_id)

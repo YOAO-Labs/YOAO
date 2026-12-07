@@ -1,6 +1,6 @@
 """Compatibility exports for the Workspace Dataset unlink contract."""
 
-from yoao_workspace.dataset_unlink_contract import (
+from app.modules.workspace.dataset_unlink_contract import (
     Count,
     DatasetUnlinkCommand,
     DatasetUnlinkFailure,

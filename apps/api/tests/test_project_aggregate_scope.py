@@ -167,7 +167,7 @@ import uuid
 
 class RejectProvider(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname in {'yoao_workspace', 'app.modules.labeling'} or fullname.startswith(('yoao_workspace.', 'app.modules.labeling.')):
+        if fullname in {'app.modules.workspace', 'app.modules.labeling'} or fullname.startswith(('app.modules.workspace.', 'app.modules.labeling.')):
             raise ImportError('client must not load an owner provider runtime')
 
 sys.meta_path.insert(0, RejectProvider())

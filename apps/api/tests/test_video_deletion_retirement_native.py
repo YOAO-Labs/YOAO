@@ -1715,18 +1715,20 @@ def _function_url(test_engine, kind):
 async def test_portable_function_only_client_preserves_retirement_failure(
     test_engine, kind
 ):
-    from yoao_workspace.dataset_unlink import DatasetUnlinkManager
-    from yoao_workspace.dataset_unlink_contract import (
+    from app.modules.workspace.dataset_unlink import DatasetUnlinkManager
+    from app.modules.workspace.dataset_unlink_contract import (
         DatasetUnlinkCommand,
         DatasetUnlinkFailure,
     )
-    from yoao_workspace.dataset_unlink_postgres import DatasetUnlinkPostgresData
-    from yoao_workspace.project_deletion import ProjectDeletionManager
-    from yoao_workspace.project_deletion_contract import (
+    from app.modules.workspace.dataset_unlink_postgres import DatasetUnlinkPostgresData
+    from app.modules.workspace.project_deletion import ProjectDeletionManager
+    from app.modules.workspace.project_deletion_contract import (
         ProjectDeletionCommand,
         ProjectDeletionFailure,
     )
-    from yoao_workspace.project_deletion_postgres import ProjectDeletionPostgresData
+    from app.modules.workspace.project_deletion_postgres import (
+        ProjectDeletionPostgresData,
+    )
 
     _, url = _function_url(test_engine, kind)
     owner = async_sessionmaker(test_engine, expire_on_commit=False)

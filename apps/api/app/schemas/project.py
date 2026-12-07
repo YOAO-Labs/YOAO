@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from yoao_workspace.configuration_values import (
+from app.modules.workspace.configuration_values import (
     AttributeSchema as _AttributeSchema,
     ClassConfigEntry as _ClassConfigEntry,
     ClassesConfig as _ClassesConfig,
@@ -13,8 +13,10 @@ from yoao_workspace.configuration_values import (
     VideoCollaborationConfig as _VideoCollaborationConfig,
     VideoSamplingConfig as _VideoSamplingConfig,
 )
-from yoao_workspace.mask_configuration_values import MaskQCConfig as _MaskQCConfig
-from yoao_workspace.point_quality_configuration_values import (
+from app.modules.workspace.mask_configuration_values import (
+    MaskQCConfig as _MaskQCConfig,
+)
+from app.modules.workspace.point_quality_configuration_values import (
     PointCloudQualityConfig as _PointCloudQualityConfig,
 )
 from app.db.enums import PlatformRole, ProjectRole

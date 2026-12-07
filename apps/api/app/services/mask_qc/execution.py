@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.async_job import AsyncJobStatus
 from app.db.models.mask_qc import MaskQCRun
-from yoao_workspace.mask_configuration_values import MaskQCConfig
+from app.modules.workspace.mask_configuration_values import MaskQCConfig
 from app.services.mask_qc import (
     SingleFrameThresholds,
     TemporalResolvedFrame,

@@ -16,19 +16,19 @@ from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_workspace.configuration import ConfigurationManager
-from yoao_workspace.configuration_contract import configuration_request
-from yoao_workspace.configuration_postgres import ConfigurationPostgresData
-from yoao_workspace.configuration_requests import (
+from app.modules.workspace.configuration import ConfigurationManager
+from app.modules.workspace.configuration_contract import configuration_request
+from app.modules.workspace.configuration_postgres import ConfigurationPostgresData
+from app.modules.workspace.configuration_requests import (
     ProjectTemplateCreate,
     ProjectTemplateOut,
 )
-from yoao_workspace.template_queries import TemplateQueryManager
-from yoao_workspace.template_query_contract import (
+from app.modules.workspace.template_queries import TemplateQueryManager
+from app.modules.workspace.template_query_contract import (
     materialize_template_query_data,
     template_query_request,
 )
-from yoao_workspace.template_query_postgres import TemplateQueryPostgresData
+from app.modules.workspace.template_query_postgres import TemplateQueryPostgresData
 from app.api.v1.project_templates import list_templates
 from app.db.models.project_template import ProjectTemplate
 from app.db.models.user import User

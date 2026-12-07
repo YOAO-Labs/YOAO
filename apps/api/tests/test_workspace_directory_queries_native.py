@@ -10,21 +10,21 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.directory_queries import DirectoryQueryManager
-from yoao_workspace.directory_query_contract import (
+from app.modules.workspace.directory_queries import DirectoryQueryManager
+from app.modules.workspace.directory_query_contract import (
     DIRECTORY_QUERY_PROTOCOL,
     DirectoryQueryProjectId,
     DirectoryQueryUserId,
     decode_directory_query_step,
     directory_query_request,
 )
-from yoao_workspace.directory_query_postgres import (
+from app.modules.workspace.directory_query_postgres import (
     DIRECTORY_QUERY_FUNCTIONS,
     DIRECTORY_QUERY_SCHEMA,
     DirectoryQueryPostgresData,
     directory_query_step_arguments,
 )
-from yoao_workspace.directory_query_values import (
+from app.modules.workspace.directory_query_values import (
     materialize_directory_query_data,
 )
 from yoao_workspace_contract.member_values import (

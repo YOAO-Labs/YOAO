@@ -14,9 +14,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from yoao_workspace.owner_transfer import OwnerTransferManager
-from yoao_workspace.owner_transfer_contract import OwnerTransferUnavailable
-from yoao_workspace.owner_transfer_postgres import OwnerTransferPostgresData
+from app.modules.workspace.owner_transfer import OwnerTransferManager
+from app.modules.workspace.owner_transfer_contract import OwnerTransferUnavailable
+from app.modules.workspace.owner_transfer_postgres import OwnerTransferPostgresData
 from app.application.project_workspace import transfer_project_owner
 from app.services.identity_contracts import IdentityActorFacts
 from tests.test_workspace_owner_transfer_live import (

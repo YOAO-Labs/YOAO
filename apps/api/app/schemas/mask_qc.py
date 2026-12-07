@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from yoao_workspace.mask_configuration_values import (
+from app.modules.workspace.mask_configuration_values import (
     MaskCompareBaseline as _MaskCompareBaseline,
     MaskQCSeverity as _MaskQCSeverity,
 )

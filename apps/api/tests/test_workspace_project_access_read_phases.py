@@ -15,7 +15,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.project_queries import ProjectQueryManager
+from app.modules.workspace.project_queries import ProjectQueryManager
 from yoao_workspace_contract.project_query_contract import project_query_request
 from yoao_workspace_contract.project_query_values import materialize_project_query_data
 from app.db.models.project import Project

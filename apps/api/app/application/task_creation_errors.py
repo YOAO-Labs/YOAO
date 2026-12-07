@@ -4,7 +4,7 @@ from typing import NoReturn
 
 from fastapi import HTTPException
 
-from yoao_workspace.configuration_policy import canonical_media_kind
+from app.modules.workspace.configuration_policy import canonical_media_kind
 from app.services.task_creation_contract import TaskCreationFailure
 
 

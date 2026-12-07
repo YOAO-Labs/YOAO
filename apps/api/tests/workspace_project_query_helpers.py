@@ -9,8 +9,8 @@ from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Mapped, mapped_column, registry
 
-from yoao_workspace.api import create_app
-from yoao_workspace.config import RuntimeSettings
+from app.modules.workspace.api import create_app
+from app.modules.workspace.config import RuntimeSettings
 from yoao_workspace_contract.project_query_contract import (
     ProjectQueryReply,
     ProjectQueryRequest,

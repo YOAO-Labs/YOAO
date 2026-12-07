@@ -17,7 +17,7 @@ from app.db.models.mask_qc import MaskQCIssue, MaskQCRun
 from app.db.models.project import Project
 from app.db.models.task import Task
 from app.db.models.video_tracker_job import VideoTrackerJob
-from yoao_workspace.mask_configuration_values import MaskQCConfig
+from app.modules.workspace.mask_configuration_values import MaskQCConfig
 from app.schemas.mask_qc import MaskQCRunRequest
 from app.services.quality_job_dispatch import QualityJobDispatcher
 from app.services.jobs_lifecycle_data import create_job

@@ -3,7 +3,7 @@
 from typing import NoReturn
 from uuid import UUID, uuid4
 
-from yoao_workspace.project_deletion_contract import (
+from app.modules.workspace.project_deletion_contract import (
     ProjectDeletionFailure,
     ProjectDeletionReceipt,
 )

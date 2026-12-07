@@ -18,7 +18,7 @@ from yoao_inference.pipeline_contract import (
     pipeline_query_request,
 )
 from yoao_inference.pipeline_manager import PipelineManager
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 from fastapi import HTTPException
 import httpx
 from sqlalchemy.exc import SQLAlchemyError

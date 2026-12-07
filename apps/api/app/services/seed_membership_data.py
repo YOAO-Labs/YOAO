@@ -10,7 +10,7 @@ from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import StaleDataError
 
-from yoao_workspace.seed_member_contract import (
+from app.modules.workspace.seed_member_contract import (
     SEED_MEMBER_PROTOCOL,
     SeedMemberInsert,
     SeedMemberUpdate,

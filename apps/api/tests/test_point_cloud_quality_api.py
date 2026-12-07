@@ -24,7 +24,9 @@ from app.modules.assets_catalog.spatial_values import (
     SensorCalibration,
     calibration_digest,
 )
-from yoao_workspace.point_quality_configuration_values import PointCloudQualityConfig
+from app.modules.workspace.point_quality_configuration_values import (
+    PointCloudQualityConfig,
+)
 from app.schemas.point_cloud_quality import (
     PointCloudQualityRunRequest,
 )

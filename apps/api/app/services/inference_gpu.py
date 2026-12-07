@@ -9,7 +9,7 @@ import httpx
 from yoao_inference.gpu.client import GPUAuthorityHTTPClient
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError, GPUArbiterErrorCode
 from yoao_inference_contract.gpu import GPU_AUTHORITY_REPLY_MAX_BYTES
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 
 from app.config import settings
 

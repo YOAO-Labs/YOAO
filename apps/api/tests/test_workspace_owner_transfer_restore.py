@@ -11,9 +11,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_workspace.owner_transfer_contract import decode_owner_transfer_request
-from yoao_workspace.owner_transfer import OwnerTransferManager
-from yoao_workspace.owner_transfer_postgres import OwnerTransferPostgresData
+from app.modules.workspace.owner_transfer_contract import decode_owner_transfer_request
+from app.modules.workspace.owner_transfer import OwnerTransferManager
+from app.modules.workspace.owner_transfer_postgres import OwnerTransferPostgresData
 from app.db.models.project import Project
 from app.db.models.user import User
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards

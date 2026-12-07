@@ -33,7 +33,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.labeling.e2e_fixture_contract import TaskFixturePatch
-from yoao_workspace.e2e_fixture_contract import (
+from app.modules.workspace.e2e_fixture_contract import (
     WorkspaceE2EFixtureUnavailable,
     decode_fixture_count,
 )
@@ -3038,7 +3038,9 @@ async def _build_project_roles_image_project(
     """
     from app.db.models.dataset import Dataset, DatasetItem, ProjectDataset
     from app.db.models.task import Task
-    from yoao_workspace.configuration_policy import coalesce_legacy_into_tool_bindings
+    from app.modules.workspace.configuration_policy import (
+        coalesce_legacy_into_tool_bindings,
+    )
     from app.services import fixture_run_ownership as ownership
 
     kw: dict = {"classes": ["car", "person"]}

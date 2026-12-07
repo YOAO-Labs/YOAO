@@ -11,20 +11,20 @@ from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_workspace.configuration import ConfigurationManager
-from yoao_workspace.configuration_contract import configuration_request
-from yoao_workspace.configuration_postgres import ConfigurationPostgresData
-from yoao_workspace.template_queries import TemplateQueryManager
-from yoao_workspace.template_query_contract import template_query_request
-from yoao_workspace.template_query_postgres import TemplateQueryPostgresData
-from yoao_workspace.config import RuntimeSettings
-from yoao_workspace.project_queries import ProjectQueryManager
+from app.modules.workspace.configuration import ConfigurationManager
+from app.modules.workspace.configuration_contract import configuration_request
+from app.modules.workspace.configuration_postgres import ConfigurationPostgresData
+from app.modules.workspace.template_queries import TemplateQueryManager
+from app.modules.workspace.template_query_contract import template_query_request
+from app.modules.workspace.template_query_postgres import TemplateQueryPostgresData
+from app.modules.workspace.config import RuntimeSettings
+from app.modules.workspace.project_queries import ProjectQueryManager
 from yoao_workspace_contract.project_query_contract import project_query_request
-from yoao_workspace.project_query_postgres import ProjectQueryPostgresData
-from yoao_workspace.project_query_profiles import ProjectQueryIdentityProfiles
-from yoao_workspace.directory_queries import DirectoryQueryManager
-from yoao_workspace.directory_query_contract import directory_query_request
-from yoao_workspace.directory_query_postgres import DirectoryQueryPostgresData
+from app.modules.workspace.project_query_postgres import ProjectQueryPostgresData
+from app.modules.workspace.project_query_profiles import ProjectQueryIdentityProfiles
+from app.modules.workspace.directory_queries import DirectoryQueryManager
+from app.modules.workspace.directory_query_contract import directory_query_request
+from app.modules.workspace.directory_query_postgres import DirectoryQueryPostgresData
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
 from app.db.models.project_template import ProjectTemplate

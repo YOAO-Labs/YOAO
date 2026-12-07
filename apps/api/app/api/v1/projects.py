@@ -1,7 +1,7 @@
 from yoao_task_contract import normalize_task
 from yoao_inference.capability_registry import INPUT_BBOX_PROMPT, INPUT_CROP
 import yoao_inference.preannotate as preannotate_schemas
-from yoao_workspace.configuration_requests import ProjectCreate, ProjectUpdate
+from app.modules.workspace.configuration_requests import ProjectCreate, ProjectUpdate
 from yoao_workspace_contract.project_query_contract import (
     ProjectConfigurationEvidence,
 )
@@ -51,7 +51,7 @@ from app.services.workspace_membership import (
     preview_role_change as preview_project_member_role_change,
     remove_member as remove_project_member,
 )
-from yoao_workspace.contract import MembershipRecord
+from app.modules.workspace.contract import MembershipRecord
 from app.services.user_brief import resolve_briefs
 from app.db.models.user import User
 from app.db.models.project import Project

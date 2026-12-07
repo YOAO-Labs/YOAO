@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.configuration_contract import configuration_request
+from app.modules.workspace.configuration_contract import configuration_request
 from app.core.security import create_access_token
 from app.db.models.project import Project
 from app.db.models.project_template import ProjectTemplate

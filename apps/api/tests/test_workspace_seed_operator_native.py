@@ -525,7 +525,7 @@ async def test_import_select_hydrates_expired_fields_without_overwriting_loaded_
 
 
 async def test_seed_native_descriptor_restrictions_errors_and_rollback(test_engine):
-    from yoao_workspace.seed_project_contract import (
+    from app.modules.workspace.seed_project_contract import (
         decode_nuscenes_seed_defaults_write,
         decode_point_cloud_seed_project_created,
         seed_project_schema,
@@ -537,7 +537,7 @@ async def test_seed_native_descriptor_restrictions_errors_and_rollback(test_engi
         json.loads(
             (
                 ROOT
-                / "apps/workspace/src/yoao_workspace/seed_project_protocol.schema.json"
+                / "apps/workspace/src/app.modules.workspace/seed_project_protocol.schema.json"
             ).read_text()
         )
         == expected

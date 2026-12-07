@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
-from yoao_workspace.template_queries import TemplateQueryManager
-from yoao_workspace.template_query_contract import (
+from app.modules.workspace.template_queries import TemplateQueryManager
+from app.modules.workspace.template_query_contract import (
     TemplateQueryUnavailable,
     materialize_template_query_data,
     template_query_request,

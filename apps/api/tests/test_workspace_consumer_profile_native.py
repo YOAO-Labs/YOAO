@@ -266,7 +266,7 @@ async def test_profile_closes_private_columns_receipts_helpers_and_sequences(
                     text(
                         "SELECT p.oid::regprocedure::text, pg_get_userbyid(p.proowner),p.prosecdef "
                         "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
-                        "WHERE (n.nspname ~ '^aap_workspace(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^yoao_workspace(_[a-z0-9]+)*_v[0-9]+$') "
+                        "WHERE (n.nspname ~ '^aap_workspace(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^app.modules.workspace(_[a-z0-9]+)*_v[0-9]+$') "
                         "AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY 1"
                     )
                 )
@@ -279,7 +279,7 @@ async def test_profile_closes_private_columns_receipts_helpers_and_sequences(
                         text(
                             "SELECT n.nspname||'.'||c.relname FROM pg_class c "
                             "JOIN pg_namespace n ON n.oid=c.relnamespace "
-                            "WHERE (n.nspname ~ '^aap_workspace(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^yoao_workspace(_[a-z0-9]+)*_v[0-9]+$') "
+                            "WHERE (n.nspname ~ '^aap_workspace(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^app.modules.workspace(_[a-z0-9]+)*_v[0-9]+$') "
                             "AND c.relkind IN ('r','p','v','m','f') "
                             "AND has_any_column_privilege(current_user,c.oid,'SELECT') ORDER BY 1"
                         )

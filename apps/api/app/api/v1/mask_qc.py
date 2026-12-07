@@ -45,7 +45,7 @@ from app.services.labeling_core_read_relations import (
     lock_task_for_core_read,
     task_row,
 )
-from yoao_workspace.mask_configuration_values import (
+from app.modules.workspace.mask_configuration_values import (
     MASK_QC_RULE_CODES,
     MaskCompareBaseline,
 )

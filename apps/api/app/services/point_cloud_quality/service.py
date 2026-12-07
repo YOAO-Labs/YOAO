@@ -18,7 +18,9 @@ from app.db.models.point_cloud_quality import (
     PointCloudQualityRun,
 )
 from app.db.models.project import Project
-from yoao_workspace.point_quality_configuration_values import PointCloudQualityConfig
+from app.modules.workspace.point_quality_configuration_values import (
+    PointCloudQualityConfig,
+)
 from app.schemas.point_cloud_quality import (
     PointCloudQualityRunRequest,
 )

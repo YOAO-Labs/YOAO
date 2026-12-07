@@ -11,9 +11,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_workspace.contract import decode_membership_request
-from yoao_workspace.manager import MembershipManager
-from yoao_workspace.postgres import MembershipPostgresData
+from app.modules.workspace.contract import decode_membership_request
+from app.modules.workspace.manager import MembershipManager
+from app.modules.workspace.postgres import MembershipPostgresData
 from app.db.models.project import Project
 from app.db.models.user import User
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards

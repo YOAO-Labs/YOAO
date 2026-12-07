@@ -43,7 +43,7 @@ def test_shared_workspace_contract_cold_imports_without_workspace_runtime():
                 "assert decode_project_row and accessible_project_row and "
                 "decode_project_member_rows; "
                 "assert not any(name == 'app' or name.startswith('app.') for name in sys.modules); "
-                "assert not any(name == 'yoao_workspace' or name.startswith('yoao_workspace.') for name in sys.modules); "
+                "assert not any(name == 'app.modules.workspace' or name.startswith('app.modules.workspace.') for name in sys.modules); "
                 "assert 'fastapi' not in sys.modules; "
                 "assert 'sqlalchemy' not in sys.modules; "
                 "assert 'httpx' not in sys.modules; "

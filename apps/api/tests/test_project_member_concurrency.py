@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from yoao_workspace.contract import MembershipRecord
+from app.modules.workspace.contract import MembershipRecord
 
 from app.db.models.audit_log import AuditLog
 from app.db.models.project import Project

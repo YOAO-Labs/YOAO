@@ -118,8 +118,6 @@ dependencies = [
     { name = "yoao-media-probe", extra = ["client"] },
     { name = "yoao-sdk", extra = ["protocol"] },
     { name = "yoao-site-agent-contract" },
-    { name = "yoao-workspace", extra = ["postgres"] },
-    { name = "yoao-workspace-contract" },
 ]
 
 [package.optional-dependencies]
@@ -179,8 +177,6 @@ requires-dist = [
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
     { name = "yoao-site-agent-contract", editable = "../_shared/site_agent_contract" },
-    { name = "yoao-workspace", extras = ["postgres"], editable = "../workspace" },
-    { name = "yoao-workspace-contract", editable = "../_shared/workspace_contract" },
 ]
 provides-extras = ["test"]
 
@@ -3279,47 +3275,6 @@ provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
 name = "yoao-site-agent-contract"
 version = "0.1.0"
 source = { editable = "../_shared/site_agent_contract" }
-
-[[package]]
-name = "yoao-workspace"
-version = "0.1.0"
-source = { editable = "../workspace" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "yoao-audit-contract" },
-    { name = "yoao-owner-data" },
-    { name = "yoao-sdk" },
-    { name = "yoao-workspace-contract" },
-]
-
-[package.optional-dependencies]
-postgres = [
-    { name = "asyncpg" },
-    { name = "httpx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'postgres'", specifier = ">=0.29" },
-    { name = "asyncpg", marker = "extra == 'runtime'", specifier = ">=0.29" },
-    { name = "fastapi", marker = "extra == 'runtime'", specifier = ">=0.115" },
-    { name = "httpx", marker = "extra == 'client'", specifier = ">=0.27" },
-    { name = "httpx", marker = "extra == 'postgres'", specifier = ">=0.28" },
-    { name = "httpx", marker = "extra == 'runtime'", specifier = ">=0.28" },
-    { name = "httpx", marker = "extra == 'test'", specifier = ">=0.27" },
-    { name = "pydantic", specifier = ">=2.10" },
-    { name = "pydantic-settings", marker = "extra == 'runtime'", specifier = ">=2.6" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3" },
-    { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24" },
-    { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.30" },
-    { name = "yoao-assets-source", extras = ["client"], marker = "extra == 'runtime'", editable = "../assets-source" },
-    { name = "yoao-audit-contract", editable = "../_shared/audit_contract" },
-    { name = "yoao-identity", extras = ["postgres"], marker = "extra == 'runtime'", editable = "../identity" },
-    { name = "yoao-owner-data", editable = "../_shared/owner_data" },
-    { name = "yoao-sdk", editable = "../../packages/python-sdk" },
-    { name = "yoao-workspace-contract", editable = "../_shared/workspace_contract" },
-]
-provides-extras = ["postgres", "runtime", "client", "test"]
 
 [[package]]
 name = "yoao-workspace-contract"

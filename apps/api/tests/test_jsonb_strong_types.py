@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from app.modules.assets_catalog.spatial_values import SensorCalibration
 
-from yoao_workspace.configuration_values import (
+from app.modules.workspace.configuration_values import (
     AttributeField,
     AttributeSchema,
     ClassConfigEntry,
@@ -707,7 +707,7 @@ def test_dataset_item_metadata_empty_calibration_none():
 
 
 def test_map_retired_tool_unit_by_geometry():
-    from yoao_workspace.configuration_values import map_retired_tool_unit
+    from app.modules.workspace.configuration_values import map_retired_tool_unit
 
     for gtype in (
         "polygon",

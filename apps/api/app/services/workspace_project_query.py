@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
-from yoao_workspace.project_queries import (
+from app.modules.workspace.project_queries import (
     ProjectQueryManager,
     ProjectQueryProfilesUnavailable,
 )

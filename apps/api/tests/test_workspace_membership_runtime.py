@@ -20,9 +20,9 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_workspace.contract import MembershipUnavailable
-from yoao_workspace.manager import MembershipManager
-from yoao_workspace.postgres import MembershipPostgresData
+from app.modules.workspace.contract import MembershipUnavailable
+from app.modules.workspace.manager import MembershipManager
+from app.modules.workspace.postgres import MembershipPostgresData
 from app.config import settings
 from app.db.models.audit_log import AuditLog
 from app.db.models.project_member import ProjectMember
@@ -91,7 +91,7 @@ async def _start_workspace(test_engine, directory, control):
     }
     return await asyncio.to_thread(
         _start,
-        [str(interpreter), "-I", "-m", "yoao_workspace"],
+        [str(interpreter), "-I", "-m", "app.modules.workspace"],
         environment,
         directory,
         directory / "workspace.log",

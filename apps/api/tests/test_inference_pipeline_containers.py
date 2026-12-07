@@ -118,7 +118,7 @@ for name in (
     }
 forbidden = {
     name: importlib.util.find_spec(name) is not None
-    for name in ("app", "aap_api", "yoao_workspace", "celery", "sqlalchemy")
+    for name in ("app", "aap_api", "app.modules.workspace", "celery", "sqlalchemy")
 }
 print(json.dumps({"packages": packages, "forbidden_runtime_modules": forbidden,
                   "fastapi_transitive_dependency_retained": importlib.util.find_spec("fastapi") is not None}, sort_keys=True))

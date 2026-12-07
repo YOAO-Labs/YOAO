@@ -7,7 +7,7 @@ import pytest
 
 def test_project_schema_validates_attribute_hotkey():
     """D.1 后端守卫：attribute_schema 中 hotkey 必须 1-9 + 仅 boolean/select + 全局唯一。"""
-    from yoao_workspace.configuration_requests import ProjectUpdate
+    from app.modules.workspace.configuration_requests import ProjectUpdate
     from pydantic import ValidationError
 
     ok = ProjectUpdate.model_validate(
@@ -70,7 +70,7 @@ def test_project_schema_validates_attribute_hotkey():
 
 def test_project_iou_threshold_range():
     """A.4：iou_dedup_threshold 必须在 [0.3, 0.95]。"""
-    from yoao_workspace.configuration_requests import ProjectUpdate
+    from app.modules.workspace.configuration_requests import ProjectUpdate
     from pydantic import ValidationError
 
     assert (
@@ -90,7 +90,7 @@ def test_project_iou_threshold_range():
 
 def test_project_rendering_config_validation():
     """ProjectUpdate 接受 rendering_config，校验字段范围与 extra=forbid。"""
-    from yoao_workspace.configuration_requests import ProjectUpdate
+    from app.modules.workspace.configuration_requests import ProjectUpdate
     from pydantic import ValidationError
 
     pu = ProjectUpdate.model_validate(

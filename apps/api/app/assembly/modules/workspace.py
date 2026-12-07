@@ -11,10 +11,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="workspace",
-    owner_packages=(
-        "yoao-workspace",
-        "yoao-workspace-contract",
-    ),
+    owner_packages=("yoao-workspace-contract",),
     routers=(
         RouterMount(
             module_path="app.api.v1.projects", prefix="/projects", tags=("projects",)

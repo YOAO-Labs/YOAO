@@ -2,8 +2,8 @@
 
 from uuid import UUID
 
-from yoao_workspace.dataset_unlink import DatasetUnlinkManager
-from yoao_workspace.dataset_unlink_contract import DatasetUnlinkPreviewCommand
+from app.modules.workspace.dataset_unlink import DatasetUnlinkManager
+from app.modules.workspace.dataset_unlink_contract import DatasetUnlinkPreviewCommand
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 

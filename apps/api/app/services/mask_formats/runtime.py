@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_workspace.configuration_policy import lookup_classes_for_tool_unit
+from app.modules.workspace.configuration_policy import lookup_classes_for_tool_unit
 
 from app.services.annotations_import import import_native_json_annotations
 from app.services.assets_media_summary import AssetsTaskMediaSummaryReader

@@ -1,12 +1,14 @@
 """Read directory facts from the caller's transaction."""
 
 from fastapi import HTTPException
-from yoao_workspace.directory_queries import DirectoryQueryManager
-from yoao_workspace.directory_query_contract import (
+from app.modules.workspace.directory_queries import DirectoryQueryManager
+from app.modules.workspace.directory_query_contract import (
     DirectoryQueryUnavailable,
     directory_query_request,
 )
-from yoao_workspace.directory_query_values import materialize_directory_query_data
+from app.modules.workspace.directory_query_values import (
+    materialize_directory_query_data,
+)
 from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
 from app.services.workspace_directory_query_data import WorkspaceDirectoryQueryData
 from app.services.workspace_project_query import _ApiProfiles

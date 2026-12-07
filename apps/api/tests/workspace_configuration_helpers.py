@@ -222,7 +222,7 @@ async def provider_url(
             try:
                 owner = await asyncio.to_thread(
                     _start,
-                    [sys.executable, "-m", "yoao_workspace"],
+                    [sys.executable, "-m", "app.modules.workspace"],
                     environment,
                     directory,
                     directory / "workspace-owner.log",

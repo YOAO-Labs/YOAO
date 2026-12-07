@@ -4,7 +4,9 @@ import logging
 import math
 from typing import Any
 
-from yoao_workspace.configuration_values import TOOL_UNIT_IDS as _SCHEMA_TOOL_UNIT_IDS
+from app.modules.workspace.configuration_values import (
+    TOOL_UNIT_IDS as _SCHEMA_TOOL_UNIT_IDS,
+)
 
 logger = logging.getLogger("app.services.prediction")
 

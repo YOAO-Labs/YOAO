@@ -8,7 +8,7 @@ from yoao_inference_contract.registry_ingress import (
     make_registry_env_sync_request,
 )
 from yoao_inference_contract.registry_ingress_client import RegistryEnvSyncHttpClient
-from yoao_workspace.config import secret_source
+from app.modules.workspace.config import secret_source
 
 from app.config import settings
 from app.services.inference_limits import capability_limits_from_settings

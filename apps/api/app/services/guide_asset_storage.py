@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from botocore.exceptions import ClientError
-from yoao_workspace.guide_asset_policy import ALLOWED_GUIDE_ASSET_TYPES
+from app.modules.workspace.guide_asset_policy import ALLOWED_GUIDE_ASSET_TYPES
 
 from app.config import settings
 from app.schemas.guide_asset import GuideAssetEntry

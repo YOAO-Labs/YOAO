@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import httpx
 
-from yoao_workspace.directory_query_contract import (
+from app.modules.workspace.directory_query_contract import (
     DirectoryQueryReply,
     DirectoryQueryRequest,
 )
-from yoao_workspace.directory_query_values import decode_directory_query_reply
+from app.modules.workspace.directory_query_values import decode_directory_query_reply
 from app.core.security import create_access_token
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember

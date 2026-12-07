@@ -12,7 +12,7 @@ from uuid import UUID
 from datetime import datetime
 from typing import Literal
 
-from yoao_workspace.configuration_values import (
+from app.modules.workspace.configuration_values import (
     RETIRED_AI_INTERACTIVE as _RETIRED_AI_INTERACTIVE,
     ToolUnitId as _ToolUnitId,
     map_retired_tool_unit as _map_retired_tool_unit,

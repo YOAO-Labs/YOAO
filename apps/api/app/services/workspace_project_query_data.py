@@ -15,7 +15,7 @@ from yoao_workspace_contract.project_query_contract import (
     ProjectQueryUnavailable,
     decode_project_query_policy,
 )
-from yoao_workspace.project_query_postgres import (
+from app.modules.workspace.project_query_postgres import (
     PROJECT_QUERY_SCHEMA,
     project_query_step_arguments,
 )

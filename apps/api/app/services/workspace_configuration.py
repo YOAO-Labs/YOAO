@@ -8,8 +8,8 @@ import uuid
 from fastapi import HTTPException
 from httpx import HTTPError, InvalidURL
 
-from yoao_workspace.configuration import ConfigurationManager
-from yoao_workspace.configuration_contract import (
+from app.modules.workspace.configuration import ConfigurationManager
+from app.modules.workspace.configuration_contract import (
     ConfigurationGuideSuccess,
     ConfigurationRenameResult,
     ConfigurationRenameSuccess,

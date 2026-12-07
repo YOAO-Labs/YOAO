@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from yoao_workspace.configuration_contract import configuration_request
-from yoao_workspace.configuration import ConfigurationManager
-from yoao_workspace.configuration_postgres import ConfigurationPostgresData
+from app.modules.workspace.configuration_contract import configuration_request
+from app.modules.workspace.configuration import ConfigurationManager
+from app.modules.workspace.configuration_postgres import ConfigurationPostgresData
 from yoao_workspace_contract.project_query_values import decode_project_row
 from app.db.models.annotation import Annotation
 from app.db.models.project import Project

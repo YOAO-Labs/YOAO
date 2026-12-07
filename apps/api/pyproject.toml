@@ -14,8 +14,6 @@ dependencies = [
     "yoao-media-probe[client]",
     "yoao-filesystem-read",
     "yoao-site-agent-contract",
-    "yoao-workspace-contract",
-    "yoao-workspace[postgres]",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "websockets>=15.0",
@@ -62,7 +60,6 @@ yoao-media-probe = { path = "../media-probe", editable = true }
 yoao-filesystem-read = { path = "../_shared/filesystem_read", editable = true }
 yoao-site-agent-contract = { path = "../_shared/site_agent_contract", editable = true }
 yoao-workspace-contract = { path = "../_shared/workspace_contract", editable = true }
-yoao-workspace = { path = "../workspace", editable = true }
 
 [tool.uv]
 override-dependencies = ["shapely>=2.0", "matplotlib>=3.9,<4"]

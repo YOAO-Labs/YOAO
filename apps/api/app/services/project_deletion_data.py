@@ -2,8 +2,8 @@
 
 from uuid import UUID
 
-from yoao_workspace.project_deletion import ProjectDeletionManager
-from yoao_workspace.project_deletion_contract import (
+from app.modules.workspace.project_deletion import ProjectDeletionManager
+from app.modules.workspace.project_deletion_contract import (
     ProjectDeletionCommand,
     ProjectDeletionReceipt,
 )

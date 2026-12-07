@@ -8,8 +8,8 @@ import json
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from yoao_workspace.owner_transfer import OwnerTransferCommandFailure
-from yoao_workspace.owner_transfer_contract import (
+from app.modules.workspace.owner_transfer import OwnerTransferCommandFailure
+from app.modules.workspace.owner_transfer_contract import (
     OwnerTransferError,
     OwnerTransferUnavailable,
     decode_owner_transfer_policy,

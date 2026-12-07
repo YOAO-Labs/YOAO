@@ -13,11 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.attributes import set_committed_value
 
-from yoao_workspace.project_maintenance_contract import (
+from app.modules.workspace.project_maintenance_contract import (
     decode_import_project_reference,
     decode_point_quality_config_write,
 )
-from yoao_workspace.seed_project_contract import (
+from app.modules.workspace.seed_project_contract import (
     decode_nuscenes_seed_defaults_write,
     decode_point_cloud_seed_project_created,
 )

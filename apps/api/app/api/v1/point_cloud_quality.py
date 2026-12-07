@@ -37,7 +37,7 @@ from app.services.project_access import (
     get_workspace_project,
     resolve_project_access,
 )
-from yoao_workspace.point_quality_configuration_values import (
+from app.modules.workspace.point_quality_configuration_values import (
     POINT_CLOUD_QUALITY_RULE_CODES,
 )
 from app.schemas.point_cloud_quality import (

@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from yoao_workspace.configuration_requests import ProjectCreate, ProjectUpdate
-from yoao_workspace.configuration_values import (
+from app.modules.workspace.configuration_requests import ProjectCreate, ProjectUpdate
+from app.modules.workspace.configuration_values import (
     VideoCollaborationConfig,
     VideoSamplingConfig,
 )

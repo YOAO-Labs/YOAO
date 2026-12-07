@@ -171,7 +171,7 @@ async def import_native_json_annotations(
         project.tool_bindings or {} if project else {}
     )
 
-    from yoao_workspace.configuration_policy import lookup_classes_for_tool_unit
+    from app.modules.workspace.configuration_policy import lookup_classes_for_tool_unit
 
     for block in envelope.tasks:
         match_dict = block.task_match.model_dump(exclude_none=True)
