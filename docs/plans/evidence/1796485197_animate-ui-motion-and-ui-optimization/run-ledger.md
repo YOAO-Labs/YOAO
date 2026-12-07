@@ -156,3 +156,57 @@
 - `/datasets`：连续 5 次点击日夜按钮后 `data-theme-switching` 与 `data-theme-transition` 残留均为 `false`。
 - 减动效（`prefers-reduced-motion: reduce`）：`startViewTransition` 调用次数 `0`，走单帧抑制瞬切，图标动画收敛为 `sc-theme-icon-reduce`（120ms 纯淡入），焦点保留。
 - 2D 工作台（`/projects/c738b92f-f6f9-4255-a201-ebfeede63abe/annotate`，`[data-density="workbench"]`）：深->浅与浅->深往返切换期间 `startViewTransition` 调用次数恒为 `0`，单帧瞬切无闪烁，焦点停留在按钮上且已还原初始主题，控制台报错 `0`。
+
+---
+
+## 2026-12-07 PR-5 验收汇总（分支 `dev`，提交 `8b88c6cd0`，`More 物理细腻档`）
+
+### 变更范围（依赖/构建/lint 5 文件 + 前端源码 14 文件 + 测试/配置 4 文件）
+
+- 依赖、分包与约束：`apps/web/package.json`、`pnpm-lock.yaml`（`+5` 包：`@animate-ui/react@2.4.6`、`motion@14.14.0`、`framer-motion`、`motion-dom`、`motion-utils`；零 `radix-ui`/`@base-ui/react`/`react-aria-components`）、`apps/web/vite.config.ts`、`apps/web/.size-limit.json`、`apps/web/eslint.config.js`
+- CSS 令牌同源与样式：`apps/web/src/styles/shadcn.css`（`css-timing.mjs` 精确 `linear()` 曲线回填）、`apps/web/src/styles/motion-controls.css`（`.sc-sidebar-shell` 与 `.sc-copy-icon-glyph`）
+- 隔离懒加载 Motion 层与动态图标：`apps/web/src/components/motion/{MotionRuntimeContext.tsx,AppMotionProvider.tsx}`、`apps/web/src/components/animate-ui/icons/{icon.tsx,bell.tsx,refresh-cw.tsx,check.tsx}`、`apps/web/src/components/shell/AppShell.tsx`
+- 4 组微交互组件：`apps/web/src/components/ui/{CopyButton.tsx,CopyValueButton.tsx,SelectionBar.tsx}`、`apps/web/src/components/shell/{Sidebar.tsx,TopBar.tsx,NotificationsPopover.tsx}`
+- 单元测试与测试底座：`apps/web/vitest.setup.ts`（`IntersectionObserver` jsdom stub）、`apps/web/src/components/ui/{CopyValueButton.test.tsx,SelectionBar.test.tsx}`、`apps/web/src/components/shell/Sidebar.test.tsx`
+
+### 关键架构决策
+
+- 首次构建发现直接导入 `@animate-ui/react/icons` 会间接拉入 `motion` 全量 `domMax`（含 `Drag`、`LayoutGroup`、`projection`），使 `vendor-motion` 达到 `162.74 KiB`（超出 `160 KB` 预算）且在 `prefers-reduced-motion: reduce` 下 `CheckIcon` 会停留在 `pathLength: 0, opacity: 0` 不可见状态。
+- 改为在 `AppMotionProvider.tsx` 挂载 `<LazyMotion features={domAnimation} strict>` 并新增本地轻量基础层 `components/animate-ui/icons/icon.tsx`（基于 `m` 与 `@animate-ui/react/utils/motion`），使 `vendor-motion` 降至 `99.23 KiB`（`36.66 kB` gzip，节省 `63.5 KiB`），并保证减动效下受控 `CheckIcon` 立即呈现终态。
+
+### 静态、审计与体积测量
+
+| 检查项                                                         | PR-4 基线                       | PR-5 实测结果                                            | 结论            |
+| -------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------- | --------------- |
+| `pnpm --filter web typecheck`                                  | 退出码 0                        | 退出码 0                                                 | 通过            |
+| `pnpm --filter web lint`（含 `check-tw-tokens`、4 项结构检查） | 退出码 0                        | 退出码 0（0 errors，触及文件 0 warnings）                | 通过            |
+| `pnpm lint:comments`                                           | 0 新增                          | 0 新增                                                   | 通过            |
+| ESLint 禁止导入 `@animate-ui/react/primitives/radix-ui/dialog` | —                               | 退出码 1，报 `no-restricted-imports` 错误                | 通过            |
+| `@animate-ui/cli audit`（PR-5 触及 14 文件）                   | —                               | 4/4 动效文件含减动效路径，0 项 A 类缺陷                  | 通过            |
+| `prettier --check` + `git diff --check`                        | 退出码 0                        | 退出码 0                                                 | 通过            |
+| `vendor-motion`（`dist/assets/vendor-motion-*.js`）            | —                               | `99.23 KiB`（`101.61 kB` / `36.66 kB` gzip <= `160 KB`） | 通过            |
+| 主入口 JS（`dist/assets/index-*.js`）                          | `397.37 kB`（`128.67 kB` gzip） | `398.29 kB`（`128.95 kB` gzip）                          | `+0.28 kB` gzip |
+| 主入口 CSS（`dist/assets/index-*.css`）                        | `222.63 kB`（`36.61 kB` gzip）  | `224.70 kB`（`37.30 kB` gzip）                           | `+0.69 kB` gzip |
+| `pnpm --filter web size`（5 项预算）                           | 4 项全部 OK                     | 5 项全部 OK（`vendor-motion` 留余 `60.8 KB`）            | 通过            |
+
+### 单元测试（Vitest）
+
+- `src/components/ui/CopyValueButton.test.tsx`（8/8 通过）：含新增 `<AppMotionProvider>` 下点击复制保留焦点、常驻 `role="status"` 播报「已复制 ID」与 2000ms 自动清空复原用例。
+- `src/components/ui/CopyableError.test.tsx`（5/5 通过）。
+- `src/components/ui/SelectionBar.test.tsx`（8/8 通过）：含新增 `<AppMotionProvider>` 下 `count: 2 -> 0` 退场期间挂 `inert` / `data-exiting` 以及中途重选 `count: 1` 即刻解除 `inert` 恢复交互用例。
+- `src/components/shell/Sidebar.test.tsx`（28/28 通过）：含新增 `<AppMotionProvider>` 下指针拖拽切换 `data-dragging="true"` 与收起后子面板挂 `inert` 用例。
+- `src/components/shell/NotificationsPopover.test.tsx`（9/9 通过）。
+- `src/components/shell/TopBar.test.tsx`：3 条路由导航用例仍为本机 Node v26 `undici` `AbortSignal` 与 `jsdom@25` 既有环境冲突，与 PR-5 无关。
+
+### 冷路由网络审计与真实浏览器验证
+
+- **生产构建冷路由零加载审计**（`agent-browser` 会话 `pr5-cold-audit`，临时 `vite preview` 端口 `4173`，验收后已关闭服务与会话）：
+  - 冷访问 `/login`：仅加载 `index-BddeykvP.js` 与 `vendor-react-DiY5XEFm.js`，`motionMatches: []`（`0` 请求），控制台报错 `0`。
+  - 登录后访问 `/overview`：按需懒加载 `vendor-motion-B5U3_d2L.js`，控制台报错 `0`。
+  - 清空请求日志后冷导航 `/projects/c738b92f-f6f9-4255-a201-ebfeede63abe/annotate`（`data-density="workbench"`，97 个 JS 模块）：`motionMatches: []` 且 `network requests --filter vendor-motion` 为 `0` 请求，控制台报错 `0`。
+- **交互实机验证**（`agent-browser` 会话 `pr5-live-verify` 与 `pr5-sidebar-reduce`，服务 `http://localhost:3000`）：
+  - `/overview` `CopyValueButton`：真实点击后 `data-copied="true"`、按钮保持聚焦、`role="status"` 播报「已复制 ID」、描边画勾 `pathLength="1"` / `stroke-width="1.6"`；2 秒后自动恢复复制图标且焦点不丢、状态清空。
+  - `/dashboard` `Sidebar`：收起触发 `0.28s width` 平滑过渡（`80ms` 采得 `264.828px`、子面板 `inert: true`），完全收起 `56px` 后可平滑展开回 `284px`；指针拖拽分隔条期间 `data-dragging="true"`、`transitionDuration: "0s"` 立即跟手到 `308px`，松手恢复 `0.28s`。
+  - `/dashboard` `Bell` 与 `RefreshCw` 悬停：真实鼠标悬停按钮后，通知铃铛本体旋转且铃舌跟动（`translateX(-5.45px)`），刷新图标执行弹簧 `360°` 旋转；`stroke-width="1.6"` 与周边 Lucide 图标一致。
+  - `/projects/.../data-manager` `SelectionBar`：勾选后弹出，取消勾选 `40ms` 时处于退场（`inert: true`、`data-exiting`、`opacity: 0.20`、`translateY(11.2px)`），`260ms` 后干净卸载；在退场 `40ms` 中途再次勾选立即打断退场并清除 `inert` 与 `data-exiting`。
+  - 减动效（`prefers-reduced-motion: reduce`）：`Bell`/`RefreshCw` 悬停 `transform: none`；`CopyValueButton` 点击后 `Check` 图标立即满不透明度显示（`opacity: 1, pathLength: 1`）；`SelectionBar` 仅淡入淡出无位移（`transform: none`）且退场保持 `inert`；修复 `.sc-sidebar-shell` 减动效 CSS 选择器特异性后，侧边栏确认 `transitionProperty: "none"`、`transitionDuration: "0s"`。控制台报错均为 `0`。

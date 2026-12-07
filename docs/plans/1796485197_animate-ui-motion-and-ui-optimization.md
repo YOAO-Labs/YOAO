@@ -1,6 +1,6 @@
 # 使用 Animate UI 规范优化 Web 动效与 UI 规划
 
-状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）、PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）与 PR-4（`3ee022c84`，**Origin Bloom 原点光圈** 方案）均已完成本地实现、真实浏览器验收并提交至本地 `dev`；PR-5 至 PR-6 仍待进一步探讨。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）、PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）、PR-4（`3ee022c84`，**Origin Bloom 原点光圈** 方案）与 PR-5（`8b88c6cd0`，**More 物理细腻档** 方案）均已完成本地实现、真实浏览器验收并提交至 `dev`；PR-6 待进一步实施。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
 
 ## 变更概览与架构判定
 
@@ -44,9 +44,8 @@
    - 操作者已确认选择 **Springy 弹性生动**（通过 `/variant` 实机对比 `Crisp` / `Fluid` / `Springy` 三套变体选定）：Popover 与 Tooltip 采用 Animate UI `spring.pop` 物理弹簧 `linear()`（~3.7% 过冲，原点缩放），Dialog 与 AlertDialog 采用 3D 俯仰入场（`perspective(500px) rotateX(-16deg) scale(0.84)` + `blur(4px)`，弹簧落位，200ms `ease.away` 加速退场，`@property` 遮罩色值与模糊联动），Menu / Select / CommandPalette 遵循频次门控保持阻尼过渡无 3D 俯仰，Sheet 使用 `SheetPhysics`（`response: 0.38, dampingRatio: 0.84, momentumDampingRatio: 0.78`）。
 2. **主题切换动效（影响 PR-4，已确认）**：
    - 操作者经 `/variant` 实机对比 `Instant Snap` / `Curtain Wipe` / `Origin Bloom` 三套变体后选定 **Origin Bloom 原点光圈扩散**：管理端从触发按钮中心通过 View Transition `clip-path: circle(...)`（`520ms ease.inOut`、`types: ['theme']`）扩散切换，并配 `390ms spring.pop` ±90° 日夜旋转模糊图标；工作台密度与减动效模式强制降级为单帧过渡抑制无拖影瞬切。
-3. **第二层微交互强度（影响 PR-5、PR-6）**：
-   - 选项 A（推荐）：**Subtle**（默认克制档，仅在复制反馈、批量操作栏退场、通知铃铛、概览 KPI 与向导切步使用轻量动效）。
-   - 选项 B：**More**（在 Subtle 基础上增强向导与状态切换的位移与模糊幅度）。
+3. **第二层微交互强度（影响 PR-5、PR-6，已确认）**：
+   - 操作者经 `/variant` 实机对比 `Subtle 极简克制档` / `More 物理细腻档` / `Expressive 表现力强档` 三套变体后选定 **More 物理细腻档**：复制确认采用 `260ms` 描边画勾与 `spring.pop` 原地模糊缩放切换，批量选择栏采用 `14px + scale(0.96) + blur(2px) + spring.pop` 弹入与 `150ms popOut` 退场（退场挂 `inert` 且中途重选可打断），侧边栏采用 `280ms ease.inOut` 宽度收放加 `140ms blur(2px)` 面板淡入淡出（拖拽期间瞬时禁用过渡），通知铃铛采用本体摇摆加铃舌跟动，刷新按钮采用 `360°` 弹簧旋转。
 
 ### 明确不做的范围（Non-goals）
 
@@ -93,7 +92,7 @@ flowchart LR
 - `PR-2`：`apps/web/src/styles/motion-overlays.css`（由 `shadcn.css` 引入）、`apps/web/src/components/shadcn/ui/{dialog.tsx,alert-dialog.tsx,dialog-surface.ts,popover.tsx,tooltip.tsx,select.tsx,dropdown-menu.tsx,sheet.tsx}`、`apps/web/src/components/ui/{Modal.tsx,Tooltip.tsx,TooltipPanel.tsx,DropdownMenu.tsx,OpenMenuSurface.tsx,DropdownFormPanel.tsx}`、`apps/web/src/components/shell/{ShellPopover.tsx,SidebarDrawer.tsx}`、`apps/web/src/components/CommandPalette.tsx` 及对应 `.test.tsx`。
 - `PR-3`：`apps/web/src/components/shadcn/ui/{tabs.tsx,toggle-group.tsx,switch.tsx,switch-appearance.ts,checkbox.tsx,progress.tsx}`、`apps/web/src/components/layout/PageTabs.tsx`、`apps/web/src/components/ui/ProgressBar.tsx`、`apps/web/src/components/shell/JobsBell.tsx`、`apps/web/src/pages/Workbench/shell/selectionCard/ConfidenceBar.tsx`、`apps/web/src/pages/Projects/TrainingDatasetCharts.tsx` 及对应 `.test.tsx`（若需新增指标器样式规则，放到独立导入的 `apps/web/src/styles/motion-controls.css` 并由 `shadcn.css` 引入，避免与 PR-4 冲突）。
 - `PR-4`：`apps/web/src/hooks/useTheme.ts`、`apps/web/src/styles/theme-transition.css`（由 `shadcn.css` 引入）、`apps/web/src/components/shell/TopBar.tsx`（仅主题按钮区）、`apps/web/src/pages/Workbench/shell/Topbar.tsx`（仅主题按钮区）及对应测试。
-- `PR-5`：`apps/web/package.json`、`pnpm-lock.yaml`、`apps/web/vite.config.ts`、`apps/web/.size-limit.json`、`apps/web/eslint.config.*`、`apps/web/src/styles/shadcn.css`（同步 `css-timing.mjs` 生成曲线）、`apps/web/src/components/shell/{AppShell.tsx,Sidebar.tsx,TopBar.tsx,NotificationsPopover.tsx}`、`apps/web/src/components/ui/{CopyButton.tsx,CopyValueButton.tsx,SelectionBar.tsx}`、`apps/web/src/components/animate-ui/icons/*` 及对应测试。
+- `PR-5`：`apps/web/package.json`、`pnpm-lock.yaml`、`apps/web/vite.config.ts`、`apps/web/.size-limit.json`、`apps/web/eslint.config.js`、`apps/web/vitest.setup.ts`、`apps/web/src/styles/{shadcn.css,motion-controls.css}`、`apps/web/src/components/motion/{MotionRuntimeContext.tsx,AppMotionProvider.tsx}`、`apps/web/src/components/shell/{AppShell.tsx,Sidebar.tsx,TopBar.tsx,NotificationsPopover.tsx}`、`apps/web/src/components/ui/{CopyButton.tsx,CopyValueButton.tsx,SelectionBar.tsx}`、`apps/web/src/components/animate-ui/icons/{icon.tsx,bell.tsx,refresh-cw.tsx,check.tsx}` 及对应测试。
 - `PR-6`：`apps/web/src/components/ui/StatCard.tsx`、`apps/web/src/components/shadcn/ui/empty.tsx`、`apps/web/src/components/projects/CreateProjectWizard*`、`apps/web/src/components/datasets/ImportDatasetWizard*`、`CHANGELOG.md` 与对应 `YOAO-Labs/YOAO-Docs` 文档。
 
 ---
@@ -196,31 +195,30 @@ flowchart LR
 
 ### PR-5：引入隔离懒加载 Motion 层与高频状态微交互
 
-- [ ] **依赖**：依赖 `PR-2`、`PR-3` 合入（避免共享样式与 shell 组件冲突）。
-- [ ] **允许编辑文件**：见上方文件独占边界 `PR-5` 列表。
-- [ ] **单一核心变更**：
-  1. 在 `apps/web/package.json` 安装 `"@animate-ui/react": "^2.4.6"` 与 `"motion": "^14.0.0"`，校验 `pnpm-lock.yaml` 不引入任何 `radix-ui`、`@base-ui/react`、`react-aria-components` 直接依赖。
-  2. 在 `apps/web/vite.config.ts` 新增 `vendor-motion` 手动分包，在 `apps/web/.size-limit.json` 新增 `vendor-motion` 体积预算条目；在 ESLint 中禁止 `apps/web/src` 导入 `@animate-ui/react/primitives/radix-ui`、`base-ui`、`react-aria` 路径。
-  3. 用 `.agents/skills/animate-ui/scripts/css-timing.mjs` 从已安装的 `@animate-ui/react` 导出 `spring.press`、`spring.pop`、`spring.selection`、`spring.thumb` 的精确 `linear()` 曲线回填 `shadcn.css`，实现 CSS 第一层与 Motion 第二层令牌严格同源。
-  4. 在懒加载的 `apps/web/src/components/shell/AppShell.tsx` 根部挂载 `<AnimateUIProvider>` 与 `<ReducedMotionConfig>`（绝不放入 `main.tsx`、`App.tsx` 或 `FullScreenWorkbench`）。
+- [x] **依赖**：依赖 `PR-2`、`PR-3` 合入（避免共享样式与 shell 组件冲突）。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-5` 列表。
+- [x] **单一核心变更（操作者选定 `More 物理细腻档`）**：
+  1. 在 `apps/web/package.json` 安装 `"@animate-ui/react": "^2.4.6"` 与 `"motion": "^14.0.0"`（实装 `14.14.0`），校验 `pnpm-lock.yaml` 仅新增 5 个 Motion 相关包，零直接引入 `radix-ui`、`@base-ui/react`、`react-aria-components`。
+  2. 在 `apps/web/vite.config.ts` 新增 `vendor-motion` 手动分包，在 `apps/web/.size-limit.json` 新增 `vendor-motion` `160 KB` 必选预算；在 `apps/web/eslint.config.js` 禁止导入 `@animate-ui/react/primitives/{radix-ui,base-ui,react-aria}` 及其子路径。
+  3. 用 `.agents/skills/animate-ui/scripts/css-timing.mjs` 从已安装的 `@animate-ui/react` 导出 `spring.press`、`spring.pop`、`spring.selection`、`spring.thumb` 的精确 `linear()` 曲线回填 `shadcn.css`（同步新增 `--sc-duration-collapse: 280ms` 与 `--sc-duration-collapse-label: 140ms`），实现 CSS 第一层与 Motion 第二层令牌严格同源。
+  4. 新增零 Motion 依赖的 `MotionRuntimeContext.tsx` 桥接层与 `AppMotionProvider.tsx`，仅在懒加载的 `AppShell.tsx` 根部挂载 `<AnimateUIProvider>` + `<LazyMotion features={domAnimation} strict>` + `<ReducedMotionConfig>`（绝不放入 `main.tsx`、`App.tsx` 或 `FullScreenWorkbench`），使管理端享受 `domAnimation` 轻量物理动效同时保证冷启动工作台与登录页零加载 `vendor-motion`（`vendor-motion` 实测仅 `99.2 KB` / `36.66 kB` gzip）。
   5. 升级 4 组高收益状态微交互：
-     - `CopyButton.tsx` 与 `CopyValueButton.tsx`：原地 `copy` -> `check` 模糊缩放切换（`scale.icon`、`blur.icon`、`transition.swap`，`AnimatePresence mode="popLayout" initial={false}`），新增常驻 `role="status"` 区域同步播报复制结果，保持按钮本身不被重新挂载以免丢焦点（A17）；保留既有提示语义且不在工作台冷路径引入静态 Motion 导入。
-     - `SelectionBar.tsx`：移除 `if (count <= 0) return null` 硬卸载，改用 `AnimatePresence` + `ReducedMotionConfig` 让批量选择栏具备完整的入场与快速退场动画，退场时挂 `inert` 防误聚焦（A17）。
-     - `Sidebar.tsx`：桌面端展开/收起宽度采用 `transition.collapse`（`280ms ease.inOut`）与文字标签 `transition.collapseLabel` 模糊淡入淡出，拖拽调宽期间即时禁用过渡保证跟手。
-     - 在 `apps/web/src/components/animate-ui/icons/` 引入 3 个精选动态 Lucide 图标（`Bell` 用于 `NotificationsPopover`、`RefreshCw` 用于 `TopBar` 刷新按钮、`Check` 用于复制完成态），统一 `strokeWidth={1.6}` 匹配 `Icon.tsx` 视觉重量，使用 `<AnimateIcon animateOnHover asChild>` 绑定整颗按钮。
-- [ ] **可见结果**：复制操作在点击处立即给到 `copy -> check` 视觉确认；全选/取消选择时底部批量栏平滑出现与退场；侧边栏收放连贯不闪跳；通知铃铛与刷新图标带有克制的物理微反馈；`/login` 与冷启动工作台零加载 `vendor-motion`。
-- [ ] **验证（Unit / Static）**：
-  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens` 通过。
-  - [ ] 跑通 `CopyValueButton.test.tsx`、`CopyableError.test.tsx`、`SelectionBar.test.tsx`、`Sidebar.test.tsx`、`TopBar.test.tsx`、`NotificationsPopover.test.tsx`；补测复制后按钮焦点保留、SelectionBar 退场 `inert` 与重选可中断性。
-  - [ ] 静态校验 ESLint 规则：尝试导入 `@animate-ui/react/primitives/radix-ui/dialog` 时报 lint 错误。
-- [ ] **验证（Live 真实浏览器）**：
-  - [ ] 在独立 worktree 用 `agent-browser` 验收：点击复制 ID/哈希（确认图标切换、焦点不丢、2 秒复原）、在列表页勾选与取消勾选（确认 `SelectionBar` 退场完整、快速勾选/取消可中断）、点击 TopBar 侧栏收放与拖拽调宽、悬停通知铃铛与刷新按钮。
-  - [ ] 在 `reducedMotion: "reduce"` 下重跑上述流程，确认无位移、无图标摆动、状态切换仍清晰可读。
-  - [ ] 在无缓存浏览器网络面板分别访问 `/login` 与 `/projects/:id/annotate`，确认 `vendor-motion-*.js` 请求数为 **0**。
-- [ ] **验证（Perf / Bundle）**：
-  - [ ] 对比 trunk 基线与 `pnpm --filter web build && pnpm --filter web size`。
-  - [ ] 失败阈值：`/login` 或冷工作台加载任意 `vendor-motion` 模块（> 0 bytes 即失败）；`vendor-motion` chunk 超过 160 KB 未压缩（约 50 KB gzip）；`index-*.js` 超过 `.size-limit.json` 730 KB 预算或相对 PR-4 增幅 > 5 KB gzip。
-- [ ] **操作者 UI 复审**：合并前由操作者复核 `CopyButton`、`SelectionBar`、`Sidebar` 收放与动态图标质感。
+     - `CopyButton.tsx` 与 `CopyValueButton.tsx`：原地 `copy -> check` 模糊缩放切换（`AnimatePresence mode="popLayout" initial={false}`、`260ms` 描边画勾 + `spring.pop`，冷工作台自动走 CSS 回退），常驻 `role="status"` 区域播报并在 2 秒后同步复原（保证连续复制可重复播报），保持按钮挂载不丢焦点（A17）。
+     - `SelectionBar.tsx`：在 `AppMotionProvider` 下使用 `AnimatePresence` + `useIsPresent` 呈现 `14px + scale(0.96) + blur(2px) + spring.pop` 入场与 `150ms popOut` 退场，退场时挂 `inert` 与 `pointer-events-none` 防误聚焦和误点击，中途重选可无缝打断恢复。
+     - `Sidebar.tsx`：桌面端展开/收起采用 `280ms ease.inOut` 宽度过渡（`motion-controls.css` `.sc-sidebar-shell`）与 `140ms blur(2px)` 面板淡入淡出（收起挂 `inert`），拖拽调宽期间置 `data-dragging="true"` 即时禁用过渡，`prefers-reduced-motion: reduce` 下以 `:where(...)` 低优先级规则确保立即切换无过渡。
+     - 在 `apps/web/src/components/animate-ui/icons/` 引入基于 `LazyMotion`/`m` 与 `@animate-ui/react/utils/motion` 的基础层 `icon.tsx` 及 3 个精选动态 Lucide 图标（`Bell` 用于 `NotificationsPopover`、`RefreshCw` 用于 `TopBar` 刷新按钮且加载中自动暂停悬停旋动、`Check` 用于复制完成态并在减动效下立即以终态显示），统一 `strokeWidth={1.6}` 匹配 `Icon.tsx` 视觉重量。
+- [x] **可见结果**：复制操作在点击处立即给到 `copy -> check` 描边画勾确认并保留焦点；全选/取消选择时底部批量栏平滑弹入与退场；侧边栏收放连贯且拖拽跟手；通知铃铛与刷新图标带有克制的物理微反馈；`/login` 与冷启动工作台零加载 `vendor-motion`。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm lint:comments`、`prettier --check`、`git diff --check` 全部通过；`@animate-ui/cli audit` 扫描 PR-5 触及 14 文件，4/4 动效文件具备减动效路径且 0 A 类缺陷。
+  - [x] `CopyValueButton.test.tsx`（8/8）、`CopyableError.test.tsx`（5/5）、`SelectionBar.test.tsx`（8/8）、`Sidebar.test.tsx`（28/28）、`NotificationsPopover.test.tsx`（9/9）共 58 用例全部通过（含新增 `AppMotionProvider` 下复制焦点保留与 2 秒复原、`SelectionBar` 退场 `inert` 与中途重选打断、`Sidebar` 拖拽 `data-dragging` 与收起 `inert` 用例）；`TopBar.test.tsx` 既有 3 条路由导航用例仍为本机 Node v26 `undici` `AbortSignal` 与 `jsdom@25` 环境冲突（与 PR-5 无关）。
+  - [x] 静态校验 ESLint 规则：向 `eslint --stdin` 输入 `@animate-ui/react/primitives/radix-ui/dialog` 导入直接报 `no-restricted-imports` 错误（退出码 1）。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在 `agent-browser` 会话 `pr5-live-verify` 与 `pr5-sidebar-reduce` 实测 `/overview`（`CopyValueButton` 真实点击 `copy -> check` 描边画勾、焦点保持、`role="status"` 播报「已复制 ID」与 2 秒复原；`Bell` 与 `RefreshCw` 悬停触发真实 SVG 旋转与铃舌跟动）、`/dashboard`（侧边栏 `280ms` 宽度过渡、收起面板 `inert`、拖拽 `data-dragging="true"` 瞬间归零 `0s`）与 `/projects/.../data-manager`（`SelectionBar` 退场 `inert` + `data-exiting` 及 `40ms` 中途重选无缝打断恢复），控制台报错 `0`。
+  - [x] 在 `prefers-reduced-motion: reduce` 下重跑全部 4 组交互，确认 `Bell`/`RefreshCw` `transform: none`、`Check` 图标立即满不透明度显示、侧边栏 `transitionProperty: none`（`0s`）、`SelectionBar` 仅淡入淡出无位移（`transform: none`）且退场保持 `inert`。
+  - [x] 在生产构建临时 `vite preview`（`pr5-cold-audit`）分别冷访问 `/login` 与 `/projects/c738b92f-f6f9-4255-a201-ebfeede63abe/annotate`，确认 `performance.getEntriesByType("resource")` 与网络请求面板中 `vendor-motion-*.js` 请求数均为 **0**；进入 `/overview` 时按需懒加载 `vendor-motion-B5U3_d2L.js`。
+- [x] **验证（Perf / Bundle）**：
+  - [x] 对比 PR-4 生产构建与 `pnpm --filter web size`：`vendor-motion-B5U3_d2L.js` 为 `99.23 KiB`（`101.61 kB` / `36.66 kB` gzip，远低于 `160 KB` 未压缩预算），主包 JS `397.37 kB -> 398.29 kB`（`128.67 -> 128.95 kB` gzip，增量 `+0.28 kB` gzip，远低于 `<= 5 KB` 阈值），主包 CSS `222.63 -> 224.70 kB`（`+0.37 kB` gzip），全部 5 项体积预算通过。
+- [x] **操作者 UI 复审**：操作者经 `/variant` 选定 `More 物理细腻档` 并确认提交（`8b88c6cd0`）。
 
 ---
 
