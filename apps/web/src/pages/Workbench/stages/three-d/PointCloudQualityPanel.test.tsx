@@ -175,7 +175,7 @@ describe("PointCloudQualityPanel", () => {
     expect(runQueryMock).toHaveBeenLastCalledWith("project-1", null);
   });
 
-  it("sends severity and rule filters to the scoped issue query", () => {
+  it("sends severity and rule filters to the scoped issue query", async () => {
     render(
       <PointCloudQualityPanel
         projectId="project-1"
@@ -187,12 +187,11 @@ describe("PointCloudQualityPanel", () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "质量问题严重级别" }), {
-      target: { value: "blocker" },
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "质量问题规则" }), {
-      target: { value: "ground_clearance" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /^质量问题严重级别：/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "阻断" }));
+    fireEvent.click(screen.getByRole("button", { name: /^质量问题规则：/ }));
+    expect(await screen.findByRole("option", { name: "投影残差" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "穿地或悬浮" }));
     expect(issuesMock).toHaveBeenLastCalledWith({
       projectId: "project-1",
       sceneId: "scene-1",
@@ -200,7 +199,6 @@ describe("PointCloudQualityPanel", () => {
       severity: "blocker",
       code: "ground_clearance",
     });
-    expect(screen.getByRole("option", { name: "投影残差" })).toBeInTheDocument();
   });
 
   it("records an explicit false-positive verdict and creates a point-cloud discussion anchor", () => {

@@ -3,7 +3,13 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { trainingRunsApi } from "@/api/trainingRuns";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { SearchInput } from "@/components/ui/SearchInput";
 
 const statusLabels = {
   editable: "支持编辑",
@@ -11,8 +17,12 @@ const statusLabels = {
   inapplicable: "不适用于检测",
   unqualified: "尚未验证",
 };
-const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
+const statusOptions: FilterComboboxOption[] = Object.entries(statusLabels).map(
+  ([value, label]) => ({
+    value,
+    label,
+  }),
+);
 const showValue = (value: unknown) => (value === null ? "未设置" : JSON.stringify(value));
 
 export function TrainingParameterInventory({
@@ -27,6 +37,7 @@ export function TrainingParameterInventory({
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [status, setStatus] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
   const schema = useQuery({
     queryKey: ["training-parameter-schema", projectId, framework, baseModel],
     queryFn: () => trainingRunsApi.parameterSchema(projectId, framework, baseModel),
@@ -63,41 +74,82 @@ export function TrainingParameterInventory({
         {definition.fields.length} 项参数（含平台选项）。
         平台管理、不适用和未验证的参数不能通过自定义配置覆盖。
       </p>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <input
-          aria-label="搜索参数"
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchInput
+          ariaLabel="搜索参数"
           placeholder="名称、原生键或别名"
-          className={inputClass}
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={setSearch}
+          width={240}
         />
-        <select
-          aria-label="参数分组"
-          className={inputClass}
-          value={group}
-          onChange={(event) => setGroup(event.target.value)}
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={<FilterTrigger count={Number(Boolean(group)) + Number(Boolean(status))} />}
+          title="筛选参数"
+          className="w-80"
+          footer={
+            group || status ? (
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setGroup("");
+                    setStatus("");
+                  }}
+                >
+                  清除筛选
+                </Button>
+              </div>
+            ) : undefined
+          }
         >
-          <option value="">全部分组</option>
-          {Object.entries(definition.groups).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="参数支持状态"
-          className={inputClass}
-          value={status}
-          onChange={(event) => setStatus(event.target.value)}
-        >
-          <option value="">全部状态</option>
-          {Object.entries(statusLabels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
+          <div className="space-y-3">
+            <FilterCombobox
+              label="参数分组"
+              placeholder="全部分组"
+              options={Object.entries(definition.groups).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+              value={group || null}
+              emptyValue=""
+              onValueChange={(next) => setGroup(next ?? "")}
+              className="w-full"
+            />
+            <FilterCombobox
+              label="参数支持状态"
+              placeholder="全部状态"
+              options={statusOptions}
+              value={status || null}
+              emptyValue=""
+              onValueChange={(next) => setStatus(next ?? "")}
+              className="w-full"
+            />
+          </div>
+        </FilterPanel>
       </div>
+      {(group || status) && (
+        <div className="flex flex-wrap gap-1.5">
+          {group && (
+            <ActiveFilterChip
+              label="分组"
+              value={definition.groups[group] ?? group}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => setGroup("")}
+            />
+          )}
+          {status && (
+            <ActiveFilterChip
+              label="状态"
+              value={statusLabels[status as keyof typeof statusLabels] ?? status}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => setStatus("")}
+            />
+          )}
+        </div>
+      )}
       <p role="status" className="text-xs text-muted-foreground">
         显示 {fields.length} / {definition.fields.length} 项
       </p>

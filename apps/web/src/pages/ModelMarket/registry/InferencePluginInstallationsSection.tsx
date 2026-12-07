@@ -13,7 +13,12 @@ import {
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
 import { usePermissions } from "@/hooks/usePermissions";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { SearchInput } from "@/components/ui/SearchInput";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,7 +29,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/shadcn/ui/alert-dialog";
-import { Input } from "@/components/shadcn/ui/input";
 import {
   Table,
   TableBody,
@@ -379,84 +383,105 @@ export function InferencePluginInstallationsSection({
     [confirmAction, installations],
   );
 
+  const [filterOpen, setFilterOpen] = useState(false);
+  const statusOptions: FilterComboboxOption[] = [
+    { value: "all", label: "全部状态" },
+    { value: "active", label: "已启用" },
+    { value: "disabled", label: "已停用" },
+    { value: "prepared", label: "已预留" },
+    { value: "retired", label: "已退役" },
+  ];
   const hasFilters =
     searchQuery.trim().length > 0 || modeFilter !== "all" || statusFilter !== "all";
+  const clearAllFilters = () => {
+    setSearchQuery("");
+    setModeFilter("all");
+    setStatusFilter("all");
+  };
 
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative">
-        <Icon
-          name="search"
-          size={12}
-          className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          aria-label="搜索插件"
-          placeholder="搜索名称 / 插件 ID / 版本"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
-        />
-      </div>
-      <FilterGroup label="运行模式" hideLabel compact>
-        <FilterSelect
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedControl
           aria-label="按运行模式筛选插件"
           value={modeFilter}
-          onChange={(e) => setModeFilter(e.target.value as ExecutionModeFilter)}
-          className="h-8 text-xs"
+          onValueChange={(value) => setModeFilter((value ?? "all") as ExecutionModeFilter)}
         >
-          <option value="all">全部模式</option>
-          <option value="direct">直连</option>
-          <option value="container">容器</option>
-        </FilterSelect>
-      </FilterGroup>
-      <FilterGroup label="状态" hideLabel compact>
-        <FilterSelect
-          aria-label="按状态筛选插件"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          className="h-8 text-xs"
-        >
-          <option value="all">全部状态</option>
-          <option value="active">已启用</option>
-          <option value="disabled">已停用</option>
-          <option value="prepared">已预留</option>
-          <option value="retired">已退役</option>
-        </FilterSelect>
-      </FilterGroup>
-      {hasFilters && (
-        <button
-          type="button"
-          onClick={() => {
-            setSearchQuery("");
-            setModeFilter("all");
-            setStatusFilter("all");
-          }}
-          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-        >
-          清除条件
-        </button>
-      )}
-      <div className="ml-auto flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => listQ.refetch()}
-          disabled={listQ.isFetching}
-          title="刷新推理插件安装列表"
-        >
-          <Icon
-            name={listQ.isFetching ? "loader2" : "refresh"}
-            size={11}
-            className={listQ.isFetching ? "spin" : undefined}
+          <SegmentedControlItem value="all">全部模式</SegmentedControlItem>
+          <SegmentedControlItem value="direct">直连</SegmentedControlItem>
+          <SegmentedControlItem value="container">容器</SegmentedControlItem>
+        </SegmentedControl>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <SearchInput
+            ariaLabel="搜索插件"
+            placeholder="搜索名称 / 插件 ID / 版本"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            width={240}
           />
-          刷新
-        </Button>
-        <Button size="sm" variant="primary" onClick={() => setRegisterOpen(true)}>
-          <Icon name="plus" size={11} />
-          注册直连插件
-        </Button>
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={statusFilter !== "all" ? 1 : 0} />}
+            title="筛选推理插件"
+            className="w-72"
+            footer={
+              hasFilters ? (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="ghost" onClick={clearAllFilters}>
+                    清除条件
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <FilterCombobox
+              label="按状态筛选插件"
+              placeholder="筛选状态"
+              options={statusOptions}
+              value={statusFilter}
+              emptyValue="all"
+              onValueChange={(next) => setStatusFilter((next ?? "all") as StatusFilter)}
+              className="w-full"
+            />
+          </FilterPanel>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => listQ.refetch()}
+            disabled={listQ.isFetching}
+            title="刷新推理插件安装列表"
+          >
+            <Icon
+              name={listQ.isFetching ? "loader2" : "refresh"}
+              size={11}
+              className={listQ.isFetching ? "spin" : undefined}
+            />
+            刷新
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => setRegisterOpen(true)}>
+            <Icon name="plus" size={11} />
+            注册直连插件
+          </Button>
+        </div>
       </div>
+      {(statusFilter !== "all" || hasFilters) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {statusFilter !== "all" && (
+            <ActiveFilterChip
+              label="状态"
+              value={statusOptions.find((opt) => opt.value === statusFilter)?.label ?? statusFilter}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => setStatusFilter("all")}
+            />
+          )}
+          {hasFilters && (
+            <Button size="xs" variant="ghost" onClick={clearAllFilters}>
+              清除条件
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 

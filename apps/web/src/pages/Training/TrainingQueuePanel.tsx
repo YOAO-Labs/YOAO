@@ -1,6 +1,9 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -54,6 +57,11 @@ function createdLabel(value: string) {
       });
 }
 
+const frameworkOptions: FilterComboboxOption[] = [
+  { value: "ultralytics", label: "Ultralytics" },
+  { value: "libreyolo", label: "LibreYOLO" },
+];
+
 export function TrainingQueuePanel({
   query,
   state,
@@ -69,6 +77,7 @@ export function TrainingQueuePanel({
   onStart: () => void;
   pagination?: ReactNode;
 }) {
+  const [filterOpen, setFilterOpen] = useState(false);
   const hasFilter = state !== "all" || Boolean(framework);
   return (
     <div className={listStyles.pane}>
@@ -119,12 +128,12 @@ export function TrainingQueuePanel({
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2">
           <SegmentedControl
             className="flex-wrap"
             aria-label="筛选训练状态"
             value={state}
-            onValueChange={(next) => onFilter({ state: next as QueueState })}
+            onValueChange={(next) => onFilter({ state: (next ?? "active") as QueueState })}
           >
             {(
               [
@@ -139,16 +148,32 @@ export function TrainingQueuePanel({
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
-          <select
-            aria-label="筛选训练器"
-            value={framework}
-            onChange={(event) => onFilter({ framework: event.target.value })}
-            className="min-h-8 max-w-full rounded-md border border-border bg-background px-2.5 text-xs"
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={framework ? 1 : 0} />}
+            title="筛选训练队列"
+            className="w-72"
+            footer={
+              framework ? (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="ghost" onClick={() => onFilter({ framework: "" })}>
+                    清除筛选
+                  </Button>
+                </div>
+              ) : undefined
+            }
           >
-            <option value="">全部训练器</option>
-            <option value="ultralytics">Ultralytics</option>
-            <option value="libreyolo">LibreYOLO</option>
-          </select>
+            <FilterCombobox
+              label="筛选训练器"
+              placeholder="全部训练器"
+              options={frameworkOptions}
+              value={framework || null}
+              emptyValue=""
+              onValueChange={(next) => onFilter({ framework: next ?? "" })}
+              className="w-full"
+            />
+          </FilterPanel>
         </div>
         {query.error && (
           <div className="p-4">

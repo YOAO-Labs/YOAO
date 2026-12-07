@@ -44,7 +44,11 @@ import {
   AlertDialogTitle,
 } from "@/components/shadcn/ui/alert-dialog";
 import { Select } from "@/components/shadcn/ui/select";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 
@@ -219,46 +223,53 @@ export function ServicePoolsSection({
     return sortPoolsBySeverity(filtered);
   }, [vm.pools, url.poolQ, url.poolHealth]);
 
+  const [filterOpen, setFilterOpen] = useState(false);
+  const poolHealthOptions: FilterComboboxOption[] = [
+    { value: "all", label: "全部" },
+    { value: "healthy", label: "健康" },
+    { value: "degraded", label: "降级" },
+    { value: "offline", label: "离线" },
+    { value: "unknown", label: "未知" },
+  ];
+
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative">
-        <Icon
-          name="search"
-          size={12}
-          className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          aria-label="搜索服务池或成员"
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchInput
+          ariaLabel="搜索服务池或成员"
           placeholder="搜索池名 / 池 ID / 成员"
           value={url.poolQ}
-          onChange={(e) => patchUrl({ poolQ: e.target.value })}
-          className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
+          onChange={(value) => patchUrl({ poolQ: value })}
+          width={240}
         />
-      </div>
-      <FilterGroup label="健康" hideLabel compact>
-        <FilterSelect
-          aria-label="按健康状态筛选服务池"
-          value={url.poolHealth}
-          onChange={(e) => patchUrl({ poolHealth: e.target.value as typeof url.poolHealth })}
-          className="h-8 text-xs"
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={<FilterTrigger count={url.poolHealth !== "all" ? 1 : 0} />}
+          title="筛选服务池"
+          className="w-72"
+          footer={
+            url.poolHealth !== "all" ? (
+              <div className="flex justify-end">
+                <Button size="sm" variant="ghost" onClick={() => patchUrl({ poolHealth: "all" })}>
+                  清除条件
+                </Button>
+              </div>
+            ) : undefined
+          }
         >
-          <option value="all">全部</option>
-          <option value="healthy">健康</option>
-          <option value="degraded">降级</option>
-          <option value="offline">离线</option>
-          <option value="unknown">未知</option>
-        </FilterSelect>
-      </FilterGroup>
-      {url.poolHealth !== "all" && (
-        <button
-          type="button"
-          onClick={() => patchUrl({ poolHealth: "all" })}
-          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-        >
-          清除条件
-        </button>
-      )}
-      <div className="ml-auto flex items-center gap-2">
+          <FilterCombobox
+            label="按健康状态筛选服务池"
+            placeholder="筛选健康状态"
+            options={poolHealthOptions}
+            value={url.poolHealth}
+            emptyValue="all"
+            onValueChange={(next) =>
+              patchUrl({ poolHealth: (next ?? "all") as typeof url.poolHealth })
+            }
+            className="w-full"
+          />
+        </FilterPanel>
         {isSuperAdmin && onOpenRegister && (
           <Button size="sm" variant="ghost" onClick={onOpenRegister} title="注册新的推理实例">
             <Icon name="plus" size={11} />
@@ -272,6 +283,18 @@ export function ServicePoolsSection({
           </Button>
         )}
       </div>
+      {url.poolHealth !== "all" && (
+        <div className="flex flex-wrap gap-1.5">
+          <ActiveFilterChip
+            label="健康状态"
+            value={
+              poolHealthOptions.find((opt) => opt.value === url.poolHealth)?.label ?? url.poolHealth
+            }
+            onClick={() => setFilterOpen(true)}
+            onRemove={() => patchUrl({ poolHealth: "all" })}
+          />
+        </div>
+      )}
       <UrlIssueChips
         issues={urlIssuesForView(urlIssues, "pools")}
         onDismiss={(key) => {

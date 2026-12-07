@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import type { MeResponse } from "@/api/auth";
@@ -153,12 +154,12 @@ describe("VideoTrackerJobsPanel", () => {
     renderPanel();
     await screen.findByText("暂无视频追踪任务");
 
-    fireEvent.change(screen.getByLabelText("筛选视频项目"), {
-      target: { value: "project-road" },
-    });
-    fireEvent.change(screen.getByLabelText("筛选视频任务状态"), {
-      target: { value: "pending_review" },
-    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "筛选视频项目" }));
+    await user.click(await screen.findByRole("option", { name: /道路目标追踪/ }));
+    await user.click(screen.getByRole("combobox", { name: "筛选视频任务状态" }));
+    await user.click(await screen.findByRole("option", { name: "待审阅" }));
     fireEvent.change(screen.getByLabelText("筛选追踪模型"), {
       target: { value: "sam3_video" },
     });
@@ -337,9 +338,10 @@ describe("VideoTrackerJobsPanel", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
-    fireEvent.change(screen.getByLabelText("筛选视频任务状态"), {
-      target: { value: "pending_review" },
-    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "筛选视频任务状态" }));
+    await user.click(await screen.findByRole("option", { name: "待审阅" }));
     expect(screen.getByTestId("location-search")).toHaveTextContent("video_status=pending_review");
     await waitFor(() =>
       expect(mockListVideoJobs).toHaveBeenCalledWith(

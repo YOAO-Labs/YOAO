@@ -3,11 +3,12 @@ import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterGroup } from "@/components/filters/FilterControls";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Input } from "@/components/shadcn/ui/input";
 import {
   useCallback,
@@ -351,19 +352,20 @@ export function AuditPage() {
       />
 
       <Card>
-        <div className={styles.filters}>
-          <FilterGroup label="事件范围" hideLabel compact>
-            <FilterSelect
-              aria-label="审计事件范围"
-              value={scope}
-              onChange={(e) => {
-                patch({ scope: e.target.value as "business" | "all", page: 1 }, { replace: false });
-              }}
-            >
-              <option value="business">仅业务事件</option>
-              <option value="all">全部（含 HTTP 元数据）</option>
-            </FilterSelect>
-          </FilterGroup>
+        <div className={`${styles.filters} justify-between`}>
+          <SegmentedControl
+            aria-label="审计事件范围"
+            value={scope}
+            onValueChange={(value) => {
+              patch(
+                { scope: (value ?? "business") as "business" | "all", page: 1 },
+                { replace: false },
+              );
+            }}
+          >
+            <SegmentedControlItem value="business">仅业务事件</SegmentedControlItem>
+            <SegmentedControlItem value="all">全部（含 HTTP 元数据）</SegmentedControlItem>
+          </SegmentedControl>
           <FilterPanel
             open={filtersOpen}
             onOpenChange={setFiltersOpen}
@@ -375,8 +377,9 @@ export function AuditPage() {
               />
             }
             title="审计筛选"
-            description="即时生效 · 详情键值允许为空字符串。"
-            align="start"
+            description="详情键值允许为空字符串。"
+            align="end"
+            className="w-80"
             footer={
               <div className="flex justify-between gap-2">
                 <Button size="sm" variant="ghost" onClick={clearFocus}>
@@ -389,103 +392,81 @@ export function AuditPage() {
             }
           >
             <div className="grid gap-3">
-              <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                动作
-                <FilterSelect
-                  aria-label="审计动作"
-                  value={actionFilter}
-                  onChange={(e) => {
-                    patch({ action: e.target.value, page: 1 }, { replace: false });
-                  }}
-                  className="w-full"
-                >
-                  <option value="">全部动作</option>
-                  {AUDIT_BUSINESS_ACTIONS.map((a) => (
-                    <option key={a} value={a}>
-                      {auditActionLabel(a)}
-                    </option>
-                  ))}
-                </FilterSelect>
-              </label>
-              <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                对象类型
-                <FilterSelect
-                  aria-label="审计对象类型"
-                  value={targetType}
-                  onChange={(e) => {
-                    patch({ targetType: e.target.value, page: 1 }, { replace: false });
-                  }}
-                  className="w-full"
-                >
-                  <option value="">全部对象</option>
-                  {AUDIT_TARGET_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </FilterSelect>
-              </label>
-              <div className="space-y-1.5">
-                <AsyncPaginatedCombobox
-                  label="审计操作人"
-                  value={actorId || null}
-                  onValueChange={(next) => {
-                    patch({ actorId: next ?? "", page: 1 }, { replace: false });
-                  }}
-                  options={usersData.map((u) => ({
-                    value: u.id,
-                    label: `${u.name} · ${u.email}`,
-                    keywords: [u.name, u.email],
-                  }))}
-                  selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
-                  placeholder="全部用户（搜索姓名或邮箱）"
-                  emptyText="没有匹配的操作人"
-                  clearable
-                  clearLabel="清除操作人筛选"
-                />
-              </div>
-              <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                对象 ID
-                <Input
-                  aria-label="对象 ID（精确匹配）"
-                  value={targetIdDraft}
-                  placeholder="对象 ID（精确匹配）"
-                  onChange={(e) => {
-                    syncingTextDrafts.current.targetId = false;
-                    setTargetIdDraft(e.target.value);
-                  }}
-                  className="h-(--sc-ctrl-h-sm)"
-                />
-              </label>
-              <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                详情键名
-                <Input
-                  aria-label="detail 键名"
-                  value={detailKeyDraft}
-                  placeholder="detail 键名（如 role）"
-                  title="A.3：detail_json 字段级 GIN 过滤——键名"
-                  onChange={(e) => {
-                    syncingTextDrafts.current.detailKey = false;
-                    setDetailKeyDraft(e.target.value);
-                  }}
-                  className="h-(--sc-ctrl-h-sm)"
-                />
-              </label>
-              <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                详情键值
-                <Input
-                  aria-label="detail 键值"
-                  value={detailValueDraft}
-                  placeholder="detail 键值（如 super_admin）"
-                  title="A.3：detail_json 字段级 GIN 过滤——键值（与键名共同生效）"
-                  onChange={(e) => {
-                    syncingTextDrafts.current.detailValue = false;
-                    setDetailValueDraft(e.target.value);
-                  }}
-                  disabled={!detailKey}
-                  className="h-(--sc-ctrl-h-sm)"
-                />
-              </label>
+              <FilterCombobox
+                label="审计动作"
+                placeholder="筛选审计动作"
+                options={AUDIT_BUSINESS_ACTIONS.map((a) => ({
+                  value: a,
+                  label: auditActionLabel(a),
+                  keywords: [a],
+                }))}
+                value={actionFilter || null}
+                emptyValue=""
+                onValueChange={(next) => patch({ action: next ?? "", page: 1 }, { replace: false })}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="审计对象类型"
+                placeholder="筛选对象类型"
+                options={AUDIT_TARGET_TYPES.map((t) => ({ value: t, label: t }))}
+                value={targetType || null}
+                emptyValue=""
+                onValueChange={(next) =>
+                  patch({ targetType: next ?? "", page: 1 }, { replace: false })
+                }
+                className="w-full"
+              />
+              <FilterCombobox
+                label="审计操作人"
+                placeholder="全部用户（搜索姓名或邮箱）"
+                options={usersData.map((u) => ({
+                  value: u.id,
+                  label: `${u.name} · ${u.email}`,
+                  keywords: [u.name, u.email],
+                }))}
+                value={actorId || null}
+                emptyValue=""
+                selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
+                emptyText="没有匹配的操作人"
+                clearLabel="清除操作人筛选"
+                onValueChange={(next) =>
+                  patch({ actorId: next ?? "", page: 1 }, { replace: false })
+                }
+                className="w-full"
+              />
+              <Input
+                aria-label="对象 ID（精确匹配）"
+                value={targetIdDraft}
+                placeholder="对象 ID（精确匹配）"
+                onChange={(e) => {
+                  syncingTextDrafts.current.targetId = false;
+                  setTargetIdDraft(e.target.value);
+                }}
+                className="h-(--sc-ctrl-h-sm)"
+              />
+              <Input
+                aria-label="detail 键名"
+                value={detailKeyDraft}
+                placeholder="detail 键名（如 role）"
+                title="A.3：detail_json 字段级 GIN 过滤——键名"
+                onChange={(e) => {
+                  syncingTextDrafts.current.detailKey = false;
+                  setDetailKeyDraft(e.target.value);
+                }}
+                className="h-(--sc-ctrl-h-sm)"
+              />
+              <Input
+                aria-label="detail 键值"
+                value={detailValueDraft}
+                placeholder="detail 键值（如 super_admin）"
+                title="A.3：detail_json 字段级 GIN 过滤——键值（与键名共同生效）"
+                onChange={(e) => {
+                  syncingTextDrafts.current.detailValue = false;
+                  setDetailValueDraft(e.target.value);
+                }}
+                disabled={!detailKey}
+                className="h-(--sc-ctrl-h-sm)"
+              />
             </div>
           </FilterPanel>
         </div>

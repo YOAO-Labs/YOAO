@@ -55,6 +55,12 @@ describe("FilterCombobox", () => {
     await user.click(screen.getByRole("button", { name: "展开类型" }));
     expect(await screen.findByRole("option", { name: "导出" })).toBeInTheDocument();
 
+    await user.clear(input);
+    await user.type(input, "不存在");
+    await user.keyboard("{Escape}");
+    expect(onValueChange).toHaveBeenLastCalledWith("annotation_comment");
+    expect(input).toHaveValue("标注评论");
+
     const clearBtn = screen.getByRole("button", { name: "清空类型" });
     await user.click(clearBtn);
     expect(onValueChange).toHaveBeenLastCalledWith("all");

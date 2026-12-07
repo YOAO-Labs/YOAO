@@ -935,13 +935,7 @@ export function AIPredictionPopover({
           </div>
 
           <div className={AI_PANEL_SECTION_CLASS}>
-            <FilterGroup
-              label="候选筛选与批量采纳"
-              role="heading"
-              aria-level={3}
-              compact
-              className="mb-1.5"
-            />
+            <h3 className="mb-1.5 text-sm font-semibold text-foreground">候选筛选与批量采纳</h3>
             <div className="mb-1 flex items-baseline justify-between text-sm">
               <span className="text-muted-foreground">置信度阈值</span>
               <span className="rounded-sm bg-status-info-soft px-1.5 text-xs font-semibold tabular-nums text-status-info">

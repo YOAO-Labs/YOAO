@@ -288,7 +288,6 @@ export default function OfflineQueueDrawerContent({
             compact
             className="border-b border-border px-4 py-2 text-sm text-muted-foreground"
           >
-            <span className="mr-1">范围：</span>
             <SegmentedControl
               aria-label="离线操作范围"
               value={taskFilter}
@@ -296,12 +295,11 @@ export default function OfflineQueueDrawerContent({
                 if (next !== null) setTaskFilter(next);
               }}
             >
-              <SegmentedControlItem value="all">全部</SegmentedControlItem>
+              <SegmentedControlItem value="all">全部任务</SegmentedControlItem>
               <SegmentedControlItem value="current" disabled={!currentTaskId}>
                 当前题
               </SegmentedControlItem>
             </SegmentedControl>
-            <span className="ml-2 mr-1">状态：</span>
             <SegmentedControl
               aria-label="离线操作状态"
               value={retryFilter}
@@ -309,7 +307,7 @@ export default function OfflineQueueDrawerContent({
                 if (next !== null) setRetryFilter(next);
               }}
             >
-              <SegmentedControlItem value="all">全部</SegmentedControlItem>
+              <SegmentedControlItem value="all">全部状态</SegmentedControlItem>
               <SegmentedControlItem value="failed">失败 ≥ 3</SegmentedControlItem>
             </SegmentedControl>
           </FilterGroup>

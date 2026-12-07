@@ -1,19 +1,16 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useState } from "react";
 
-import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterSection } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Input } from "@/components/shadcn/ui/input";
 import { Button } from "@/components/ui/Button";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useUsers } from "@/hooks/useUsers";
 import { useAuthStore } from "@/stores/authStore";
 import { PROJECT_DATA_TYPES } from "@/constants/toolUnits";
 import { ROLE_LABELS } from "@/constants/roles";
-import { cn } from "@/lib/utils";
 import {
   EMPTY_FILTERS,
   type DashboardDataType,
@@ -38,15 +35,9 @@ type Props = {
 
 export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count }: Props) {
   const [draft, setDraft] = useState(initial);
-  const [memberQuery, setMemberQuery] = useState("");
   const currentUser = useAuthStore((state) => state.user);
   const usersQuery = useUsers();
   const users = usersQuery.data ?? [];
-  const query = memberQuery.trim().toLocaleLowerCase();
-  const matchingUsers = users.filter((user) =>
-    `${user.name} ${user.email ?? ""}`.toLocaleLowerCase().includes(query),
-  );
-  const selectedMember = users.find((user) => user.id === draft.member_id);
   const invalidDateRange = Boolean(
     draft.created_from && draft.created_to && draft.created_from > draft.created_to,
   );
@@ -54,17 +45,8 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
   useEffect(() => {
     if (open) {
       setDraft(initial);
-      setMemberQuery("");
     }
   }, [open, initial]);
-
-  const toggleType = (key: DashboardDataType) =>
-    setDraft((previous) => ({
-      ...previous,
-      data_type: previous.data_type.includes(key)
-        ? previous.data_type.filter((type) => type !== key)
-        : [...previous.data_type, key],
-    }));
 
   return (
     <FilterPanel
@@ -117,103 +99,66 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
           </SegmentedControl>
         </FilterSection>
         <FilterSection title="数据类型">
-          <div className="flex flex-wrap gap-2">
-            {PROJECT_DATA_TYPES.map((type) => (
-              <label
-                key={type.id}
-                title={type.hint}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
-                  draft.data_type.includes(type.id)
-                    ? "border-strong bg-selected"
-                    : "border-border hover:bg-accent",
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={draft.data_type.includes(type.id)}
-                  onChange={() => toggleType(type.id)}
-                  className="size-3 accent-primary"
-                />
-                {type.label}
-              </label>
-            ))}
-          </div>
+          <FilterCombobox
+            mode="multiple"
+            label="数据类型"
+            placeholder="筛选数据类型"
+            options={PROJECT_DATA_TYPES.map((type) => ({
+              value: type.id,
+              label: type.label,
+              description: type.hint,
+            }))}
+            value={draft.data_type}
+            onValueChange={(next) => setDraft({ ...draft, data_type: next as DashboardDataType[] })}
+            className="w-full"
+          />
         </FilterSection>
         <FilterSection title="成员">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <SegmentedControl
-              aria-label="成员范围"
-              value={!draft.member_id ? "all" : draft.member_id === currentUser?.id ? "mine" : null}
-              onValueChange={(next) => {
-                if (next !== null)
-                  setDraft({ ...draft, member_id: next === "mine" ? currentUser?.id : undefined });
-              }}
-            >
-              <SegmentedControlItem value="mine" disabled={!currentUser}>
-                我参与的
-              </SegmentedControlItem>
-              <SegmentedControlItem value="all">不限</SegmentedControlItem>
-            </SegmentedControl>
-            {draft.member_id && (
-              <ActiveFilterChip
-                label="已选成员"
-                value={selectedMember?.name ?? "指定成员"}
-                onRemove={() => setDraft({ ...draft, member_id: undefined })}
-              />
-            )}
-          </div>
-          <Input
-            aria-label="搜索成员"
+          <SegmentedControl
+            aria-label="成员范围"
+            value={!draft.member_id ? "all" : draft.member_id === currentUser?.id ? "mine" : null}
+            onValueChange={(next) => {
+              if (next !== null)
+                setDraft({ ...draft, member_id: next === "mine" ? currentUser?.id : undefined });
+            }}
+          >
+            <SegmentedControlItem value="mine" disabled={!currentUser}>
+              我参与的
+            </SegmentedControlItem>
+            <SegmentedControlItem value="all">不限</SegmentedControlItem>
+          </SegmentedControl>
+          <FilterCombobox
+            label="搜索成员"
             placeholder="搜索成员姓名或邮箱"
-            value={memberQuery}
-            onChange={(event) => setMemberQuery(event.target.value)}
-            className="h-(--sc-ctrl-h-sm)"
+            emptyText="没有匹配成员"
+            options={users.map((user) => ({
+              value: user.id,
+              label: user.name,
+              description: ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role,
+              keywords: [user.email ?? "", user.name],
+            }))}
+            value={draft.member_id ?? null}
+            emptyValue={null}
+            selectedFallbackLabel={draft.member_id ? "指定成员" : undefined}
+            onValueChange={(next) => setDraft({ ...draft, member_id: next ?? undefined })}
+            className="w-full"
           />
-          <ScrollArea className="max-h-36 overflow-y-auto rounded-md border border-border">
-            {usersQuery.isError ? (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-2 p-3 text-xs text-status-danger"
-              >
-                成员加载失败，已选条件仍保留。
-                <Button size="xs" onClick={() => void usersQuery.refetch()}>
-                  重试
-                </Button>
-              </div>
-            ) : usersQuery.isLoading ? (
-              <div role="status" className="p-3 text-xs text-muted-foreground">
-                加载成员…
-              </div>
-            ) : matchingUsers.length ? (
-              matchingUsers.map((user) => (
-                <label
-                  key={user.id}
-                  className={cn(
-                    "flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 border-b border-border px-(--sc-ctrl-px-sm) py-1 text-sm last:border-b-0",
-                    draft.member_id === user.id ? "bg-selected" : "hover:bg-accent",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="project-filter-member"
-                    checked={draft.member_id === user.id}
-                    onChange={() => setDraft({ ...draft, member_id: user.id })}
-                    className="size-3 accent-primary"
-                  />
-                  <UserAvatar user={user} size="sm" />
-                  <span className="min-w-0 flex-1 truncate">{user.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role}
-                  </span>
-                </label>
-              ))
-            ) : (
-              <div className="p-3 text-center text-xs text-muted-foreground">
-                {query ? "没有匹配成员" : "暂无成员"}
-              </div>
-            )}
-          </ScrollArea>
+          {usersQuery.isError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-md bg-status-danger-soft p-2.5 text-xs text-status-danger"
+            >
+              成员加载失败，已选条件仍保留。
+              <Button size="xs" onClick={() => void usersQuery.refetch()}>
+                重试
+              </Button>
+            </div>
+          )}
+          {usersQuery.isLoading && (
+            <div role="status" className="text-xs text-muted-foreground">
+              加载成员…
+            </div>
+          )}
         </FilterSection>
         <FilterSection title="创建时间">
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">

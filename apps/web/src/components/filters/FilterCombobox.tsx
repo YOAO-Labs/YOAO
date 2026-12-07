@@ -470,9 +470,6 @@ export function FilterCombobox(props: FilterComboboxProps) {
         if (details.reason === "input-change") {
           setOpen(true);
           setTypingQuery(next);
-          if (next === "" && !isAsync) {
-            props.onValueChange(emptyValue);
-          }
           if (isAsync) props.onSearchChange(next);
         } else if (details.reason === "clear-press") {
           resetSearch();

@@ -375,6 +375,7 @@ describe("training entry", () => {
     mount("/training?tab=queue&state=failed&framework=libreyolo");
     await user.click(await screen.findByRole("button", { name: "重置筛选" }));
     await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("all", 0, "", 20));
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
     expect(screen.getByRole("combobox", { name: "筛选训练器" })).toHaveValue("");
     expect(screen.getByRole("radio", { name: "全部实验" })).toBeChecked();
     expect(screen.getByTestId("location")).toHaveTextContent("/training?tab=queue&state=all");
@@ -389,7 +390,9 @@ describe("training entry", () => {
     mount("/training?tab=queue");
     await user.click(await screen.findByRole("button", { name: "下一页" }));
     await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("active", 20, "", 20));
-    await user.selectOptions(screen.getByRole("combobox", { name: "筛选训练器" }), "libreyolo");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "筛选训练器" }));
+    await user.click(await screen.findByRole("option", { name: "LibreYOLO" }));
     await waitFor(() =>
       expect(trainingHubApi.runs).toHaveBeenLastCalledWith("active", 0, "libreyolo", 20),
     );

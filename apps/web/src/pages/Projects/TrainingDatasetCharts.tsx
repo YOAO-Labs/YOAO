@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
   TrainingDatasetClassPage,
@@ -173,19 +174,24 @@ export function TrainingDatasetClassChart({
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
-          <label className="sr-only" htmlFor={`${id}-split`}>
-            类别图划分
-          </label>
-          <select
+          <FilterCombobox
             id={`${id}-split`}
+            label="类别图划分"
+            placeholder="选择划分"
+            options={
+              [
+                { value: "all", label: "全部划分" },
+                { value: "train", label: "训练集" },
+                { value: "val", label: "验证集" },
+              ] satisfies FilterComboboxOption[]
+            }
             value={split}
-            className="rounded-md border border-border bg-background px-2 text-xs text-foreground"
-            onChange={(event) => setSplit(event.target.value as typeof split)}
-          >
-            <option value="all">全部划分</option>
-            <option value="train">训练集</option>
-            <option value="val">验证集</option>
-          </select>
+            clearable={false}
+            onValueChange={(next) => {
+              if (next) setSplit(next as typeof split);
+            }}
+            className="w-28"
+          />
         </div>
       </figcaption>
       <div className="mt-3 flex gap-3 text-xs text-muted-foreground">

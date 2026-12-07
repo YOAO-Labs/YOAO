@@ -1,9 +1,12 @@
 import { useSearchParams } from "react-router-dom";
-import type { ReactNode } from "react";
-import { Search } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Button } from "@/components/ui/Button";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
-import { NativeSelect } from "@/components/ui/NativeSelect";
+import { SearchInput } from "@/components/ui/SearchInput";
 
 export type TrainingListFilters = {
   q: string;
@@ -14,8 +17,12 @@ export type TrainingListFilters = {
   created_to: string;
 };
 const keys = ["q", "status", "framework", "task", "created_from", "created_to"] as const;
-const controlClass =
-  "min-w-0 rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground";
+const dateInputClass =
+  "h-(--sc-ctrl-h-sm) w-full min-w-0 rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground";
+const frameworkOptions: FilterComboboxOption[] = [
+  { value: "ultralytics", label: "Ultralytics" },
+  { value: "libreyolo", label: "LibreYOLO" },
+];
 
 export function useTrainingListFilters(prefix: "run" | "data_list" | "model") {
   const [params, setParams] = useSearchParams();
@@ -123,90 +130,109 @@ export function TrainingListControls({
   children?: ReactNode;
   hasExtraFilters?: boolean;
 }) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const activePanelCount =
+    Number(Boolean(filters.status)) +
+    Number(Boolean(filters.framework)) +
+    Number(Boolean(filters.created_from || filters.created_to));
+  const hasAnyFilter = hasExtraFilters || keys.some((key) => filters[key]);
+  const searchLabel = kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`;
+
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 text-sm">
-      <label className="flex min-w-48 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-2 focus-within:ring-2 focus-within:ring-ring">
-        <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <input
-          aria-label={kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`}
-          placeholder={kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`}
-          className="min-w-0 flex-1 bg-transparent outline-none"
+    <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        {kind === "实验" && (
+          <SegmentedControl
+            aria-label="实验任务筛选"
+            value={filters.task}
+            onValueChange={(value) => onChange({ task: value ?? "" })}
+          >
+            <SegmentedControlItem value="">全部任务</SegmentedControlItem>
+            <SegmentedControlItem value="detect">目标检测</SegmentedControlItem>
+            <SegmentedControlItem value="segment">实例分割</SegmentedControlItem>
+          </SegmentedControl>
+        )}
+        {children}
+      </div>
+      <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+        <SearchInput
+          ariaLabel={searchLabel}
+          placeholder={searchLabel}
           value={filters.q}
-          onChange={(event) => onChange({ q: event.target.value })}
+          onChange={(value) => onChange({ q: value })}
+          width={240}
         />
-      </label>
-      {children}
-      {statuses && (
-        <NativeSelect
-          aria-label={`${kind}状态筛选`}
-          value={filters.status}
-          onChange={(event) => onChange({ status: event.target.value })}
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={<FilterTrigger count={activePanelCount} />}
+          title={`筛选${kind}`}
+          className="w-80"
+          footer={
+            hasAnyFilter ? (
+              <div className="flex justify-end">
+                <Button size="sm" variant="ghost" onClick={onReset}>
+                  重置筛选
+                </Button>
+              </div>
+            ) : undefined
+          }
         >
-          <option value="">全部状态</option>
-          {Object.entries(statuses).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </NativeSelect>
-      )}
-      {kind === "实验" && (
-        <NativeSelect
-          aria-label="实验任务筛选"
-          value={filters.task}
-          onChange={(event) => onChange({ task: event.target.value })}
-        >
-          <option value="">全部任务</option>
-          <option value="detect">目标检测</option>
-          <option value="segment">实例分割</option>
-        </NativeSelect>
-      )}
-      {kind !== "数据版本" && (
-        <NativeSelect
-          aria-label={`${kind}框架筛选`}
-          value={filters.framework}
-          onChange={(event) => onChange({ framework: event.target.value })}
-        >
-          <option value="">全部框架</option>
-          <option value="ultralytics">Ultralytics</option>
-          <option value="libreyolo">LibreYOLO</option>
-        </NativeSelect>
-      )}
-      <details>
-        <summary className="cursor-pointer rounded-md px-2 py-2 text-muted-foreground hover:text-foreground">
-          创建日期{filters.created_from || filters.created_to ? " · 已筛选" : ""}
-        </summary>
-        <div className="mt-2 flex flex-wrap items-end gap-2 text-xs">
-          <label className="grid gap-1 text-muted-foreground">
-            开始日期
-            <input
-              type="date"
-              aria-label={`${kind}开始日期`}
-              className={controlClass}
-              value={filters.created_from}
-              max={filters.created_to || undefined}
-              onChange={(event) => onChange({ created_from: event.target.value })}
-            />
-          </label>
-          <label className="grid gap-1 text-muted-foreground">
-            结束日期
-            <input
-              type="date"
-              aria-label={`${kind}结束日期`}
-              className={controlClass}
-              value={filters.created_to}
-              min={filters.created_from || undefined}
-              onChange={(event) => onChange({ created_to: event.target.value })}
-            />
-          </label>
-          <span className="py-2 text-xs text-muted-foreground">UTC 日期</span>
-        </div>
-      </details>
-      {(hasExtraFilters || keys.some((key) => filters[key])) && (
-        <Button size="sm" variant="ghost" onClick={onReset}>
-          重置筛选
-        </Button>
-      )}
+          <div className="space-y-3">
+            {statuses && (
+              <FilterCombobox
+                label={`${kind}状态筛选`}
+                placeholder="全部状态"
+                options={Object.entries(statuses).map(([value, label]) => ({ value, label }))}
+                value={filters.status || null}
+                emptyValue=""
+                onValueChange={(next) => onChange({ status: next ?? "" })}
+                className="w-full"
+              />
+            )}
+            {kind !== "数据版本" && (
+              <FilterCombobox
+                label={`${kind}框架筛选`}
+                placeholder="全部框架"
+                options={frameworkOptions}
+                value={filters.framework || null}
+                emptyValue=""
+                onValueChange={(next) => onChange({ framework: next ?? "" })}
+                className="w-full"
+              />
+            )}
+            <div className="space-y-1.5 border-t border-border pt-3">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>创建日期</span>
+                <span>UTC 日期</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  aria-label={`${kind}开始日期`}
+                  className={dateInputClass}
+                  value={filters.created_from}
+                  max={filters.created_to || undefined}
+                  onChange={(event) => onChange({ created_from: event.target.value })}
+                />
+                <input
+                  type="date"
+                  aria-label={`${kind}结束日期`}
+                  className={dateInputClass}
+                  value={filters.created_to}
+                  min={filters.created_from || undefined}
+                  onChange={(event) => onChange({ created_to: event.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+        </FilterPanel>
+        {hasAnyFilter && (
+          <Button size="sm" variant="ghost" onClick={onReset}>
+            重置筛选
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

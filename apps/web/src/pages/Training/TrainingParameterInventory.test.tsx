@@ -95,9 +95,12 @@ it("shows all dispositions and intersects Chinese/key/alias search with groups a
   expect(screen.getByText("显示 1 / 4 项")).toBeVisible();
   expect(screen.queryByText("执行设备")).not.toBeInTheDocument();
   await user.clear(screen.getByLabelText("搜索参数"));
-  await user.selectOptions(screen.getByLabelText("参数支持状态"), "platform-managed");
+  await user.click(screen.getByRole("button", { name: /^筛选/ }));
+  await user.click(screen.getByRole("combobox", { name: "参数支持状态" }));
+  await user.click(await screen.findByRole("option", { name: "平台管理" }));
   expect(screen.getByText("执行设备")).toBeVisible();
-  await user.selectOptions(screen.getByLabelText("参数分组"), "augmentation");
+  await user.click(screen.getByRole("combobox", { name: "参数分组" }));
+  await user.click(await screen.findByRole("option", { name: "数据增强" }));
   expect(screen.getByText("没有匹配的参数。")).toBeVisible();
 });
 

@@ -42,9 +42,11 @@ import {
   SheetTitle,
 } from "@/components/shadcn/ui/sheet";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
-import { Input } from "@/components/shadcn/ui/input";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 
 import type { GlobalBackendItem } from "@/api/adminMlIntegrations";
@@ -246,6 +248,14 @@ export function BackendInstancesSection({
   );
 }
 
+const INSTANCE_HEALTH_OPTIONS: FilterComboboxOption[] = [
+  { value: "all", label: "全部" },
+  { value: "healthy", label: "健康" },
+  { value: "degraded", label: "降级" },
+  { value: "offline", label: "离线" },
+  { value: "unknown", label: "未知" },
+];
+
 function InstanceToolbar({
   scope,
   url,
@@ -253,58 +263,72 @@ function InstanceToolbar({
   urlIssues,
   onOpenRegister,
 }: RegistrySectionProps & { onOpenRegister?: () => void }): ReactNode {
-  const hasConditions = url.instanceHealth !== "all" || Boolean(url.instancePool);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const activeCount = Number(url.instanceHealth !== "all") + Number(Boolean(url.instancePool));
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative">
-          <Icon
-            name="search"
-            size={12}
-            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            aria-label="搜索实例"
-            placeholder="搜索名称 / ID / URL"
-            value={url.instanceQ}
-            onChange={(e) => patchUrl({ instanceQ: e.target.value })}
-            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
-          />
-        </div>
-        <FilterGroup label="健康" hideLabel compact>
-          <FilterSelect
-            aria-label="按健康状态筛选实例"
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchInput
+          ariaLabel="搜索实例"
+          placeholder="搜索名称 / ID / URL"
+          value={url.instanceQ}
+          onChange={(value) => patchUrl({ instanceQ: value })}
+          width={240}
+        />
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={<FilterTrigger count={activeCount} />}
+          title="筛选实例"
+          className="w-72"
+          footer={
+            activeCount > 0 ? (
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => patchUrl({ instanceHealth: "all", instancePool: "" })}
+                >
+                  清除条件
+                </Button>
+              </div>
+            ) : undefined
+          }
+        >
+          <FilterCombobox
+            label="按健康状态筛选实例"
+            placeholder="筛选健康状态"
+            options={INSTANCE_HEALTH_OPTIONS}
             value={url.instanceHealth}
-            onChange={(e) =>
-              patchUrl({ instanceHealth: e.target.value as typeof url.instanceHealth })
+            emptyValue="all"
+            onValueChange={(next) =>
+              patchUrl({
+                instanceHealth: (next ?? "all") as typeof url.instanceHealth,
+              })
             }
-            className="h-8 text-xs"
-          >
-            <option value="all">全部</option>
-            <option value="healthy">健康</option>
-            <option value="degraded">降级</option>
-            <option value="offline">离线</option>
-            <option value="unknown">未知</option>
-          </FilterSelect>
-        </FilterGroup>
-        {hasConditions && (
-          <button
-            type="button"
-            onClick={() => patchUrl({ instanceHealth: "all", instancePool: "" })}
-            className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-          >
-            清除条件
-          </button>
+            className="w-full"
+          />
+        </FilterPanel>
+        {scope.isSuperAdmin && onOpenRegister && (
+          <Button size="sm" variant="primary" onClick={onOpenRegister}>
+            <Icon name="plus" size={11} />
+            注册实例
+          </Button>
         )}
-        <div className="ml-auto flex items-center gap-2">
-          {scope.isSuperAdmin && onOpenRegister && (
-            <Button size="sm" variant="primary" onClick={onOpenRegister}>
-              <Icon name="plus" size={11} />
-              注册实例
-            </Button>
-          )}
-        </div>
       </div>
+      {url.instanceHealth !== "all" && (
+        <div className="flex flex-wrap gap-1.5">
+          <ActiveFilterChip
+            label="健康状态"
+            value={
+              INSTANCE_HEALTH_OPTIONS.find((opt) => opt.value === url.instanceHealth)?.label ??
+              url.instanceHealth
+            }
+            onClick={() => setFilterOpen(true)}
+            onRemove={() => patchUrl({ instanceHealth: "all" })}
+          />
+        </div>
+      )}
       <UrlIssueChips
         issues={urlIssuesForView(urlIssues, "instances")}
         onDismiss={(key) => {

@@ -5,7 +5,11 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { Button } from "@/components/ui/Button";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { bugReportsApi, type BugReportDetail } from "@/api/bug-reports";
@@ -117,6 +121,7 @@ export function BugsPage() {
     if (pagination.page > lastPage) pagination.setPage(lastPage);
   }, [listQuery.data, listQuery.isFetching, total, pagination]);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [detail, setDetail] = useState<BugReportDetail | null>(null);
   const downloads = useBugAttachmentDownload(detail?.id ?? null);
   const comments = useListPagination(detail?.comments ?? [], detailId ?? "");
@@ -245,33 +250,84 @@ export function BugsPage() {
     <Page layout="fill" width="full">
       <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
 
-      <FilterGroup label="筛选" hideLabel className={styles.filters}>
-        <FilterSelect
-          aria-label="问题状态"
-          value={filters.status}
-          onChange={(e) => patch({ status: e.target.value }, { replace: false })}
-        >
-          <option value="">全部状态</option>
-          {STATUS_OPTIONS.map((s) => (
-            <option key={s} value={s}>
-              {statusLabel[s]}
-            </option>
-          ))}
-        </FilterSelect>
-        <FilterSelect
-          aria-label="严重度"
-          value={filters.severity}
-          onChange={(e) => patch({ severity: e.target.value }, { replace: false })}
-        >
-          <option value="">全部严重度</option>
-          {SEVERITY_OPTIONS.map((s) => (
-            <option key={s} value={s}>
-              {BUG_SEVERITY_LABELS[s]}
-            </option>
-          ))}
-        </FilterSelect>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className={styles.totalText}>共 {total} 条</span>
-      </FilterGroup>
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={
+            <FilterTrigger
+              count={Number(Boolean(filters.status)) + Number(Boolean(filters.severity))}
+            />
+          }
+          title="筛选问题反馈"
+          className="w-80"
+          footer={
+            filters.status || filters.severity ? (
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => patch({ status: "", severity: "" }, { replace: false })}
+                >
+                  清除筛选
+                </Button>
+              </div>
+            ) : undefined
+          }
+        >
+          <div className="space-y-3">
+            <FilterCombobox
+              label="问题状态"
+              placeholder="全部状态"
+              options={STATUS_OPTIONS.map(
+                (s): FilterComboboxOption => ({
+                  value: s,
+                  label: statusLabel[s],
+                }),
+              )}
+              value={filters.status || null}
+              emptyValue=""
+              onValueChange={(next) => patch({ status: next ?? "" }, { replace: false })}
+              className="w-full"
+            />
+            <FilterCombobox
+              label="严重度"
+              placeholder="全部严重度"
+              options={SEVERITY_OPTIONS.map(
+                (s): FilterComboboxOption => ({
+                  value: s,
+                  label: BUG_SEVERITY_LABELS[s],
+                }),
+              )}
+              value={filters.severity || null}
+              emptyValue=""
+              onValueChange={(next) => patch({ severity: next ?? "" }, { replace: false })}
+              className="w-full"
+            />
+          </div>
+        </FilterPanel>
+      </div>
+      {(filters.status || filters.severity) && (
+        <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="已应用的问题筛选">
+          {filters.status && (
+            <ActiveFilterChip
+              label="状态"
+              value={statusLabel[filters.status] ?? filters.status}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => patch({ status: "" }, { replace: false })}
+            />
+          )}
+          {filters.severity && (
+            <ActiveFilterChip
+              label="严重度"
+              value={BUG_SEVERITY_LABELS[filters.severity] ?? filters.severity}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => patch({ severity: "" }, { replace: false })}
+            />
+          )}
+        </div>
+      )}
       {!!issues.length && (
         <div role="alert" className="mb-3 text-xs text-status-caution">
           URL BUG 筛选无法完整恢复，已使用安全默认值。

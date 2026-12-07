@@ -325,16 +325,18 @@ describe("InferencePluginInstallationsSection", () => {
     renderSection();
     await screen.findByText("Direct OCR");
 
-    await user.selectOptions(screen.getByLabelText("按运行模式筛选插件"), "direct");
+    await user.click(screen.getByRole("radio", { name: "直连" }));
     expect(screen.getByText("Direct OCR")).toBeInTheDocument();
     expect(screen.getByText("Direct Legacy")).toBeInTheDocument();
     expect(screen.queryByText("官方检测容器插件")).not.toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText("按状态筛选插件"), "retired");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "按状态筛选插件" }));
+    await user.click(await screen.findByRole("option", { name: "已退役" }));
     expect(screen.queryByText("Direct OCR")).not.toBeInTheDocument();
     expect(screen.getByText("Direct Legacy")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "清除条件" }));
+    await user.click(screen.getAllByRole("button", { name: "清除条件" })[0]!);
     expect(screen.getByText("Direct OCR")).toBeInTheDocument();
     expect(screen.getByText("官方检测容器插件")).toBeInTheDocument();
 

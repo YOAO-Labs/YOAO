@@ -292,9 +292,10 @@ describe("AIPreAnnotateJobsPage", () => {
     expect(screen.getByTestId("location-search")).toHaveTextContent("q=old");
     await waitFor(() => expect(screen.getByTestId("location-search")).toHaveTextContent("q=bus"));
 
-    fireEvent.change(screen.getByRole("combobox", { name: "预标任务状态" }), {
-      target: { value: "failed" },
-    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "预标任务状态" }));
+    await user.click(await screen.findByRole("option", { name: "失败" }));
     expect(screen.getByTestId("location-search")).toHaveTextContent("status=failed");
   });
 
@@ -425,9 +426,10 @@ describe("AIPreAnnotateJobsPage", () => {
     fireEvent.change(screen.getByPlaceholderText("搜索提示词..."), {
       target: { value: "new" },
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "预标任务状态" }), {
-      target: { value: "failed" },
-    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "预标任务状态" }));
+    await user.click(await screen.findByRole("option", { name: "失败" }));
 
     await waitFor(() =>
       expect(mockAsyncJobsList).toHaveBeenCalledWith(

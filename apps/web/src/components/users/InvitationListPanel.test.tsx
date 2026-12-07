@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
@@ -123,9 +124,12 @@ it("paginates 1000 invitations and shares selected filters with stats and export
     expect.objectContaining({ page: 2, page_size: 20 }),
     expect.any(AbortSignal),
   );
-  fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-  fireEvent.change(screen.getByLabelText("邀请项目筛选"), { target: { value: "p1" } });
-  fireEvent.change(screen.getByLabelText("邀请角色筛选"), { target: { value: "employee" } });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^筛选/ }));
+  await user.click(screen.getByRole("combobox", { name: "邀请项目筛选" }));
+  await user.click(await screen.findByRole("option", { name: "Project" }));
+  await user.click(screen.getByRole("combobox", { name: "邀请角色筛选" }));
+  await user.click(await screen.findByRole("option", { name: "员工" }));
   fireEvent.click(screen.getByRole("radio", { name: "待接受" }));
   fireEvent.change(screen.getByLabelText("搜索邀请"), { target: { value: "test" } });
   const filters = {

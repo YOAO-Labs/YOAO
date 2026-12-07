@@ -1,7 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { DiscussionIssueBadges } from "./DiscussionIssueBadges";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
@@ -281,18 +280,19 @@ export function DiscussionIssuesTab({
             if (listScrollRef.current) listScrollTopRef.current = listScrollRef.current.scrollTop;
           }}
         >
-          <FilterGroup compact label="问题筛选" hideLabel className="gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {allowProjectScope && (
-              <FilterSelect
-                compact
+              <SegmentedControl
                 aria-label="问题列表范围"
                 data-testid="issue-list-scope"
                 value={scope}
-                onChange={(event) => setScope(event.target.value as "task" | "project")}
+                onValueChange={(next) => {
+                  if (next !== null) setScope(next as "task" | "project");
+                }}
               >
-                <option value="task">当前任务</option>
-                <option value="project">整个项目</option>
-              </FilterSelect>
+                <SegmentedControlItem value="task">当前任务</SegmentedControlItem>
+                <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
+              </SegmentedControl>
             )}
             <SegmentedControl
               aria-label="问题状态"
@@ -329,7 +329,7 @@ export function DiscussionIssuesTab({
                   ? "待处理 …"
                   : "待处理 —"}
             </span>
-          </FilterGroup>
+          </div>
 
           <div className="flex flex-wrap gap-1">
             {onCreateTaskIssue && (

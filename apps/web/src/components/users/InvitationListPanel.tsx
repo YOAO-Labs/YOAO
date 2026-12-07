@@ -1,11 +1,12 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -174,7 +175,7 @@ export function InvitationListPanel() {
 
   return (
     <div className={`${styles.root} ${listStyles.pane}`}>
-      <div className={`${styles.toolbar} flex-wrap gap-2`}>
+      <div className={`${styles.toolbar} flex-wrap items-center justify-between gap-2`}>
         <SegmentedControl
           aria-label="邀请状态"
           value={filters.status}
@@ -189,109 +190,97 @@ export function InvitationListPanel() {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
-        <FilterPanel
-          open={filtersOpen}
-          onOpenChange={setFiltersOpen}
-          trigger={
-            <FilterTrigger
-              count={
-                Number(scope !== "me") +
-                Number(Boolean(filters.projectId)) +
-                Number(Boolean(filters.role))
-              }
-            />
-          }
-          title="邀请筛选"
-          description="即时生效 · 保留邀请状态与搜索。"
-          align="start"
-          footer={
-            <div className="flex justify-between gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  patch({ scope: "me", projectId: "", role: "", page: 1 }, { replace: false })
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <SearchInput
+            ariaLabel="搜索邀请"
+            value={searchDraft}
+            onChange={(value) => {
+              syncingSearchDraft.current = false;
+              setSearchDraft(value);
+            }}
+            placeholder="搜索邮箱或邀请人"
+            width={220}
+          />
+          <FilterPanel
+            open={filtersOpen}
+            onOpenChange={setFiltersOpen}
+            trigger={
+              <FilterTrigger
+                count={
+                  Number(scope !== "me") +
+                  Number(Boolean(filters.projectId)) +
+                  Number(Boolean(filters.role))
                 }
-              >
-                恢复默认范围
-              </Button>
-              <Button size="sm" onClick={() => setFiltersOpen(false)}>
-                完成
-              </Button>
-            </div>
-          }
-        >
-          <div className="grid gap-3">
-            {role === "super_admin" && (
-              <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                范围
-                <FilterSelect
-                  aria-label="邀请范围"
-                  value={scope}
-                  onChange={(event) => {
-                    patch(
-                      { scope: event.target.value as "me" | "all", page: 1 },
-                      { replace: false },
-                    );
-                  }}
-                  className="w-full"
+              />
+            }
+            title="邀请筛选"
+            description="保留邀请状态与搜索。"
+            align="end"
+            className="w-80"
+            footer={
+              <div className="flex justify-between gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    patch({ scope: "me", projectId: "", role: "", page: 1 }, { replace: false })
+                  }
                 >
-                  <option value="me">我邀请的</option>
-                  <option value="all">全部邀请</option>
-                </FilterSelect>
-              </label>
-            )}
-            <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-              项目
-              <FilterSelect
-                aria-label="邀请项目筛选"
-                value={filters.projectId}
-                onChange={(event) => {
-                  patch({ projectId: event.target.value, page: 1 }, { replace: false });
-                }}
+                  恢复默认范围
+                </Button>
+                <Button size="sm" onClick={() => setFiltersOpen(false)}>
+                  完成
+                </Button>
+              </div>
+            }
+          >
+            <div className="grid gap-3">
+              {role === "super_admin" && (
+                <FilterCombobox
+                  label="邀请范围"
+                  placeholder="我邀请的"
+                  options={[
+                    { value: "me", label: "我邀请的" },
+                    { value: "all", label: "全部邀请" },
+                  ]}
+                  value={scope}
+                  emptyValue="me"
+                  clearable={scope !== "me"}
+                  onValueChange={(next) =>
+                    patch({ scope: (next ?? "me") as "me" | "all", page: 1 }, { replace: false })
+                  }
+                  className="w-full"
+                />
+              )}
+              <FilterCombobox
+                label="邀请项目筛选"
+                placeholder="全部项目"
+                options={projects.map((project) => ({
+                  value: project.id,
+                  label: project.name,
+                }))}
+                value={filters.projectId || null}
+                emptyValue=""
+                onValueChange={(next) =>
+                  patch({ projectId: next ?? "", page: 1 }, { replace: false })
+                }
                 className="w-full"
-              >
-                <option value="">全部项目</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </FilterSelect>
-            </label>
-            <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-              角色
-              <FilterSelect
-                aria-label="邀请角色筛选"
-                value={filters.role}
-                onChange={(event) => {
-                  patch({ role: event.target.value, page: 1 }, { replace: false });
-                }}
+              />
+              <FilterCombobox
+                label="邀请角色筛选"
+                placeholder="全部角色"
+                options={Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }))}
+                value={filters.role || null}
+                emptyValue=""
+                onValueChange={(next) => patch({ role: next ?? "", page: 1 }, { replace: false })}
                 className="w-full"
-              >
-                <option value="">全部角色</option>
-                {Object.entries(ROLE_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </FilterSelect>
-            </label>
-          </div>
-        </FilterPanel>
-        <input
-          value={searchDraft}
-          onChange={(event) => {
-            syncingSearchDraft.current = false;
-            setSearchDraft(event.target.value);
-          }}
-          placeholder="搜索邮箱或邀请人"
-          className={styles.select}
-          aria-label="搜索邀请"
-        />
-        <Button size="sm" onClick={() => void exportRows()} disabled={exporting}>
-          {exporting ? "导出中…" : "导出筛选结果"}
-        </Button>
+              />
+            </div>
+          </FilterPanel>
+          <Button size="sm" onClick={() => void exportRows()} disabled={exporting}>
+            {exporting ? "导出中…" : "导出筛选结果"}
+          </Button>
+        </div>
       </div>
       {(scope !== "me" || filters.projectId || filters.role) && (
         <div

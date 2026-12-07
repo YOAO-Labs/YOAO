@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Crosshair, MessageSquareText, RefreshCw, X } from "lucide-react";
 
@@ -211,44 +211,51 @@ export function PointCloudQualityPanel({
                 ? "扫描当前 Scene"
                 : "扫描当前任务"}
           </Button>
-          <FilterGroup label="问题筛选" hideLabel compact className="ml-auto">
-            <FilterSelect
-              aria-label="质量问题状态"
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <DeferredFilterCombobox
+              label="质量问题状态"
+              placeholder="全部"
+              options={[
+                { value: "open", label: "待处理" },
+                { value: "resolved", label: "已解决" },
+                { value: "wont_fix", label: "搁置" },
+                { value: "stale", label: "已过期" },
+                { value: "all", label: "全部" },
+              ]}
               value={filter}
-              onChange={(event) => setFilter(event.target.value as typeof filter)}
-            >
-              <option value="open">待处理</option>
-              <option value="resolved">已解决</option>
-              <option value="wont_fix">搁置</option>
-              <option value="stale">已过期</option>
-              <option value="all">全部</option>
-            </FilterSelect>
-            <FilterSelect
-              aria-label="质量问题严重级别"
+              emptyValue="all"
+              onValueChange={(next) => setFilter((next ?? "all") as typeof filter)}
+              className="w-28"
+            />
+            <DeferredFilterCombobox
+              label="质量问题严重级别"
+              placeholder="全部严重级别"
+              options={[
+                { value: "all", label: "全部严重级别" },
+                { value: "blocker", label: "阻断" },
+                { value: "warning", label: "警告" },
+                { value: "info", label: "提示" },
+              ]}
               value={severity}
-              onChange={(event) =>
-                setSeverity(event.target.value as PointCloudQualitySeverity | "all")
+              emptyValue="all"
+              onValueChange={(next) =>
+                setSeverity((next ?? "all") as PointCloudQualitySeverity | "all")
               }
-            >
-              <option value="all">全部严重级别</option>
-              <option value="blocker">阻断</option>
-              <option value="warning">警告</option>
-              <option value="info">提示</option>
-            </FilterSelect>
-            <FilterSelect
-              aria-label="质量问题规则"
-              className="max-w-40"
+              className="w-36"
+            />
+            <DeferredFilterCombobox
+              label="质量问题规则"
+              placeholder="全部规则"
+              options={[
+                { value: "all", label: "全部规则" },
+                ...Object.entries(CODE_LABEL).map(([value, label]) => ({ value, label })),
+              ]}
               value={code}
-              onChange={(event) => setCode(event.target.value)}
-            >
-              <option value="all">全部规则</option>
-              {Object.entries(CODE_LABEL).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </FilterSelect>
-          </FilterGroup>
+              emptyValue="all"
+              onValueChange={(next) => setCode(next ?? "all")}
+              className="w-40"
+            />
+          </div>
         </div>
       )}
 

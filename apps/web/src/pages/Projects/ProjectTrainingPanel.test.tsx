@@ -324,7 +324,9 @@ describe("managed project training", () => {
     const otherRow = await screen.findByRole("row", { name: /行人分割实验/ });
     expect(within(otherRow).getByText("8.4.177")).toBeVisible();
     await user.type(screen.getByRole("textbox", { name: "搜索实验名称或基础权重" }), "分割");
-    await user.selectOptions(screen.getByRole("combobox", { name: "实验状态筛选" }), "succeeded");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "实验状态筛选" }));
+    await user.click(await screen.findByRole("option", { name: "训练完成" }));
     await waitFor(() =>
       expect(trainingRunsApi.list).toHaveBeenLastCalledWith(
         "project",

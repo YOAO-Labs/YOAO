@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import {
   useCallback,
   useEffect,
@@ -934,13 +934,30 @@ export function CommentsPanel({
       )}
 
       {tab === "comments" && taskContext && (
-        <FilterGroup compact hideLabel label="阅读范围" className="shrink-0">
-          <FilterSelect
-            compact
-            aria-label="评论阅读范围"
+        <div className="shrink-0">
+          <DeferredFilterCombobox
+            label="评论阅读范围"
+            placeholder="选择阅读范围"
+            clearable={false}
+            options={[
+              { value: "all", label: "本任务全部讨论" },
+              { value: "task", label: "仅任务留言" },
+              ...(readAnnotationEligible
+                ? [
+                    {
+                      value: "annotation",
+                      label:
+                        readOverride && readOverride.annotationId !== annotationId
+                          ? "通知中的标注"
+                          : "当前标注",
+                    },
+                  ]
+                : []),
+            ]}
             value={effectiveScope}
-            onChange={(event) => {
-              const next = event.target.value as DiscussionReadScope;
+            onValueChange={(value) => {
+              if (!value) return;
+              const next = value as DiscussionReadScope;
               if (next === "annotation" && !readAnnotationEligible) {
                 setReadScope("task");
                 setScopeNotice("当前没有可用的已保存标注，已切换为仅任务留言。");
@@ -950,19 +967,9 @@ export function CommentsPanel({
               setScopeNotice(null);
               if (next !== "annotation") setReadAnnotationOverride(null);
             }}
-            className="flex-1"
-          >
-            <option value="all">本任务全部讨论</option>
-            <option value="task">仅任务留言</option>
-            {readAnnotationEligible && (
-              <option value="annotation">
-                {readOverride && readOverride.annotationId !== annotationId
-                  ? "通知中的标注"
-                  : "当前标注"}
-              </option>
-            )}
-          </FilterSelect>
-        </FilterGroup>
+            className="w-full"
+          />
+        </div>
       )}
 
       {scopeNotice && tab === "comments" && (

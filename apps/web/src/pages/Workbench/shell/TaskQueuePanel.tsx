@@ -1,7 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { WorkbenchSwitch } from "../components/WorkbenchSwitch";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import {
   useCallback,
   useEffect,
@@ -321,34 +321,35 @@ export function TaskQueuePanel({
       {showQueue && (
         <>
           {batches && batches.length > 0 && onSelectBatch && (
-            <FilterGroup label="批次" compact hideLabel className="px-3 pt-2 pb-0">
-              <FilterSelect
-                compact
-                aria-label="任务批次筛选"
+            <div className="px-3 pt-2 pb-0">
+              <DeferredFilterCombobox
+                label="任务批次筛选"
+                placeholder={`全部批次（${batches.length}）`}
+                options={[
+                  { value: "", label: `全部批次（${batches.length}）` },
+                  ...batches.map((b) => {
+                    const statusTag =
+                      b.status === "annotating"
+                        ? "标注中"
+                        : b.status === "active"
+                          ? "未开始"
+                          : b.status === "rejected"
+                            ? "已驳回"
+                            : b.status === "draft"
+                              ? "草稿"
+                              : b.status;
+                    return {
+                      value: b.id,
+                      label: `${b.name} · ${statusTag} (${b.completed_tasks}/${b.total_tasks})`,
+                    };
+                  }),
+                ]}
                 value={selectedBatchId ?? ""}
-                onChange={(e) => onSelectBatch(e.target.value || null)}
+                emptyValue=""
+                onValueChange={(next) => onSelectBatch(next || null)}
                 className="w-full"
-              >
-                <option value="">全部批次（{batches.length}）</option>
-                {batches.map((b) => {
-                  const statusTag =
-                    b.status === "annotating"
-                      ? "标注中"
-                      : b.status === "active"
-                        ? "未开始"
-                        : b.status === "rejected"
-                          ? "已驳回"
-                          : b.status === "draft"
-                            ? "草稿"
-                            : b.status;
-                  return (
-                    <option key={b.id} value={b.id}>
-                      {b.name} · {statusTag} ({b.completed_tasks}/{b.total_tasks})
-                    </option>
-                  );
-                })}
-              </FilterSelect>
-            </FilterGroup>
+              />
+            </div>
           )}
 
           {isOwner && (!batches || batches.length === 0) && onGoToBatchSettings && (

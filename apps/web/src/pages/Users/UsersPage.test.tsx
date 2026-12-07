@@ -177,7 +177,7 @@ describe("UsersPage", () => {
 
       vi.useFakeTimers();
       fireEvent.change(input, { target: { value: "Alice" } });
-      fireEvent.change(screen.getByLabelText("账号状态"), { target: { value: "inactive" } });
+      fireEvent.click(screen.getByRole("radio", { name: "已停用" }));
       await act(async () => vi.advanceTimersByTime(249));
       expect(new URLSearchParams(locationSearch()).get("q")).toBe("restored");
       await act(async () => vi.advanceTimersByTime(1));
@@ -506,7 +506,7 @@ describe("UsersPage", () => {
   it("账号状态筛选显示已停用账号，并保留继续交接与恢复入口", async () => {
     installUsersApi({ users: [INACTIVE_USER] });
     renderUsers();
-    fireEvent.change(screen.getByLabelText("账号状态"), { target: { value: "inactive" } });
+    fireEvent.click(screen.getByRole("radio", { name: "已停用" }));
     expect(await screen.findByText("Emergency Bob")).toBeInTheDocument();
     expect(screen.getByText("紧急停用")).toBeInTheDocument();
     expect(screen.getByTitle("继续交接")).toBeInTheDocument();
@@ -638,9 +638,12 @@ describe("UsersPage", () => {
       expect(query.get("page_size")).toBe("20");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("项目筛选"), { target: { value: "project-1" } });
-    fireEvent.change(screen.getByLabelText("角色筛选"), { target: { value: "employee" } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "项目筛选" }));
+    await user.click(await screen.findByRole("option", { name: "Test project" }));
+    await user.click(screen.getByRole("combobox", { name: "角色筛选" }));
+    await user.click(await screen.findByRole("option", { name: "员工" }));
 
     await waitFor(() => {
       const query = capturedQuery(captured.pageQueries);
@@ -683,8 +686,10 @@ describe("UsersPage", () => {
     fireEvent.click(screen.getByLabelText("选择 Alice"));
     expect(screen.getByText(/已选择 1 名成员/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("角色筛选"), { target: { value: "employee" } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "角色筛选" }));
+    await user.click(await screen.findByRole("option", { name: "员工" }));
     await waitFor(() =>
       expect(screen.getByTestId("location-search")).toHaveTextContent("?role=employee"),
     );
@@ -716,25 +721,25 @@ describe("UsersPage", () => {
     renderUsers(["/users", "/users?status=inactive&page=2&q=Alice&project_id=project-1"]);
     await screen.findByText("Alice");
 
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    expect(screen.getByLabelText("账号状态")).toHaveValue("inactive");
+    fireEvent.click(screen.getByRole("button", { name: /^筛选/ }));
+    expect(screen.getByRole("radio", { name: "已停用" })).toBeChecked();
     expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
-    expect(screen.getByLabelText("项目筛选")).toHaveValue("project-1");
+    expect(screen.getByRole("combobox", { name: "项目筛选" })).toHaveValue("Test project");
     fireEvent.click(screen.getByLabelText("选择 Alice"));
     expect(screen.getByText(/已选择 1 名成员/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "浏览器后退" }));
     await waitFor(() => {
-      expect(screen.getByLabelText("账号状态")).toHaveValue("active");
+      expect(screen.getByRole("radio", { name: "启用账号" })).toBeChecked();
       expect(screen.getByTestId("location-search")).toHaveTextContent(/^$/);
     });
     expect(screen.queryByText(/已选择 1 名成员/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "浏览器前进" }));
     await waitFor(() => {
-      expect(screen.getByLabelText("账号状态")).toHaveValue("inactive");
+      expect(screen.getByRole("radio", { name: "已停用" })).toBeChecked();
       expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
-      expect(screen.getByLabelText("项目筛选")).toHaveValue("project-1");
+      expect(screen.getByRole("combobox", { name: "项目筛选" })).toHaveValue("Test project");
       expect(screen.getByTestId("location-search")).toHaveTextContent(
         "?status=inactive&page=2&q=Alice&project_id=project-1",
       );
@@ -754,7 +759,7 @@ describe("UsersPage", () => {
     renderUsersAt(["/users", "/users?status=inactive"], 0);
     await screen.findByText("Alice");
 
-    fireEvent.change(screen.getByLabelText("账号状态"), { target: { value: "inactive" } });
+    fireEvent.click(screen.getByRole("radio", { name: "已停用" }));
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent("?status=inactive");
     });
@@ -762,7 +767,7 @@ describe("UsersPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "浏览器后退" }));
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent(/^$/);
-      expect(screen.getByLabelText("账号状态")).toHaveValue("active");
+      expect(screen.getByRole("radio", { name: "启用账号" })).toBeChecked();
     });
   });
 

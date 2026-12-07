@@ -2,7 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { useMemo, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -108,21 +108,20 @@ export function AnalyticsPage() {
         title={NAV.adminAnalytics.label}
         description="查看团队标注吞吐、退回原因与耗时分布的历史趋势。"
         actions={
-          <FilterGroup label="时间范围" hideLabel compact>
-            <FilterSelect
-              aria-label="时间范围"
-              compact
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              data-testid="analytics-range-select"
-            >
-              {RANGE_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </FilterSelect>
-          </FilterGroup>
+          <SegmentedControl
+            aria-label="时间范围"
+            data-testid="analytics-range-select"
+            value={String(days)}
+            onValueChange={(value) => {
+              if (value) setDays(Number(value));
+            }}
+          >
+            {RANGE_OPTIONS.map((o) => (
+              <SegmentedControlItem key={o.value} value={String(o.value)}>
+                {o.label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
         }
       />
 

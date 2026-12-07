@@ -84,8 +84,11 @@ describe("ProjectFilterPanel", () => {
     const apply = vi.fn();
     render(<Harness initial={{ ...EMPTY_FILTERS, member_id: "alice" }} onApply={apply} />);
     await user.click(screen.getByRole("button", { name: "筛选" }));
-    await user.type(screen.getByRole("textbox", { name: "搜索成员" }), "missing");
-    expect(screen.getByText("没有匹配成员")).toBeInTheDocument();
+    const memberInput = screen.getByRole("combobox", { name: "搜索成员" });
+    await user.clear(memberInput);
+    await user.type(memberInput, "missing");
+    expect(await screen.findByText("没有匹配成员")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     fireEvent.change(screen.getByLabelText("创建开始日期"), { target: { value: "2026-02-01" } });
     fireEvent.change(screen.getByLabelText("创建结束日期"), { target: { value: "2026-01-01" } });
     expect(screen.getByRole("button", { name: "应用" })).toBeDisabled();

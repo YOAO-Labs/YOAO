@@ -43,8 +43,10 @@ import {
   type DataManagerFilterChip,
   type DataManagerQuickFilter,
 } from "./data-manager/DataManagerFilterBar";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePageTableHeader } from "@/hooks/usePageTableHeader";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
@@ -109,7 +111,6 @@ import {
   DialogTitle,
 } from "@/components/shadcn/ui/dialog";
 import { useToastStore } from "@/components/ui/Toast";
-import { Select } from "@/components/shadcn/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1121,24 +1122,26 @@ function TaskDataManagerPage({
       ),
       editor: (
         <div className="flex flex-col gap-2">
-          <select
-            className={FIELD_CLASS}
+          <FilterCombobox
+            label="操作符"
+            placeholder="选择操作符"
+            options={(field?.operators ?? [rule.op]).map((operator) => ({
+              value: operator,
+              label: filterOperatorLabel(operator),
+            }))}
             value={rule.op}
-            onChange={(event) => {
+            clearable={false}
+            onValueChange={(next) => {
+              if (!next) return;
               setFilterExpression(
                 updateRuleAtPath(filterExpression, path, (item) => ({
                   ...item,
-                  op: event.target.value as TaskFilterOp,
+                  op: next as TaskFilterOp,
                 })),
               );
             }}
-          >
-            {(field?.operators ?? [rule.op]).map((operator) => (
-              <option key={operator} value={operator}>
-                {filterOperatorLabel(operator)}
-              </option>
-            ))}
-          </select>
+            className="w-full"
+          />
           {field ? (
             <FilterValueEditor
               field={field}
@@ -1400,46 +1403,45 @@ function TaskDataManagerPage({
                       {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
                     </Badge>
                   </div>
-                  <div className="flex gap-2 max-sm:flex-col">
-                    <Select
-                      label="选择任务视图"
-                      placeholder="选择视图"
-                      className="hidden w-44 max-lg:flex"
-                      items={views.map((view) => ({
-                        value: dataManagerViewKey(view),
-                        label: view.name,
-                      }))}
-                      value={selectedKey}
-                      onValueChange={(key) => {
-                        if (key === selectedKey) return;
-                        if (isDirty) setPendingViewKey(key);
-                        else switchView(key);
-                      }}
-                    />
-                    <div className="relative min-w-0 flex-1">
-                      <Icon
-                        name="search"
-                        size={14}
-                        className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
-                      />
-                      <Input
-                        value={keyword}
-                        onChange={(event) => setKeyword(event.target.value)}
-                        placeholder="搜索任务编号或文件名"
-                        aria-label="搜索任务编号或文件名"
-                        className="h-(--sc-ctrl-h-sm) pl-8"
+                  <div className="flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch">
+                    <div className="hidden w-44 max-lg:block">
+                      <FilterCombobox
+                        label="选择任务视图"
+                        placeholder="选择视图"
+                        options={views.map((view) => ({
+                          value: dataManagerViewKey(view),
+                          label: view.name,
+                        }))}
+                        value={selectedKey}
+                        clearable={false}
+                        onValueChange={(key) => {
+                          if (!key || key === selectedKey) return;
+                          if (isDirty) setPendingViewKey(key);
+                          else switchView(key);
+                        }}
+                        className="w-full"
                       />
                     </div>
-                    <Select
+                    <SearchInput
+                      ariaLabel="搜索任务编号或文件名"
+                      placeholder="搜索任务编号或文件名"
+                      value={keyword}
+                      onChange={setKeyword}
+                      width="auto"
+                      className="min-w-0 flex-1"
+                    />
+                    <FilterCombobox
                       label="任务排序字段"
                       placeholder="排序字段"
-                      className="w-40"
-                      items={schemaQ.data?.sort_fields ?? []}
+                      options={schemaQ.data?.sort_fields ?? []}
                       value={sort[0]?.field ?? "task.created_at"}
+                      clearable={false}
                       onValueChange={(field) => {
+                        if (!field) return;
                         setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
                         setPage(0);
                       }}
+                      className="w-40"
                     />
                     <Button
                       onClick={() => {

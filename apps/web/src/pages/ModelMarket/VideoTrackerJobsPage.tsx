@@ -2,8 +2,12 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
-import { useEffect, useRef, useState } from "react";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
@@ -20,9 +24,6 @@ import { Icon } from "@/components/ui/Icon";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { useAuthStore } from "@/stores/authStore";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-
-const FIELD_CLASS =
-  "appearance-none rounded-sm border border-border bg-muted px-2.5 py-1 text-xs text-foreground outline-none";
 
 type StatusFilter = "" | VideoTrackerJobStatus;
 
@@ -179,10 +180,25 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
     staleTime: 1000 * 30,
   });
 
+  const [filterOpen, setFilterOpen] = useState(false);
   const items = jobsQ.data?.items ?? [];
   const counts = jobsQ.data?.counts ?? EMPTY_COUNTS;
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const nextCursor = jobsQ.data?.next_cursor ?? null;
+  const projectFilterOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      (projectsQ.data ?? []).map((project) => ({
+        value: project.id,
+        label: `${project.name}${project.display_id ? ` (${project.display_id})` : ""}`,
+        keywords: [project.name, project.display_id ?? "", project.id],
+      })),
+    [projectsQ.data],
+  );
+  const statusFilterOptions = useMemo<FilterComboboxOption[]>(
+    () => STATUS_ORDER.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
+    [],
+  );
+  const activeFilterCount = Number(Boolean(selectedProjectId)) + Number(Boolean(statusFilter));
   const resetPagination = () => {
     setCursor(null);
     setPreviousCursors([]);
@@ -237,76 +253,123 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <FilterGroup label="筛选" hideLabel compact>
-            <FilterSelect
-              aria-label="筛选视频项目"
-              value={selectedProjectId}
-              onChange={(event) => {
-                updateVideoUrl(
-                  { project_id: event.target.value },
-                  { replace: false, resetPagination: true },
-                );
-              }}
-              className="max-w-[240px]"
-            >
-              <option value="">全部视频项目</option>
-              {(projectsQ.data ?? []).map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                  {project.display_id ? ` (${project.display_id})` : ""}
-                </option>
-              ))}
-            </FilterSelect>
-            <FilterSelect
-              aria-label="筛选视频任务状态"
-              value={statusFilter}
-              onChange={(event) => {
-                updateVideoUrl(
-                  {
-                    video_status: event.target.value as StatusFilter,
-                  },
-                  { replace: false, resetPagination: true },
-                );
-              }}
-            >
-              <option value="">全部状态</option>
-              {STATUS_ORDER.map((status) => (
-                <option key={status} value={status}>
-                  {STATUS_LABEL[status]}
-                </option>
-              ))}
-            </FilterSelect>
-            <input
-              aria-label="筛选追踪模型"
-              type="text"
+        <div className="space-y-2 py-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <SearchInput
+              ariaLabel="筛选追踪模型"
               value={modelDraft}
-              onChange={(event) => {
+              onChange={(value) => {
                 syncingModelDraft.current = false;
-                setModelDraft(event.target.value);
+                setModelDraft(value);
               }}
               placeholder="按 model_key 精确过滤..."
-              className={`${FIELD_CLASS} w-[210px]`}
+              width={230}
             />
-          </FilterGroup>
-          {(selectedProjectId || statusFilter || modelKey) && (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                setModelDraft("");
-                updateVideoUrl(
-                  {
-                    project_id: "",
-                    video_status: "",
-                    video_model_key: "",
-                  },
-                  { replace: false, resetPagination: true },
-                );
-              }}
+            <FilterPanel
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              trigger={<FilterTrigger count={activeFilterCount} />}
+              title="筛选视频追踪任务"
+              className="w-80"
+              footer={
+                selectedProjectId || statusFilter || modelKey ? (
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setModelDraft("");
+                        updateVideoUrl(
+                          {
+                            project_id: "",
+                            video_status: "",
+                            video_model_key: "",
+                          },
+                          { replace: false, resetPagination: true },
+                        );
+                      }}
+                    >
+                      清除筛选
+                    </Button>
+                  </div>
+                ) : undefined
+              }
             >
-              清除筛选
-            </Button>
+              <div className="space-y-3">
+                <FilterCombobox
+                  label="筛选视频项目"
+                  placeholder="全部视频项目"
+                  options={projectFilterOptions}
+                  value={selectedProjectId || null}
+                  emptyValue=""
+                  onValueChange={(next) =>
+                    updateVideoUrl(
+                      { project_id: next ?? "" },
+                      { replace: false, resetPagination: true },
+                    )
+                  }
+                  className="w-full"
+                />
+                <FilterCombobox
+                  label="筛选视频任务状态"
+                  placeholder="全部状态"
+                  options={statusFilterOptions}
+                  value={statusFilter || null}
+                  emptyValue=""
+                  onValueChange={(next) =>
+                    updateVideoUrl(
+                      { video_status: (next ?? "") as StatusFilter },
+                      { replace: false, resetPagination: true },
+                    )
+                  }
+                  className="w-full"
+                />
+              </div>
+            </FilterPanel>
+          </div>
+          {(selectedProjectId || statusFilter || modelKey) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedProjectId && (
+                <ActiveFilterChip
+                  label="视频项目"
+                  value={
+                    projectFilterOptions.find((opt) => opt.value === selectedProjectId)?.label ??
+                    selectedProjectId
+                  }
+                  onClick={() => setFilterOpen(true)}
+                  onRemove={() =>
+                    updateVideoUrl({ project_id: "" }, { replace: false, resetPagination: true })
+                  }
+                />
+              )}
+              {statusFilter && (
+                <ActiveFilterChip
+                  label="状态"
+                  value={STATUS_LABEL[statusFilter]}
+                  onClick={() => setFilterOpen(true)}
+                  onRemove={() =>
+                    updateVideoUrl({ video_status: "" }, { replace: false, resetPagination: true })
+                  }
+                />
+              )}
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setModelDraft("");
+                  updateVideoUrl(
+                    {
+                      project_id: "",
+                      video_status: "",
+                      video_model_key: "",
+                    },
+                    { replace: false, resetPagination: true },
+                  );
+                }}
+              >
+                清除筛选
+              </Button>
+            </div>
           )}
         </div>
 

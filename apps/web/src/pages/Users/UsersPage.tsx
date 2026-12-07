@@ -4,10 +4,11 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
@@ -395,27 +396,25 @@ function UsersPageContent() {
 
       <div className={tab === "roles" ? "min-w-0 shrink-0" : listStyles.pane}>
         {tab === "members" && (
-          <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2.5">
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <FilterGroup label="账号" hideLabel compact>
-                <FilterSelect
-                  aria-label="账号状态"
-                  value={userStatus}
-                  onChange={(e) => {
-                    clearSelection();
-                    patch(
-                      { status: e.target.value as "active" | "inactive" | "all", page: 1 },
-                      { replace: false },
-                    );
-                  }}
-                >
-                  {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </FilterSelect>
-              </FilterGroup>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+            <SegmentedControl
+              aria-label="账号状态"
+              value={userStatus}
+              onValueChange={(value) => {
+                clearSelection();
+                patch(
+                  { status: (value ?? "active") as "active" | "inactive" | "all", page: 1 },
+                  { replace: false },
+                );
+              }}
+            >
+              {Object.entries(USER_STATUS_FILTER_LABELS).map(([value, label]) => (
+                <SegmentedControlItem key={value} value={value}>
+                  {label}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
               <SearchInput
                 placeholder="搜索姓名或邮箱..."
                 value={queryDraft}
@@ -435,7 +434,8 @@ function UsersPageContent() {
                   />
                 }
                 title="成员筛选"
-                description="即时生效 · 按项目、角色和数据组筛选成员。"
+                description="按项目、角色和数据组筛选成员。"
+                className="w-80"
                 footer={
                   <div className="flex items-center justify-between gap-2">
                     <Button
@@ -458,66 +458,51 @@ function UsersPageContent() {
                 }
               >
                 <div className="grid gap-3">
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    项目
-                    <FilterSelect
-                      aria-label="项目筛选"
-                      value={projectFilter}
-                      onChange={(event) => {
-                        clearSelection();
-                        patch({ projectId: event.target.value, page: 1 }, { replace: false });
-                      }}
-                      className="w-full"
-                    >
-                      <option value="">全部项目</option>
-                      {projects.map((project) => (
-                        <option key={project.id} value={project.id}>
-                          {project.name}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    角色
-                    <FilterSelect
-                      aria-label="角色筛选"
-                      value={selectedRole}
-                      onChange={(e) => {
-                        clearSelection();
-                        patch(
-                          { role: e.target.value === "全部" ? "" : e.target.value, page: 1 },
-                          { replace: false },
-                        );
-                      }}
-                      className="w-full"
-                    >
-                      <option>全部</option>
-                      {roleKeys.map((r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABELS[r] ?? r}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    数据组
-                    <FilterSelect
-                      aria-label="数据组筛选"
-                      value={groupFilter}
-                      onChange={(event) => {
-                        clearSelection();
-                        patch({ groupId: event.target.value, page: 1 }, { replace: false });
-                      }}
-                      className="w-full"
-                    >
-                      <option value="">全部数据组</option>
-                      {groupsData.map((group) => (
-                        <option key={group.id} value={group.id}>
-                          {group.name}
-                        </option>
-                      ))}
-                    </FilterSelect>
-                  </label>
+                  <FilterCombobox
+                    label="项目筛选"
+                    placeholder="全部项目"
+                    options={projects.map((project) => ({
+                      value: project.id,
+                      label: project.name,
+                    }))}
+                    value={projectFilter || null}
+                    emptyValue=""
+                    onValueChange={(next) => {
+                      clearSelection();
+                      patch({ projectId: next ?? "", page: 1 }, { replace: false });
+                    }}
+                    className="w-full"
+                  />
+                  <FilterCombobox
+                    label="角色筛选"
+                    placeholder="全部角色"
+                    options={roleKeys.map((r) => ({
+                      value: r,
+                      label: ROLE_LABELS[r] ?? r,
+                    }))}
+                    value={filters.role || null}
+                    emptyValue=""
+                    onValueChange={(next) => {
+                      clearSelection();
+                      patch({ role: next ?? "", page: 1 }, { replace: false });
+                    }}
+                    className="w-full"
+                  />
+                  <FilterCombobox
+                    label="数据组筛选"
+                    placeholder="全部数据组"
+                    options={groupsData.map((group) => ({
+                      value: group.id,
+                      label: group.name,
+                    }))}
+                    value={groupFilter || null}
+                    emptyValue=""
+                    onValueChange={(next) => {
+                      clearSelection();
+                      patch({ groupId: next ?? "", page: 1 }, { replace: false });
+                    }}
+                    className="w-full"
+                  />
                 </div>
               </FilterPanel>
             </div>

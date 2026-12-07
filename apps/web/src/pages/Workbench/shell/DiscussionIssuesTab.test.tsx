@@ -152,9 +152,7 @@ describe("DiscussionIssuesTab", () => {
 
   it("keeps loaded rows separate from exact counts when switching project and status filters", () => {
     setup({ allowProjectScope: true });
-    fireEvent.change(screen.getByRole("combobox", { name: "问题列表范围" }), {
-      target: { value: "project" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: "整个项目" }));
     fireEvent.click(screen.getByTestId("issue-status-all"));
     expect(mocks.useInfiniteFeedbacks).toHaveBeenLastCalledWith(
       expect.objectContaining({ task_id: undefined, status: undefined, include_counts: true }),

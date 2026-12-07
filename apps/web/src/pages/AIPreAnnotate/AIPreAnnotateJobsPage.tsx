@@ -1,5 +1,9 @@
 import { listStyles } from "@/components/ui/listStyles";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
@@ -35,6 +39,10 @@ const STATUS_LABEL: Record<AsyncJobStatus, string> = {
   failed: "失败",
   cancelled: "已取消",
 };
+const STATUS_FILTER_OPTIONS: FilterComboboxOption[] = STATUS_ORDER.map((s) => ({
+  value: s,
+  label: STATUS_LABEL[s],
+}));
 
 const IMAGE_JOBS_PAGE_SIZE = 30;
 
@@ -217,38 +225,67 @@ function ImageJobsPanel({ projectId }: { projectId?: string }) {
     scrollElementRef,
   });
 
+  const [filterOpen, setFilterOpen] = useState(false);
+
   return (
     <section aria-label="图像任务历史" className={listStyles.pane}>
       <div className={styles.cardHeader}>
         <span className="shrink-0">图片预标任务 ({total})</span>
-        <FilterGroup compact label="筛选" hideLabel className="flex-wrap">
-          <FilterSelect
-            compact
-            aria-label="预标任务状态"
-            value={statusFilter}
-            onChange={(e) => {
-              updateImageUrl({ status: e.target.value as StatusFilter }, { replace: false });
-            }}
-          >
-            <option value="">全部状态</option>
-            {STATUS_ORDER.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABEL[s]}
-              </option>
-            ))}
-          </FilterSelect>
-          <input
-            type="text"
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SearchInput
+            ariaLabel="搜索提示词"
             value={searchDraft}
-            onChange={(e) => {
+            onChange={(value) => {
               syncingSearchDraft.current = false;
-              setSearchDraft(e.target.value);
+              setSearchDraft(value);
             }}
             placeholder="搜索提示词..."
-            className={styles.searchInput}
+            width={220}
           />
-        </FilterGroup>
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={statusFilter ? 1 : 0} />}
+            title="筛选图片预标任务"
+            className="w-72"
+            footer={
+              statusFilter ? (
+                <div className="flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => updateImageUrl({ status: "" }, { replace: false })}
+                  >
+                    清除筛选
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <FilterCombobox
+              label="预标任务状态"
+              placeholder="全部状态"
+              options={STATUS_FILTER_OPTIONS}
+              value={statusFilter || null}
+              emptyValue=""
+              onValueChange={(next) =>
+                updateImageUrl({ status: (next ?? "") as StatusFilter }, { replace: false })
+              }
+              className="w-full"
+            />
+          </FilterPanel>
+        </div>
       </div>
+      {statusFilter && (
+        <div className="flex flex-wrap gap-1.5 px-4 pb-2">
+          <ActiveFilterChip
+            label="状态"
+            value={STATUS_LABEL[statusFilter]}
+            onClick={() => setFilterOpen(true)}
+            onRemove={() => updateImageUrl({ status: "" }, { replace: false })}
+          />
+        </div>
+      )}
       <div className={`${listStyles.viewport} flex min-h-0 flex-1 flex-col px-4`}>
         {jobsQ.isLoading ? (
           <div className={styles.message}>加载中…</div>

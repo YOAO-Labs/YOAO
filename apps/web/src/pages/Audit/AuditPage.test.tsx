@@ -109,7 +109,7 @@ describe("AuditPage", () => {
         expect(input).toHaveValue(restored[key as keyof typeof restored]);
         await act(async () => vi.advanceTimersByTime(100));
         fireEvent.change(input, { target: { value } });
-        fireEvent.change(screen.getByLabelText("审计事件范围"), { target: { value: "business" } });
+        fireEvent.click(screen.getByRole("radio", { name: "仅业务事件" }));
         await act(async () => vi.advanceTimersByTime(249));
         for (const [field, expected] of Object.entries(restored))
           expect(params().get(field)).toBe(expected);
@@ -326,9 +326,7 @@ describe("AuditPage", () => {
 
   it("切换到全部事件 → 移除 business_only 查询参数", async () => {
     renderUI();
-    fireEvent.change(screen.getByDisplayValue("仅业务事件"), {
-      target: { value: "all" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: "全部（含 HTTP 元数据）" }));
     await waitFor(() => {
       const calls = mockUseAuditLogs.mock.calls;
       const lastCall = calls[calls.length - 1][0];

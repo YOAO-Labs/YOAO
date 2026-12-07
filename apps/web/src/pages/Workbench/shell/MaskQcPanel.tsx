@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -422,7 +422,7 @@ export function MaskQcPanel({
         </div>
       )}
 
-      <FilterGroup label="范围" compact className="gap-1" aria-label="问题范围">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <SegmentedControl
           aria-label="问题范围"
           value={scope}
@@ -435,62 +435,60 @@ export function MaskQcPanel({
           <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
         </SegmentedControl>
         {scope === "project" && (
-          <span className="ml-auto self-center text-xs text-muted-foreground">
-            已加载 {issues.length} 条
-          </span>
+          <span className="text-xs text-muted-foreground">已加载 {issues.length} 条</span>
         )}
-      </FilterGroup>
+      </div>
 
-      <FilterGroup label="状态" compact className="gap-1">
-        <SegmentedControl
-          aria-label="问题状态"
-          value={status}
-          onValueChange={(next) => {
-            if (next !== null) setStatus(next);
-          }}
-          className="flex-wrap"
-        >
-          {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
-            <SegmentedControlItem key={value} value={value}>
-              {value === "all"
-                ? "全部"
-                : value === "open"
-                  ? "未解决"
-                  : value === "resolved"
-                    ? "已解决"
-                    : value === "wont_fix"
-                      ? "搁置"
-                      : "已过期"}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-      </FilterGroup>
+      <SegmentedControl
+        aria-label="问题状态"
+        value={status}
+        onValueChange={(next) => {
+          if (next !== null) setStatus(next);
+        }}
+        className="flex-wrap"
+      >
+        {(["all", "open", "resolved", "wont_fix", "stale"] as const).map((value) => (
+          <SegmentedControlItem key={value} value={value}>
+            {value === "all"
+              ? "全部"
+              : value === "open"
+                ? "未解决"
+                : value === "resolved"
+                  ? "已解决"
+                  : value === "wont_fix"
+                    ? "搁置"
+                    : "已过期"}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
 
-      <div className="grid grid-cols-2 gap-1">
-        <FilterSelect
-          compact
-          aria-label="严重级别"
+      <div className="grid grid-cols-2 gap-1.5">
+        <DeferredFilterCombobox
+          label="严重级别"
+          placeholder="全部严重级别"
+          options={[
+            { value: "all", label: "全部严重级别" },
+            { value: "blocker", label: "阻断" },
+            { value: "warning", label: "警告" },
+            { value: "info", label: "提示" },
+          ]}
           value={severity}
-          onChange={(event) => setSeverity(event.target.value as MaskQcSeverity | "all")}
-        >
-          <option value="all">全部严重级别</option>
-          <option value="blocker">阻断</option>
-          <option value="warning">警告</option>
-          <option value="info">提示</option>
-        </FilterSelect>
-        <FilterSelect
-          compact
-          aria-label="问题规则"
+          emptyValue="all"
+          onValueChange={(next) => setSeverity((next ?? "all") as MaskQcSeverity | "all")}
+          className="w-full"
+        />
+        <DeferredFilterCombobox
+          label="问题规则"
+          placeholder="全部规则"
+          options={[
+            { value: "all", label: "全部规则" },
+            ...Object.entries(RULE_LABELS).map(([value, label]) => ({ value, label })),
+          ]}
           value={code}
-          onChange={(event) => setCode(event.target.value)}
-        >
-          <option value="all">全部规则</option>
-          {Object.entries(RULE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </FilterSelect>
+          emptyValue="all"
+          onValueChange={(next) => setCode(next ?? "all")}
+          className="w-full"
+        />
       </div>
 
       {query.isLoading && <div className="py-2 text-sm text-muted-foreground">加载问题列表…</div>}

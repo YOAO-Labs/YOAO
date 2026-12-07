@@ -1202,7 +1202,8 @@ describe("project learning data versions", () => {
     expect(await screen.findByText("冻结详情 第一轮")).toBeVisible();
     await act(async () => navigate(-1));
     expect(await screen.findByRole("table", { name: "训练数据版本列表" })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "数据版本状态筛选" })).toHaveValue("ready");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    expect(screen.getByRole("combobox", { name: "数据版本状态筛选" })).toHaveValue("已就绪");
     expect(screen.getByText(/data_list_status=ready&data_list_page=1/)).toBeVisible();
     expect(screen.queryByText("冻结详情 第一轮")).not.toBeInTheDocument();
   });
@@ -1228,7 +1229,9 @@ describe("project learning data versions", () => {
     const user = userEvent.setup();
     mount("/projects/project-1/learning?tab=data&data_list_page=1");
     await user.type(screen.getByRole("textbox", { name: "搜索数据版本名称" }), "第一轮");
-    await user.selectOptions(screen.getByRole("combobox", { name: "数据版本状态筛选" }), "ready");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+    await user.click(screen.getByRole("combobox", { name: "数据版本状态筛选" }));
+    await user.click(await screen.findByRole("option", { name: "已就绪" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
@@ -1336,6 +1339,7 @@ describe("project learning data versions", () => {
     );
     expect(screen.getByLabelText("数据类型筛选")).toHaveValue("all");
     expect(screen.getByRole("textbox", { name: "搜索数据版本名称" })).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
     expect(screen.getByRole("combobox", { name: "数据版本状态筛选" })).toHaveValue("");
     expect(await screen.findByRole("link", { name: "查看详情：第一轮分割" })).toBeVisible();
   });

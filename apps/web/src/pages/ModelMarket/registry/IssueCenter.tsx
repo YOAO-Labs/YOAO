@@ -2,16 +2,15 @@ import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { FilterSelect } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { useMemo, useState, type ReactNode } from "react";
-
-import { Input } from "@/components/shadcn/ui/input";
 
 import { formatShortId } from "./registryShared";
 import { EmptyState, UrlIssueChips } from "./registryUi";
@@ -34,12 +33,9 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
     }),
     [url.issuePool, url.issueInstance, url.issueGpu, url.issueCode],
   );
-  const activeFilterCount = [
-    filter.pool_id,
-    filter.instance_id,
-    filter.gpu_resource_id,
-    filter.code,
-  ].filter(Boolean).length;
+  const activeFilterCount =
+    [filter.pool_id, filter.instance_id, filter.gpu_resource_id, filter.code].filter(Boolean)
+      .length + Number(url.issueSeverity !== "all");
 
   const sorted = useMemo(() => sortDiagnostics(diagnostics), [diagnostics]);
   const filtered = useMemo(() => {
@@ -103,35 +99,31 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="按 code 搜索"
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchInput
+          ariaLabel="按 code 搜索"
           placeholder="按 code 搜索（如 circuit_open）"
           value={url.issueQ}
-          onChange={(e) => patchUrl({ issueQ: e.target.value })}
-          className="h-(--sc-ctrl-h-sm) w-56 text-xs"
+          onChange={(value) => patchUrl({ issueQ: value })}
+          width={240}
         />
-        <FilterSelect
-          aria-label="按严重度筛选"
-          value={url.issueSeverity}
-          onChange={(e) => patchUrl({ issueSeverity: e.target.value as typeof url.issueSeverity })}
-          className="h-8 text-xs"
-        >
-          <option value="all">全部严重度</option>
-          <option value="blocker">阻断</option>
-          <option value="critical">严重</option>
-          <option value="warning">告警</option>
-          <option value="info">提示</option>
-        </FilterSelect>
         <FilterPanel
           open={filtersOpen}
           onOpenChange={setFiltersOpen}
           trigger={<FilterTrigger count={activeFilterCount} />}
           title="筛选诊断"
-          description="即时生效 · 按服务池、实例、GPU 和 code 过滤。"
-          align="start"
+          description="按严重度、服务池、实例、GPU 和 code 过滤。"
+          align="end"
+          className="w-80"
           footer={
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              {activeFilterCount > 0 ? (
+                <Button size="sm" variant="ghost" onClick={clearConditions}>
+                  清除条件（保留搜索）
+                </Button>
+              ) : (
+                <span />
+              )}
               <Button size="sm" onClick={() => setFiltersOpen(false)}>
                 完成
               </Button>
@@ -139,28 +131,41 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
           }
         >
           <div className="grid gap-3">
-            <DiagnosticFilterSelect
+            <FilterCombobox
+              label="按严重度筛选"
+              placeholder="全部严重度"
+              options={ISSUE_SEVERITY_OPTIONS}
+              value={url.issueSeverity}
+              emptyValue="all"
+              onValueChange={(next) =>
+                patchUrl({
+                  issueSeverity: (next ?? "all") as typeof url.issueSeverity,
+                })
+              }
+              className="w-full"
+            />
+            <DiagnosticFilterCombobox
               label="服务池"
               value={url.issuePool}
               options={poolIds}
               resolveLabel={(id) => disambiguatedName("pool", id, poolIds, scope)}
               onChange={(v) => patchUrl({ issuePool: v })}
             />
-            <DiagnosticFilterSelect
+            <DiagnosticFilterCombobox
               label="实例"
               value={url.issueInstance}
               options={instanceIds}
               resolveLabel={(id) => disambiguatedName("instance", id, instanceIds, scope)}
               onChange={(v) => patchUrl({ issueInstance: v })}
             />
-            <DiagnosticFilterSelect
+            <DiagnosticFilterCombobox
               label="GPU"
               value={url.issueGpu}
               options={gpuIds}
               resolveLabel={(id) => displayNameFor("gpu", id, scope)}
               onChange={(v) => patchUrl({ issueGpu: v })}
             />
-            <DiagnosticFilterSelect
+            <DiagnosticFilterCombobox
               label="code"
               value={url.issueCode}
               options={codes}
@@ -169,19 +174,25 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
             />
           </div>
         </FilterPanel>
-        {(activeFilterCount > 0 || url.issueSeverity !== "all") && (
-          <button
-            type="button"
-            onClick={clearConditions}
-            className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-          >
-            清除条件（保留搜索）
-          </button>
-        )}
       </div>
 
       {activeFilterCount > 0 && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="已应用的诊断筛选">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="已应用的诊断筛选"
+        >
+          {url.issueSeverity !== "all" && (
+            <ActiveFilterChip
+              label="严重度"
+              value={
+                ISSUE_SEVERITY_OPTIONS.find((opt) => opt.value === url.issueSeverity)?.label ??
+                url.issueSeverity
+              }
+              onClick={() => setFiltersOpen(true)}
+              onRemove={() => patchUrl({ issueSeverity: "all" })}
+            />
+          )}
           {(
             [
               ["issuePool", "服务池", "pool"],
@@ -196,10 +207,14 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
               <ActiveFilterChip
                 key={key}
                 label={`${label}：${displayNameForKind(kind, value, scope)}`}
+                onClick={() => setFiltersOpen(true)}
                 onRemove={() => patchUrl({ [key]: "" })}
               />
             );
           })}
+          <Button size="xs" variant="ghost" onClick={clearConditions}>
+            清除条件（保留搜索）
+          </Button>
         </div>
       )}
       <UrlIssueChips
@@ -491,7 +506,15 @@ function SummaryBadge({
   );
 }
 
-function DiagnosticFilterSelect({
+const ISSUE_SEVERITY_OPTIONS: FilterComboboxOption[] = [
+  { value: "all", label: "全部严重度" },
+  { value: "blocker", label: "阻断" },
+  { value: "critical", label: "严重" },
+  { value: "warning", label: "告警" },
+  { value: "info", label: "提示" },
+];
+
+function DiagnosticFilterCombobox({
   label,
   value,
   options,
@@ -505,21 +528,14 @@ function DiagnosticFilterSelect({
   onChange: (v: string) => void;
 }): ReactNode {
   return (
-    <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-      {label}
-      <FilterSelect
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full"
-        aria-label={`按 ${label} 筛选`}
-      >
-        <option value="">全部</option>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {resolveLabel(o)}
-          </option>
-        ))}
-      </FilterSelect>
-    </label>
+    <FilterCombobox
+      label={`按 ${label} 筛选`}
+      placeholder={`筛选${label}`}
+      options={options.map((o) => ({ value: o, label: resolveLabel(o), keywords: [o] }))}
+      value={value || null}
+      emptyValue=""
+      onValueChange={(next) => onChange(next ?? "")}
+      className="w-full"
+    />
   );
 }

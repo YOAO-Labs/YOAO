@@ -1143,13 +1143,16 @@ it("preserves model filters and pagination through detail navigation", async () 
   expect(screen.queryByRole("button", { name: "从训练结果添加模型" })).not.toBeInTheDocument();
   await act(async () => navigate(-1));
   expect(screen.getByTestId("location")).toHaveTextContent(list);
-  expect(screen.getByLabelText("模型框架筛选")).toHaveValue("ultralytics");
+  await user.click(screen.getByRole("button", { name: /^筛选/ }));
+  expect(screen.getByRole("combobox", { name: "模型框架筛选" })).toHaveValue("Ultralytics");
 });
 
 it("resets pagination when filtering and clears archive together with model filters", async () => {
   const user = userEvent.setup();
   mount("/projects/project-1/learning?tab=models&model_page=3&archive=only");
-  await user.selectOptions(screen.getByLabelText("模型框架筛选"), "libreyolo");
+  await user.click(screen.getByRole("button", { name: /^筛选/ }));
+  await user.click(screen.getByRole("combobox", { name: "模型框架筛选" }));
+  await user.click(await screen.findByRole("option", { name: "LibreYOLO" }));
   await waitFor(() =>
     expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
       "project-1",
@@ -1161,8 +1164,11 @@ it("resets pagination when filtering and clears archive together with model filt
     ),
   );
   expect(screen.getByTestId("location").textContent).not.toContain("model_page");
-  await user.click(screen.getByRole("button", { name: "重置筛选" }));
-  expect(screen.getByLabelText("模型框架筛选")).toHaveValue("");
+  await user.click(screen.getAllByRole("button", { name: "重置筛选" })[0]!);
+  if (!screen.queryByRole("combobox", { name: "模型框架筛选" })) {
+    await user.click(screen.getByRole("button", { name: /^筛选/ }));
+  }
+  expect(screen.getByRole("combobox", { name: "模型框架筛选" })).toHaveValue("");
   expect(screen.getByLabelText("模型显示范围")).toHaveValue("exclude");
 });
 

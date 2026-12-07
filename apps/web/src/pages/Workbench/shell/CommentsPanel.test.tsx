@@ -442,7 +442,7 @@ describe("CommentsPanel discussion feed", () => {
     );
   });
 
-  it("admits a new verified comment focus before falling back from a cleared selection", () => {
+  it("admits a new verified comment focus before falling back from a cleared selection", async () => {
     const props = {
       annotationId: "annotation-a",
       taskId: "task-a",
@@ -451,9 +451,8 @@ describe("CommentsPanel discussion feed", () => {
     };
     const view = renderPanel(props);
     expect(screen.queryByText("阅读范围")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "评论阅读范围" }), {
-      target: { value: "annotation" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /^评论阅读范围：/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "当前标注" }));
     mocks.taskQuery.data = {
       pages: [
         {
@@ -485,7 +484,7 @@ describe("CommentsPanel discussion feed", () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("annotation");
+    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("通知中的标注");
     expect(mocks.useTaskDiscussion).toHaveBeenLastCalledWith(
       "task-a",
       "annotation",
@@ -536,7 +535,7 @@ describe("CommentsPanel discussion feed", () => {
       true,
       "project-a",
     );
-    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("annotation");
+    expect(screen.getByRole("button", { name: "评论阅读范围：通知中的标注" })).toBeInTheDocument();
     expect(screen.getByTestId("mock-composer")).toHaveAttribute("data-target", "task");
     const row = document.querySelector('[data-comment-key="annotation_comment:same"]');
     expect(row).toHaveFocus();
@@ -560,16 +559,20 @@ describe("CommentsPanel discussion feed", () => {
         <CommentsPanel {...props} taskId="task-b" commentFocus={null} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("all");
+    expect(
+      screen.getByRole("button", { name: "评论阅读范围：本任务全部讨论" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/不会自动认领视频分段/)).toBeNull();
     expect(row).not.toHaveAttribute("aria-current");
   });
 
-  it("无标注时默认读取全部讨论并提供任务纯文本 composer", () => {
+  it("无标注时默认读取全部讨论并提供任务纯文本 composer", async () => {
     renderPanel();
 
-    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("all");
-    expect(screen.getByRole("option", { name: "本任务全部讨论" })).toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "评论阅读范围：本任务全部讨论" });
+    expect(trigger).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("option", { name: "本任务全部讨论" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "仅任务留言" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "当前标注" })).not.toBeInTheDocument();
     expect(screen.getByTestId("mock-composer")).toHaveAttribute("data-target", "task");
@@ -584,15 +587,14 @@ describe("CommentsPanel discussion feed", () => {
     );
   });
 
-  it("阅读范围和发送目标彼此独立，自动路由后可回退到任务", () => {
+  it("阅读范围和发送目标彼此独立，自动路由后可回退到任务", async () => {
     renderPanel({
       annotationId: "annotation-a",
       annotationClassById: { "annotation-a": "person" },
     });
 
-    fireEvent.change(screen.getByRole("combobox", { name: "评论阅读范围" }), {
-      target: { value: "annotation" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /^评论阅读范围：/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "当前标注" }));
     expect(mocks.useTaskDiscussion).toHaveBeenLastCalledWith(
       "task-a",
       "annotation",
@@ -676,13 +678,13 @@ describe("CommentsPanel discussion feed", () => {
     expect(screen.getByTestId("mock-composer")).toHaveAttribute("data-live-canvas", "true");
   });
 
-  it("候选或多选 ID 不会触发 annotation endpoint，并给出范围回退说明", () => {
+  it("候选或多选 ID 不会触发 annotation endpoint，并给出范围回退说明", async () => {
     const view = renderPanel({
       annotationId: "annotation-a",
       annotationClassById: { "annotation-a": "person" },
     });
-    const scope = screen.getByRole("combobox", { name: "评论阅读范围" });
-    fireEvent.change(scope, { target: { value: "annotation" } });
+    fireEvent.click(screen.getByRole("button", { name: /^评论阅读范围：/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "当前标注" }));
 
     view.rerender(
       <MemoryRouter>
@@ -697,13 +699,11 @@ describe("CommentsPanel discussion feed", () => {
     );
 
     expect(mocks.useAnnotationCommentsInfinite).toHaveBeenCalledWith(null);
-    expect(screen.getByRole("combobox", { name: "评论阅读范围" })).toHaveValue("task");
+    const scopeCombobox = screen.getByRole("combobox", { name: "评论阅读范围" });
+    expect(scopeCombobox).toHaveValue("仅任务留言");
     expect(screen.getByText("当前没有可用的已保存标注，已切换为仅任务留言。")).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("combobox", { name: "评论阅读范围" })).queryByRole("option", {
-        name: "当前标注",
-      }),
-    ).not.toBeInTheDocument();
+    fireEvent.click(scopeCombobox);
+    expect(screen.queryByRole("option", { name: "当前标注" })).not.toBeInTheDocument();
     expect(mocks.useTaskDiscussion).toHaveBeenLastCalledWith(
       "task-a",
       "task",

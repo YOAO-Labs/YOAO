@@ -40,10 +40,11 @@ import {
   DialogTitle,
 } from "@/components/shadcn/ui/dialog";
 import { Input } from "@/components/shadcn/ui/input";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
-import { Select } from "@/components/shadcn/ui/select";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -764,24 +765,26 @@ export function EntityDataManagerLens({
       value: entityRuleSummary(rule, field),
       editor: (
         <div className="flex flex-col gap-2">
-          <select
-            className={FIELD_CLASS}
+          <FilterCombobox
+            label="操作符"
+            placeholder="选择操作符"
+            options={(field?.operators ?? [rule.op]).map((op) => ({
+              value: op,
+              label: filterOperatorLabel(op),
+            }))}
             value={rule.op}
-            onChange={(event) =>
+            clearable={false}
+            onValueChange={(next) => {
+              if (!next) return;
               setFilter(
                 updateRuleAtPath(filter, path, (item) => ({
                   ...item,
-                  op: event.target.value as TaskFilterOp,
+                  op: next as TaskFilterOp,
                 })),
-              )
-            }
-          >
-            {(field?.operators ?? [rule.op]).map((op) => (
-              <option key={op} value={op}>
-                {filterOperatorLabel(op)}
-              </option>
-            ))}
-          </select>
+              );
+            }}
+            className="w-full"
+          />
           {field ? (
             <FilterValueEditor
               field={field}
@@ -981,45 +984,43 @@ export function EntityDataManagerLens({
                     {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
                   </Badge>
                 </div>
-                <div className="flex gap-2 max-md:flex-col">
-                  <Select
-                    label="选择实体视图"
-                    placeholder="选择视图"
-                    className="hidden w-44 max-lg:flex"
-                    items={views.map((view) => ({
-                      value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
-                      label: view.name,
-                    }))}
-                    value={selectedKey}
-                    onValueChange={(key) => {
-                      if (key === selectedKey) return;
-                      if (isDirty) setPendingViewKey(key);
-                      else switchView(key);
-                    }}
-                  />
-                  <div className="relative min-w-0 flex-1">
-                    <Icon
-                      name="search"
-                      size={14}
-                      className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      value={keyword}
-                      onChange={(event) => setKeyword(event.target.value)}
-                      placeholder="搜索任务、文件或 Scene"
-                      aria-label="搜索任务、文件或 Scene"
-                      className="h-(--sc-ctrl-h-sm) pl-8"
+                <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
+                  <div className="hidden w-44 max-lg:block">
+                    <FilterCombobox
+                      label="选择实体视图"
+                      placeholder="选择视图"
+                      options={views.map((view) => ({
+                        value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
+                        label: view.name,
+                      }))}
+                      value={selectedKey}
+                      clearable={false}
+                      onValueChange={(key) => {
+                        if (!key || key === selectedKey) return;
+                        if (isDirty) setPendingViewKey(key);
+                        else switchView(key);
+                      }}
+                      className="w-full"
                     />
                   </div>
-                  <Select
+                  <SearchInput
+                    ariaLabel="搜索任务、文件或 Scene"
+                    placeholder="搜索任务、文件或 Scene"
+                    value={keyword}
+                    onChange={setKeyword}
+                    width="auto"
+                    className="min-w-0 flex-1"
+                  />
+                  <FilterCombobox
                     label="实体排序字段"
                     placeholder="排序字段"
-                    className="w-44"
-                    items={schemaQ.data?.sort_fields ?? []}
+                    options={schemaQ.data?.sort_fields ?? []}
                     value={sort[0]?.field ?? null}
-                    onValueChange={(field) =>
-                      setSort([{ field, direction: sort[0]?.direction ?? "asc" }])
-                    }
+                    clearable={false}
+                    onValueChange={(field) => {
+                      if (field) setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
+                    }}
+                    className="w-44"
                   />
                   <Button
                     onClick={() => {

@@ -28,7 +28,7 @@ describe("IssueCenter filter summaries", () => {
     await user.click(screen.getByRole("button", { name: "完成" }));
     expect(patchUrl).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("筛选诊断")).not.toBeInTheDocument());
-    expect(screen.getByLabelText("按严重度筛选")).toHaveValue("critical");
+    expect(screen.getByLabelText("已应用的诊断筛选")).toHaveTextContent("严重");
     expect(screen.getByLabelText("已应用的诊断筛选")).toHaveTextContent("pool_offline");
   });
   it("does not reserve a summary row when no conditions are applied", () => {

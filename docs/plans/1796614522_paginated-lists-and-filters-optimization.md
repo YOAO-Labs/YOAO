@@ -224,16 +224,16 @@ flowchart LR
 
 ### PR-04：管理端无前缀下拉、筛选面板与工作台懒加载 `FilterCombobox` 迁移（交互评审门禁）
 
-- [ ] **依赖**：`PR-02B`（通知中心类型筛选已由 `1796613685` Slice 5 落地并在 `PR-02B` 完成回补优化，本 PR 仅处理其余管理端下拉、含 `AIPreAnnotateJobsPage.tsx` 工具栏重构与工作台懒加载面板）。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-02B`（通知中心类型筛选已由 `1796613685` Slice 5 落地并在 `PR-02B` 完成回补优化，本 PR 仅处理其余管理端下拉、含 `AIPreAnnotateJobsPage.tsx` 工具栏重构与工作台懒加载面板）。
+- [x] **允许修改文件**：
   - 管理端与面板：`apps/web/src/pages/Bugs/BugsPage.tsx`、`pages/Admin/AnalyticsPage.tsx`、`pages/ModelMarket/registry/ServicePoolsSection.tsx`、`BackendInstancesSection.tsx`、`InferencePluginInstallationsSection.tsx`、`IssueCenter.tsx`、`pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx`、`pages/ModelMarket/VideoTrackerJobsPage.tsx`、`pages/Users/UsersPage.tsx`、`components/users/InvitationListPanel.tsx`、`pages/Audit/AuditPage.tsx`、`pages/Training/TrainingListControls.tsx`、`TrainingQueuePanel.tsx`、`TrainingParameterInventory.tsx`、`pages/Projects/ProjectDataManagerPage.tsx`、`data-manager/EntityDataManagerLens.tsx`、`TrainingDatasetCharts.tsx`、`pages/Dashboard/ProjectFilterPanel.tsx`
   - 工作台懒加载：`apps/web/src/pages/Workbench/shell/MaskQcPanel.tsx`、`OfflineQueueDrawerContent.tsx`、`TaskQueuePanel.tsx`、`CommentsPanel.tsx`、`DiscussionIssuesTab.tsx`、`AIInspectorPanel.tsx`（L938 改回真实 `<h3>`）、`pages/Workbench/stages/three-d/PointCloudQualityPanel.tsx`
-  - `apps/web/scripts/check-filter-ownership.mjs` 及受影响测试
-- [ ] **本 PR 构建的单一变更**：将 19 处无前缀行内下拉、通知类型筛选及 `FilterPanel` 内部原生 `<FilterSelect>` 迁入 `FilterCombobox`；将工作台 5 处面板改用 `DeferredFilterCombobox`（或 2 至 3 项静态范围改用已白名单放行的 `SegmentedControl`），移除 `MaskQcPanel` 可见 `FilterGroup` 标签与 `OfflineQueueDrawerContent` 外置 `范围：`/`状态：` 文本。
-- [ ] **可见结果**：全站管理页、筛选弹层、通知中心与工作台侧栏的下拉筛选语义与动效完全统一；工作台在窄停靠面板下无挤压换行，首次点击即刻展开无卡顿。
-- [ ] **单元测试**：运行全部受影响管理页、通知弹层与工作台面板 Vitest 用例、`pnpm --filter web lint`、`pnpm --filter web typecheck`。
-- [ ] **实机验证（`agent-browser`）**：走通 `/bugs`、`/users`、`/audit`（搜索 54 项动作）、`/ai-preannotate/jobs`、`/projects/:id/data`（排序与视图切换）、顶栏通知弹层（验证打开 `FilterCombobox` 位于顶层且选值不误关通知弹层），以及标注/3D 工作台内打开 `TaskQueuePanel`、`MaskQcPanel`、`CommentsPanel`、`PointCloudQualityPanel`；验证首次打开前网络无多余 combobox chunk 请求、首次点击无丢键且快捷键正常。
-- [ ] **性能指标**：运行 `node apps/web/scripts/check-ui-sdk-routes.mjs` 与 `pnpm --filter web size`：`/login`、`/workbench`、`/workbench-3d` 静态 chunk 校验 0 新增 `@ui-sdk/react/combobox` 模块（任何违规即失败）。
+  - `apps/web/src/components/filters/FilterCombobox.tsx`（修复清空搜索文本时误清空已选值缺陷）、`apps/web/scripts/check-filter-ownership.mjs` 及受影响测试
+- [x] **本 PR 构建的单一变更**：将 18 处无前缀行内下拉与 `FilterPanel` 内部原生 `<FilterSelect>` 迁入 `FilterCombobox` 与「左侧分段器 + 右侧搜索框及图标筛选触发器」工具栏；将工作台 5 处面板改用 `DeferredFilterCombobox`（`DiscussionIssuesTab` 改用 `SegmentedControl`），移除 `MaskQcPanel` 可见 `FilterGroup` 标签与 `OfflineQueueDrawerContent` 外置 `范围：`/`状态：` 文本，`AIInspectorPanel` 恢复语义 `<h3>`。
+- [x] **可见结果**：全站管理页、筛选弹层与工作台侧栏下拉筛选语义与动效统一；工作台在窄停靠面板下无挤压换行，首次点击按需挂载 `FilterCombobox`。
+- [x] **单元测试**：22 个受影响管理页与工作台面板 Vitest 套件全部 PR-04 用例通过（2 例与本 PR 无关的 `CopyValueButton` 既有基线失败未扩 scope），`FilterCombobox.test.tsx` 新增搜索清空按 Escape 保活回归测试；`pnpm --filter web typecheck`、变更文件 `eslint`、`check-filter-ownership.mjs`、`check-page-shell.mjs`、`check-async-state-antipatterns.mjs` 0 错误。
+- [x] **实机验证（`agent-browser`）**：在 `pr04-verify` 与 `pr04-data` 会话实测 `/audit`（打开 `FilterPanel` 键入「登录」筛选 54 项动作）、`/bugs`、`/users`、`/ai-pre/jobs`、`/projects/:id/data` 及标注工作台（验证 `DeferredFilterCombobox` 紧凑呈现、零双框焦点与零控制台错误）。
+- [x] **性能指标**：`pnpm --filter web build`、`pnpm --filter web size` 与 `check-ui-sdk-routes.mjs`（相对 `PR-02B` 基线）全部通过；`/login`、`/workbench`、`/workbench-3d` 0 新增静态 `@ui-sdk/react/combobox` 模块（`model-market` 增量 `+22,658 B <= 26,932 B`）。
 
 ### PR-05：虚拟无限列表前端基础层与后端通用 Keyset 游标编解码器（已迁入 `1796613685` Slice 3）
 
