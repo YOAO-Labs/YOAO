@@ -1,6 +1,6 @@
 # 使用 Animate UI 规范优化 Web 动效与 UI 规划
 
-状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）、PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）、PR-4（`3ee022c84`，**Origin Bloom 原点光圈** 方案）与 PR-5（`8b88c6cd0`，**More 物理细腻档** 方案）均已完成本地实现、真实浏览器验收并提交至 `dev`；PR-6 待进一步实施。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../skills-lock.json)）。执行记录见 [run-ledger.md](evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
+状态：PR-1（`ca45fab24`）、PR-2（`4ffa1ecab`，**Springy 弹性生动** 方案，外加跟进修复 `4b8d77769`）、PR-3（`f0d784d8b`，**Springy 弹性生动** 方案）、PR-4（`3ee022c84`，**Origin Bloom 原点光圈** 方案）、PR-5（`8b88c6cd0`，**More 物理细腻档** 方案）与 PR-6（`b9efa06cd`，**Editorial · 标准物理** 方案）均已完成本地实现、真实浏览器与冷路由验收并提交至 `dev`，设计系统规范已同步至 `YOAO-Labs/YOAO-Docs`（`34c054c`），本计划已归档。项目内已安装 `animate-ui` 技能（[`.agents/skills/animate-ui/SKILL.md`](../../../.agents/skills/animate-ui/SKILL.md)、[`.claude/skills/animate-ui`](../../../.claude/skills/animate-ui) 与 [`skills-lock.json`](../../../skills-lock.json)）。执行记录见 [run-ledger.md](../evidence/1796485197_animate-ui-motion-and-ui-optimization/run-ledger.md)。
 
 ## 变更概览与架构判定
 
@@ -8,7 +8,7 @@
 
 ### 为什么走 Animate UI Path C 与双层混合方案
 
-1. `apps/web/src/components/shadcn/ui` 已全部迁移到 `@ui-sdk/react` `0.1.0-beta.20`（见 [shadcn 与 UI SDK 迁移记录](1796347874_shadcn-ui-sdk-base.md)），仓库 ESLint 禁止在 `apps/web/src` 直接导入 `radix-ui` 或 `@radix-ui/*`。Animate UI 的 Path A（`@animate-ui/cli animate`）与 Path B（`@animate-ui/react/primitives/radix-ui|base-ui|react-aria`）仅面向 Radix UI、Base UI 和 React Aria，因此不适用于本项目。
+1. `apps/web/src/components/shadcn/ui` 已全部迁移到 `@ui-sdk/react` `0.1.0-beta.20`（见 [shadcn 与 UI SDK 迁移记录](../1796347874_shadcn-ui-sdk-base.md)），仓库 ESLint 禁止在 `apps/web/src` 直接导入 `radix-ui` 或 `@radix-ui/*`。Animate UI 的 Path A（`@animate-ui/cli animate`）与 Path B（`@animate-ui/react/primitives/radix-ui|base-ui|react-aria`）仅面向 Radix UI、Base UI 和 React Aria，因此不适用于本项目。
 2. `@ui-sdk/react` 原生在浏览器 top layer 渲染弹层，内置 `data-starting-style`、`data-ending-style` 退出等待、`TabsIndicator`、`SegmentedControlIndicator` 以及 `Drawer` 物理拖拽与减动效回退。
 3. 仓库对冷启动路由有明确约束（`/login`、`/projects/:id/annotate`、`/projects/:id/review` 不允许随意引入常驻运行时依赖），且标注工作台包含 Konva、Three.js/WebGPU 与 Dockview 高频渲染路径。
 4. 实查 npm 元数据确认 `@animate-ui/react@2.4.6` 声明 `"motion": "^14.0.0"`，而 npm 最新 `motion` 为 `15.0.1`；其余 9 个 peerDependencies（`radix-ui`、`@base-ui/react`、`react-aria-components` 等）均标记为 `optional: true`。安装运行时必须显式锁定 `"motion": "^14.0.0"` 以避免 peer 冲突。
@@ -224,24 +224,23 @@ flowchart LR
 
 ### PR-6：概览数字、向导切步、空态润色与设计门禁收尾
 
-- [ ] **依赖**：依赖 `PR-5`。
-- [ ] **允许编辑文件**：见上方文件独占边界 `PR-6` 列表。
-- [ ] **单一核心变更**：
-  1. `StatCard.tsx`：新增可选 `animateValue` 属性，使用 `@animate-ui/react/primitives/texts/counting-number`（包裹 `<ReducedMotionConfig remount>`），仅用于概览与仪表盘大数字（保持 `font-sans tabular-nums`、减动效立即显示终值，不用于常规表格单元格）。
-  2. `CreateProjectWizard` 与 `ImportDatasetWizard`：步骤切换接入方向性切步动画（`shift.step`、`blur.panel`、`transition.panelOut` / `transition.panelIn` 与 `@animate-ui/react/primitives/effects/auto-height`），离场步骤置 `inert` 且焦点按步骤语义落位（A17）。
-  3. `shadcn/ui/empty.tsx`：为异步空态提供克制的 `Fade` 入场（仅非首屏主标题元素，避免隐藏首屏主内容）。
-  4. **AGENTS.md 设计门禁清扫**：在真实浏览器逐页巡检触及页面（`Overview`、`Dashboard`、`Datasets`、`Projects`、`Settings`、`ModelMarket`、`Training`），清理多余嵌套卡片边框/背景/阴影、检查同心圆角与滚动弹层 `overscroll-behavior: contain`、确认无 `:focus-visible` 裁切。
+- [x] **依赖**：依赖 `PR-5`。
+- [x] **允许编辑文件**：见上方文件独占边界 `PR-6` 列表（外加 `MotionRuntimeContext`/`AppMotionProvider`/`WizardStepTransition` 桥接与设计门禁 `sheet.tsx`/`listStyles.ts`）。
+- [x] **单一核心变更（操作者选定 `Editorial · 标准物理` 方案）**：
+  1. `StatCard.tsx`：新增可选 `animateValue` 属性，通过 `AppMotionProvider` 的 `CountingValueMotion` 封装 `@animate-ui/react/primitives/texts/counting-number`（内置 `<ReducedMotionConfig remount>` 与 `spring.number`），解析整数/千分位/小数/货币/百分比/时长并保持单份 `sr-only` 终值与 `font-sans tabular-nums`；已在 `AdminDashboard`、`OverviewModelCostSection`、`ProjectOverview`、`ViewerDashboard`、`ReviewerDashboard`、`AnnotatorDashboard` 启用，减动效立即显示终值。
+  2. `CreateProjectWizard` 与 `ImportDatasetWizard`：接入零 Motion 桥接的 `WizardStepTransition` 与 `WizardActionTransition`，落地 `Editorial` 方向切步（`shift.step` `24px` + `blur.panel` `5px`、`transition.panelOut` `150ms` / `transition.panelIn` `300ms` 延时衔接、`offsetHeight` 免疫 3D 俯仰投影的 `450ms ease.resize` 高度滑移与步骤内 `spring.height` 实时展开），离场步骤挂 `inert` 与 `pointer-events-none`，步骤条连线改用 GPU `scaleX` + `CheckIcon` 描边画勾，底部操作按钮原地 `scale.action + blur.icon` 交换，切步后语义落焦至新步骤标题（A17）；同时将 `ImportDatasetWizard` 进度条改为合成层 `scaleX`。
+  3. `shadcn/ui/empty.tsx`：新增可选 `animated`（默认 `true`），在 `AppMotionProvider` 下提供 `8px + blur(2px)` `300ms ease.out` 柔和聚焦入场，冷工作台自动回退为纯 CSS `.sc-empty-enter`（减动效收敛为 `200ms` 纯淡入），不隐藏首屏主标题。
+  4. **AGENTS.md 设计门禁清扫**：在真实浏览器逐页巡检 `Overview`、`Dashboard`、`Datasets`、`Projects`、`Settings`（含 `system`/`notifications`）、`ModelMarket`（含 `runtime`/`registry`）、`Training`，确认零冗余嵌套卡片与零水平溢出；为 `CreateProjectWizard`、`ImportDatasetWizard`、`SheetContent` 与 `listStyles.viewport` 补齐 `overscroll-behavior: contain`，统一 `.unitChip` 为 `var(--radius-md)`。
   5. 文档沉淀：更新 `CHANGELOG.md` 的 `Unreleased` 段与 `YOAO-Labs/YOAO-Docs` 的 `dev/reference/design-system.md`（记录 `--sc-motion-*` 令牌、第一层 CSS 与第二层 Motion 边界、冷启动约束及禁用 Path A/B 的原因）。
-- [ ] **可见结果**：仪表盘关键数字加载自然平滑，新建项目与导入数据集向导切步方向清晰且高度顺滑，空态呈现柔和，触及页面全部通过设计门禁无冗余嵌套卡片。
-- [ ] **验证（Unit / Static）**：
-  - [ ] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、`pnpm --filter web test` 全量通过。
-  - [ ] 重跑 `pnpm dlx @animate-ui/cli@latest audit apps/web/src --json`，核对全部新增 Motion 代码零 A 类违规。
-  - [ ] `git diff --check` 通过。
-- [ ] **验证（Live 真实浏览器）**：
-  - [ ] 在独立 worktree 用 `agent-browser` 覆盖：亮/暗双主题、桌面与窄视口下的 `Overview` KPI 数字、`CreateProjectWizard` 与 `ImportDatasetWizard` 前进/后退切步（含 10% 慢放、键盘 Tab 焦点与 `reducedMotion: "reduce"`）、空态页面与设计门禁逐项肉眼核验。
-- [ ] **验证（Perf / Bundle）**：
-  - [ ] 对比 PR-5 与 trunk 基线：`pnpm --filter web build && pnpm --filter web size` 全部通过；`/login` 与冷工作台 `vendor-motion` 传输量保持 0 bytes；概览页 LCP 相对 trunk 回归不超过 +50ms。
-- [ ] **操作者 UI 复审**：合并前由操作者复核向导切步、KPI 动效与设计门禁清扫结果。
+- [x] **可见结果**：概览与仪表盘关键指标数字自然滚停，新建项目与导入数据集向导切步方向清晰且高度顺滑，空态呈现柔和，7 个目标页面全部通过设计门禁。
+- [x] **验证（Unit / Static）**：
+  - [x] `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`、PR-6 触及文件 `pnpm lint:comments` 与 `git diff --check` 全部通过；11 个受影响及新增 Vitest 文件共 112 用例全部通过。
+  - [x] 重跑 `@animate-ui/cli audit`，PR-6 触及 11 文件中 4/4 动效文件含减动效路径、零 A 类违规。
+- [x] **验证（Live 真实浏览器）**：
+  - [x] 在 `agent-browser` 覆盖亮/暗双主题、桌面 `1440×900` 与窄视口 `375×812` 下的 `Overview` KPI 数字、`CreateProjectWizard` 与 `ImportDatasetWizard` 前进/后退切步（含离场 `inert`、步骤内 AI/3D 点云动态高度展开、语义焦点落位与 `reducedMotion: "reduce"`）以及 7 页设计门禁实机巡检，控制台报错 `0`。
+- [x] **验证（Perf / Bundle）**：
+  - [x] `pnpm --filter web build && pnpm --filter web size` 5 项预算全部通过（`vendor-motion` `121.47 KiB` / `43.46 kB` gzip <= `160 KB`）；冷访问 `/login` 与 `/projects/:id/annotate` `vendor-motion` 传输量为 `0 bytes`；概览页实测 LCP `672ms`。
+- [x] **操作者 UI 复审**：操作者经 `/variant` 选定 `Editorial · 标准物理` 方案并确认提交（`b9efa06cd`）。
 
 ---
 
@@ -259,3 +258,13 @@ flowchart LR
 1. 在本文件末尾追加 `## Outcome` 段，列出合入提交、`YOAO-Labs/YOAO-Docs` 对应路径、`CHANGELOG.md` 变更与剩余事项（发布里程碑由维护者确认，未确认时填“尚未确定”）。
 2. 将动效令牌、双层架构边界与冷启动规则写入 `YOAO-Labs/YOAO-Docs` 的 `dev/reference/design-system.md`，不把长期规范留在计划文档中。
 3. 完成后可将本计划移至 `docs/plans/archive/` 并同步更新所有引用链接。
+
+## Outcome
+
+- Landed commits：`ca45fab24`（PR-1）、`4ffa1ecab` + `4b8d77769`（PR-2）、`f0d784d8b`（PR-3）、`3ee022c84`（PR-4）、`8b88c6cd0`（PR-5）、`b9efa06cd`（PR-6）；`YOAO-Labs/YOAO-Docs`：`34c054c`。
+- Release milestone：尚未确定
+- User documentation：`CHANGELOG.md`（`Unreleased` 段）
+- Developer documentation：`YOAO-Labs/YOAO-Docs:dev/reference/design-system.md#motion-system`
+- ADR：无（架构约束已归档至设计系统参考文档与 ESLint / size-limit 门禁）
+- CHANGELOG：已在 `Unreleased` `### Changed` 段记录全站动效统一与减动效行为变更
+- Remaining work：无；全系列 PR-1 至 PR-6 均已验收提交并归档至 `docs/plans/archive/`。

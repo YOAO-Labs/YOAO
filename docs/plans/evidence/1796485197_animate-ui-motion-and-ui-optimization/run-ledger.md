@@ -1,6 +1,6 @@
 # PR-1 执行与验收记录
 
-计划文档：[1796485197_animate-ui-motion-and-ui-optimization.md](../../1796485197_animate-ui-motion-and-ui-optimization.md)
+计划文档：[1796485197_animate-ui-motion-and-ui-optimization.md](../../archive/1796485197_animate-ui-motion-and-ui-optimization.md)
 
 ## 2026-12-06 PR-1 验收汇总（分支 `dev`，提交 `ca45fab24`）
 
@@ -210,3 +210,53 @@
   - `/dashboard` `Bell` 与 `RefreshCw` 悬停：真实鼠标悬停按钮后，通知铃铛本体旋转且铃舌跟动（`translateX(-5.45px)`），刷新图标执行弹簧 `360°` 旋转；`stroke-width="1.6"` 与周边 Lucide 图标一致。
   - `/projects/.../data-manager` `SelectionBar`：勾选后弹出，取消勾选 `40ms` 时处于退场（`inert: true`、`data-exiting`、`opacity: 0.20`、`translateY(11.2px)`），`260ms` 后干净卸载；在退场 `40ms` 中途再次勾选立即打断退场并清除 `inert` 与 `data-exiting`。
   - 减动效（`prefers-reduced-motion: reduce`）：`Bell`/`RefreshCw` 悬停 `transform: none`；`CopyValueButton` 点击后 `Check` 图标立即满不透明度显示（`opacity: 1, pathLength: 1`）；`SelectionBar` 仅淡入淡出无位移（`transform: none`）且退场保持 `inert`；修复 `.sc-sidebar-shell` 减动效 CSS 选择器特异性后，侧边栏确认 `transitionProperty: "none"`、`transitionDuration: "0s"`。控制台报错均为 `0`。
+
+---
+
+## 2026-12-07 PR-6 验收汇总（分支 `dev`，提交 `b9efa06cd`，`Editorial · 标准物理` 方案）
+
+### 变更范围（核心动效与组件 14 个前端源码文件 + 3 个新增单测 + 设计门禁与文档）
+
+- 懒加载动效运行时扩展：`apps/web/src/components/motion/{MotionRuntimeContext.tsx,AppMotionProvider.tsx}`（新增 `CountingValueMotion`、`WizardStepMotion`、`WizardActionMotion`、`EmptyEntranceMotion`，严格运行于 `<LazyMotion features={domAnimation} strict>`）
+- 零 Motion 桥接与组件接入：`apps/web/src/components/ui/{StatCard.tsx,WizardStepTransition.tsx,listStyles.ts}`、`apps/web/src/components/shadcn/ui/{empty.tsx,sheet.tsx}`、`apps/web/src/styles/motion-controls.css`
+- 概览与仪表盘 KPI 计数启用：`apps/web/src/pages/Dashboard/{AdminDashboard.tsx,ProjectOverview.tsx,ViewerDashboard.tsx,ReviewerDashboard.tsx,AnnotatorDashboard.tsx,overview/OverviewModelCostSection.tsx}`
+- 多步向导切步、自动高度与 GPU 进度条：`apps/web/src/components/projects/{CreateProjectWizard.tsx,CreateProjectWizard.module.css,steps/Step7Success.tsx}`、`apps/web/src/components/datasets/{ImportDatasetWizard.tsx,ImportDatasetWizard.module.css}`
+- 新增单元测试：`apps/web/src/components/ui/{StatCard.test.tsx,WizardStepTransition.test.tsx}`、`apps/web/src/components/shadcn/ui/empty.test.tsx`
+- 文档沉淀：`CHANGELOG.md`（`Unreleased` 段）与 `YOAO-Labs/YOAO-Docs` `dev/reference/design-system.md`（新增「动效系统与双层架构」章节）
+
+### 关键实机排障与修复
+
+- 在真实 3D 俯仰入场 `Modal` 中，`getBoundingClientRect().height` 受祖先变换投影影响测得缩略高度导致复选框底部裁切；改用未受变换影响的 `node.offsetHeight` 后实测 `lastBoxVisible: true`（`404px / 406px`）。
+- 首次实测 `CreateProjectWizard` 第 1 步至第 2 步切步时，因 `autoHeight` 布尔切换导致外层容器更换节点类型、使 `<AnimatePresence>` 重建未播放退场动画；改为统一保留同一 `<m.div>` 包装层按 `autoHeight` 切换目标高度，复测确认 `step1To2Exiting: 1`、`step1To2Inert: 1`。
+
+### 静态、审计与体积测量
+
+| 检查项                                                         | PR-5 基线                       | PR-6 实测结果                                                                         | 结论 |
+| -------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------- | ---- |
+| `pnpm --filter web typecheck`                                  | 退出码 0                        | 退出码 0                                                                              | 通过 |
+| `pnpm --filter web lint`（含 `check-tw-tokens`、4 项结构检查） | 退出码 0                        | 退出码 0（0 errors，触及文件 0 warnings）                                             | 通过 |
+| `pnpm lint:comments`（PR-6 触及文件）                          | 0 新增                          | 0 新增（工作区既有 `Caddyfile.lan-prod` 2 处属范围外）                                | 通过 |
+| `@animate-ui/cli audit`（PR-6 触及 11 文件）                   | —                               | 4/4 动效文件含减动效路径，0 项 A 类违规（消除 `ImportDatasetWizard` `width(layout)`） | 通过 |
+| `git diff --check`                                             | 退出码 0                        | 退出码 0                                                                              | 通过 |
+| `vendor-motion`（`dist/assets/vendor-motion-*.js`）            | `99.23 KiB`（`36.66 kB` gzip）  | `121.47 KiB`（`124.38 kB` / `43.46 kB` gzip <= `160 KB`）                             | 通过 |
+| 主入口 JS（`dist/assets/index-*.js`）                          | `398.29 kB`（`128.95 kB` gzip） | `389.01 KiB`（`398.34 kB` / `126.71 kB` gzip）                                        | 通过 |
+| 主入口 CSS（`dist/assets/index-*.css`）                        | `224.70 kB`（`37.30 kB` gzip）  | `220.00 KiB`（`36.54 kB` gzip）                                                       | 通过 |
+| `pnpm --filter web size`（5 项预算）                           | 5 项全部 OK                     | 5 项全部 OK（`vendor-motion` 留余 `38.5 KB`）                                         | 通过 |
+
+### 单元测试（Vitest）
+
+- 11 个受影响与新增测试文件共 112 个用例全部通过：`StatCard.test.tsx`（3）、`WizardStepTransition.test.tsx`（2）、`empty.test.tsx`（2）、`CreateProjectWizard.test.tsx`（7）、`ImportDatasetWizard.test.tsx`（22）、`AdminDashboard.test.tsx`（14）、`AdminProjectsDashboard.test.tsx`（7）、`DashboardPage.test.tsx`（14）、`AnnotatorDashboard.test.tsx`（17）、`ReviewerDashboard.test.tsx`（15）、`ViewerDashboard.test.tsx`（9）。
+
+### 冷路由审计、设计门禁与真实浏览器验证
+
+- **生产构建冷路由零加载审计**（`agent-browser` 会话 `pr6-cold-audit` / `pr6-cold-wb`，临时 `vite preview` 端口 `4174`，验收后已关闭进程与会话）：
+  - 冷访问 `/login`：仅加载 `index-BDN-wCz3.js` 与 `vendor-react-DiY5XEFm.js`，`motionMatches: []`（`0` 请求）。
+  - 登录后访问 `/overview`：按需懒加载 `vendor-motion-1-wQQ1FW.js`。
+  - 冷访问 `/projects/c1e3aad0-924d-5798-8bfa-279580f14c2b/annotate`（`density: "workbench"`，99 个 JS 模块）：`motionMatches: []`（`0` 请求），控制台报错 `0`。
+- **交互实机验证**（`agent-browser` 会话 `pr6-live-verify` / `pr6-step12-check`，服务 `http://localhost:3000`）：
+  - `/overview`（亮/暗双主题 + `1440×900` / `375×812`）：7 处 KPI 命中 `[data-slot="stat-counting-value"]`，`tabular-nums: true`，无障碍终值完整（`7` / `7` / `61` / `84` / `0` / `0.0%` / `$0.0000`），LCP `672ms`，`375px` 零水平溢出。
+  - `CreateProjectWizard`：第 1->2 步离场 `step1To2Exiting: 1`、`step1To2Inert: 1`，焦点落位 `H3`「第 2 步：类别」；第 4 步勾选「启用 AI 预标注」容器高度 `76px -> 231px` 平滑跟随；回退第 3 步焦点准确落位「第 3 步：属性」。
+  - `ImportDatasetWizard`：第 1->2 步离场 `importExiting: 1`、`importInert: 1`，焦点落位「第 2 步：基本信息」；切至「3D 点云」容器高度 `359px -> 477px` 平滑展开；回退第 1 步焦点落位「第 1 步：选择来源」。
+  - 减动效（`prefers-reduced-motion: reduce`）：`/overview` 7 处 KPI 首帧直接呈现终值，控制台报错 `0`。
+- **7 页设计门禁巡检**（`agent-browser` 会话 `pr6-design-gate` / `pr6-design-gate-tabs`）：
+  - 实机巡检 `/overview`、`/dashboard`、`/datasets`、`/projects/:id/settings`、`/settings`（含 `system`/`notifications`）、`/model-market`（含 `runtime`/`registry`）与 `/training`：零多余嵌套卡片、零水平溢出；补齐 `CreateProjectWizard`、`ImportDatasetWizard`、`SheetContent` 与 `listStyles.viewport` 的 `overscroll-behavior: contain`，统一 `CreateProjectWizard.module.css` `.unitChip` 为 `var(--radius-md)`。
