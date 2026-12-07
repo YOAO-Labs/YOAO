@@ -16,13 +16,13 @@ from app.modules.assets_catalog.spatial_contract import (
     SpatialItem,
     SpatialScene,
 )
-from yoao_labeling.scene_read_contract import (
+from app.modules.labeling.scene_read_contract import (
     SCENE_READ_FUNCTION,
     SceneReadData,
     SceneReadUnavailable,
     scene_read_request,
 )
-from yoao_labeling.scene_read_data import SceneReadDataClient
+from app.modules.labeling.scene_read_data import SceneReadDataClient
 
 from app.db.models.task import Task
 from app.schemas.scene import NeighborInfo, NeighborsResponse

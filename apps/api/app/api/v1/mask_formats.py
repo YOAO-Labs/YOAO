@@ -37,7 +37,7 @@ from app.schemas.mask_format import (
 from app.services import storage_access
 from app.services.audit import AuditAction, AuditService
 from app.services.jobs_dispatch import publish_prepared_dispatch
-from yoao_labeling.format_adapter_security import (
+from app.modules.labeling.format_adapter_security import (
     FormatAdapterCryptoError,
     FormatAdapterKeyNotConfigured,
 )

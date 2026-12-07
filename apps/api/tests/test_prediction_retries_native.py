@@ -173,7 +173,7 @@ async def test_admission_and_ambiguous_publication_keep_one_job_and_original_cla
         ) == {"submitted": 1, "pending": 0}
         assert len(published) == 2 and published[0] == published[1]
         async with world.writers() as db:
-            from yoao_labeling.preannotation_results.retry_contract import (
+            from app.modules.labeling.preannotation_results.retry_contract import (
                 PredictionRetryFailure,
             )
 
@@ -386,7 +386,7 @@ async def test_exhausted_write_contention_resumes_saved_output_without_charging_
             failed = await db.get(FailedPrediction, world.failed_id)
             assert failed.retry_count == 0 and failed.extra["retry_pending"] is True
             assert (await db.get(AsyncJob, world.job_id)).status == "running"
-        from yoao_labeling.preannotation_results.contract import (
+        from app.modules.labeling.preannotation_results.contract import (
             ClaimBatchResultExecutionRequest,
         )
         from tests.test_batch_result_native_peer import _psql_peer

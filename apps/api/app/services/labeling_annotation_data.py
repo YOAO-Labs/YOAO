@@ -9,11 +9,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.annotation_write_contract import (
+from app.modules.labeling.annotation_write_contract import (
     AnnotationWriteCommand,
     AnnotationWriteUnavailable,
 )
-from yoao_labeling.annotation_write_data import AnnotationWriteDataClient
+from app.modules.labeling.annotation_write_data import AnnotationWriteDataClient
 
 
 def _native_error_fields(error: BaseException):

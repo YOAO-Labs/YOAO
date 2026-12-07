@@ -9,13 +9,13 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from yoao_labeling.preannotation_results.video_execution_plan import (
+from app.modules.labeling.preannotation_results.video_execution_plan import (
     BackendCompatibilityIdentity,
     VideoSourceIdentity,
     VideoTimebaseIdentity,
     canonical_video_json,
 )
-from yoao_labeling.preannotation_results.video_execution_planner import (
+from app.modules.labeling.preannotation_results.video_execution_planner import (
     VideoExecutionInputFacts,
     build_video_execution_plan,
     freeze_video_window_settings,

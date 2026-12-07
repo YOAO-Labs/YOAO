@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 import uuid
 
-from yoao_labeling.core_read_contract import CORE_READ_COLUMNS
+from app.modules.labeling.core_read_contract import CORE_READ_COLUMNS
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -958,7 +958,10 @@ class ManagedRepairUnit:
         }
 
     async def note_committed_mutation(self, payload, response):
-        from yoao_labeling.mask_edit_contract import ReadOperation, MASK_EDIT_PROTOCOL
+        from app.modules.labeling.mask_edit_contract import (
+            ReadOperation,
+            MASK_EDIT_PROTOCOL,
+        )
         from app.services.labeling_mask_edit import mask_edit_command
 
         operation = await mask_edit_command(

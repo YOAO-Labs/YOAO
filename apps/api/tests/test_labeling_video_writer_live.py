@@ -18,8 +18,8 @@ from yoao_assets_video_inputs.tracker import TrackerSourceReferenceRequest
 from yoao_inference.pipeline_server import PipelineHttpServer
 from yoao_inference.routing_runtime import RoutingRuntime
 from yoao_inference_contract.routing import make_routing_command
-from yoao_labeling.video_writer import VideoWriterManager
-from yoao_labeling.video_writer_contract import video_writer_operation_id
+from app.modules.labeling.video_writer import VideoWriterManager
+from app.modules.labeling.video_writer_contract import video_writer_operation_id
 from yoao_protocol_v2.routing import ROUTE_ADMISSION_HEADER
 from yoao_protocol_v2.routing_runtime import install_backend_routing_controller
 from fastapi import FastAPI, HTTPException, Request
@@ -610,7 +610,7 @@ async def test_video_job_finalizes_through_real_labeling_writer_owner(
                                     .all()
                                 )
                             assert pins == [True, True]
-                        from yoao_labeling.preannotation_results.video_window_checkpoint import (
+                        from app.modules.labeling.preannotation_results.video_window_checkpoint import (
                             decode_video_window_checkpoint_payload,
                         )
 

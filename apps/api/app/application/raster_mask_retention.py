@@ -5,7 +5,7 @@ import logging
 from app.services.mask_gc_core import contract as c
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_labeling.quality_data_contract import (
+from app.modules.labeling.quality_data_contract import (
     CheckRasterMaskReference,
     QUALITY_DATA_PROTOCOL,
     ReadRasterMaskReferences,

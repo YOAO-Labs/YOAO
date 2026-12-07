@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from yoao_labeling.preannotation_results.video_execution import (
+from app.modules.labeling.preannotation_results.video_execution import (
     ClaimRequest,
     GuardRequest,
     VideoExecutionFailure,
@@ -21,7 +21,7 @@ from yoao_labeling.preannotation_results.video_execution import (
 from app.modules.preannotation_results_runtime.video_execution_database import (
     VideoExecutionPostgresData,
 )
-from yoao_labeling.preannotation_results.video_execution_journal import (
+from app.modules.labeling.preannotation_results.video_execution_journal import (
     ReadRequest,
     VideoJournalFailure,
 )
@@ -151,7 +151,7 @@ async def test_compatibility_worker_can_claim_and_fence_without_private_jobs_acc
         tracker_execution,
     )
     from app.services.video_tracking.control import video_control_job
-    from yoao_labeling.video_control_contract import StartWorkerJob
+    from app.modules.labeling.video_control_contract import StartWorkerJob
 
     functions = (
         "yoao_jobs_v1.video_execution_step(text,text)",

@@ -64,7 +64,7 @@ from app.services.labeling_core_read_relations import (
     lock_task_for_core_read,
     task_row,
 )
-from yoao_labeling.video_control_contract import (
+from app.modules.labeling.video_control_contract import (
     CancelJob,
     CreateJob,
     ExpireCandidates,

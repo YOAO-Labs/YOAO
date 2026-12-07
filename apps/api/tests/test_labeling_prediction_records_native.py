@@ -12,12 +12,12 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.prediction_partition_contract import (
+from app.modules.labeling.prediction_partition_contract import (
     EnsurePredictionPartition,
     PREDICTION_PARTITIONS_PROTOCOL,
 )
-from yoao_labeling.prediction_partition_data import PredictionPartitionDataClient
-from yoao_labeling.prediction_record_contract import (
+from app.modules.labeling.prediction_partition_data import PredictionPartitionDataClient
+from app.modules.labeling.prediction_record_contract import (
     PREDICTION_RECORDS_PROTOCOL,
     CreateFailedPrediction,
     DeletePredictionsForTasks,
@@ -27,7 +27,7 @@ from yoao_labeling.prediction_record_contract import (
     RejectPredictionCandidate,
     RestoreFailedPrediction,
 )
-from yoao_labeling.prediction_record_data import PredictionRecordDataClient
+from app.modules.labeling.prediction_record_data import PredictionRecordDataClient
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.prediction import FailedPrediction, Prediction, PredictionMeta
 from app.db.models.task import Task

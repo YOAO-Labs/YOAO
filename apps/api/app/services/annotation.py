@@ -15,7 +15,7 @@ from sqlalchemy import inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from yoao_labeling.annotation_write_contract import (
+from app.modules.labeling.annotation_write_contract import (
     ANNOTATION_WRITE_PROTOCOL,
     BindSceneTrackMember,
     CreateAnnotation,
@@ -24,15 +24,15 @@ from yoao_labeling.annotation_write_contract import (
     UpdateAnnotation,
     WriteCreateReceipt,
 )
-from yoao_labeling.annotation_bulk_contract import (
+from app.modules.labeling.annotation_bulk_contract import (
     ANNOTATION_BULK_PROTOCOL,
     AnnotationBulkPatch,
     UpdateAnnotations,
 )
-from yoao_labeling.cross_frame_write_policy import (
+from app.modules.labeling.cross_frame_write_policy import (
     PROPAGATABLE_GEOMETRY_TYPES as PROPAGATABLE_GEOMETRY_TYPES,
 )
-from yoao_labeling.annotation_prediction_contract import (
+from app.modules.labeling.annotation_prediction_contract import (
     ApplySecondaryAttributes,
     CreateAcceptedAnnotation,
     MarkSecondaryChild,

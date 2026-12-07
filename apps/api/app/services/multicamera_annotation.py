@@ -30,7 +30,7 @@ from app.services.pointcloud_projection import (
     projection_residual,
 )
 from app.services.labeling_scene import resolve_task_scene_frames
-from yoao_labeling.annotation_transfer_contract import (
+from app.modules.labeling.annotation_transfer_contract import (
     ANNOTATION_TRANSFER_PROTOCOL,
     CameraTrackSnapshot,
     LockCameraMemberScope,

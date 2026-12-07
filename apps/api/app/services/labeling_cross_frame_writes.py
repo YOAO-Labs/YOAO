@@ -14,7 +14,7 @@ from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
 
-from yoao_labeling.cross_frame_write_contract import (
+from app.modules.labeling.cross_frame_write_contract import (
     CROSS_FRAME_WRITE_FUNCTION,
     CrossFrameAnnotationSnapshot,
     CrossFrameSceneTrackEnsure,
@@ -27,8 +27,8 @@ from yoao_labeling.cross_frame_write_contract import (
     CrossFrameWriteUnavailable,
     cross_frame_write_command,
 )
-from yoao_labeling.cross_frame_write_data import CrossFrameWriteDataClient
-from yoao_labeling.cross_frame_write_policy import (
+from app.modules.labeling.cross_frame_write_data import CrossFrameWriteDataClient
+from app.modules.labeling.cross_frame_write_policy import (
     PROPAGATABLE_GEOMETRY_TYPES,
     compensate_psr,
     interpolate_psr,

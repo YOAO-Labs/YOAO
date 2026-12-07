@@ -10,9 +10,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from yoao_labeling.preannotation_results import codec
-from yoao_labeling.preannotation_results.video_execution import ExecutionProof
-from yoao_labeling.preannotation_results.video_execution_journal import (
+from app.modules.labeling.preannotation_results import codec
+from app.modules.labeling.preannotation_results.video_execution import ExecutionProof
+from app.modules.labeling.preannotation_results.video_execution_journal import (
     BeginWindowRequest,
     CaptureWindowRequest,
     FinishRequest,
@@ -27,14 +27,14 @@ from yoao_labeling.preannotation_results.video_execution_journal import (
     decode_native_reply,
     request_bytes,
 )
-from yoao_labeling.preannotation_results.video_execution_plan import (
+from app.modules.labeling.preannotation_results.video_execution_plan import (
     VideoContinuationPostState,
 )
-from yoao_labeling.preannotation_results.video_execution_planner import (
+from app.modules.labeling.preannotation_results.video_execution_planner import (
     build_video_execution_plan,
     freeze_video_window_settings,
 )
-from yoao_labeling.preannotation_results.video_window_checkpoint import (
+from app.modules.labeling.preannotation_results.video_window_checkpoint import (
     make_video_window_checkpoint_payload,
     snapshot_video_window_checkpoint,
 )

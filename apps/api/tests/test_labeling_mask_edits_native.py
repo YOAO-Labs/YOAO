@@ -11,15 +11,15 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import DBAPIError
 
-from yoao_labeling.ai_mask_accept_contract import (
+from app.modules.labeling.ai_mask_accept_contract import (
     AI_MASK_ACCEPT_PROTOCOL,
     FindAiMaskDecision,
     LockAiMaskDecision,
     RecordAiMaskDecision,
     RefineAiMaskAnnotation,
 )
-from yoao_labeling.ai_mask_accept_data import AiMaskAcceptDataClient
-from yoao_labeling.mask_edit_contract import (
+from app.modules.labeling.ai_mask_accept_data import AiMaskAcceptDataClient
+from app.modules.labeling.mask_edit_contract import (
     MASK_EDIT_PROTOCOL,
     ApplyMaskMutations,
     ApplyPolygonSlice,
@@ -33,14 +33,14 @@ from yoao_labeling.mask_edit_contract import (
     UpdateMaskAnnotation,
     WriteAnnotationOperation,
 )
-from yoao_labeling.mask_edit_data import MaskEditDataClient
-from yoao_labeling.mask_revision_contract import (
+from app.modules.labeling.mask_edit_data import MaskEditDataClient
+from app.modules.labeling.mask_revision_contract import (
     MASK_REVISION_PROTOCOL,
     MaskRevisionReference,
     ProtectMaskRevisions,
     ResolveMaskRevisions,
 )
-from yoao_labeling.mask_revision_data import MaskRevisionDataClient
+from app.modules.labeling.mask_revision_data import MaskRevisionDataClient
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.ai_mask_accept_decision import AiMaskAcceptDecision
 from app.db.models.annotation import Annotation
@@ -712,7 +712,7 @@ async def test_decision_owner_read_and_lock_excludes_expiry(test_engine):
 
 
 async def test_acceptance_history_runs_under_existing_function_only_role(test_engine):
-    from yoao_labeling.mask_edit_contract import AcceptanceHistory
+    from app.modules.labeling.mask_edit_contract import AcceptanceHistory
 
     maker, world = await _seed(test_engine)
     task_id = None
@@ -831,7 +831,7 @@ async def test_acceptance_history_runs_under_existing_function_only_role(test_en
 async def test_acceptance_history_fences_assets_item_under_existing_mask_role(
     test_engine,
 ):
-    from yoao_labeling.mask_edit_contract import AcceptanceHistory
+    from app.modules.labeling.mask_edit_contract import AcceptanceHistory
 
     maker, world = await _seed(test_engine)
     task_id = dataset_id = item_id = None

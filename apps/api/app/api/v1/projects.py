@@ -2695,7 +2695,9 @@ async def preview_orphan_tasks(
     db: AsyncSession = Depends(get_db),
 ):
     """预览本项目中「无源 task」（dataset_item_id 为空 / 指向已 unlink 的数据集 / 指向已删除 dataset_item）。"""
-    from yoao_labeling.task_maintenance_contract import ReadSourceLessTaskCandidates
+    from app.modules.labeling.task_maintenance_contract import (
+        ReadSourceLessTaskCandidates,
+    )
     from app.services.labeling_task_maintenance import LabelingTaskMaintenanceService
 
     candidates = await LabelingTaskMaintenanceService(db).command(

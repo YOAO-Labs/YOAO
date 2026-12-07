@@ -6,8 +6,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, AsyncContextManager, Protocol
 from uuid import UUID
 
-from yoao_labeling.preannotation_results.video_execution import ExecutionProof
-from yoao_labeling.preannotation_results.video_execution_plan import (
+from app.modules.labeling.preannotation_results.video_execution import ExecutionProof
+from app.modules.labeling.preannotation_results.video_execution_plan import (
     VideoExecutionPlan,
     VideoExecutionWindow,
     VideoFrameResultRow,

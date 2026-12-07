@@ -28,7 +28,7 @@ from app.db.models.ml_backend_registry import MLBackendRegistry
 from app.db.models.prediction import FailedPrediction, Prediction, PredictionMeta
 from app.db.models.task import Task
 from app.services.prediction_retry_data import SqlAlchemyPredictionRetryData
-from yoao_labeling.preannotation_results.retry_contract import (
+from app.modules.labeling.preannotation_results.retry_contract import (
     AdmitPredictionRetryRequest,
 )
 from tests.project_guide_asset_owner_helpers import (

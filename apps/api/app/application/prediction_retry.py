@@ -52,7 +52,7 @@ class SqlPredictionRetry(PredictionRetryPort):
         project_id=None,
         follow_target_queue=True,
     ):
-        from yoao_labeling.preannotation_results.retry_contract import (
+        from app.modules.labeling.preannotation_results.retry_contract import (
             AdmitPredictionRetryRequest,
             PredictionRetryFailure,
         )
@@ -287,7 +287,7 @@ async def _recorded_failed_ids(db: AsyncSession, job: AsyncJob) -> list[uuid.UUI
     result = job.result or {}
     if "batch_result_scope" not in result:
         return _payload_uuid_list(result, "failed_prediction_ids")
-    from yoao_labeling.preannotation_results.contract import (
+    from app.modules.labeling.preannotation_results.contract import (
         BatchResultFailure,
         ReadBatchResultExecutionRequest,
         Scope,

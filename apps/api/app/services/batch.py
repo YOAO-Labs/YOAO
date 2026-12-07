@@ -11,7 +11,7 @@ from sqlalchemy import select, func, or_, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.batch_control_contract import (
+from app.modules.labeling.batch_control_contract import (
     BATCH_TRANSITIONS,
     ApplyBatchAssignments,
     AssignTasks,

@@ -435,7 +435,7 @@ async def run_durable_batch(
 ):
     """Resume captured raw/prepared bodies; count only atomic native outcomes."""
     from yoao_assets_input_manifests.contract import ManifestFailure
-    from yoao_labeling.preannotation_results.contract import BatchResultFailure
+    from app.modules.labeling.preannotation_results.contract import BatchResultFailure
     from yoao_assets_mask_content.contract import MaskContentFailure
     from yoao_inference.gpu.contracts import gpu_arbiter_failure_record
     from app.services import prediction_progress

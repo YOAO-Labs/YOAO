@@ -11,19 +11,19 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.ai_mask_accept_contract import (
+from app.modules.labeling.ai_mask_accept_contract import (
     AiMaskAcceptCommand,
     AiMaskAcceptUnavailable,
     LockAiMaskDecision,
 )
-from yoao_labeling.ai_mask_accept_data import AiMaskAcceptDataClient
-from yoao_labeling.mask_edit_contract import MaskEditCommand, MaskEditUnavailable
-from yoao_labeling.mask_edit_data import MaskEditDataClient
-from yoao_labeling.mask_revision_contract import (
+from app.modules.labeling.ai_mask_accept_data import AiMaskAcceptDataClient
+from app.modules.labeling.mask_edit_contract import MaskEditCommand, MaskEditUnavailable
+from app.modules.labeling.mask_edit_data import MaskEditDataClient
+from app.modules.labeling.mask_revision_contract import (
     MaskRevisionCommand,
     MaskRevisionUnavailable,
 )
-from yoao_labeling.mask_revision_data import MaskRevisionDataClient
+from app.modules.labeling.mask_revision_data import MaskRevisionDataClient
 from app.db.models.task import Task
 from app.services.labeling_annotation_data import _native_error_fields
 

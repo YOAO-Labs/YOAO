@@ -10,12 +10,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.annotation_bulk_contract import (
+from app.modules.labeling.annotation_bulk_contract import (
     ANNOTATION_BULK_PROTOCOL,
     AnnotationBulkPatch,
     UpdateAnnotations,
 )
-from yoao_labeling.annotation_bulk_data import AnnotationBulkDataClient
+from app.modules.labeling.annotation_bulk_data import AnnotationBulkDataClient
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.annotation import Annotation
 from app.services.annotation import _sync_attributes_meta

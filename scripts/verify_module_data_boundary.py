@@ -2084,7 +2084,7 @@ ASSETS_SOURCE_SQL_ARTIFACTS = ("0453_import_original_verification.sql",)
 PACKAGED_CURRENT_SQL = {
     "0489_inference_prediction_runtime.sql": "apps/inference/src/yoao_inference/sql",
     "0489_prediction_input_leases.sql": "apps/assets-media/src/yoao_assets_media/sql",
-    "0489_prediction_retry_pipeline_failure.sql": "apps/labeling/src/yoao_labeling/sql",
+    "0489_prediction_retry_pipeline_failure.sql": "apps/api/app/modules/labeling/sql",
     "0495_original_capabilities.sql": "apps/assets-source/src/yoao_assets_source",
     "0502_jobs_ordinary_ledger.sql": "apps/api/app/modules/jobs/sql",
     "0510_notification_channels.sql": "apps/api/app/modules/notifications/sql",

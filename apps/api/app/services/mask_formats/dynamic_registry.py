@@ -4,15 +4,15 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.format_adapter_contract import (
+from app.modules.labeling.format_adapter_contract import (
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
 )
-from yoao_labeling.format_adapter_security import (
+from app.modules.labeling.format_adapter_security import (
     FormatAdapterHttpClient,
     decrypt_adapter_token,
 )
-from yoao_labeling.format_adapter_store_postgres import (
+from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStorePostgresData,
 )
 

@@ -13,7 +13,7 @@ from app.services.bug_report import BugReportService
 from app.services.labeling_discussion_data import AnnotationCommentData
 from app.services.labeling_tasks import LabelingTaskService
 from app.services.labeling_task_maintenance import LabelingTaskMaintenanceService
-from yoao_labeling.task_maintenance_contract import (
+from app.modules.labeling.task_maintenance_contract import (
     TASK_MAINTENANCE_PROTOCOL,
     LockSourceLessTasks,
     ReadSourceLessTaskCandidates,

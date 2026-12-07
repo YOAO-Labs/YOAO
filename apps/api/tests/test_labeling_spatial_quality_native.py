@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.spatial_quality_contract import (
+from app.modules.labeling.spatial_quality_contract import (
     spatial_quality_request,
     spatial_quality_request_json,
 )

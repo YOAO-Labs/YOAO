@@ -542,7 +542,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             return None
 
         async def input_facts(self):
-            from yoao_labeling.preannotation_results.video_execution_planner import (
+            from app.modules.labeling.preannotation_results.video_execution_planner import (
                 VideoExecutionInputFacts,
             )
 
@@ -586,7 +586,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             )
 
         async def freeze(self, plan):
-            from yoao_labeling.preannotation_results.video_execution_plan import (
+            from app.modules.labeling.preannotation_results.video_execution_plan import (
                 decode_video_execution_plan,
             )
 
@@ -594,7 +594,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             return self.plan
 
         async def resume(self):
-            from yoao_labeling.preannotation_results.video_window_checkpoint import (
+            from app.modules.labeling.preannotation_results.video_window_checkpoint import (
                 decide_video_window_resume,
             )
 
@@ -641,11 +641,11 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
                 raise AssertionError("unit journal has no held window payload") from exc
 
         async def save(self, window, attempt, payload):
-            from yoao_labeling.preannotation_results.video_window_checkpoint import (
+            from app.modules.labeling.preannotation_results.video_window_checkpoint import (
                 decode_video_window_checkpoint_payload,
                 snapshot_video_window_checkpoint,
             )
-            from yoao_labeling.preannotation_results.video_execution_plan import (
+            from app.modules.labeling.preannotation_results.video_execution_plan import (
                 canonical_video_json,
             )
 
@@ -705,7 +705,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
 
         @staticmethod
         def _reply(data):
-            from yoao_labeling.video_writer_contract import (
+            from app.modules.labeling.video_writer_contract import (
                 LABELING_VIDEO_WRITER_DATA_SCHEMA,
             )
 
@@ -719,7 +719,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
 
         @staticmethod
         def _reject(code):
-            from yoao_labeling.video_writer_contract import (
+            from app.modules.labeling.video_writer_contract import (
                 LABELING_VIDEO_WRITER_DATA_SCHEMA,
             )
 
@@ -795,7 +795,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             )
 
         async def _facts_for(self, arguments, acceptance):
-            from yoao_labeling.video_writer_contract import (
+            from app.modules.labeling.video_writer_contract import (
                 VideoWriterAcceptance,
                 VideoWriterFacts,
                 VideoWriterJobFacts,
@@ -845,7 +845,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             import json
             from datetime import datetime, timezone
 
-            from yoao_labeling.video_writer_contract import (
+            from app.modules.labeling.video_writer_contract import (
                 VIDEO_WRITER_FUNCTION,
                 VideoWriterReceipt,
                 VideoWriterStoredCheckpoint,

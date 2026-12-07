@@ -13,7 +13,7 @@ from yoao_inference.gpu.contracts import (
     GPUArbiterErrorCode,
     gpu_arbiter_failure_record,
 )
-from yoao_labeling.video_control_contract import MarkEnqueued, ReadWorkerJob
+from app.modules.labeling.video_control_contract import MarkEnqueued, ReadWorkerJob
 from yoao_inference_contract.execution import (
     FrozenModelOperation,
     ModelExecutionError,

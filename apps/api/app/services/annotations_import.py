@@ -27,7 +27,7 @@ from app.services.annotation_track_identity import prepare_compact_track_identit
 from app.services.annotation_propagation import _new_track_id
 from app.services.scene_track_domain import SceneTrackIntegrityError
 from app.services.labeling_scene import resolve_task_scene_frames
-from yoao_labeling.annotation_transfer_contract import (
+from app.modules.labeling.annotation_transfer_contract import (
     ANNOTATION_TRANSFER_PROTOCOL,
     CreateImportedAnnotation,
     ImportedInterval,

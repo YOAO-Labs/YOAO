@@ -9,7 +9,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.discussion_contract import (
+from app.modules.labeling.discussion_contract import (
     AnnotationCommentRow,
     AnnotationFeedbackRow,
 )

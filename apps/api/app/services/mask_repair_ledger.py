@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.quality_data_contract import (
+from app.modules.labeling.quality_data_contract import (
     QUALITY_DATA_PROTOCOL,
     ReadMaskRepairBatchById,
     ReadMaskRepairBatchByJob,

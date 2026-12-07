@@ -95,7 +95,7 @@ async def apply_signal_terminal(
             tracker_job_id = uuid.UUID(raw_tracker_id)
         except ValueError:
             return False
-        from yoao_labeling.video_control_contract import ReadWorkerJob
+        from app.modules.labeling.video_control_contract import ReadWorkerJob
         from app.services.video_tracking.control import video_control_command
 
         canonical = await video_control_command(

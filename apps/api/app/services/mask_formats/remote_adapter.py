@@ -6,13 +6,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from yoao_labeling.format_adapter_contract import (
+from app.modules.labeling.format_adapter_contract import (
     FORMAT_ADAPTER_PROTOCOL,
     FormatAdapterImportParseRequest,
     FormatAdapterParsedItem,
     MAX_IMPORT_PAYLOAD_BYTES,
 )
-from yoao_labeling.format_adapter_security import FormatAdapterHttpClient
+from app.modules.labeling.format_adapter_security import FormatAdapterHttpClient
 
 from app.schemas.mask_format import MaskFormatPlan, MaskFormatPlanItem
 from app.services.mask_formats.adapters import (

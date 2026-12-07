@@ -30,7 +30,7 @@ from app.services.async_job_notify import notify_job_terminal
 from app.services.async_job_terminal import JobTerminal
 from app.services.mask_qc.config import load_mask_qc_config, mask_qc_config_digest
 from app.services.raster_mask_storage import collect_mask_references
-from yoao_labeling.quality_data_contract import (
+from app.modules.labeling.quality_data_contract import (
     DecideMaskQCIssue,
     FailMaskQCRun,
     ReadMaskQCRunByJob,

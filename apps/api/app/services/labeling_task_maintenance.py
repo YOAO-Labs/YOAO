@@ -13,12 +13,12 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
 from sqlalchemy.orm.exc import StaleDataError
 
-from yoao_labeling.task_maintenance_contract import (
+from app.modules.labeling.task_maintenance_contract import (
     TaskMaintenanceCommand,
     TaskMaintenanceData,
     TaskMaintenanceUnavailable,
 )
-from yoao_labeling.task_maintenance_data import TaskMaintenanceDataClient
+from app.modules.labeling.task_maintenance_data import TaskMaintenanceDataClient
 from app.services.labeling_annotation_data import _native_error_fields
 
 

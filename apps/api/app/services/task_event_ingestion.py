@@ -24,7 +24,7 @@ from app.schemas.task_event import TaskEventIn
 from yoao_workspace_contract.access import ProjectCapability
 from app.services.project_access import resolve_project_access
 from app.services.identity_contracts import IdentityActorFacts, IdentityActorStatus
-from yoao_labeling.discussion_contract import (
+from app.modules.labeling.discussion_contract import (
     TASK_EVENT_PROTOCOL,
     InsertTaskEvents,
     ReadTaskEvents,

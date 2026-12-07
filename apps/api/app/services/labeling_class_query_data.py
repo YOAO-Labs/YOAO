@@ -5,11 +5,11 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from yoao_labeling.class_query_contract import (
+from app.modules.labeling.class_query_contract import (
     LabelingClassQueryUnavailable,
     decode_labeling_class_query_policy,
 )
-from yoao_labeling.class_query_postgres import CLASS_QUERY_SCHEMA
+from app.modules.labeling.class_query_postgres import CLASS_QUERY_SCHEMA
 
 _POLICY = text(f"SELECT {CLASS_QUERY_SCHEMA}.class_query_policy()")
 _CLASS_COUNTS = text(

@@ -495,7 +495,7 @@ async def main():
     auth_path = Path(os.environ["IDENTITY_AUTH_DATABASE_URL_FILE"])
     api_identity = await current_user(os.environ["DATABASE_URL"])
     auth_identity = await current_user(auth_path.read_text().strip())
-    import yoao_labeling.annotation_write_contract as contract
+    import app.modules.labeling.annotation_write_contract as contract
     origin = Path(contract.__file__).resolve()
     site = Path(sysconfig.get_paths()["purelib"]).resolve()
     print(json.dumps({"database_role": api_identity[0], "database": api_identity[1],

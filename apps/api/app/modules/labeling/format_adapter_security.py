@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from yoao_labeling.format_adapter_contract import (
+from app.modules.labeling.format_adapter_contract import (
     FormatAdapterExportRenderRequest,
     FormatAdapterExportRenderResponse,
     FormatAdapterImportParseRequest,

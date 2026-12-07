@@ -9,7 +9,9 @@ from yoao_inference_contract.scope_retirement import (
     ScopeRetirementView,
     make_scope_retirement_request,
 )
-from yoao_labeling.preannotation_results.video_execution_journal import ReadRequest
+from app.modules.labeling.preannotation_results.video_execution_journal import (
+    ReadRequest,
+)
 
 from app.services.ml_routing.authority import RoutingAuthority
 from .execution import TrackerExecutionDeferred, TrackerExecutionLost, execution_proof

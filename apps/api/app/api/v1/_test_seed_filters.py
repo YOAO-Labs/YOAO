@@ -18,7 +18,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_labeling.e2e_fixture_contract import TaskBatchFixturePatch, TaskFixturePatch
+from app.modules.labeling.e2e_fixture_contract import (
+    TaskBatchFixturePatch,
+    TaskFixturePatch,
+)
 
 from app.db.models.dataset import DatasetItem
 from app.services.workspace_e2e_fixtures import (

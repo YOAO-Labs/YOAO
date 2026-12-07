@@ -47,7 +47,7 @@ from app.services.raster_mask_validation import (
     prepare_mask_payload_for_write,
     preflight_mask_payload_for_write,
 )
-from yoao_labeling.prediction_record_contract import (
+from app.modules.labeling.prediction_record_contract import (
     InsertPredictionResult,
     InsertPredictionResultData,
     InsertTestSeedPrediction,

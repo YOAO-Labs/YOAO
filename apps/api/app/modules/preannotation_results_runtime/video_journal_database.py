@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from yoao_labeling.preannotation_results import contract as c
-from yoao_labeling.preannotation_results.video_execution_journal import (
+from app.modules.labeling.preannotation_results import contract as c
+from app.modules.labeling.preannotation_results.video_execution_journal import (
     NATIVE_FUNCTIONS,
     PolicyRequest,
     VideoJournalFailure,

@@ -12,7 +12,7 @@ import asyncpg
 import pytest
 from sqlalchemy import delete, select
 
-from yoao_labeling.annotation_transfer_contract import (
+from app.modules.labeling.annotation_transfer_contract import (
     ANNOTATION_TRANSFER_PROTOCOL,
     ApplyConversion,
     CreateImportedAnnotation,
@@ -24,7 +24,7 @@ from yoao_labeling.annotation_transfer_contract import (
     ResolveTask,
     ReadMaskFormatImport,
 )
-from yoao_labeling.annotation_transfer_data import AnnotationTransferDataClient
+from app.modules.labeling.annotation_transfer_data import AnnotationTransferDataClient
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.annotation import Annotation
 from app.db.models.annotation_operation import AnnotationLineageEdge

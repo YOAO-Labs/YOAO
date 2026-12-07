@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import make_transient_to_detached
 
-from yoao_labeling.discussion_contract import (
+from app.modules.labeling.discussion_contract import (
     DISCUSSION_PROTOCOL,
     AnnotationCommentRow,
     ClearAnnotationCommentAttachments,
@@ -28,7 +28,7 @@ from yoao_labeling.discussion_contract import (
     TaskEventCommand,
     UpdateAnnotationComment,
 )
-from yoao_labeling.discussion_data import (
+from app.modules.labeling.discussion_data import (
     LabelingDiscussionDataClient,
     LabelingTaskEventDataClient,
 )

@@ -10,7 +10,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.annotation_statistics_data import LabelingAnnotationStatisticsData
+from app.modules.labeling.annotation_statistics_data import (
+    LabelingAnnotationStatisticsData,
+)
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task

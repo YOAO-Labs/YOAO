@@ -69,7 +69,7 @@ from app.services.video_tracks import (
 )
 from app.utils.raster_mask_rle import coco_rle_area
 from app.services.identity_contracts import IdentityActorFacts, IdentityActorStatus
-from yoao_labeling.quality_data_contract import (
+from app.modules.labeling.quality_data_contract import (
     AttachRepairJob,
     AttachRepairRollbackJob,
     BeginRepairExecution,

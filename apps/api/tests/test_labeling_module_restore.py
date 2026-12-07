@@ -14,13 +14,13 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_labeling.annotation_write_contract import (
+from app.modules.labeling.annotation_write_contract import (
     ANNOTATION_WRITE_PROTOCOL,
     ReadCreateReceipt,
     WriteCreateReceipt,
 )
-from yoao_labeling.annotation_write_data import AnnotationWriteDataClient
-from yoao_labeling.core_read_contract import CORE_READ_RELATIONS
+from app.modules.labeling.annotation_write_data import AnnotationWriteDataClient
+from app.modules.labeling.core_read_contract import CORE_READ_RELATIONS
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.task import Task
 from tests.factory import create_task

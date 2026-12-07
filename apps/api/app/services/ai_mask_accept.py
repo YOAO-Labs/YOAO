@@ -12,7 +12,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.util import identity_key
 
-from yoao_labeling.ai_mask_accept_contract import (
+from app.modules.labeling.ai_mask_accept_contract import (
     ExpireAiMaskDecisions,
     RecordAiMaskDecision,
     RefineAiMaskAnnotation,

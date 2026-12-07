@@ -7,13 +7,13 @@ import asyncpg
 import pytest
 from sqlalchemy import delete, text
 
-from yoao_labeling.task_workflow_contract import (
+from app.modules.labeling.task_workflow_contract import (
     TASK_WORKFLOW_PROTOCOL,
     ClearReviewEvidence,
     RecordAnnotationActor,
     TaskWorkflowFailure,
 )
-from yoao_labeling.task_workflow_data import LabelingTaskWorkflowData
+from app.modules.labeling.task_workflow_data import LabelingTaskWorkflowData
 from app.db.models.task import Task
 from app.db.models.task_batch import TaskBatch
 from tests.factory import create_batch, create_task

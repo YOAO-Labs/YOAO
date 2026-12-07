@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from yoao_labeling.preannotation_results.video_execution import (
+from app.modules.labeling.preannotation_results.video_execution import (
     ExecutionClaim,
     ExecutionSettled,
     VideoExecutionFailure,
@@ -22,8 +22,12 @@ pytestmark = pytest.mark.asyncio
 
 
 def _writer_rejection_port(monkeypatch, job_id, codes):
-    from yoao_labeling.preannotation_results.video_execution import ExecutionProof
-    from yoao_labeling.video_writer_contract import LABELING_VIDEO_WRITER_DATA_SCHEMA
+    from app.modules.labeling.preannotation_results.video_execution import (
+        ExecutionProof,
+    )
+    from app.modules.labeling.video_writer_contract import (
+        LABELING_VIDEO_WRITER_DATA_SCHEMA,
+    )
     from app.services.video_tracking import writer
 
     proof = ExecutionProof(

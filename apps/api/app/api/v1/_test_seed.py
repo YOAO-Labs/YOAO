@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_labeling.e2e_fixture_contract import TaskFixturePatch
+from app.modules.labeling.e2e_fixture_contract import TaskFixturePatch
 from yoao_workspace.e2e_fixture_contract import (
     WorkspaceE2EFixtureUnavailable,
     decode_fixture_count,
@@ -4936,13 +4936,13 @@ async def seed_tracker_review(
 
 async def _stage_tracker_review_fixture(db, captured, source_ids, source_versions):
     from yoao_assets_video_inputs.tracker import TrackerFailure
-    from yoao_labeling.video_control_contract import StartWorkerJob
-    from yoao_labeling.preannotation_results.contract import json_bytes
-    from yoao_labeling.preannotation_results.video_execution_planner import (
+    from app.modules.labeling.video_control_contract import StartWorkerJob
+    from app.modules.labeling.preannotation_results.contract import json_bytes
+    from app.modules.labeling.preannotation_results.video_execution_planner import (
         build_video_execution_plan,
         freeze_video_window_settings,
     )
-    from yoao_labeling.preannotation_results.video_window_checkpoint import (
+    from app.modules.labeling.preannotation_results.video_window_checkpoint import (
         make_video_window_checkpoint_payload,
     )
 

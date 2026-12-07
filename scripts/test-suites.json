@@ -53,10 +53,6 @@
       "options": "--extra test --extra runtime"
     },
     {
-      "directory": "apps/labeling",
-      "options": "--extra test --extra runtime"
-    },
-    {
       "directory": "apps/media-probe",
       "options": "--extra test --extra server",
       "system_packages": "ffmpeg"

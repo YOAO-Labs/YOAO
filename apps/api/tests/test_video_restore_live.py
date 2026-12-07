@@ -17,20 +17,20 @@ from yoao_inference.routing_backend_control import BackendRoutingControl
 from yoao_inference.routing_runtime import RoutingRuntime
 from yoao_inference.pipeline_server import PipelineHttpServer
 from yoao_inference_contract.routing import make_routing_command
-from yoao_labeling.video_writer import VideoWriterManager
-from yoao_labeling.video_writer_contract import (
+from app.modules.labeling.video_writer import VideoWriterManager
+from app.modules.labeling.video_writer_contract import (
     make_video_writer_command,
     video_writer_command_digest,
 )
-from yoao_labeling.video_writer_postgres import VideoWriterPostgresProvider
-from yoao_labeling.preannotation_results.video_execution import (
+from app.modules.labeling.video_writer_postgres import VideoWriterPostgresProvider
+from app.modules.labeling.preannotation_results.video_execution import (
     RenewRequest,
     VideoExecutionFailure,
 )
-from yoao_labeling.preannotation_results.video_execution_plan import (
+from app.modules.labeling.preannotation_results.video_execution_plan import (
     decode_video_execution_plan,
 )
-from yoao_labeling.preannotation_results.video_window_checkpoint import (
+from app.modules.labeling.preannotation_results.video_window_checkpoint import (
     decode_video_window_checkpoint_manifest,
 )
 from app.modules.preannotation_results_runtime.video_execution_database import (

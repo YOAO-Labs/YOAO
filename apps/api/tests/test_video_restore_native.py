@@ -19,7 +19,7 @@ from yoao_inference.restore import VideoRestoreManager
 from yoao_inference.restore_contract import RestoreCommand
 from yoao_inference.restore_postgres import VideoRestorePostgresProvider
 from yoao_owner_data.postgres import verify_function_only_role
-from yoao_labeling.preannotation_results.video_execution import (
+from app.modules.labeling.preannotation_results.video_execution import (
     ClaimRequest,
     RenewRequest,
     VideoExecutionFailure,

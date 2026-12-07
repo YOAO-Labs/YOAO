@@ -37,14 +37,14 @@ from app.services.mask_formats.contracts import StagedObject, canonical_digest
 from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 from app.services.mask_formats.runtime import format_host
-from yoao_labeling.format_adapter_security import (
+from app.modules.labeling.format_adapter_security import (
     FormatAdapterCryptoError,
     FormatAdapterHostDenied,
     FormatAdapterHttpError,
     FormatAdapterKeyNotConfigured,
 )
 from app.services.storage import storage_service
-from yoao_labeling.annotation_transfer_contract import (
+from app.modules.labeling.annotation_transfer_contract import (
     ANNOTATION_TRANSFER_PROTOCOL,
     CancelPendingMaskFormatImport,
     CreateMaskFormatImport,

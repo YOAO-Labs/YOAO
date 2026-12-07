@@ -8,7 +8,7 @@ import asyncpg
 import pytest
 from sqlalchemy import delete
 
-from yoao_labeling.annotation_maintenance_contract import (
+from app.modules.labeling.annotation_maintenance_contract import (
     ANNOTATION_MAINTENANCE_PROTOCOL,
     CleanupAnnotationReference,
     CleanupSchema,
@@ -17,7 +17,9 @@ from yoao_labeling.annotation_maintenance_contract import (
     ReadDraft,
     SaveDraft,
 )
-from yoao_labeling.annotation_maintenance_data import AnnotationMaintenanceDataClient
+from app.modules.labeling.annotation_maintenance_data import (
+    AnnotationMaintenanceDataClient,
+)
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task
 from app.db.models.task_lock import AnnotationDraft

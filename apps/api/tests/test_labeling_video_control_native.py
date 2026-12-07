@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.video_control_contract import (
+from app.modules.labeling.video_control_contract import (
     ApplyReview,
     ClaimVideoSegment,
     HeartbeatVideoSegment,
@@ -27,7 +27,7 @@ from yoao_labeling.video_control_contract import (
     UnassignVideoSegment,
     SourceAnnotationWrite,
 )
-from yoao_labeling.video_control_data import VideoControlDataClient
+from app.modules.labeling.video_control_data import VideoControlDataClient
 from yoao_owner_data.postgres import verify_function_only_role
 from app.db.models.annotation import Annotation
 from app.db.models.dataset import VideoSegment
@@ -627,11 +627,11 @@ async def test_video_segment_lifecycle_uses_owner_and_preserves_outer_transactio
         assert claimed["changed"] is True
         assert claimed["segment"]["assignee_id"] == annotator_id
         assert claimed["segment"]["locked_by"] == annotator_id
-        from yoao_labeling.mask_edit_contract import (
+        from app.modules.labeling.mask_edit_contract import (
             MASK_EDIT_PROTOCOL,
             ReadMaskVideoSegments,
         )
-        from yoao_labeling.mask_edit_data import MaskEditDataClient
+        from app.modules.labeling.mask_edit_data import MaskEditDataClient
 
         mask_connection = await asyncpg.connect(
             _dsn(

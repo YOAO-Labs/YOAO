@@ -22,7 +22,7 @@ from app.services.video_tracking.execution import (
 )
 from app.services.video_tracking.control import video_control_command, video_control_job
 from app.services.labeling_core_read_relations import get_core_row, task_row
-from yoao_labeling.video_control_contract import LockWorkerJob, ReadWorkerJob
+from app.modules.labeling.video_control_contract import LockWorkerJob, ReadWorkerJob
 from app.services.video_tracking.runner import run_tracker_job
 from app.workers.celery_app import celery_app
 

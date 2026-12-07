@@ -37,7 +37,7 @@ from app.services.raster_mask_storage import (
 )
 from app.services.video_tracks import resolve_mask_track_state_at_frame
 from app.utils.raster_mask_rle import coco_rle_bbox_norm
-from yoao_labeling.quality_data_contract import (
+from app.modules.labeling.quality_data_contract import (
     BeginMaskQCRun,
     CancelMaskQCRun,
     CompleteMaskQCRun,

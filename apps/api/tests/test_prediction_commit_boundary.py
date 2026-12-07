@@ -88,7 +88,7 @@ async def _case_login(world, prefix, signatures):
 @pytest.fixture
 async def image_executor_logins(managed_worker_world, monkeypatch):
     from yoao_assets_images_runtime.health import _expected_signatures
-    from yoao_labeling.preannotation_results import contract, retry_contract
+    from app.modules.labeling.preannotation_results import contract, retry_contract
 
     image = _expected_signatures("worker")
     results = tuple(
@@ -907,7 +907,7 @@ async def test_explicit_partial_pipeline_commits_candidates_and_retry_context(
 async def test_partial_completion_rejects_foreign_candidate_ids(
     commit_world, monkeypatch
 ):
-    from yoao_labeling.preannotation_results.contract import BatchResultFailure
+    from app.modules.labeling.preannotation_results.contract import BatchResultFailure
 
     world = commit_world
     original = PredictionService.create_failed

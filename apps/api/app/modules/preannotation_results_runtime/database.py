@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from yoao_labeling.preannotation_results import contract as c
+from app.modules.labeling.preannotation_results import contract as c
 
 EXECUTOR_OPERATIONS = frozenset(
     name for name, operation in c.OPERATION.items() if operation.role == "executor"

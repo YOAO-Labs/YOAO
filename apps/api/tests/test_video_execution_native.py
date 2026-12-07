@@ -14,7 +14,9 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_video_tracker_input_native import _capture, _seed_tracker_job
-from yoao_labeling.preannotation_results.video_execution import VideoExecutionFailure
+from app.modules.labeling.preannotation_results.video_execution import (
+    VideoExecutionFailure,
+)
 from app.db.models.video_tracker_job import VideoTrackerJob
 from app.services.video_tracking import execution, runner
 

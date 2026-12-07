@@ -20,7 +20,7 @@ from yoao_assets_video_inputs.tracker import TrackerSourceReferenceRequest
 from yoao_inference.pipeline_server import PipelineHttpServer
 from yoao_inference.routing_runtime import RoutingRuntime
 from yoao_inference_contract.routing import make_routing_command
-from yoao_labeling.video_control_contract import ReadWorkerJob
+from app.modules.labeling.video_control_contract import ReadWorkerJob
 from yoao_protocol_v2.routing import ROUTE_ADMISSION_HEADER
 from fastapi import FastAPI, HTTPException, Request
 import httpx

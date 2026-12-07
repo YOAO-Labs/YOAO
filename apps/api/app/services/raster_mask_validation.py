@@ -4,7 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.mask_edit_contract import (
+from app.modules.labeling.mask_edit_contract import (
     MASK_EDIT_PROTOCOL,
     MAX_MASK_UPLOAD_KEYS_PER_COMMAND,
     ClaimRasterMaskUploads,

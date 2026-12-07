@@ -7,7 +7,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_labeling.mask_edit_contract import MASK_EDIT_PROTOCOL, ReadMaskVideoSegments
+from app.modules.labeling.mask_edit_contract import (
+    MASK_EDIT_PROTOCOL,
+    ReadMaskVideoSegments,
+)
 
 from app.api.v1.tasks._shared import _load_task_or_404, require_task_annotation_write
 from app.deps import get_current_user, get_db, require_scopes

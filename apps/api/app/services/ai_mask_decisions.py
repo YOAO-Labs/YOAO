@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.ai_mask_accept_contract import (
+from app.modules.labeling.ai_mask_accept_contract import (
     AI_MASK_ACCEPT_PROTOCOL,
     AiMaskDecisionData,
     FindAiMaskDecision,

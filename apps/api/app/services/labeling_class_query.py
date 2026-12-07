@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from yoao_labeling.class_queries import (
+from app.modules.labeling.class_queries import (
     LabelingClassQueryManager,
     materialize_labeling_class_query_data,
 )
-from yoao_labeling.class_query_contract import (
+from app.modules.labeling.class_query_contract import (
     LabelingClassQueryUnavailable,
     labeling_class_query_request,
 )

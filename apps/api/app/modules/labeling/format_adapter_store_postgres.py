@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.format_adapter_contract import (
+from app.modules.labeling.format_adapter_contract import (
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
     format_adapter_public_projection_from_row,

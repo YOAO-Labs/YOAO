@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_labeling.format_adapter_contract import (
+from app.modules.labeling.format_adapter_contract import (
     FormatAdapterManifestV1,
     FormatAdapterPluginRecord,
     validate_description,
@@ -17,7 +17,7 @@ from yoao_labeling.format_adapter_contract import (
     validate_homepage_url,
     validate_manifest_matches_setup,
 )
-from yoao_labeling.format_adapter_security import (
+from app.modules.labeling.format_adapter_security import (
     FormatAdapterCryptoError,
     FormatAdapterHostDenied,
     FormatAdapterHttpError,
@@ -28,7 +28,7 @@ from yoao_labeling.format_adapter_security import (
     validate_adapter_endpoint_url,
     validate_adapter_token_plaintext,
 )
-from yoao_labeling.format_adapter_store_postgres import (
+from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )

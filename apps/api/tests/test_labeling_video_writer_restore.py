@@ -25,23 +25,23 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_labeling.video_writer import VideoWriterManager
-from yoao_labeling.video_writer_contract import (
+from app.modules.labeling.video_writer import VideoWriterManager
+from app.modules.labeling.video_writer_contract import (
     VideoWriterFailure,
     make_video_writer_command,
     video_writer_command_digest,
 )
-from yoao_labeling.video_writer_postgres import VideoWriterPostgresProvider
+from app.modules.labeling.video_writer_postgres import VideoWriterPostgresProvider
 from yoao_owner_data.postgres import verify_function_only_role
-from yoao_labeling.preannotation_results.video_execution_journal import (
+from app.modules.labeling.preannotation_results.video_execution_journal import (
     CaptureWindowRequest,
     PutPartRequest,
     SealWindowRequest,
 )
-from yoao_labeling.preannotation_results.video_execution_plan import (
+from app.modules.labeling.preannotation_results.video_execution_plan import (
     VideoContinuationPostState,
 )
-from yoao_labeling.preannotation_results.video_window_checkpoint import (
+from app.modules.labeling.preannotation_results.video_window_checkpoint import (
     make_video_window_checkpoint_payload,
     snapshot_video_window_checkpoint,
 )

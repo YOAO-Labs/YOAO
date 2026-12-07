@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.modules.audit.read_relation_postgres import audit_events
-from yoao_labeling.review_evidence_policy import (
+from app.modules.labeling.review_evidence_policy import (
     ReviewActorIneligible,
     ReviewEvidenceUnknown,
     assert_review_evidence_current as _assert_review_evidence_current,

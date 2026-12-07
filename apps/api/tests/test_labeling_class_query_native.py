@@ -10,15 +10,15 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.class_queries import (
+from app.modules.labeling.class_queries import (
     LabelingClassQueryManager,
     materialize_labeling_class_query_data,
 )
-from yoao_labeling.class_query_contract import (
+from app.modules.labeling.class_query_contract import (
     LabelingClassQueryUnavailable,
     labeling_class_query_request,
 )
-from yoao_labeling.class_query_postgres import (
+from app.modules.labeling.class_query_postgres import (
     CLASS_QUERY_FUNCTIONS,
     CLASS_QUERY_SCHEMA,
     LabelingClassQueryPostgresData,

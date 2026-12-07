@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from yoao_labeling.video_writer import VideoWriterManager
-from yoao_labeling.video_writer_contract import (
+from app.modules.labeling.video_writer import VideoWriterManager
+from app.modules.labeling.video_writer_contract import (
     VideoWriterExpectedInput,
     VideoWriterFailure,
     VideoWriterRejected,

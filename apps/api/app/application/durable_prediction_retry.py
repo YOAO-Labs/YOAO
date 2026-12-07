@@ -77,7 +77,7 @@ def _model_execution_port(db, *, prediction_execution):
 
 
 async def call_retry(database, operation, *, pipeline_errors=None, **values):
-    from yoao_labeling.preannotation_results import retry_contract as c
+    from app.modules.labeling.preannotation_results import retry_contract as c
 
     request = c.OPERATIONS[operation].request.model_validate_json(_json_text(values))
     try:
@@ -781,7 +781,7 @@ async def _apply_snapshot(
 async def _finish_failure(
     execution, attempt, data, session_factory, error, *, abandon=False
 ):
-    from yoao_labeling.preannotation_results.retry_contract import (
+    from app.modules.labeling.preannotation_results.retry_contract import (
         PredictionRetryFailure,
     )
     from yoao_inference.gpu.contracts import gpu_arbiter_failure_record
@@ -1039,8 +1039,10 @@ async def run_durable_prediction_retry(
                 ):
                     code = "storage_unavailable"
                 raise PreannotationResultDeferred(code) from None
-            from yoao_labeling.preannotation_results.contract import BatchResultFailure
-            from yoao_labeling.preannotation_results.retry_contract import (
+            from app.modules.labeling.preannotation_results.contract import (
+                BatchResultFailure,
+            )
+            from app.modules.labeling.preannotation_results.retry_contract import (
                 PredictionRetryFailure,
             )
 

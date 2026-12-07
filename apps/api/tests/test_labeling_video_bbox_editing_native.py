@@ -9,9 +9,9 @@ import asyncpg
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling.video_bbox_editing_data import VideoBBoxEditingDataClient
-from yoao_labeling.video_bbox_editing_contract import VideoBBoxEditingRejected
-from yoao_labeling.video_bbox_editing_policy import (
+from app.modules.labeling.video_bbox_editing_data import VideoBBoxEditingDataClient
+from app.modules.labeling.video_bbox_editing_contract import VideoBBoxEditingRejected
+from app.modules.labeling.video_bbox_editing_policy import (
     VideoBBoxAnnotationFacts,
     VideoBBoxTaskFacts,
     compose_video_tracks_command,
