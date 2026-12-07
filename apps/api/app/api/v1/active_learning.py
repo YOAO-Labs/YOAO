@@ -8,6 +8,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    CursorSortField,
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services.project_write_guard import lock_project_manager
 from app.db.models.project import Project
 from app.deps import (
@@ -86,20 +93,38 @@ async def connected(request, operation):
     return value
 
 
+_POOL_ORDER = (
+    CursorSortField("created_at", "asc"),
+    CursorSortField("id", "asc"),
+)
+
+
 @router.get("/pool")
 async def candidate_pool(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(32, ge=2, le=32),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor, order=_POOL_ORDER)
+        if cursor is not None
+        else (None, None)
+    )
     sources = SqlAlchemyLabelingActiveLearningSources(
         db,
         dataset_bucket=storage_service.datasets_bucket,
         task_bucket=storage_service.bucket,
     )
     return await sources.list_candidates(
-        CandidatePageRead(project_id=project.id, limit=limit, offset=offset)
+        CandidatePageRead(
+            project_id=project.id,
+            limit=limit,
+            after_created_at=after_created_at,
+            after_id=after_id,
+            include_total=should_include_total(cursor, include_total),
+        )
     )
 
 
@@ -224,12 +249,32 @@ async def list_rounds(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     task: Literal["detect", "segment"] | None = None,
 ) -> dict:
-    total = await data.round_count(db, project.id, task)
-    rows = await data.rounds_page(db, project.id, task, limit, offset)
-    return {"total": total, "items": [await service.output(db, row) for row in rows]}
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
+    total = (
+        await data.round_count(db, project.id, task)
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    rows = await data.rounds_page(
+        db, project.id, task, limit, after_created_at, after_id
+    )
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(row.created_at, row.id),
+    )
+    return {
+        "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "items": [await service.output(db, row) for row in page.items],
+    }
 
 
 @router.get("/{round_id}", response_model=RoundOut)
@@ -374,14 +419,29 @@ async def decisions(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
     round = await service.load_round(db, project.id, round_id)
-    rows = await data.decisions_page(db, round.id, limit, offset)
-    total = await data.receipt_count(db, round.id)
+    rows = await data.decisions_page(db, round.id, limit, after_created_at, after_id)
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(row.created_at, row.id),
+    )
+    total = (
+        (await data.receipt_count(db, round.id)) or 0
+        if should_include_total(cursor, include_total)
+        else None
+    )
     return {
-        "items": [service.decision_output(row) for row in rows],
-        "total": total or 0,
+        "items": [service.decision_output(row) for row in page.items],
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "total": total,
     }
 
 
@@ -431,12 +491,30 @@ async def feedback_list(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
     round = await service.load_round(db, project.id, round_id)
-    rows = await data.feedback_page(db, round.id, limit, offset)
-    total = await data.receipt_count(db, round.id, feedback=True)
-    return {"items": [feedback.output(row) for row in rows], "total": total or 0}
+    rows = await data.feedback_page(db, round.id, limit, after_created_at, after_id)
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(row.created_at, row.id),
+    )
+    total = (
+        (await data.receipt_count(db, round.id, feedback=True)) or 0
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    return {
+        "items": [feedback.output(row) for row in page.items],
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "total": total,
+    }
 
 
 @router.post("/{round_id}/feedback", dependencies=WRITE)

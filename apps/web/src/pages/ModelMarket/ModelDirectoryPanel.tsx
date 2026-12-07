@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
@@ -9,13 +9,15 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import {
   classSourceLabel,
   isImageDetectionEntry,
+  useInfiniteModelCatalog,
   useModelCatalog,
-  useModelDirectory,
   type CatalogEntry,
 } from "@/api/modelCatalog";
 import { useProtocolCapabilities } from "@/api/mlCapabilities";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import {
@@ -41,6 +43,7 @@ const publicationLabels: Record<string, string> = {
 const publicationOptions: FilterComboboxOption[] = Object.entries(publicationLabels).map(
   ([value, label]) => ({ value, label }),
 );
+const columns = ["模型 / 来源", "型号规格", "任务", "类别", "使用状态", "操作"];
 
 export function ModelDirectoryPanel() {
   const [search, setSearch] = useSearchParams();
@@ -53,27 +56,55 @@ export function ModelDirectoryPanel() {
   const source = search.get("model_source") ?? "";
   const status = search.get("model_status") ?? "";
   const q = search.get("model_q") ?? "";
-  const catalog = useModelDirectory({ project_id: projectId, task, source, status, q });
-  const projectOptions = useModelCatalog({ page_size: 1 });
+  const catalog = useInfiniteModelCatalog({
+    project_id: projectId,
+    task,
+    source,
+    status,
+    q,
+    limit: 50,
+  });
+  const projectOptions = useModelCatalog({ limit: 1 }, undefined, Boolean(projectId));
   const protocol = useProtocolCapabilities();
-  const pageSize = listPageSize(search.get("model_page_size"));
-  const groups = groupModelDirectory(catalog.data?.items ?? []);
-  const pageCount = Math.max(1, Math.ceil(groups.length / pageSize));
-  const requestedPage = Number(search.get("model_page")) || 1;
-  const page = Math.min(pageCount, Math.max(1, Math.trunc(requestedPage)));
+  const catalogItems = useMemo(
+    () => catalog.data?.pages.flatMap((page) => page.items) ?? [],
+    [catalog.data?.pages],
+  );
+  const catalogTotal = catalog.data?.pages[0]?.total ?? undefined;
+  const groups = useMemo(() => groupModelDirectory(catalogItems), [catalogItems]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const infinite = useVirtualInfiniteList({
+    itemCount: groups.length,
+    estimateSize: 92,
+    hasNextPage: Boolean(catalog.hasNextPage),
+    isFetchingNextPage: catalog.isFetchingNextPage,
+    isFetchNextPageError: catalog.isFetchNextPageError,
+    fetchNextPage: () => catalog.fetchNextPage(),
+    resetKey: JSON.stringify([projectId, task, source, status, q]),
+    scrollElementRef: scrollRef,
+    enabled: !catalog.isPending && !catalog.isError,
+  });
+  const getGroupKey = useCallback((group: ModelDirectoryGroup) => group.id, []);
   const detailGroup = groups.find((group) => group.id === detailGroupId);
   const selected = (group: ModelDirectoryGroup) =>
     group.entries.find((entry) => entry.id === selection[group.id]) ?? group.entries[0];
   const detail = detailGroup ? selected(detailGroup) : undefined;
   const taskLabel = (id: string) =>
     protocol.data?.tasks.find((item) => item.id === id)?.label ?? id;
+  const availableProjects = useMemo(
+    () =>
+      projectId
+        ? (projectOptions.data?.projects ?? catalog.data?.pages[0]?.projects ?? [])
+        : (catalog.data?.pages[0]?.projects ?? []),
+    [projectId, projectOptions.data?.projects, catalog.data?.pages],
+  );
   const projectFilterOptions = useMemo<FilterComboboxOption[]>(
     () =>
-      (projectOptions.data?.projects ?? []).map((project) => ({
+      availableProjects.map((project) => ({
         value: project.id,
         label: project.name,
       })),
-    [projectOptions.data?.projects],
+    [availableProjects],
   );
   const taskFilterOptions = useMemo<FilterComboboxOption[]>(
     () =>
@@ -93,7 +124,8 @@ export function ModelDirectoryPanel() {
         const next = new URLSearchParams(current);
         if (value) next.set(key, value);
         else next.delete(key);
-        if (key !== "model_page") next.delete("model_page");
+        next.delete("model_page");
+        next.delete("model_page_size");
         return next;
       },
       { replace: true },
@@ -108,196 +140,206 @@ export function ModelDirectoryPanel() {
   }
 
   return (
-    <section aria-label="模型目录" className={listStyles.pane}>
-      <ScrollArea className={`${listStyles.viewport} space-y-3`}>
-        <p className="text-sm text-muted-foreground">
-          同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
-        </p>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <SegmentedControl
-            aria-label="来源"
-            value={source}
-            onValueChange={(value) => update("model_source", value ?? "")}
+    <section aria-label="模型目录" className={`${listStyles.pane} gap-3`}>
+      <p className="text-sm text-muted-foreground">
+        同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedControl
+          aria-label="来源"
+          value={source}
+          onValueChange={(value) => update("model_source", value ?? "")}
+        >
+          <SegmentedControlItem value="">全部来源</SegmentedControlItem>
+          <SegmentedControlItem value="builtin">内置模型</SegmentedControlItem>
+          <SegmentedControlItem value="project_trained">项目训练</SegmentedControlItem>
+        </SegmentedControl>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <SearchInput
+            ariaLabel="搜索模型"
+            placeholder="模型名称、系列或规格"
+            value={q}
+            onChange={(value) => update("model_q", value)}
+            width={260}
+          />
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={activeFilterCount} />}
+            title="筛选模型"
+            className="w-80"
           >
-            <SegmentedControlItem value="">全部来源</SegmentedControlItem>
-            <SegmentedControlItem value="builtin">内置模型</SegmentedControlItem>
-            <SegmentedControlItem value="project_trained">项目训练</SegmentedControlItem>
-          </SegmentedControl>
-          <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
-            <SearchInput
-              ariaLabel="搜索模型"
-              placeholder="模型名称、系列或规格"
-              value={q}
-              onChange={(value) => update("model_q", value)}
-              width={260}
-            />
-            <FilterPanel
-              open={filterOpen}
-              onOpenChange={setFilterOpen}
-              trigger={<FilterTrigger count={activeFilterCount} />}
-              title="筛选模型"
-              className="w-80"
-            >
-              <div className="space-y-3">
-                <FilterCombobox
-                  label="项目"
-                  placeholder="全部可管理项目"
-                  options={projectFilterOptions}
-                  value={projectId || null}
-                  emptyValue=""
-                  onValueChange={(next) => update("model_project", next ?? "")}
-                  className="w-full"
-                />
-                <FilterCombobox
-                  label="任务"
-                  placeholder="全部任务"
-                  options={taskFilterOptions}
-                  value={task || null}
-                  emptyValue=""
-                  onValueChange={(next) => update("model_task", next ?? "")}
-                  className="w-full"
-                />
-                <FilterCombobox
-                  label="发布状态"
-                  placeholder="全部状态"
-                  options={publicationOptions}
-                  value={status || null}
-                  emptyValue=""
-                  onValueChange={(next) => update("model_status", next ?? "")}
-                  className="w-full"
-                />
-              </div>
-            </FilterPanel>
-          </div>
+            <div className="space-y-3">
+              <FilterCombobox
+                label="项目"
+                placeholder="全部可管理项目"
+                options={projectFilterOptions}
+                value={projectId || null}
+                emptyValue=""
+                onValueChange={(next) => update("model_project", next ?? "")}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="任务"
+                placeholder="全部任务"
+                options={taskFilterOptions}
+                value={task || null}
+                emptyValue=""
+                onValueChange={(next) => update("model_task", next ?? "")}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="发布状态"
+                placeholder="全部状态"
+                options={publicationOptions}
+                value={status || null}
+                emptyValue=""
+                onValueChange={(next) => update("model_status", next ?? "")}
+                className="w-full"
+              />
+            </div>
+          </FilterPanel>
         </div>
-        {catalog.isPending && (
-          <p
-            role="status"
-            className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
-          >
-            正在读取模型目录…
-          </p>
-        )}
-        {catalog.isError && (
-          <div role="alert" className="rounded-md border border-border p-4">
-            <p className="mb-2 text-sm">模型目录读取失败，请重试。</p>
-            <Button size="sm" onClick={() => void catalog.refetch()}>
-              重试
-            </Button>
+      </div>
+      {catalog.isPending && (
+        <p
+          role="status"
+          className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+        >
+          正在读取模型目录…
+        </p>
+      )}
+      {catalog.isError && catalogItems.length === 0 && (
+        <div role="alert" className="rounded-md border border-border p-4">
+          <p className="mb-2 text-sm">模型目录读取失败，请重试。</p>
+          <Button size="sm" onClick={() => void catalog.refetch()}>
+            重试
+          </Button>
+        </div>
+      )}
+      {catalog.data && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              <strong className="font-medium text-foreground">{groups.length} 组模型</strong> ·{" "}
+              {catalogItems.length}
+              {catalogTotal != null && catalogTotal > catalogItems.length
+                ? ` / ${catalogTotal}`
+                : ""}{" "}
+              个规格 / 版本
+            </span>
+            <span>各规格信息不同时，请在详情中查看</span>
           </div>
-        )}
-        {catalog.data && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <strong className="font-medium text-foreground">{groups.length} 组模型</strong> ·{" "}
-                {catalog.data.items.length} 个规格 / 版本
-              </span>
-              <span>各规格信息不同时，请在详情中查看</span>
-            </div>
-            <div className={listStyles.surface}>
-              <ScrollArea className={listStyles.scroll}>
-                <table className={listStyles.table}>
-                  <thead>
-                    <tr>
-                      {["模型 / 来源", "型号规格", "任务", "类别", "使用状态", "操作"].map(
-                        (label) => (
-                          <th key={label} scope="col">
-                            {label}
-                          </th>
-                        ),
+          <VirtualTableViewport
+            items={groups}
+            getItemKey={getGroupKey}
+            columnCount={columns.length}
+            estimateSize={92}
+            tableAriaLabel="模型目录列表"
+            tableAriaBusy={catalog.isPending || catalog.isFetchingNextPage}
+            className={`${listStyles.surface} ${listStyles.viewport}`}
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={infinite.sentinelRef}
+            onVisibleRangeChange={infinite.handleVisibleRange}
+            header={
+              <tr>
+                {columns.map((label) => (
+                  <th key={label} scope="col">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            }
+            renderRow={(group) => {
+              const entry = group.entries[0];
+              return (
+                <tr key={group.id} className="align-top">
+                  <td className="min-w-44 px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={(event) => showDetail(group, event.currentTarget)}
+                      className="text-left font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                    >
+                      {group.name}
+                      {group.series && (
+                        <span className="mt-1 block font-mono text-primary">{group.series}</span>
                       )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {groups.slice((page - 1) * pageSize, page * pageSize).map((group) => {
-                      const entry = group.entries[0];
-                      return (
-                        <tr key={group.id} className="align-top">
-                          <td className="min-w-44 px-3 py-3">
-                            <button
-                              type="button"
-                              onClick={(event) => showDetail(group, event.currentTarget)}
-                              className="text-left font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                            >
-                              {group.name}
-                              {group.series && (
-                                <span className="mt-1 block font-mono text-primary">
-                                  {group.series}
-                                </span>
-                              )}
-                            </button>
-                            <p className="mt-1 text-muted-foreground">
-                              {entry.project?.name ?? "内置模型"} ·{" "}
-                              {entry.framework ?? "未声明框架"}
-                            </p>
-                          </td>
-                          <td className="min-w-40 px-3 py-3">
-                            <VariantLabels group={group} />
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3">{taskLabel(entry.task)}</td>
-                          <td className="min-w-32 px-3 py-3">
-                            {group.entries.every(
-                              (item) =>
-                                classCountLabel(item) === classCountLabel(entry) &&
-                                classSourceLabel(item) === classSourceLabel(entry),
-                            ) ? (
-                              <ClassSummary entry={entry} />
-                            ) : (
-                              <p className="text-muted-foreground">类别因规格而异</p>
-                            )}
-                          </td>
-                          <td className="min-w-40 px-3 py-3">
-                            {group.entries.every(
-                              (item) =>
-                                item.operations.preannotate.allowed ===
-                                  entry.operations.preannotate.allowed &&
-                                usageLabel(item) === usageLabel(entry) &&
-                                deploymentLabel(item) === deploymentLabel(entry),
-                            ) ? (
-                              <UsageSummary entry={entry} />
-                            ) : (
-                              <p className="text-muted-foreground">使用状态因规格而异</p>
-                            )}
-                          </td>
-                          <td className="min-w-28 px-3 py-3">
-                            <div className="flex flex-col items-start gap-2 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={(event) => showDetail(group, event.currentTarget)}
-                                className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                              >
-                                查看详情
-                              </button>
-                              {group.entries.length === 1 && (
-                                <ModelActions entry={entry} projectId={projectId} />
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </ScrollArea>
-              {!groups.length && (
-                <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                    </button>
+                    <p className="mt-1 text-muted-foreground">
+                      {entry.project?.name ?? "内置模型"} · {entry.framework ?? "未声明框架"}
+                    </p>
+                  </td>
+                  <td className="min-w-40 px-3 py-3">
+                    <VariantLabels group={group} />
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3">{taskLabel(entry.task)}</td>
+                  <td className="min-w-32 px-3 py-3">
+                    {group.entries.every(
+                      (item) =>
+                        classCountLabel(item) === classCountLabel(entry) &&
+                        classSourceLabel(item) === classSourceLabel(entry),
+                    ) ? (
+                      <ClassSummary entry={entry} />
+                    ) : (
+                      <p className="text-muted-foreground">类别因规格而异</p>
+                    )}
+                  </td>
+                  <td className="min-w-40 px-3 py-3">
+                    {group.entries.every(
+                      (item) =>
+                        item.operations.preannotate.allowed ===
+                          entry.operations.preannotate.allowed &&
+                        usageLabel(item) === usageLabel(entry) &&
+                        deploymentLabel(item) === deploymentLabel(entry),
+                    ) ? (
+                      <UsageSummary entry={entry} />
+                    ) : (
+                      <p className="text-muted-foreground">使用状态因规格而异</p>
+                    )}
+                  </td>
+                  <td className="min-w-28 px-3 py-3">
+                    <div className="flex flex-col items-start gap-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={(event) => showDetail(group, event.currentTarget)}
+                        className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                      >
+                        查看详情
+                      </button>
+                      {group.entries.length === 1 && (
+                        <ModelActions entry={entry} projectId={projectId} />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            }}
+            empty={
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+                >
                   没有匹配的模型。可调整筛选，或在项目的模型管理中注册训练结果。
-                </p>
-              )}
-            </div>
-          </>
-        )}
-      </ScrollArea>
-      <ListPagination
-        label="模型目录"
-        page={page - 1}
-        pageSize={pageSize}
-        loading={catalog.isPending}
-        total={catalog.data ? groups.length : undefined}
-        onPageChange={(next) => update("model_page", String(next + 1))}
-        onPageSizeChange={(size) => update("model_page_size", String(size))}
-      />
+                </td>
+              </tr>
+            }
+            footer={
+              <VirtualListFooter
+                loadedCount={catalogItems.length}
+                total={catalogTotal}
+                hasNextPage={Boolean(catalog.hasNextPage)}
+                isFetchingNextPage={catalog.isFetchingNextPage}
+                isFetchNextPageError={catalog.isFetchNextPageError}
+                onRetryNextPage={() => void catalog.fetchNextPage()}
+                onLoadMore={() => void catalog.fetchNextPage()}
+                loadMoreLabel="加载更多模型"
+              />
+            }
+          />
+        </>
+      )}
 
       <Sheet
         open={!!detail}

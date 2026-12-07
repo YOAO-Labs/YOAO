@@ -28,6 +28,25 @@ class TrainingDatasetAnalyzedSample(Base):
         Index("ix_training_analysis_sample_split", "version_id", "split", "task_id"),
         Index("ix_training_analysis_sample_content", "version_id", "sha256"),
         Index(
+            "ix_training_analysis_sample_included_split_task",
+            "version_id",
+            "included",
+            "split",
+            "task_id",
+        ),
+        Index(
+            "ix_training_analysis_sample_included_task",
+            "version_id",
+            "included",
+            "task_id",
+        ),
+        Index(
+            "ix_training_analysis_sample_content_task",
+            "version_id",
+            "sha256",
+            "task_id",
+        ),
+        Index(
             "ix_training_analysis_sample_classes", "class_ids", postgresql_using="gin"
         ),
     )

@@ -2147,8 +2147,11 @@ class TuiApp(App[None]):
         self._dataset_request = 0
         self._jobs_slot = RefreshSlot()
         self._after_jobs_refresh: str | None = None
-        self._training_offset = 0
-        self._training_total = 0
+        self._training_cursors: list[str | None] = [None]
+        self._training_page_index = 0
+        self._training_next_cursor: str | None = None
+        self._training_has_more = False
+        self._training_total: int | None = 0
         self._training_filter = ("", "all")
         self._training_slot = RefreshSlot()
         self._training_runs: dict[str, Any] = {}
@@ -2501,7 +2504,10 @@ class TuiApp(App[None]):
         elif active == "tab-training":
             self.query_one("#training-project", Select).value = ""
             self.query_one("#training-state", Select).value = "all"
-            self._training_offset = 0
+            self._training_cursors = [None]
+            self._training_page_index = 0
+            self._training_next_cursor = None
+            self._training_has_more = False
         elif active == "tab-ml-backends":
             self.query_one("#ml-search", Input).value = ""
             self.query_one("#ml-project", Select).value = ""
@@ -2524,8 +2530,8 @@ class TuiApp(App[None]):
         elif active == "tab-jobs" and self._jobs_page_index > 0:
             self._jobs_page_index -= 1
             self._refresh_jobs()
-        elif active == "tab-training" and self._training_offset:
-            self._training_offset = max(0, self._training_offset - _TRAINING_PAGE_SIZE)
+        elif active == "tab-training" and self._training_page_index > 0:
+            self._training_page_index -= 1
             self._refresh_training()
 
     def action_next_page(self) -> None:
@@ -2552,9 +2558,15 @@ class TuiApp(App[None]):
             self._refresh_jobs()
         elif (
             active == "tab-training"
-            and self._training_offset + _TRAINING_PAGE_SIZE < self._training_total
+            and self._training_has_more
+            and self._training_next_cursor
         ):
-            self._training_offset += _TRAINING_PAGE_SIZE
+            next_index = self._training_page_index + 1
+            if next_index < len(self._training_cursors):
+                self._training_cursors[next_index] = self._training_next_cursor
+            else:
+                self._training_cursors.append(self._training_next_cursor)
+            self._training_page_index = next_index
             self._refresh_training()
 
     def _debounce(self, callback: Any) -> None:
@@ -2609,7 +2621,10 @@ class TuiApp(App[None]):
             )
             if current == self._training_filter:
                 return
-            self._training_offset = 0
+            self._training_cursors = [None]
+            self._training_page_index = 0
+            self._training_next_cursor = None
+            self._training_has_more = False
             self._refresh_training()
         elif sid in {"ml-project", "ml-state"}:
             self._apply_ml_filters()
@@ -2707,10 +2722,13 @@ class TuiApp(App[None]):
             project_id = str(self.query_one("#training-project", Select).value or "")
             state = str(self.query_one("#training-state", Select).value or "all")
             self._training_filter = (project_id, state)
-            offset = self._training_offset
+            page_index = self._training_page_index
+            cursor = self._training_cursors[page_index]
             self._begin_view("tab-training")
             worker = self.run_worker(
-                lambda: self._load_training(project_id or None, state, offset, request),
+                lambda: self._load_training(
+                    project_id or None, state, cursor, page_index, request
+                ),
                 thread=True,
                 group="training",
             )
@@ -2808,7 +2826,12 @@ class TuiApp(App[None]):
                     self._jobs_slot.abort(request)
 
     def _load_training(
-        self, project_id: str | None, state: str | None, offset: int, request: int
+        self,
+        project_id: str | None,
+        state: str | None,
+        cursor: str | None,
+        page_index: int,
+        request: int,
     ) -> None:
         dispatched = False
         try:
@@ -2818,13 +2841,13 @@ class TuiApp(App[None]):
                     project_id=project_id,
                     framework=None,
                     limit=_TRAINING_PAGE_SIZE,
-                    offset=offset,
+                    cursor=cursor,
                 )
             except Exception as exc:  # noqa: BLE001
                 self.call_from_thread(self._training_failed, exc, request)
                 dispatched = True
                 return
-            self.call_from_thread(self._render_training, page, offset, request)
+            self.call_from_thread(self._render_training, page, page_index, request)
             dispatched = True
         finally:
             if not dispatched:
@@ -2844,10 +2867,11 @@ class TuiApp(App[None]):
         finally:
             self._finish_jobs_refresh(request)
 
-    def _render_training(self, page: Any, offset: int, request: int) -> None:
+    def _render_training(self, page: Any, page_index: int, request: int) -> None:
         try:
-            if offset != self._training_offset or not self._training_slot.is_current(
-                request
+            if (
+                page_index != self._training_page_index
+                or not self._training_slot.is_current(request)
             ):
                 return
             items = list(_field(page, "items", []) or [])
@@ -2880,10 +2904,32 @@ class TuiApp(App[None]):
                     key=run_id,
                 )
             self._restore_cursor(table, "training-table")
-            total = int(_field(page, "total", len(runs)))
-            table.border_title = f"训练运行 · {total}"
-            self._training_total = total
-            self._update_page("training", offset, total, _TRAINING_PAGE_SIZE)
+            raw_total = _field(page, "total", None)
+            if raw_total is not None:
+                self._training_total = int(raw_total)
+            elif self._training_page_index == 0:
+                self._training_total = len(runs)
+            self._training_next_cursor = _field(page, "next_cursor", None)
+            self._training_has_more = bool(_field(page, "has_more", False))
+            table.border_title = (
+                f"训练运行 · {self._training_total}"
+                if self._training_total is not None
+                else f"训练运行 · {len(runs)}"
+            )
+            start = self._training_page_index * _TRAINING_PAGE_SIZE + 1 if runs else 0
+            end = self._training_page_index * _TRAINING_PAGE_SIZE + len(runs)
+            total_suffix = (
+                f" / {self._training_total}" if self._training_total is not None else ""
+            )
+            self.query_one("#training-page", Static).update(
+                f"第 {start}–{end} 条{total_suffix}"
+            )
+            self.query_one("#training-prev", Button).disabled = (
+                self._training_page_index == 0
+            )
+            self.query_one("#training-next", Button).disabled = not (
+                self._training_has_more and self._training_next_cursor
+            )
             self._mark_refreshed("tab-training")
         finally:
             self._finish_training_refresh(request)
@@ -3280,17 +3326,6 @@ class TuiApp(App[None]):
             f" · 一次通过率 {first_pass}"
         )
         self._mark_refreshed("tab-people")
-
-    def _update_page(
-        self, prefix: str, offset: int, total: int, page_size: int = _PAGE_SIZE
-    ) -> None:
-        start = offset + 1 if total else 0
-        end = min(offset + page_size, total)
-        self.query_one(f"#{prefix}-page", Static).update(
-            f"第 {start}–{end} 条 / {total}"
-        )
-        self.query_one(f"#{prefix}-prev", Button).disabled = offset == 0
-        self.query_one(f"#{prefix}-next", Button).disabled = offset + page_size >= total
 
     def action_open(self) -> None:
         """o: 对当前激活 tab 的高亮行 push 详情子屏。"""

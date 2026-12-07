@@ -172,7 +172,9 @@ class TrainedModel(_SDKModel):
 
 class TrainedModelPage(_SDKModel):
     items: list[TrainedModel]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class ModelDeployment(_SDKModel):
@@ -214,7 +216,9 @@ class ModelReleasePage(_SDKModel):
     current: ModelRelease | None
     generation: int
     current_release_id: UUID | None
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[ModelRelease]
 
 
@@ -301,7 +305,9 @@ class LearningTrigger(_SDKModel):
 
 
 class LearningTriggerPage(_SDKModel):
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[LearningTrigger]
 
 
@@ -431,7 +437,9 @@ class SampleEvaluation(_SDKModel):
 
 class SampleEvaluationPage(_SDKModel):
     items: list[SampleEvaluation]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class EvaluationReport(_SDKModel):
@@ -460,9 +468,9 @@ class EvaluationSampleResultPage(_SDKModel):
     attempt_id: UUID
     report_sha256: str
     spec_digest: str
-    total: int
-    offset: int
-    limit: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[EvaluationSampleResult]
 
 

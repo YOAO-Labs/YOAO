@@ -114,8 +114,8 @@ def test_pool_uses_bounded_page_shape(client, respx_mock):
             200,
             json={
                 "total": 1,
-                "limit": 4,
-                "offset": 2,
+                "next_cursor": None,
+                "has_more": False,
                 "items": [
                     {
                         "task_id": str(TASK_IDS[0]),
@@ -129,10 +129,13 @@ def test_pool_uses_bounded_page_shape(client, respx_mock):
         )
     )
 
-    result = resource(client).pool(PROJECT_ID, limit=4, offset=2)
+    result = resource(client).pool(PROJECT_ID, limit=4, cursor="c-pool")
 
     assert result.items[0].task_id == TASK_IDS[0]
-    assert dict(route.calls.last.request.url.params) == {"limit": "4", "offset": "2"}
+    assert dict(route.calls.last.request.url.params) == {
+        "limit": "4",
+        "cursor": "c-pool",
+    }
 
 
 def test_preview_sends_only_selection_and_parses_handler_response(client, respx_mock):

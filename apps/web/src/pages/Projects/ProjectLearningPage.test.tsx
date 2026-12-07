@@ -357,7 +357,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "pose" },
@@ -414,6 +414,8 @@ describe("project learning data versions", () => {
         },
       ],
       total: 21,
+      next_cursor: "diag-cur-2",
+      has_more: true,
     });
     vi.mocked(trainingDatasetsApi.unrecognizedVersions).mockResolvedValueOnce({
       items: [
@@ -428,6 +430,8 @@ describe("project learning data versions", () => {
         },
       ],
       total: 21,
+      next_cursor: null,
+      has_more: false,
     });
     const user = userEvent.setup();
     mount("/projects/project-1/learning?tab=data&data_task=pose");
@@ -436,7 +440,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "pose" },
@@ -450,11 +454,11 @@ describe("project learning data versions", () => {
     expect(screen.getAllByRole("button", { name: "复制历史数据版本 ID" })).toHaveLength(2);
     expect(document.body).not.toHaveTextContent("unknown-version-1");
     expect(document.body).not.toHaveTextContent("unknown-version-2");
-    await user.click(screen.getByRole("button", { name: "下一页诊断" }));
-    expect(await screen.findByText("记录 21")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(await screen.findByText("记录 3")).toBeVisible();
     expect(trainingDatasetsApi.unrecognizedVersions).toHaveBeenCalledWith(
       "project-1",
-      20,
+      "diag-cur-2",
       expect.anything(),
       20,
     );
@@ -592,7 +596,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "detect" },
@@ -608,7 +612,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "segment" },
@@ -627,34 +631,37 @@ describe("project learning data versions", () => {
     expect(trainingDatasetsApi.create).not.toHaveBeenCalled();
   });
 
-  it("loads eligible parent versions across pages without losing the selected parent", async () => {
-    vi.mocked(trainingDatasetsApi.list).mockImplementation(async (_project, offset, status) =>
+  it("loads eligible parent versions across cursors without losing the selected parent", async () => {
+    vi.mocked(trainingDatasetsApi.list).mockImplementation(async (_project, cursor, status) =>
       status === "ready"
         ? {
             items: [
               {
                 ...version,
-                id: offset ? "parent-older" : "parent-newer",
-                name: offset ? "更早父版" : "近期父版",
+                id: cursor ? "parent-older" : "parent-newer",
+                name: cursor ? "更早父版" : "近期父版",
               } as never,
             ],
             total: 21,
+            next_cursor: cursor ? null : "parent-cur-2",
+            has_more: !cursor,
           }
-        : { items: [], total: 0 },
+        : { items: [], total: 0, next_cursor: null, has_more: false },
     );
     const user = userEvent.setup();
     mount();
     await user.click(screen.getByRole("button", { name: "准备新版本" }));
     await user.selectOptions(await screen.findByLabelText("继承数据划分"), "parent-newer");
-    await user.click(screen.getByRole("button", { name: "下一页父版本" }));
+    await user.click(screen.getByRole("button", { name: "加载更多父版本" }));
     await screen.findByRole("option", { name: "更早父版" });
     expect(screen.getByLabelText("继承数据划分")).toHaveValue("parent-newer");
     expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
       "project-1",
-      20,
+      "parent-cur-2",
       "ready",
       expect.anything(),
       { task: "detect" },
+      20,
     );
     await user.selectOptions(screen.getByLabelText("继承数据划分"), "parent-older");
     await user.click(screen.getByRole("button", { name: "检查训练数据" }));
@@ -1224,8 +1231,15 @@ describe("project learning data versions", () => {
       screen.getByText("/projects/project-1/learning?tab=models&run=source-run"),
     ).toBeVisible();
   });
-  it("filters all versions before pagination and preserves the selected state in details links", async () => {
-    vi.mocked(trainingDatasetsApi.list).mockResolvedValue({ items: [version as never], total: 21 });
+  it("filters all versions before cursor paging and preserves the selected state in details links", async () => {
+    vi.mocked(trainingDatasetsApi.list).mockImplementation(async (_project, cursor) => ({
+      items: [
+        cursor ? ({ ...version, id: "dataset-2", name: "第二轮" } as never) : (version as never),
+      ],
+      total: 21,
+      next_cursor: cursor ? null : "ver-cur-2",
+      has_more: !cursor,
+    }));
     const user = userEvent.setup();
     mount("/projects/project-1/learning?tab=data&data_list_page=1");
     await user.type(screen.getByRole("textbox", { name: "搜索数据版本名称" }), "第一轮");
@@ -1235,7 +1249,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "detect", q: "第一轮", status: "ready" },
@@ -1247,11 +1261,11 @@ describe("project learning data versions", () => {
       "href",
       "/projects/project-1/learning/data/dataset-1?tab=data&data_list_q=%E7%AC%AC%E4%B8%80%E8%BD%AE&data_list_status=ready",
     );
-    await user.click(screen.getByRole("button", { name: "下一页数据版本" }));
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        20,
+        "ver-cur-2",
         undefined,
         expect.anything(),
         { task: "detect", q: "第一轮", status: "ready" },
@@ -1262,7 +1276,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "segment", q: "第一轮", status: "ready" },
@@ -1273,7 +1287,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { q: "第一轮", status: "ready" },
@@ -1285,9 +1299,11 @@ describe("project learning data versions", () => {
   it("restores all data types from the URL and resets filters without hiding either task", async () => {
     const segment = { ...version, id: "segment-version", task: "segment", name: "第一轮分割" };
     vi.mocked(trainingDatasetsApi.list).mockImplementation(
-      async (_project, _offset, _status, _options, filters) => ({
+      async (_project, _cursor, _status, _options, filters) => ({
         items: (filters?.task === "detect" ? [version] : [version, segment]) as never[],
         total: 22,
+        next_cursor: null,
+        has_more: false,
       }),
     );
     vi.mocked(useProject).mockReturnValue({
@@ -1309,7 +1325,7 @@ describe("project learning data versions", () => {
     expect(screen.getByRole("link", { name: "查看详情：第一轮" })).toBeVisible();
     expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
       "project-1",
-      20,
+      null,
       undefined,
       expect.anything(),
       { q: "第一轮", status: "ready" },
@@ -1319,7 +1335,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         { task: "detect", q: "第一轮", status: "ready" },
@@ -1330,7 +1346,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        0,
+        null,
         undefined,
         expect.anything(),
         {},

@@ -86,7 +86,9 @@ export interface PointCloudQualityIssue {
 
 export interface PointCloudQualityIssuePage {
   items: PointCloudQualityIssue[];
-  total: number;
+  total?: number | null;
+  next_cursor?: string | null;
+  has_more?: boolean;
 }
 
 export interface PointCloudQualityRun {
@@ -157,13 +159,15 @@ export interface PointCloudQualityMetricSummary {
 
 export interface PointCloudQualityEvaluationPage {
   items: PointCloudQualityEvaluation[];
-  total: number;
+  total?: number | null;
+  next_cursor?: string | null;
+  has_more?: boolean;
 }
 
-function queryString(params: Record<string, string | number | undefined>): string {
+function queryString(params: Record<string, string | number | boolean | null | undefined>): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== "") query.set(key, String(value));
+    if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
   }
   const suffix = query.toString();
   return suffix ? `?${suffix}` : "";
@@ -180,6 +184,8 @@ export const pointCloudQualityApi = {
       code?: string;
       frame?: number;
       limit?: number;
+      cursor?: string | null;
+      includeTotal?: boolean;
     },
     signal?: AbortSignal,
   ) =>
@@ -192,6 +198,8 @@ export const pointCloudQualityApi = {
         code: params.code,
         frame: params.frame,
         limit: params.limit ?? 200,
+        cursor: params.cursor,
+        include_total: params.includeTotal,
       })}`,
       { signal },
     ),
@@ -214,9 +222,17 @@ export const pointCloudQualityApi = {
     apiClient.patch<PointCloudQualityIssue>(`/point-cloud-quality/issues/${issueId}`, {
       ...value,
     }),
-  evaluations: (projectId: string, signal?: AbortSignal) =>
+  evaluations: (
+    projectId: string,
+    signal?: AbortSignal,
+    params: { limit?: number; cursor?: string | null; includeTotal?: boolean } = {},
+  ) =>
     apiClient.get<PointCloudQualityEvaluationPage>(
-      `/projects/${projectId}/point-cloud-quality/evaluations?limit=20`,
+      `/projects/${projectId}/point-cloud-quality/evaluations${queryString({
+        limit: params.limit ?? 20,
+        cursor: params.cursor,
+        include_total: params.includeTotal,
+      })}`,
       { signal },
     ),
   createEvaluation: (projectId: string, candidateConfig: PointCloudQualityConfig) =>

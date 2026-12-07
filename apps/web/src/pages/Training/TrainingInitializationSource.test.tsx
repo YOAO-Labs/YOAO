@@ -114,7 +114,7 @@ it("looks up the selected ID independently and keeps an unavailable pin unchange
   mount(initial);
   await screen.findByText("原生类别顺序不同");
   expect(screen.getByRole("option", { name: /离页候选.*保留的选择/ })).toHaveValue(modelId);
-  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(initial));
+  expect(document.querySelector("output")).toHaveTextContent(JSON.stringify(initial));
   expect(trainingRunsApi.initializationSource).toHaveBeenCalledWith(
     "project",
     modelId,
@@ -127,9 +127,16 @@ it("looks up the selected ID independently and keeps an unavailable pin unchange
 
 it("pages archive-inclusive candidates and preserves object failures", async () => {
   vi.mocked(trainedModelsApi.list)
-    .mockResolvedValueOnce({ total: 21, items: [] })
     .mockResolvedValueOnce({
       total: 21,
+      next_cursor: "init-cur-2",
+      has_more: true,
+      items: [],
+    })
+    .mockResolvedValueOnce({
+      total: 21,
+      next_cursor: null,
+      has_more: false,
       items: [{ id: modelId, name: "归档候选", framework: "ultralytics", archived: true }],
     } as never);
   vi.mocked(trainingRunsApi.initializationSource).mockRejectedValue(new Error("权重缺失"));
@@ -140,10 +147,11 @@ it("pages archive-inclusive candidates and preserves object failures", async () 
   expect(screen.getByLabelText("初始化权重")).toHaveValue(modelId);
   expect(vi.mocked(trainedModelsApi.list).mock.calls[1]).toEqual([
     "project",
-    20,
+    "init-cur-2",
     expect.any(Object),
     "include",
     { task: "detect", framework: "ultralytics" },
+    20,
   ]);
 });
 
@@ -174,10 +182,17 @@ it("filters project initialization candidates by task, framework and base model"
   expect(
     screen.queryByRole("option", { name: /分割候选|其他框架|其他型号/ }),
   ).not.toBeInTheDocument();
-  expect(trainedModelsApi.list).toHaveBeenCalledWith("project", 0, expect.any(Object), "include", {
-    task: "detect",
-    framework: "ultralytics",
-  });
+  expect(trainedModelsApi.list).toHaveBeenCalledWith(
+    "project",
+    undefined,
+    expect.any(Object),
+    "include",
+    {
+      task: "detect",
+      framework: "ultralytics",
+    },
+    20,
+  );
 });
 
 it("rejects delayed source A after choosing B and A again", async () => {
@@ -243,9 +258,16 @@ it("qualifies segmentation weights and lists candidates only within the segmenta
       expect.any(Object),
     ),
   );
-  expect(trainedModelsApi.list).toHaveBeenCalledWith("project", 0, expect.any(Object), "include", {
-    task: "segment",
-    framework: "ultralytics",
-  });
+  expect(trainedModelsApi.list).toHaveBeenCalledWith(
+    "project",
+    undefined,
+    expect.any(Object),
+    "include",
+    {
+      task: "segment",
+      framework: "ultralytics",
+    },
+    20,
+  );
   expect(screen.queryByText(/尚未取得项目权重初始化资格/)).not.toBeInTheDocument();
 });

@@ -185,7 +185,9 @@ class PointCloudQualityIssue(_ResponseModel):
 
 class PointCloudQualityIssuePage(_ResponseModel):
     items: list[PointCloudQualityIssue]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class PointCloudQualityMetricSummary(_ResponseModel):
@@ -272,4 +274,6 @@ class PointCloudQualityEvaluationListItem(_ResponseModel):
 
 class PointCloudQualityEvaluationPage(_ResponseModel):
     items: list[PointCloudQualityEvaluationListItem]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False

@@ -5,7 +5,6 @@ import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Button } from "@/components/ui/Button";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 
 export type TrainingListFilters = {
@@ -29,9 +28,6 @@ export function useTrainingListFilters(prefix: "run" | "data_list" | "model") {
   const filters = Object.fromEntries(
     keys.map((key) => [key, params.get(`${prefix}_${key}`) ?? ""]),
   ) as TrainingListFilters;
-  const rawPage = Number(params.get(`${prefix}_page`) ?? 0);
-  const page = Number.isSafeInteger(rawPage) && rawPage >= 0 ? rawPage : 0;
-  const pageSize = listPageSize(params.get(`${prefix}_page_size`));
   const update = (values: Partial<TrainingListFilters>, reset = false) => {
     setParams(
       (previous) => {
@@ -43,27 +39,13 @@ export function useTrainingListFilters(prefix: "run" | "data_list" | "model") {
           else next.delete(`${prefix}_${key}`);
         }
         next.delete(`${prefix}_page`);
+        next.delete(`${prefix}_page_size`);
         return next;
       },
       { replace: true },
     );
   };
-  const setPage = (value: number) =>
-    setParams((previous) => {
-      const next = new URLSearchParams(previous);
-      if (value > 0) next.set(`${prefix}_page`, String(value));
-      else next.delete(`${prefix}_page`);
-      return next;
-    });
-  const setPageSize = (size: number) =>
-    setParams((previous) => {
-      const next = new URLSearchParams(previous);
-      if (size !== 20) next.set(`${prefix}_page_size`, String(size));
-      else next.delete(`${prefix}_page_size`);
-      next.delete(`${prefix}_page`);
-      return next;
-    });
-  return { filters, page, pageSize, setPage, setPageSize, update, reset: () => update({}, true) };
+  return { filters, update, reset: () => update({}, true) };
 }
 
 export function trainingListPath(
@@ -234,37 +216,5 @@ export function TrainingListControls({
         )}
       </div>
     </div>
-  );
-}
-
-export function TrainingListPagination({
-  kind,
-  page,
-  total,
-  pending,
-  onPage,
-  pageSize,
-  onPageSize,
-}: {
-  kind: string;
-  page: number;
-  total: number;
-  pending: boolean;
-  onPage: (page: number) => void;
-  pageSize: number;
-  onPageSize: (size: number) => void;
-}) {
-  return (
-    <ListPagination
-      label={kind}
-      page={page}
-      pageSize={pageSize}
-      total={total}
-      loading={pending}
-      onPageChange={onPage}
-      onPageSizeChange={onPageSize}
-      previousLabel={`上一页${kind}`}
-      nextLabel={`下一页${kind}`}
-    />
   );
 }

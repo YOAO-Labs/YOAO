@@ -1,17 +1,18 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import type { ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Layers } from "lucide-react";
 import { modelMetrics, record, type ModelTask, type TrainedModelOut } from "@/api/trainedModels";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { NativeSelect } from "@/components/ui/NativeSelect";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { TrainingError, TrainingLoading } from "../Training/TrainingFeedback";
 import { trainingTaskOf } from "../Training/trainingPresentation";
 import {
   TrainingListControls,
-  TrainingListPagination,
   trainingRecordPath,
   type TrainingListFilters,
 } from "../Training/TrainingListControls";
@@ -23,14 +24,16 @@ export function ProjectModelList({
   onReset,
   archive,
   onArchive,
-  models,
+  items,
+  total,
   loading,
   error,
   onRetry,
-  page,
-  onPage,
-  pageSize,
-  onPageSize,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError = false,
+  onFetchNextPage,
+  resetKey,
   params,
   onRegister,
   onSetDefault,
@@ -45,14 +48,16 @@ export function ProjectModelList({
   onReset: () => void;
   archive: "exclude" | "include" | "only";
   onArchive: (value: string) => void;
-  models?: { items: TrainedModelOut[]; total: number };
+  items: TrainedModelOut[];
+  total?: number | null;
   loading: boolean;
   error?: string;
   onRetry: () => void;
-  page: number;
-  onPage: (page: number) => void;
-  pageSize: number;
-  onPageSize: (size: number) => void;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError?: boolean;
+  onFetchNextPage: () => void;
+  resetKey?: string;
   params: URLSearchParams;
   onRegister: () => void;
   onSetDefault: (modelId: string, trigger: HTMLButtonElement) => void;
@@ -66,6 +71,19 @@ export function ProjectModelList({
   };
   children?: ReactNode;
 }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const infinite = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 56,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage: onFetchNextPage,
+    resetKey,
+    scrollElementRef: scrollRef,
+    enabled: !loading && !error,
+  });
+  const getItemKey = useCallback((model: TrainedModelOut) => model.id, []);
   const taskFiltered = !!filters.task && task !== "all";
   const filtered =
     archive !== "exclude" ||
@@ -73,6 +91,17 @@ export function ProjectModelList({
     Object.entries(filters).some(([key, value]) => key !== "task" && !!value);
   const modelParams = new URLSearchParams(params);
   modelParams.set("model_task", task);
+  const columns = [
+    "模型名称",
+    "型号",
+    "类型",
+    "状态",
+    "框架",
+    "类别",
+    task === "segment" ? "掩码 mAP50-95" : "mAP50-95",
+    "创建时间",
+  ];
+
   return (
     <section
       aria-label="模型列表"
@@ -101,146 +130,134 @@ export function ProjectModelList({
           正在读取默认预标设置…
         </p>
       )}
-      {error ? (
+      {error && items.length === 0 ? (
         <TrainingError message={error} onRetry={onRetry} />
       ) : loading ? (
         <TrainingLoading label="正在加载模型列表…" />
-      ) : models && models.items.length > 0 ? (
-        <ScrollArea className="overflow-x-auto border-t border-border">
-          <table className={listStyles.table}>
-            <thead className="bg-muted/40 text-xs text-muted-foreground">
-              <tr>
-                {[
-                  "模型名称",
-                  "型号",
-                  "类型",
-                  "状态",
-                  "框架",
-                  "类别",
-                  task === "segment" ? "掩码 mAP50-95" : "mAP50-95",
-                  "创建时间",
-                ].map((title) => (
-                  <th key={title} scope="col" className="px-4 py-3 font-medium">
-                    {title}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {models.items.map((model) => {
-                const modelTask = trainingTaskOf({ task: model.task ?? model.provenance.task });
-                const baseModel = model.provenance.base_model;
-                const modelSpec = typeof baseModel === "string" ? baseModel : record(baseModel).id;
-                const isDefault =
-                  !defaultPreannotation || defaultPreannotation.loading
-                    ? !!model.is_current_release
-                    : model.id === defaultPreannotation.modelId;
-                const metrics = modelMetrics(model);
-                const score =
-                  modelTask === "segment"
-                    ? metrics["metrics/mAP50-95(M)"]
-                    : (metrics["metrics/mAP50-95(B)"] ?? metrics["metrics/mAP50-95"]);
-                return (
-                  <tr key={model.id} className="hover:bg-muted/20">
-                    <td className="px-4 py-3">
-                      <Link
-                        className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                        title={model.name}
-                        to={trainingRecordPath(projectId, "models", model.id, modelParams)}
+      ) : items.length > 0 ? (
+        <VirtualTableViewport
+          items={items}
+          getItemKey={getItemKey}
+          columnCount={columns.length}
+          estimateSize={56}
+          tableAriaLabel="项目模型列表"
+          tableAriaBusy={loading || isFetchingNextPage}
+          className="max-h-[65vh] border-t border-border"
+          tableClassName={listStyles.table}
+          scrollElementRef={scrollRef}
+          sentinelRef={infinite.sentinelRef}
+          onVisibleRangeChange={infinite.handleVisibleRange}
+          header={
+            <tr className="bg-muted/40 text-xs text-muted-foreground">
+              {columns.map((title) => (
+                <th key={title} scope="col" className="px-4 py-3 font-medium">
+                  {title}
+                </th>
+              ))}
+            </tr>
+          }
+          renderRow={(model) => {
+            const modelTask = trainingTaskOf({ task: model.task ?? model.provenance.task });
+            const baseModel = model.provenance.base_model;
+            const modelSpec = typeof baseModel === "string" ? baseModel : record(baseModel).id;
+            const isDefault =
+              !defaultPreannotation || defaultPreannotation.loading
+                ? !!model.is_current_release
+                : model.id === defaultPreannotation.modelId;
+            const metrics = modelMetrics(model);
+            const score =
+              modelTask === "segment"
+                ? metrics["metrics/mAP50-95(M)"]
+                : (metrics["metrics/mAP50-95(B)"] ?? metrics["metrics/mAP50-95"]);
+            return (
+              <tr key={model.id} className="border-t border-border hover:bg-muted/20">
+                <td className="px-4 py-3">
+                  <Link
+                    className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                    title={model.name}
+                    to={trainingRecordPath(projectId, "models", model.id, modelParams)}
+                  >
+                    {model.name}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 font-mono">
+                  {typeof modelSpec === "string" && modelSpec.trim() ? modelSpec : "—"}
+                </td>
+                <td className="px-4 py-3">{modelTask === "segment" ? "实例分割" : "目标检测"}</td>
+                <td className="px-4 py-3">
+                  <span className="flex flex-wrap items-center gap-2">
+                    {isDefault && <Badge variant="success">默认预标</Badge>}
+                    {model.archived ? <Badge>已归档</Badge> : !isDefault && <Badge>已注册</Badge>}
+                    {isDefault && defaultPreannotation && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        disabled={defaultPreannotation.pending}
+                        onClick={() => defaultPreannotation.onDisable(model.id)}
                       >
-                        {model.name}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 font-mono">
-                      {typeof modelSpec === "string" && modelSpec.trim() ? modelSpec : "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {modelTask === "segment" ? "实例分割" : "目标检测"}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="flex flex-wrap items-center gap-2">
-                        {isDefault && <Badge variant="success">默认预标</Badge>}
-                        {model.archived ? (
-                          <Badge>已归档</Badge>
-                        ) : (
-                          !isDefault && <Badge>已注册</Badge>
-                        )}
-                        {isDefault && defaultPreannotation && (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            className="text-muted-foreground hover:text-foreground"
-                            disabled={defaultPreannotation.pending}
-                            onClick={() => defaultPreannotation.onDisable(model.id)}
-                          >
-                            停用默认预标
-                          </Button>
-                        )}
-                        {!isDefault && (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={(event) => onSetDefault(model.id, event.currentTarget)}
-                          >
-                            设为默认预标
-                          </Button>
-                        )}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {model.framework === "libreyolo" ? "LibreYOLO" : "Ultralytics"}{" "}
-                      <span className="text-muted-foreground">{model.framework_version}</span>
-                    </td>
-                    <td className="px-4 py-3 tabular-nums">{model.classes.length}</td>
-                    <td className="px-4 py-3 font-mono tabular-nums">
-                      {score === undefined ? "—" : score.toFixed(4)}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {new Date(model.created_at).toLocaleString("zh-CN", { hour12: false })}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </ScrollArea>
+                        停用默认预标
+                      </Button>
+                    )}
+                    {!isDefault && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={(event) => onSetDefault(model.id, event.currentTarget)}
+                      >
+                        设为默认预标
+                      </Button>
+                    )}
+                  </span>
+                </td>
+                <td className="px-4 py-3">
+                  {model.framework === "libreyolo" ? "LibreYOLO" : "Ultralytics"}{" "}
+                  <span className="text-muted-foreground">{model.framework_version}</span>
+                </td>
+                <td className="px-4 py-3 tabular-nums">{model.classes.length}</td>
+                <td className="px-4 py-3 font-mono tabular-nums">
+                  {score === undefined ? "—" : score.toFixed(4)}
+                </td>
+                <td className="px-4 py-3 text-muted-foreground">
+                  {new Date(model.created_at).toLocaleString("zh-CN", { hour12: false })}
+                </td>
+              </tr>
+            );
+          }}
+          footer={
+            <VirtualListFooter
+              loadedCount={items.length}
+              total={total}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              isFetchNextPageError={isFetchNextPageError}
+              onRetryNextPage={onFetchNextPage}
+              onLoadMore={onFetchNextPage}
+            />
+          }
+        />
       ) : (
-        models && (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-            <Layers aria-hidden="true" className="mx-auto mb-3 size-6 text-muted-foreground" />
-            <h3 className="text-sm font-medium">
-              {filtered
-                ? "没有符合筛选条件的模型"
-                : page > 0
-                  ? "当前页没有模型"
-                  : "尚未注册模型版本"}
-            </h3>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {filtered
-                ? "调整筛选条件，或重置后查看全部模型。"
-                : "成功训练后注册权重，完成评估与加载试用后，可设置对应类型的默认预标模型。"}
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="mt-3"
-              onClick={filtered ? onReset : onRegister}
-            >
-              {filtered ? "重置筛选" : "选择训练结果"}
-            </Button>
-          </div>
-        )
+        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+          <Layers aria-hidden="true" className="mx-auto mb-3 size-6 text-muted-foreground" />
+          <h3 className="text-sm font-medium">
+            {filtered ? "没有符合筛选条件的模型" : "尚未注册模型版本"}
+          </h3>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {filtered
+              ? "调整筛选条件，或重置后查看全部模型。"
+              : "成功训练后注册权重，完成评估与加载试用后，可设置对应类型的默认预标模型。"}
+          </p>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-3"
+            onClick={filtered ? onReset : onRegister}
+          >
+            {filtered ? "重置筛选" : "选择训练结果"}
+          </Button>
+        </div>
       )}
-      <TrainingListPagination
-        kind="模型"
-        page={page}
-        total={models?.total ?? 0}
-        pending={loading || !!error}
-        onPage={onPage}
-        pageSize={pageSize}
-        onPageSize={onPageSize}
-      />
       {children}
     </section>
   );

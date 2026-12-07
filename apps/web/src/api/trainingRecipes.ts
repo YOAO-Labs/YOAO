@@ -35,18 +35,35 @@ export function initializationReference(
 }
 const base = (id: string) => `/projects/${id}/training-recipes`;
 export const trainingRecipesApi = {
-  list: (id: string, offset = 0, archived = false, limit = 20) =>
-    apiClient.get<TrainingRecipePage>(
-      `${base(id)}?limit=${limit}&offset=${offset}&include_archived=${archived}`,
-    ),
+  list: (
+    id: string,
+    cursor?: string | null,
+    archived = false,
+    limit = 20,
+    options?: RequestInit,
+  ) => {
+    const query = new URLSearchParams({
+      limit: String(limit),
+      include_archived: String(archived),
+    });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<TrainingRecipePage>(`${base(id)}?${query}`, options);
+  },
   get: (id: string, recipe: string, revision?: string) =>
     apiClient.get<TrainingRecipeOut>(
       `${base(id)}/${recipe}${revision ? `?revision_id=${encodeURIComponent(revision)}` : ""}`,
     ),
-  revisions: (id: string, recipe: string, offset = 0, limit = 20) =>
-    apiClient.get<TrainingRecipePage>(
-      `${base(id)}/${recipe}/revisions?limit=${limit}&offset=${offset}`,
-    ),
+  revisions: (
+    id: string,
+    recipe: string,
+    cursor?: string | null,
+    limit = 20,
+    options?: RequestInit,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<TrainingRecipePage>(`${base(id)}/${recipe}/revisions?${query}`, options);
+  },
   save: (id: string, body: TrainingRecipeWrite, recipe?: string) =>
     apiClient.post<TrainingRecipeOut>(`${base(id)}${recipe ? `/${recipe}/revisions` : ""}`, body),
   archive: (id: string, recipe: string, revision: number) =>

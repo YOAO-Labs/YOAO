@@ -10,7 +10,7 @@ const patchMock = vi.hoisted(() => vi.fn());
 const createFeedbackMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/hooks/usePointCloudQuality", () => ({
-  usePointCloudQualityIssues: issuesMock,
+  useInfinitePointCloudQualityIssues: issuesMock,
   useRunPointCloudQuality: runMock,
   usePointCloudQualityRun: runQueryMock,
   usePatchPointCloudQualityIssue: patchMock,
@@ -76,9 +76,13 @@ describe("PointCloudQualityPanel", () => {
     patchMutate.mockReset();
     feedbackMutate.mockReset();
     issuesMock.mockReturnValue({
-      data: { items: [issue], total: 1 },
+      data: { pages: [{ items: [issue], total: 1, next_cursor: null, has_more: false }] },
       isLoading: false,
       isError: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      fetchNextPage: vi.fn(),
       refetch: vi.fn(),
     });
     runMock.mockReturnValue({ mutate: runMutate, isPending: false });

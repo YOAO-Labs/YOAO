@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, TypedDict
 from uuid import UUID
 
@@ -13,7 +14,9 @@ class CandidatePageRead:
 
     project_id: UUID
     limit: int
-    offset: int
+    after_created_at: datetime | None = None
+    after_id: UUID | None = None
+    include_total: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,9 +48,9 @@ class CandidatePoolItem(TypedDict):
 
 
 class CandidatePoolPage(TypedDict):
-    total: int
-    limit: int
-    offset: int
+    total: int | None
+    next_cursor: str | None
+    has_more: bool
     items: list[CandidatePoolItem]
 
 

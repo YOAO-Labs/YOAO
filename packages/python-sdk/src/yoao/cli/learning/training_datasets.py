@@ -53,7 +53,10 @@ def create(
 def list_(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     status: str | None = typer.Option(None, "--status"),
     task: str | None = typer.Option(None, "--task"),
     task_dataset_id: str | None = typer.Option(None, "--task-dataset-id"),
@@ -65,7 +68,8 @@ def list_(
             result = client.training_datasets.list(
                 project_id,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 status=status,
                 task=task,
                 task_dataset_id=task_dataset_id,
@@ -153,8 +157,12 @@ def classes(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     version_id: str = typer.Argument(...),
     limit: int = typer.Option(25, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0, max=2147483647),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     search: str = typer.Option("", "--search"),
+    class_index: int | None = typer.Option(None, "--class-index", min=0),
     order_by: str = typer.Option("index", "--order-by"),
     split: str | None = typer.Option(None, "--split"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
@@ -166,8 +174,10 @@ def classes(
                 project_id,
                 version_id,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 search=search,
+                class_index=class_index,
                 order_by=order_by,
                 split=split,
             )
@@ -195,7 +205,10 @@ def samples(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     version_id: str = typer.Argument(...),
     limit: int = typer.Option(25, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0, max=2147483647),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     split: str | None = typer.Option(None, "--split"),
     class_index: int | None = typer.Option(None, "--class-index", min=0),
     content_sha256: str | None = typer.Option(None, "--content-sha256"),
@@ -211,7 +224,8 @@ def samples(
                 project_id,
                 version_id,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 split=split,
                 class_index=class_index,
                 content_sha256=content_sha256,
@@ -228,14 +242,22 @@ def sample(
     version_id: str = typer.Argument(...),
     task_id: str = typer.Argument(...),
     limit: int = typer.Option(500, "--limit", min=1, max=1000),
-    offset: int = typer.Option(0, "--offset", min=0, max=2147483647),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """查看样本标签。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.training_datasets.sample(
-                project_id, version_id, task_id, limit=limit, offset=offset
+                project_id,
+                version_id,
+                task_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     print_learning_result(result, json_output)
 

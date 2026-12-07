@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -25,6 +26,12 @@ class TrainingStudy(Base):
     __table_args__ = (
         UniqueConstraint("project_id", "request_id", name="uq_training_study_request"),
         Index("ix_training_study_project_created", "project_id", "created_at"),
+        Index(
+            "ix_training_studies_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         CheckConstraint(
             "status IN ('active', 'cancelling', 'cancelled', 'blocked', 'completed', 'budget_exhausted')",
             name="ck_training_studies_status",

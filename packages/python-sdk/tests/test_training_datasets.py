@@ -102,7 +102,9 @@ def test_task_dataset_streams_and_version_lifecycle(client, monkeypatch, tmp_pat
     datasets = TrainingDatasets(client._http)
     task_page = streams.list(project_id)
     assert task_page.pending_membership_count == 2
-    assert streams.unrecognized_versions(project_id, limit=7, offset=3).total == 0
+    assert (
+        streams.unrecognized_versions(project_id, limit=7, cursor="c-unrec").total == 0
+    )
 
     selection = TrainingDatasetSelection(task="segment", seed=11)
     assert datasets.preflight(project_id, selection).digest == "b" * 64
@@ -115,7 +117,7 @@ def test_task_dataset_streams_and_version_lifecycle(client, monkeypatch, tmp_pat
     assert datasets.create(project_id, create).status == "ready"
     assert (
         datasets.list(
-            project_id, limit=9, offset=4, status="ready", task="segment"
+            project_id, limit=9, cursor="c-list", status="ready", task="segment"
         ).total
         == 1
     )
@@ -130,10 +132,10 @@ def test_task_dataset_streams_and_version_lifecycle(client, monkeypatch, tmp_pat
     assert [path for _method, path, _kwargs in calls] == [
         path for _method, path in routes
     ]
-    assert calls[1][2]["params"] == {"limit": 7, "offset": 3}
+    assert calls[1][2]["params"] == {"limit": 7, "cursor": "c-unrec"}
     assert calls[4][2]["params"] == {
         "limit": 9,
-        "offset": 4,
+        "cursor": "c-list",
         "status": "ready",
         "task": "segment",
     }
@@ -181,8 +183,8 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
         ): {
             "items": [],
             "total": 0,
-            "limit": 13,
-            "offset": 2,
+            "next_cursor": None,
+            "has_more": False,
             "order_by": "instances",
             "split": "val",
         },
@@ -205,8 +207,8 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
             "source_version_id": baseline_id,
             "items": [sample],
             "total": 1,
-            "limit": 15,
-            "offset": 5,
+            "next_cursor": None,
+            "has_more": False,
         },
         (
             "GET",
@@ -215,14 +217,22 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
             "sample": sample,
             "labels": [],
             "total": 1,
-            "limit": 30,
-            "offset": 8,
+            "next_cursor": None,
+            "has_more": False,
         },
     }
     calls, downloads = _install_http(client, monkeypatch, routes)
     datasets = TrainingDatasets(client._http)
     assert datasets.insights(project_id, version_id).status == "complete"
-    datasets.classes(project_id, version_id, 13, 2, "car", "instances", "val")
+    datasets.classes(
+        project_id,
+        version_id,
+        limit=13,
+        cursor="c-cls",
+        search="car",
+        order_by="instances",
+        split="val",
+    )
     assert (
         str(datasets.compare(project_id, version_id, baseline_id).baseline_id)
         == baseline_id
@@ -231,7 +241,7 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
         project_id,
         version_id,
         limit=15,
-        offset=5,
+        cursor="c-smp",
         split="train",
         class_index=0,
         content_sha256="d" * 64,
@@ -240,7 +250,8 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
     )
     assert str(page.source_version_id) == baseline_id
     assert (
-        datasets.sample(project_id, version_id, task_id, limit=30, offset=8).total == 1
+        datasets.sample(project_id, version_id, task_id, limit=30, cursor="c-lbl").total
+        == 1
     )
     destination = tmp_path / "sample.jpg"
     assert (
@@ -253,7 +264,7 @@ def test_training_dataset_insights_keep_frozen_sample_identity(
     params = [kwargs.get("params") for _method, _path, kwargs in calls]
     assert params[1] == {
         "limit": 13,
-        "offset": 2,
+        "cursor": "c-cls",
         "search": "car",
         "order_by": "instances",
         "split": "val",

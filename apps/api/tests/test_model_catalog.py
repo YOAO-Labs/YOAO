@@ -105,15 +105,25 @@ async def test_builtin_directory_uses_valid_combinations_without_probing(
     await db_session.flush()
     offline = (
         await httpx_client.get(
-            f"/api/v1/model-catalog?project_id={project.id}&page_size=1",
+            f"/api/v1/model-catalog?project_id={project.id}&limit=1",
             headers=headers(token),
         )
     ).json()
     assert offline["total"] == 2 and len(offline["items"]) == 1
+    assert offline["has_more"] is True and offline["next_cursor"]
     assert (
         offline["items"][0]["operations"]["preannotate"]["reason_code"]
         == "backend_unavailable"
     )
+    offline_page2 = (
+        await httpx_client.get(
+            f"/api/v1/model-catalog?project_id={project.id}&limit=1&cursor={offline['next_cursor']}",
+            headers=headers(token),
+        )
+    ).json()
+    assert offline_page2["total"] is None and len(offline_page2["items"]) == 1
+    assert offline_page2["has_more"] is False and offline_page2["next_cursor"] is None
+    assert offline_page2["items"][0]["id"] != offline["items"][0]["id"]
 
 
 @pytest.mark.usefixtures("controlled_artifacts")

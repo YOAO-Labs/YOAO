@@ -1,8 +1,11 @@
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import {
   activeLearningApi,
   type CreateRound,
@@ -16,7 +19,6 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Page } from "@/components/layout/Page";
 import { trainingInputClass } from "./TrainingParameterField";
-import { PickerPage } from "./SampleEvaluationCreate";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 import {
   armLabel,
@@ -42,8 +44,6 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
   const [name, setName] = useState("");
   const [modelId, setModelId] = useState("");
   const [deploymentId, setDeploymentId] = useState("");
-  const [modelPage, setModelPage] = useState(0);
-  const [poolPage, setPoolPage] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [seed, setSeed] = useState("42");
   const [batchSize, setBatchSize] = useState("2");
@@ -83,18 +83,25 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
     assert(signal);
     return value;
   };
-  const models = useQuery({
-    queryKey: ["active-learning-models", projectId, scope, modelPage],
+  const models = useInfiniteQuery({
+    queryKey: ["active-learning-models", projectId, scope],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const value = await guarded(signal, () =>
-        trainedModelsApi.list(projectId, modelPage * 20, { signal }),
+        trainedModelsApi.list(projectId, pageParam, { signal }, "exclude", undefined, 20),
       );
       if (value.items.some((item) => item.project_id !== projectId))
         throw new Error("候选模型所属项目不符");
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
   });
+  const modelItems = useMemo(
+    () => models.data?.pages.flatMap((page) => page.items) ?? [],
+    [models.data?.pages],
+  );
   const model = useQuery({
     queryKey: ["active-learning-model", projectId, scope, modelId],
     enabled: !!modelId,
@@ -140,11 +147,31 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
       };
     });
   }, [backends.data, model.data?.deployments]);
-  const pool = useQuery({
-    queryKey: ["active-learning-pool", projectId, scope, poolPage],
+  const pool = useInfiniteQuery({
+    queryKey: ["active-learning-pool", projectId, scope],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    queryFn: ({ signal }) =>
-      guarded(signal, () => activeLearningApi.pool(projectId, poolPage * 32, { signal })),
+    queryFn: ({ pageParam, signal }) =>
+      guarded(signal, () => activeLearningApi.pool(projectId, pageParam, { signal }, 32)),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
+  });
+  const poolItems = useMemo(
+    () => pool.data?.pages.flatMap((page) => page.items) ?? [],
+    [pool.data?.pages],
+  );
+  const poolTotal = pool.data?.pages[0]?.total ?? undefined;
+  const poolScrollRef = useRef<HTMLDivElement | null>(null);
+  const poolInfinite = useVirtualInfiniteList({
+    itemCount: poolItems.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(pool.hasNextPage),
+    isFetchingNextPage: pool.isFetchingNextPage,
+    isFetchNextPageError: pool.isFetchNextPageError,
+    fetchNextPage: () => pool.fetchNextPage(),
+    resetKey: `${projectId}:${scope}`,
+    scrollElementRef: poolScrollRef,
+    enabled: !pool.isPending && !pool.error,
   });
   const previewMutation = useMutation({
     mutationFn: async (value: { input: SelectionInput; key: string }) => {
@@ -308,14 +335,13 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
                   <option value="" disabled hidden>
                     选择模型
                   </option>
-                  {modelId &&
-                    (models.error || !models.data?.items.some((item) => item.id === modelId)) && (
-                      <option value={modelId}>
-                        {model.data?.model.name ?? "已选候选模型（未在当前列表中）"}
-                      </option>
-                    )}
+                  {modelId && (models.error || !modelItems.some((item) => item.id === modelId)) && (
+                    <option value={modelId}>
+                      {model.data?.model.name ?? "已选候选模型（未在当前列表中）"}
+                    </option>
+                  )}
                   {!models.error &&
-                    models.data?.items.map((item) => (
+                    modelItems.map((item) => (
                       <option
                         key={item.id}
                         value={item.id}
@@ -391,12 +417,24 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
               </label>
             ))}
           </div>
-          <PickerPage
-            page={modelPage}
-            total={models.data?.total ?? 0}
-            onChange={setModelPage}
-            label="模型"
-          />
+          {(models.hasNextPage || models.isFetchNextPageError) && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted-foreground">已加载 {modelItems.length} 个模型</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={models.isFetchingNextPage}
+                onClick={() => void models.fetchNextPage()}
+              >
+                {models.isFetchingNextPage
+                  ? "加载中…"
+                  : models.isFetchNextPageError
+                    ? "重试加载更多模型"
+                    : "加载更多模型"}
+              </Button>
+            </div>
+          )}
           <p className="mb-0 mt-3 text-xs text-muted-foreground">
             推理上限按实际派发计数，超时不退款。随机对照与主动建议各占一组；审核预算至少为每组数量的两倍。
           </p>
@@ -418,8 +456,8 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
             <Button
               type="button"
               size="sm"
-              disabled={!pool.data || !!pool.error}
-              onClick={() => setSelected(pool.data!.items.map((item) => item.task_id))}
+              disabled={poolItems.length === 0 || !!pool.error}
+              onClick={() => setSelected(poolItems.slice(0, 32).map((item) => item.task_id))}
             >
               选择本页候选
             </Button>
@@ -432,18 +470,37 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
               读取候选池…
             </p>
           )}
-          {!pool.error && pool.data?.items.length === 0 && (
+          {!pool.isPending && !pool.error && poolItems.length === 0 && (
             <p role="status" className="text-sm">
               当前没有符合资格的图片。请先准备未分派的待标注任务。
             </p>
           )}
-          <div className="divide-y divide-border">
-            {!pool.error &&
-              pool.data?.items.map((item) => (
-                <label
-                  key={item.task_id}
-                  className="flex cursor-pointer items-start gap-3 py-3 text-xs"
-                >
+          {!pool.error && poolItems.length > 0 && (
+            <VirtualListViewport
+              items={poolItems}
+              getItemKey={(item) => item.task_id}
+              estimateSize={44}
+              ariaLabel="未标注候选池"
+              className="mt-2 max-h-96"
+              listClassName="divide-y divide-border"
+              scrollElementRef={poolScrollRef}
+              sentinelRef={poolInfinite.sentinelRef}
+              onVisibleRangeChange={poolInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={poolItems.length}
+                  total={poolTotal}
+                  hasNextPage={Boolean(pool.hasNextPage)}
+                  isFetchingNextPage={pool.isFetchingNextPage}
+                  isFetchNextPageError={pool.isFetchNextPageError}
+                  onRetryNextPage={() => void pool.fetchNextPage()}
+                  onLoadMore={() => void pool.fetchNextPage()}
+                  loadMoreLabel="加载更多候选"
+                />
+              }
+            >
+              {(item) => (
+                <label className="flex cursor-pointer items-start gap-3 py-3 text-xs">
                   <input
                     type="checkbox"
                     aria-label={`选择 ${item.display_id}`}
@@ -461,15 +518,9 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
                     <span className="font-mono">{item.display_id}</span> · {item.file_name}
                   </span>
                 </label>
-              ))}
-          </div>
-          <PickerPage
-            page={poolPage}
-            total={pool.data?.total ?? 0}
-            pageSize={32}
-            onChange={setPoolPage}
-            label="候选池"
-          />
+              )}
+            </VirtualListViewport>
+          )}
         </section>
       </fieldset>
       {!valid && !pending && (

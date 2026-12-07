@@ -1,8 +1,10 @@
+import { useRef } from "react";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -36,6 +38,85 @@ const classMetrics = (e: ComparisonExperiment) => {
     : keys;
 };
 
+function ExperimentPerClassTable({ experiment }: { experiment: ComparisonExperiment }) {
+  const report = experiment.report;
+  const rows = report?.per_class ?? [];
+  const metrics = classMetrics(experiment);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const infinite = useVirtualInfiniteList({
+    itemCount: rows.length,
+    estimateSize: 40,
+    hasNextPage: Boolean(experiment.perClassHasMore),
+    isFetchingNextPage: Boolean(experiment.perClassFetchingMore),
+    isFetchNextPageError: Boolean(experiment.perClassFetchMoreError),
+    fetchNextPage: () => experiment.onFetchMorePerClass?.(),
+    resetKey: `${experiment.selection.runId}:${experiment.selection.attemptId}`,
+    scrollElementRef: scrollRef,
+    enabled: Boolean(report && report.per_class_available && rows.length > 0),
+  });
+
+  if (!report) {
+    return <p className="text-xs text-muted-foreground">所选执行的最终评估报告不可用。</p>;
+  }
+  if (!report.per_class_available) {
+    return <p className="text-xs text-muted-foreground">该评估器未提供分类别指标。</p>;
+  }
+  if (rows.length === 0 && !report.per_class_total) {
+    return <p className="text-xs text-muted-foreground">没有实际参与评估的类别。</p>;
+  }
+
+  return (
+    <VirtualTableViewport
+      items={rows}
+      getItemKey={(row) => row.index}
+      columnCount={metrics.length + 1}
+      estimateSize={40}
+      tableAriaLabel={`${name(experiment)}分类别指标表`}
+      tableAriaBusy={Boolean(experiment.perClassFetchingMore)}
+      className="max-h-96"
+      tableClassName={`${tableClass} min-w-sm`}
+      scrollElementRef={scrollRef}
+      sentinelRef={infinite.sentinelRef}
+      onVisibleRangeChange={infinite.handleVisibleRange}
+      header={
+        <tr>
+          <th scope="col">原生类别</th>
+          {metrics.map((key) => (
+            <th scope="col" key={key}>
+              {metricLabel(`metrics/${key}`)}
+            </th>
+          ))}
+        </tr>
+      }
+      renderRow={(row) => (
+        <tr key={row.index}>
+          <th scope="row">
+            {row.name}
+            <span className="ml-1 text-muted-foreground">#{row.index}</span>
+          </th>
+          {metrics.map((key) => (
+            <td key={key} className="tabular-nums">
+              {valueLabel(row.metrics[key])}
+            </td>
+          ))}
+        </tr>
+      )}
+      footer={
+        <VirtualListFooter
+          loadedCount={rows.length}
+          total={report.per_class_total ?? undefined}
+          hasNextPage={Boolean(experiment.perClassHasMore)}
+          isFetchingNextPage={Boolean(experiment.perClassFetchingMore)}
+          isFetchNextPageError={Boolean(experiment.perClassFetchMoreError)}
+          onRetryNextPage={() => experiment.onFetchMorePerClass?.()}
+          onLoadMore={() => experiment.onFetchMorePerClass?.()}
+          loadMoreLabel="加载更多类别"
+        />
+      }
+    />
+  );
+}
+
 export function TrainingComparisonResults({
   experiments,
   state,
@@ -52,7 +133,6 @@ export function TrainingComparisonResults({
         ? "md:grid-cols-2 xl:grid-cols-3"
         : "md:grid-cols-2 xl:grid-cols-4";
   const rows = inputDifferences(experiments, state.showAll !== true);
-  const maxClasses = Math.max(...experiments.map((e) => e.report?.per_class_total ?? 0));
   return (
     <Tabs value={state.view} onValueChange={(view) => onChange("view", view)}>
       <TabsList aria-label="比较视图">
@@ -208,62 +288,10 @@ export function TrainingComparisonResults({
                 className="min-w-0 rounded-lg border border-border bg-card p-4"
               >
                 <h3 className="mb-3 text-sm font-medium">{name(e)}</h3>
-                {!e.report ? (
-                  <p className="text-xs text-muted-foreground">所选执行的最终评估报告不可用。</p>
-                ) : !e.report.per_class_available ? (
-                  <p className="text-xs text-muted-foreground">该评估器未提供分类别指标。</p>
-                ) : !e.report.per_class_total ? (
-                  <p className="text-xs text-muted-foreground">没有实际参与评估的类别。</p>
-                ) : (
-                  <ScrollArea
-                    role="region"
-                    aria-label={`${name(e)}分类别指标表`}
-                    tabIndex={0}
-                    className="overflow-x-auto"
-                  >
-                    <table className={`${tableClass} min-w-sm`}>
-                      <caption className="sr-only">{name(e)}分类别指标</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col">原生类别</th>
-                          {classMetrics(e).map((key) => (
-                            <th scope="col" key={key}>
-                              {metricLabel(`metrics/${key}`)}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {e.report.per_class.map((row) => (
-                          <tr key={row.index}>
-                            <th scope="row">
-                              {row.name}
-                              <span className="ml-1 text-muted-foreground">#{row.index}</span>
-                            </th>
-                            {classMetrics(e).map((key) => (
-                              <td key={key} className="tabular-nums">
-                                {valueLabel(row.metrics[key])}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </ScrollArea>
-                )}
+                <ExperimentPerClassTable experiment={e} />
               </article>
             ))}
           </div>
-          <ListPagination
-            label="类别"
-            page={state.classPage}
-            pageSize={state.classPageSize}
-            total={maxClasses}
-            onPageChange={(page) => onChange("class_page", String(page))}
-            onPageSizeChange={(size) => onChange("class_page_size", String(size))}
-            previousLabel="上一页类别"
-            nextLabel="下一页类别"
-          />
         </section>
       </TabsContent>
       <TabsContent value="inputs" className="mt-4 space-y-3">

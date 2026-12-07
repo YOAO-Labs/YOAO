@@ -47,8 +47,8 @@ beforeEach(() => {
       sample: { ...insightSample, version_id: versionId, task_id: taskId },
       labels: [insightBox],
       total: 1,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     }),
   );
   vi.mocked(trainingDatasetsApi.sampleMedia).mockResolvedValue(
@@ -84,8 +84,8 @@ describe("immutable sample preview", () => {
         },
       ],
       total: 1,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     });
     mount();
     await screen.findByAltText("冻结样本图片");
@@ -97,7 +97,7 @@ describe("immutable sample preview", () => {
     expect(screen.getByText(/17\.50%/)).toHaveTextContent("标注版本 7");
     await user.click(screen.getByRole("button", { name: "复制冻结标注 ID" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("annotation-123"));
-    await user.click(screen.getByLabelText("显示本页冻结多边形"));
+    await user.click(screen.getByLabelText("显示已加载冻结多边形"));
     expect(screen.queryByRole("img", { name: "冻结多边形" })).not.toBeInTheDocument();
   });
   it("uses authenticated preview bytes and frozen normalized coordinates, toggles overlay and revokes its URL", async () => {
@@ -109,7 +109,7 @@ describe("immutable sample preview", () => {
     expect(Number(rectangle.getAttribute("x"))).toBeCloseTo(0.4);
     expect(Number(rectangle.getAttribute("y"))).toBeCloseTo(0.2);
     expect(rectangle).toHaveAttribute("width", "0.2");
-    await user.click(screen.getByLabelText("显示本页冻结框"));
+    await user.click(screen.getByLabelText("显示已加载冻结框"));
     expect(screen.queryByRole("img", { name: "冻结矩形框" })).not.toBeInTheDocument();
     expect(observed).toHaveBeenCalledOnce();
     const signal = vi.mocked(trainingDatasetsApi.sampleMedia).mock.calls[0][3]!.signal!;
@@ -138,8 +138,8 @@ describe("immutable sample preview", () => {
       sample: { ...insightSample, task_id: "foreign-member" },
       labels: [{ ...insightBox, class_name: "其他成员类别" }],
       total: 1,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     });
     mount();
     expect(await screen.findByRole("alert")).toHaveTextContent("冻结标注响应身份与所选成员不一致");
@@ -176,8 +176,8 @@ describe("immutable sample preview", () => {
         sample: insightSample,
         labels: [{ ...insightBox, class_name: "退役会话类别" }],
         total: 1,
-        offset: 0,
-        limit: 20,
+        next_cursor: null,
+        has_more: false,
       });
     });
     expect(retiredMediaSignal.aborted).toBe(true);
@@ -207,7 +207,7 @@ describe("immutable sample preview", () => {
       "project-1",
       insightSample.version_id,
       "new-task-123",
-      0,
+      null,
       expect.anything(),
       20,
     );
@@ -227,13 +227,13 @@ describe("immutable sample preview", () => {
     expect(screen.queryByAltText("冻结样本图片")).not.toBeInTheDocument();
     expect(trainingDatasetsApi.sampleMedia).toHaveBeenCalledTimes(2);
   });
-  it("keeps missing labels unknown, distinguishes confirmed negatives and paginates many frozen boxes", async () => {
+  it("keeps missing labels unknown, distinguishes confirmed negatives and loads many frozen boxes by cursor", async () => {
     vi.mocked(trainingDatasetsApi.sample).mockResolvedValueOnce({
       sample: { ...insightSample, issue: "missing_snapshot" },
       labels: [],
       total: null,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     });
     const mounted = mount();
     expect(await screen.findByText(/不能将此样本视为空标注/)).toBeVisible();
@@ -242,68 +242,71 @@ describe("immutable sample preview", () => {
       sample: { ...insightSample, task_id: "negative", explicit_negative: true },
       labels: [],
       total: 0,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     });
     mounted.rerender(mounted.update({ ...insightSample, task_id: "negative" }));
     expect(await screen.findByText("此样本已明确确认为无目标。")).toBeVisible();
     vi.mocked(trainingDatasetsApi.sample).mockImplementation(
-      async (_projectId, versionId, taskId) => ({
+      async (_projectId, versionId, taskId, cursor) => ({
         sample: { ...insightSample, version_id: versionId, task_id: taskId },
         labels: [insightBox],
         total: 501,
-        offset: 0,
-        limit: 20,
+        next_cursor: cursor ? null : "label-cur-2",
+        has_more: !cursor,
       }),
     );
     mounted.rerender(mounted.update({ ...insightSample, task_id: "many-boxes" }));
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "下一页标注" }));
+    await user.click(await screen.findByRole("button", { name: "加载更多标注" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.sample).toHaveBeenLastCalledWith(
         "project-1",
         insightSample.version_id,
         "many-boxes",
-        20,
+        "label-cur-2",
         expect.anything(),
         20,
       ),
     );
   });
-  it("paginates labels and current-page overlays with the selected real limit without reloading media", async () => {
+  it("accumulates labels and overlays across cursor loads without reloading media", async () => {
     const user = userEvent.setup();
     vi.mocked(trainingDatasetsApi.sample).mockImplementation(
-      async (_project, versionId, taskId, offset = 0, _options, limit = 20) => ({
-        sample: { ...insightSample, version_id: versionId, task_id: taskId },
-        labels: Array.from({ length: Math.min(limit, 101 - offset) }, (_, index) => ({
-          ...insightBox,
-          class_name: `类别 ${offset + index}`,
-        })),
-        total: 101,
-        offset,
-        limit,
-      }),
+      async (_project, versionId, taskId, cursor) => {
+        const start = cursor === "cur-2" ? 5 : 0;
+        return {
+          sample: { ...insightSample, version_id: versionId, task_id: taskId },
+          labels: Array.from({ length: 5 }, (_, index) => ({
+            ...insightBox,
+            class_name: `类别 ${start + index}`,
+          })),
+          total: 10,
+          next_cursor: cursor ? null : "cur-2",
+          has_more: !cursor,
+        };
+      },
     );
     mount();
-    await screen.findByText("类别 19");
-    expect(screen.queryByText("类别 20")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "下一页标注" }));
-    await screen.findByText("类别 20");
-    await user.selectOptions(screen.getByRole("combobox", { name: "每页冻结标注数" }), "50");
-    await screen.findByText("类别 49");
+    await screen.findByText("类别 0");
+    expect(screen.getByRole("img", { name: "冻结矩形框" }).querySelectorAll("rect")).toHaveLength(
+      5,
+    );
+    await user.click(screen.getByRole("button", { name: "加载更多标注" }));
+    await waitFor(() =>
+      expect(screen.getByRole("img", { name: "冻结矩形框" }).querySelectorAll("rect")).toHaveLength(
+        10,
+      ),
+    );
     expect(trainingDatasetsApi.sample).toHaveBeenLastCalledWith(
       "project-1",
       insightSample.version_id,
       insightSample.task_id,
-      0,
+      "cur-2",
       expect.anything(),
-      50,
+      20,
     );
-    expect(screen.getByRole("button", { name: "上一页标注" })).toBeDisabled();
     expect(trainingDatasetsApi.sampleMedia).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("img", { name: "冻结矩形框" }).querySelectorAll("rect")).toHaveLength(
-      50,
-    );
   });
 });
 
@@ -325,8 +328,8 @@ it("shows frozen instance mask metadata and never derives a polygon or box overl
       },
     ],
     total: 1,
-    offset: 0,
-    limit: 20,
+    next_cursor: null,
+    has_more: false,
   });
   const user = userEvent.setup();
   mount();
@@ -335,6 +338,6 @@ it("shows frozen instance mask metadata and never derives a polygon or box overl
   expect(screen.getByText(/12.50%/)).toHaveTextContent("标注版本 4");
   expect(screen.getByRole("button", { name: "复制冻结掩码像素摘要" })).toBeVisible();
   expect(screen.queryByRole("img", { name: "冻结矩形框" })).not.toBeInTheDocument();
-  await user.click(screen.getByLabelText("显示本页冻结实例掩码"));
+  await user.click(screen.getByLabelText("显示已加载冻结实例掩码"));
   expect(screen.queryByRole("img", { name: "冻结实例掩码像素预览" })).not.toBeInTheDocument();
 });

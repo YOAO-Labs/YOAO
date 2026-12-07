@@ -60,7 +60,10 @@ def issues(
     scene_track_id: str | None = typer.Option(None, "--scene-track-id", help="轨迹 ID"),
     frame: int | None = typer.Option(None, "--frame", min=0, help="帧索引"),
     limit: int = typer.Option(100, "--limit", min=1, max=200),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出当前项目权限范围内的问题；读取时可能将源数据已变化的问题标为 stale。"""
@@ -77,7 +80,8 @@ def issues(
                 scene_track_id=scene_track_id,
                 frame=frame,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
             )
     data = page.model_dump(mode="json")
     if json_output:
@@ -101,7 +105,12 @@ def issues(
             f"{locator.task_id or '-'} / {locator.annotation_id or '-'}",
         )
     console.print(table)
-    console.print(f"总数 {page.total} · 当前页 {len(page.items)} · offset={offset}")
+    parts = [f"当前页 {len(page.items)}"]
+    if page.total is not None:
+        parts.insert(0, f"总数 {page.total}")
+    if page.has_more and page.next_cursor:
+        parts.append(f"next_cursor={page.next_cursor}")
+    console.print(" · ".join(parts))
 
 
 @app.command("run")
@@ -240,14 +249,17 @@ def issue_update(
 def evaluations(
     project_id: str = typer.Argument(..., help="项目 ID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出冻结评估；gate_status=promote 仅表示可晋级。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             page = client.point_cloud_quality.list_evaluations(
-                project_id, limit=limit, offset=offset
+                project_id, limit=limit, cursor=cursor, include_total=include_total
             )
     data = page.model_dump(mode="json")
     if json_output:
@@ -270,7 +282,12 @@ def evaluations(
             item.created_at.isoformat(),
         )
     console.print(table)
-    console.print(f"总数 {page.total} · 当前页 {len(page.items)} · offset={offset}")
+    parts = [f"当前页 {len(page.items)}"]
+    if page.total is not None:
+        parts.insert(0, f"总数 {page.total}")
+    if page.has_more and page.next_cursor:
+        parts.append(f"next_cursor={page.next_cursor}")
+    console.print(" · ".join(parts))
 
 
 @app.command("evaluation-create")

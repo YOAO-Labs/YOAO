@@ -301,7 +301,7 @@ describe("managed project training", () => {
     expect(screen.queryByRole("region", { name: "所选执行资源与耗时" })).not.toBeInTheDocument();
     expect(trainingRunsApi.cancel).not.toHaveBeenCalled();
   });
-  it("filters before pagination and links directly to independent details without loading a monitor", async () => {
+  it("filters before cursor paging and links directly to independent details without loading a monitor", async () => {
     const other = {
       ...run,
       id: "other",
@@ -309,10 +309,17 @@ describe("managed project training", () => {
       task: "segment",
       config: { ...run.config, framework_version: "8.4.177" },
     };
+    const nextRun = {
+      ...other,
+      id: "other-2",
+      name: "更多分割实验",
+    };
     vi.mocked(trainingRunsApi.list).mockImplementation(
-      async (_project, _offset, _options, filters) => ({
-        items: (filters?.q ? [other] : [run, other]) as never,
+      async (_project, cursor, _options, filters) => ({
+        items: (filters?.q ? (cursor ? [nextRun] : [other]) : [run, other]) as never,
         total: filters?.q ? 21 : 22,
+        next_cursor: cursor ? null : "run-cur-2",
+        has_more: !cursor,
       }),
     );
     vi.mocked(trainingRunsApi.get).mockImplementation(
@@ -330,13 +337,13 @@ describe("managed project training", () => {
     await waitFor(() =>
       expect(trainingRunsApi.list).toHaveBeenLastCalledWith(
         "project",
-        0,
+        undefined,
         expect.anything(),
         expect.objectContaining({ q: "分割", status: "succeeded" }),
         20,
       ),
     );
-    const list = screen.getByRole("table", { name: "训练实验列表" });
+    const list = await screen.findByRole("table", { name: "训练实验列表" });
     await waitFor(() =>
       expect(within(list).queryByRole("link", { name: "车辆训练" })).not.toBeInTheDocument(),
     );
@@ -348,11 +355,11 @@ describe("managed project training", () => {
     expect(screen.queryByRole("tab", { name: "实验详情" })).not.toBeInTheDocument();
     expect(trainingRunsApi.get).not.toHaveBeenCalled();
     expect(trainingRunsApi.events).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "下一页实验" }));
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() =>
       expect(trainingRunsApi.list).toHaveBeenLastCalledWith(
         "project",
-        20,
+        "run-cur-2",
         expect.anything(),
         expect.objectContaining({ q: "分割", status: "succeeded" }),
         20,

@@ -118,21 +118,36 @@ async def test_round_lists_count_and_page_only_the_requested_round(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        for round_id, offset, expected, total in (
-            (rounds[0].id, 0, [ids[2], ids[1]], 3),
-            (rounds[0].id, 2, [ids[0]], 3),
-            (rounds[0].id, 3, [], 3),
-            (rounds[1].id, 0, [ids[4], ids[3]], 2),
-        ):
-            response = await client.get(
-                f"{base}/{round_id}/{resource}", params={"limit": 2, "offset": offset}
-            )
-            assert response.status_code == 200
-            payload = response.json()
-            assert payload["total"] == total
-            assert [item["id"] for item in payload["items"]] == [
-                str(i) for i in expected
-            ]
+        first_r0 = await client.get(
+            f"{base}/{rounds[0].id}/{resource}", params={"limit": 2}
+        )
+        assert first_r0.status_code == 200
+        p1 = first_r0.json()
+        assert p1["total"] == 3
+        assert p1["has_more"] is True
+        assert p1["next_cursor"]
+        assert [item["id"] for item in p1["items"]] == [str(ids[2]), str(ids[1])]
+
+        second_r0 = await client.get(
+            f"{base}/{rounds[0].id}/{resource}",
+            params={"limit": 2, "cursor": p1["next_cursor"], "include_total": True},
+        )
+        assert second_r0.status_code == 200
+        p2 = second_r0.json()
+        assert p2["total"] == 3
+        assert p2["has_more"] is False
+        assert p2["next_cursor"] is None
+        assert [item["id"] for item in p2["items"]] == [str(ids[0])]
+
+        first_r1 = await client.get(
+            f"{base}/{rounds[1].id}/{resource}", params={"limit": 2}
+        )
+        assert first_r1.status_code == 200
+        p3 = first_r1.json()
+        assert p3["total"] == 2
+        assert p3["has_more"] is False
+        assert p3["next_cursor"] is None
+        assert [item["id"] for item in p3["items"]] == [str(ids[4]), str(ids[3])]
 
         async def wrong_project():
             return SimpleNamespace(id=uuid.uuid4())
@@ -187,7 +202,7 @@ async def test_round_list_default_and_oversized_pages(
 
     assert response.status_code == expected_status
     if expected_status == 200:
-        page.assert_awaited_once_with(db, round_id, 20, 0)
+        page.assert_awaited_once_with(db, round_id, 20, None, None)
         count.assert_awaited_once()
     else:
         load.assert_not_awaited()
@@ -277,17 +292,13 @@ def sample_report(monkeypatch):
     return run, attempt, rows, load
 
 
-@pytest.mark.parametrize(
-    "limit,offset,expected_status", [(None, 0, 200), (100, 20, 200), (101, 0, 422)]
-)
+@pytest.mark.parametrize("limit,expected_status", [(None, 200), (100, 200), (101, 422)])
 async def test_sample_pages_validate_real_response_model_at_supported_sizes(
-    list_api, sample_report, limit, offset, expected_status
+    list_api, sample_report, limit, expected_status
 ):
     client, db, project = list_api
     run, attempt, rows, load = sample_report
-    params = {"offset": offset}
-    if limit is not None:
-        params["limit"] = limit
+    params = {} if limit is None else {"limit": limit}
 
     response = await client.get(
         f"/api/v1/projects/{project.id}/sample-evaluations/"
@@ -300,12 +311,26 @@ async def test_sample_pages_validate_real_response_model_at_supported_sizes(
         body = response.json()
         effective_limit = limit or 12
         assert body["total"] == len(rows)
-        assert body["limit"] == effective_limit
-        assert body["offset"] == offset
         assert [row["ordinal"] for row in body["items"]] == list(
-            range(32)[offset : offset + effective_limit]
+            range(32)[:effective_limit]
         )
-        load.assert_awaited_once_with(db, project.id, run.id)
+        assert body["has_more"] is (effective_limit < len(rows))
+        if body["has_more"]:
+            assert body["next_cursor"]
+            page2 = await client.get(
+                f"/api/v1/projects/{project.id}/sample-evaluations/"
+                f"{run.id}/attempts/{attempt.id}/samples",
+                params={"limit": effective_limit, "cursor": body["next_cursor"]},
+            )
+            assert page2.status_code == 200
+            body2 = page2.json()
+            assert body2["total"] is None
+            assert [row["ordinal"] for row in body2["items"]] == list(
+                range(32)[effective_limit : effective_limit * 2]
+            )
+        else:
+            assert body["next_cursor"] is None
+            load.assert_awaited_once_with(db, project.id, run.id)
     else:
         load.assert_not_awaited()
 
@@ -318,15 +343,31 @@ async def test_sample_total_counts_filtered_report_even_after_last_page(
     for row in rows[:8]:
         row.update(status="failed", error_code="source_unavailable")
 
-    response = await client.get(
+    first = await client.get(
         f"/api/v1/projects/{project.id}/sample-evaluations/"
         f"{run.id}/attempts/{attempt.id}/samples",
-        params={"error": "failed", "offset": 10, "limit": 100},
+        params={"error": "failed", "limit": 5},
     )
+    assert first.status_code == 200
+    assert first.json()["total"] == 8
+    assert [row["ordinal"] for row in first.json()["items"]] == [0, 1, 2, 3, 4]
+    assert first.json()["has_more"] is True
 
-    assert response.status_code == 200
-    assert response.json()["total"] == 8
-    assert response.json()["items"] == []
+    second = await client.get(
+        f"/api/v1/projects/{project.id}/sample-evaluations/"
+        f"{run.id}/attempts/{attempt.id}/samples",
+        params={
+            "error": "failed",
+            "cursor": first.json()["next_cursor"],
+            "limit": 100,
+            "include_total": True,
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["total"] == 8
+    assert [row["ordinal"] for row in second.json()["items"]] == [5, 6, 7]
+    assert second.json()["has_more"] is False
+    assert second.json()["next_cursor"] is None
 
 
 async def test_larger_page_size_preserves_thirty_two_sample_report_bound(sample_report):
@@ -339,8 +380,8 @@ async def test_larger_page_size_preserves_thirty_two_sample_report_bound(sample_
                 "report_sha256": attempt.report["sha256"],
                 "spec_digest": run.spec_digest,
                 "total": 33,
-                "offset": 0,
-                "limit": 100,
+                "next_cursor": None,
+                "has_more": False,
                 "items": rows + rows[:1],
             }
         )

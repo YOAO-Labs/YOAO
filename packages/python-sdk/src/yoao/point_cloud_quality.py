@@ -38,13 +38,14 @@ class PointCloudQuality:
         scene_track_id: IdLike | None = None,
         frame: int | None = None,
         limit: int = 100,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> PointCloudQualityIssuePage:
         """List visible project issues by scene, task, annotation, track, or frame.
 
         The endpoint refreshes source evidence and may persist issues as ``stale``
         while serving a read. The server limits visibility to project reviewers
-        and managers and returns one offset-paginated page.
+        and managers and returns one cursor-paginated page.
         """
         if status is not None and status not in {
             "open",
@@ -59,8 +60,6 @@ class PointCloudQuality:
             raise ValueError("frame must be a non-negative integer")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be an integer between 1 and 200")
-        if type(offset) is not int or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
         params = _drop_none(
             {
                 "status": status,
@@ -76,7 +75,8 @@ class PointCloudQuality:
                 else None,
                 "frame": frame,
                 "limit": limit,
-                "offset": offset,
+                "cursor": cursor,
+                "include_total": include_total,
             }
         )
         resp = self._http.request(
@@ -139,17 +139,22 @@ class PointCloudQuality:
         return PointCloudQualityIssue.model_validate(resp.json())
 
     def list_evaluations(
-        self, project_id: IdLike, *, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        *,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> PointCloudQualityEvaluationPage:
         """List frozen evaluations; reviewers may read, owners and super-admins may create/promote."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
-        if type(offset) is not int or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/point-cloud-quality/evaluations",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return PointCloudQualityEvaluationPage.model_validate(resp.json())
 

@@ -99,8 +99,8 @@ def test_dataset_list_forwards_task_and_uuid_filter(respx_mock):
             VERSION,
             "--limit",
             "5",
-            "--offset",
-            "5",
+            "--cursor",
+            "cursor-5",
             "--json",
         ],
         env=ENV,
@@ -112,7 +112,7 @@ def test_dataset_list_forwards_task_and_uuid_filter(respx_mock):
         "task": "segment",
         "task_dataset_id": VERSION,
         "limit": "5",
-        "offset": "5",
+        "cursor": "cursor-5",
     }
 
 

@@ -52,4 +52,6 @@ class UnrecognizedTrainingDatasetVersion(BaseModel):
 
 class UnrecognizedTrainingDatasetVersionPage(BaseModel):
     items: list[UnrecognizedTrainingDatasetVersion]
-    total: int = Field(ge=0)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = Field(default=None, ge=0)

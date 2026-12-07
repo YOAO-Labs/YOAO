@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
     literal,
 )
@@ -106,6 +107,19 @@ class TrainingDatasetVersion(Base):
             name="ck_training_dataset_status",
         ),
         Index("ix_training_dataset_project_created", "project_id", "created_at"),
+        Index(
+            "ix_training_dataset_versions_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_training_dataset_versions_project_status_created_id_desc",
+            "project_id",
+            "status",
+            desc("created_at"),
+            desc("id"),
+        ),
         CheckConstraint(
             TRAINING_STORAGE_REF_CHECK, name="ck_training_dataset_storage_ref"
         ),

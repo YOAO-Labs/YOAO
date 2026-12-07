@@ -29,20 +29,23 @@ const base = (projectId: string) => `/projects/${projectId}`;
 export const trainedModelsApi = {
   list: (
     projectId: string,
-    offset = 0,
+    cursor?: string | null,
     options?: RequestInit,
     archive: "exclude" | "include" | "only" = "exclude",
     filters?: TrainedModelListFilters,
     limit = 20,
   ) => {
-    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), archive });
+    const query = new URLSearchParams({ limit: String(limit), archive });
+    if (cursor) query.set("cursor", cursor);
     for (const key of ["q", "framework", "task", "created_from", "created_to"] as const) {
       if (filters?.[key]) query.set(key, filters[key]);
     }
-    return apiClient.get<{ items: TrainedModelOut[]; total: number }>(
-      `${base(projectId)}/trained-models?${query}`,
-      options,
-    );
+    return apiClient.get<{
+      items: TrainedModelOut[];
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+    }>(`${base(projectId)}/trained-models?${query}`, options);
   },
   get: (projectId: string, versionId: string, options?: RequestInit) =>
     apiClient.get<{ model: TrainedModelOut; deployments: ModelDeploymentOut[] }>(
@@ -70,14 +73,25 @@ export const trainedModelsApi = {
       `${base(projectId)}/trained-models/${versionId}/deployments/${deploymentId}/mask-content/${shapeIndex}`,
       options,
     ),
-  releases: (projectId: string, offset = 0, task: ModelTask = "detect", limit = 20) =>
-    apiClient.get<{
+  releases: (
+    projectId: string,
+    cursor?: string | null,
+    task: ModelTask = "detect",
+    limit = 20,
+    options?: RequestInit,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit), task });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<{
       items: ModelReleaseOut[];
-      total: number;
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
       generation: number;
       current_release_id: string | null;
       current: ModelReleaseOut | null;
-    }>(`${base(projectId)}/model-releases?limit=${limit}&offset=${offset}&task=${task}`),
+    }>(`${base(projectId)}/model-releases?${query}`, options);
+  },
   publish: (projectId: string, body: ModelReleaseCreate) =>
     apiClient.post<ModelReleaseOut>(`${base(projectId)}/model-releases`, body),
 };

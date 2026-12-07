@@ -1,4 +1,3 @@
-import { listPageSize } from "@/components/ui/ListPagination";
 import type {
   TrainingAttemptOut,
   TrainingEpochEvent,
@@ -21,6 +20,10 @@ export type ComparisonExperiment = {
   attempts: TrainingAttemptOut[];
   events: TrainingEpochEvent[];
   report?: TrainingEvaluationOut;
+  perClassHasMore?: boolean;
+  perClassFetchingMore?: boolean;
+  perClassFetchMoreError?: boolean;
+  onFetchMorePerClass?: () => void;
   error?: string;
   eventsError?: string;
   reportError?: string;
@@ -56,8 +59,6 @@ export function parseComparison(params: URLSearchParams) {
   if (!/^[a-zA-Z0-9_/().-]{1,100}$/.test(metric)) error = "比较链接的指标无效";
   const smoothing = params.get("smoothing") ?? "raw";
   if (!["raw", "ema"].includes(smoothing)) error = "比较链接的平滑选项无效";
-  const classPage = params.get("class_page") ?? "0";
-  if (!/^\d{1,3}$/.test(classPage) || Number(classPage) > 200) error = "分类别结果页码无效";
   const inputs = params.get("inputs") ?? "changed";
   if (!["changed", "all"].includes(inputs)) error = "输入差异选项无效";
   return {
@@ -67,8 +68,6 @@ export function parseComparison(params: URLSearchParams) {
     metric,
     metricExplicit: params.has("metric"),
     smoothing,
-    classPage: Number(classPage),
-    classPageSize: listPageSize(params.get("class_page_size")),
     showAll: inputs === "all",
     error,
   };

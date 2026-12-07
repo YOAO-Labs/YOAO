@@ -97,13 +97,16 @@ def delete(
 def triggers(
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(20, "--limit", min=1, max=100),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出策略触发记录。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.learning_policies.triggers(
-                project_id, limit=limit, offset=offset
+                project_id, limit=limit, cursor=cursor, include_total=include_total
             )
     print_learning_result(result, json_output)

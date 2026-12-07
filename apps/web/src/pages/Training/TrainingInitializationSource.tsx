@@ -86,19 +86,25 @@ export function TrainingInitializationSource({
   const scope = useMemo(() => ({ owner: view.owner, key: randomId() }), [view.owner]).key;
   const choices = useInfiniteQuery({
     queryKey: ["training-initialization-choices", projectId, scope],
-    initialPageParam: 0,
+    initialPageParam: undefined as string | undefined,
     enabled: qualification.supportsProjectWeights,
     queryFn: async ({ pageParam, signal }) => {
       view.assert(signal);
-      const result = await trainedModelsApi.list(projectId, pageParam, { signal }, "include", {
-        task: qualification.task as "detect" | "segment",
-        framework: qualification.framework,
-      });
+      const result = await trainedModelsApi.list(
+        projectId,
+        pageParam,
+        { signal },
+        "include",
+        {
+          task: qualification.task as "detect" | "segment",
+          framework: qualification.framework,
+        },
+        20,
+      );
       view.assert(signal);
       return result;
     },
-    getNextPageParam: (last, _pages, offset) =>
-      offset + 20 < last.total ? offset + 20 : undefined,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
   });
   const { source, selectedId } = qualification;
   const pin = source.data?.pin;

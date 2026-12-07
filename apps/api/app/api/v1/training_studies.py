@@ -4,6 +4,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services.project_write_guard import lock_project_manager
 from app.db.models.project import Project
 from app.deps import (
@@ -70,12 +76,27 @@ async def list_studies(
     project: Project = Depends(require_project_owner),
     db=Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ) -> dict:
-    total = await data.study_count(db, project.id)
-    items = await data.studies_page(db, project.id, limit, offset)
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
+    total = (
+        await data.study_count(db, project.id)
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    rows = await data.studies_page(db, project.id, limit, after_created_at, after_id)
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda study: encode_created_cursor(study.created_at, study.id),
+    )
     return {
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
             {
                 "id": str(study.id),
@@ -86,7 +107,7 @@ async def list_studies(
                 "created_at": study.created_at,
                 "trial_count": study.trial_count,
             }
-            for study in items
+            for study in page.items
         ],
     }
 

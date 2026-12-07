@@ -90,19 +90,22 @@ export const trainingRunsApi = {
     apiClient.get<TrainingCatalog>(`${base(projectId)}/catalog`, options),
   list: (
     projectId: string,
-    offset = 0,
+    cursor?: string | null,
     options?: RequestInit,
     filters: TrainingRunFilters = {},
     limit = 20,
   ) => {
-    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
     Object.entries(filters).forEach(([key, value]) => {
       if (value) query.set(key, value);
     });
-    return apiClient.get<{ total: number; items: TrainingRunOut[] }>(
-      `${base(projectId)}?${query}`,
-      options,
-    );
+    return apiClient.get<{
+      total?: number | null;
+      next_cursor?: string | null;
+      has_more?: boolean;
+      items: TrainingRunOut[];
+    }>(`${base(projectId)}?${query}`, options);
   },
   get: (projectId: string, id: string, options?: RequestInit) =>
     apiClient.get<TrainingRunDetail>(`${base(projectId)}/${id}`, options),
@@ -115,14 +118,17 @@ export const trainingRunsApi = {
     projectId: string,
     id: string,
     attemptId: string,
-    offset = 0,
+    cursor?: string | null,
     options?: RequestInit,
     limit = 20,
-  ) =>
-    apiClient.get<TrainingEvaluationOut>(
-      `${base(projectId)}/${id}/attempts/${attemptId}/evaluation?limit=${limit}&offset=${offset}`,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("cursor", cursor);
+    return apiClient.get<TrainingEvaluationOut>(
+      `${base(projectId)}/${id}/attempts/${attemptId}/evaluation?${query}`,
       options,
-    ),
+    );
+  },
   preflight: (projectId: string, body: TrainingRunCreate, options?: RequestInit) =>
     apiClient.post<{ config: Record<string, unknown>; config_digest: string }>(
       `${base(projectId)}:preflight`,

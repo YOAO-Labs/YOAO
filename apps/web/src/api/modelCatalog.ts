@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
 import { apiClient } from "./client";
 import type { CatalogEntry, ModelCatalogResponse } from "./generated/types.gen";
@@ -16,15 +16,16 @@ export type CatalogFilters = {
   source?: string;
   status?: string;
   q?: string;
-  page?: number;
-  page_size?: number;
+  limit?: number;
+  cursor?: string | null;
+  include_total?: boolean;
 };
 
 export const modelCatalogApi = {
   list: (filters: CatalogFilters = {}, projectId?: string, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== undefined && value !== "") query.set(key, String(value));
+      if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
     });
     return apiClient.get<ModelCatalogResponse>(
       `${projectId ? `/projects/${projectId}` : ""}/model-catalog?${query}`,
@@ -43,25 +44,24 @@ export function useModelCatalog(filters: CatalogFilters = {}, projectId?: string
   });
 }
 
-export function useModelDirectory(filters: Omit<CatalogFilters, "page" | "page_size">) {
+export function useInfiniteModelCatalog(
+  filters: Omit<CatalogFilters, "cursor">,
+  projectId?: string,
+  enabled = true,
+) {
   const owner = useAuthStore((state) => state.user?.id);
-  return useQuery({
-    queryKey: ["model-catalog", owner, "directory", filters],
-    queryFn: async ({ signal }) => {
-      const first = await modelCatalogApi.list({ ...filters, page_size: 200 }, undefined, signal);
-      const items = [...first.items];
-      for (let page = 2; items.length < first.total; page++) {
-        const next = await modelCatalogApi.list(
-          { ...filters, page_size: 200, page },
-          undefined,
-          signal,
-        );
-        if (!next.items.length) break;
-        items.push(...next.items);
-      }
-      return { ...first, items };
-    },
-    enabled: !!owner,
+  return useInfiniteQuery({
+    queryKey: ["model-catalog-infinite", owner, projectId ?? "global", filters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      modelCatalogApi.list(
+        { ...filters, cursor: pageParam ?? undefined, limit: filters.limit ?? 50 },
+        projectId,
+        signal,
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
+    enabled: enabled && !!owner,
     staleTime: 15_000,
   });
 }
@@ -89,12 +89,18 @@ export function useProjectDetectionCatalog(projectId: string) {
   return useQuery({
     queryKey: ["project-model-selection", owner, projectId],
     queryFn: async ({ signal }) => {
-      const first = await modelCatalogApi.list({ page_size: 200 }, projectId, signal);
+      const first = await modelCatalogApi.list({ limit: 200 }, projectId, signal);
       const items = [...first.items];
-      for (let page = 2; items.length < first.total; page++) {
-        const next = await modelCatalogApi.list({ page_size: 200, page }, projectId, signal);
+      let nextCursor = first.has_more ? (first.next_cursor ?? null) : null;
+      while (nextCursor) {
+        const next = await modelCatalogApi.list(
+          { limit: 200, cursor: nextCursor, include_total: false },
+          projectId,
+          signal,
+        );
         if (!next.items.length) break;
         items.push(...next.items);
+        nextCursor = next.has_more ? (next.next_cursor ?? null) : null;
       }
       return { ...first, items };
     },

@@ -1,12 +1,13 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   activeLearningApi,
   type ActiveRound,
@@ -131,53 +132,63 @@ export function RoundContent({
     enabled: !!round,
     refetchInterval: round && runningStates.has(round.status) ? 3000 : false,
   });
-  const [decisionPage, setDecisionPage] = useState(0);
-  const [decisionPageSize, setDecisionPageSize] = useState(20);
-  const [feedbackPage, setFeedbackPage] = useState(0);
-  const [feedbackPageSize, setFeedbackPageSize] = useState(20);
-  const decisions = useQuery({
-    queryKey: [
-      "active-learning-decisions",
-      projectId,
-      scope,
-      roundId,
-      decisionPage,
-      decisionPageSize,
-    ],
+  const decisions = useInfiniteQuery({
+    queryKey: ["active-learning-decisions", projectId, scope, roundId],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    queryFn: ({ signal }) =>
+    queryFn: ({ pageParam, signal }) =>
       guarded(signal, () =>
-        activeLearningApi.decisions(
-          projectId,
-          roundId,
-          { signal },
-          decisionPage * decisionPageSize,
-          decisionPageSize,
-        ),
+        activeLearningApi.decisions(projectId, roundId, { signal }, pageParam, 20),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!round,
   });
-  const feedback = useQuery({
-    queryKey: [
-      "active-learning-feedback",
-      projectId,
-      scope,
-      roundId,
-      feedbackPage,
-      feedbackPageSize,
-    ],
+  const decisionItems = useMemo(
+    () => decisions.data?.pages.flatMap((page) => page.items) ?? [],
+    [decisions.data?.pages],
+  );
+  const decisionTotal = decisions.data?.pages[0]?.total ?? undefined;
+  const decisionsScrollRef = useRef<HTMLDivElement | null>(null);
+  const decisionsInfinite = useVirtualInfiniteList({
+    itemCount: decisionItems.length,
+    estimateSize: 36,
+    hasNextPage: Boolean(decisions.hasNextPage),
+    isFetchingNextPage: decisions.isFetchingNextPage,
+    isFetchNextPageError: decisions.isFetchNextPageError,
+    fetchNextPage: () => decisions.fetchNextPage(),
+    resetKey: `${projectId}:${scope}:${roundId}:decisions`,
+    scrollElementRef: decisionsScrollRef,
+    enabled: !!round && !decisions.isPending,
+  });
+  const feedback = useInfiniteQuery({
+    queryKey: ["active-learning-feedback", projectId, scope, roundId],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    queryFn: ({ signal }) =>
+    queryFn: ({ pageParam, signal }) =>
       guarded(signal, () =>
-        activeLearningApi.feedback(
-          projectId,
-          roundId,
-          { signal },
-          feedbackPage * feedbackPageSize,
-          feedbackPageSize,
-        ),
+        activeLearningApi.feedback(projectId, roundId, { signal }, pageParam, 20),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!round,
+  });
+  const feedbackItems = useMemo(
+    () => feedback.data?.pages.flatMap((page) => page.items) ?? [],
+    [feedback.data?.pages],
+  );
+  const feedbackTotal = feedback.data?.pages[0]?.total ?? undefined;
+  const feedbackScrollRef = useRef<HTMLDivElement | null>(null);
+  const feedbackInfinite = useVirtualInfiniteList({
+    itemCount: feedbackItems.length,
+    estimateSize: 220,
+    hasNextPage: Boolean(feedback.hasNextPage),
+    isFetchingNextPage: feedback.isFetchingNextPage,
+    isFetchNextPageError: feedback.isFetchNextPageError,
+    fetchNextPage: () => feedback.fetchNextPage(),
+    resetKey: `${projectId}:${scope}:${roundId}:feedback`,
+    scrollElementRef: feedbackScrollRef,
+    enabled: !!round && !feedback.isPending,
   });
   const refresh = async () => {
     assert();
@@ -628,13 +639,35 @@ export function RoundContent({
           )}
           <section className="mt-5" aria-label="历史人工决策">
             <h2 className="text-sm font-semibold">人工决策记录</h2>
-            {!decisions.error && decisions.data?.items.length === 0 && (
+            {!decisions.isPending && !decisions.error && decisionItems.length === 0 && (
               <p className="text-xs text-muted-foreground">尚未接纳或拒绝候选。</p>
             )}
-            <ul className="space-y-3 pl-4 text-sm">
-              {!decisions.error &&
-                decisions.data?.items.map((decision) => (
-                  <li key={decision.id}>
+            {!decisions.error && decisionItems.length > 0 && (
+              <VirtualListViewport
+                items={decisionItems}
+                getItemKey={(decision) => decision.id}
+                estimateSize={36}
+                ariaLabel="人工决策记录列表"
+                className="mt-2 max-h-72"
+                listClassName="space-y-3 pl-4 text-sm"
+                scrollElementRef={decisionsScrollRef}
+                sentinelRef={decisionsInfinite.sentinelRef}
+                onVisibleRangeChange={decisionsInfinite.handleVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={decisionItems.length}
+                    total={decisionTotal}
+                    hasNextPage={Boolean(decisions.hasNextPage)}
+                    isFetchingNextPage={decisions.isFetchingNextPage}
+                    isFetchNextPageError={decisions.isFetchNextPageError}
+                    onRetryNextPage={() => void decisions.fetchNextPage()}
+                    onLoadMore={() => void decisions.fetchNextPage()}
+                    loadMoreLabel="加载更多决策记录"
+                  />
+                }
+              >
+                {(decision) => (
+                  <div className="list-item">
                     {decision.action === "accept" ? "接纳" : "拒绝"}{" "}
                     {decision.snapshot.tasks.length} 张
                     {decision.snapshot.batch && (
@@ -653,29 +686,12 @@ export function RoundContent({
                         )}
                       </span>
                     )}
-                  </li>
-                ))}
-            </ul>
-            <ListPagination
-              label="人工决策"
-              page={decisionPage}
-              pageSize={decisionPageSize}
-              total={decisions.data?.total}
-              count={decisions.data?.items.length}
-              hasNext={
-                decisions.data?.total == null
-                  ? decisions.data?.items.length === decisionPageSize
-                  : undefined
-              }
-              loading={decisions.isFetching}
-              onPageChange={setDecisionPage}
-              onPageSizeChange={(size) => {
-                setDecisionPageSize(size);
-                setDecisionPage(0);
-              }}
-            />
+                  </div>
+                )}
+              </VirtualListViewport>
+            )}
             <Link
-              className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              className="mt-2 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               to={`/projects/${projectId}/settings?section=batches`}
             >
               前往批次分派与正常标注
@@ -747,80 +763,88 @@ export function RoundContent({
               >
                 {pendingFeedback ? "重试同一反馈快照" : "记录当前人工反馈快照"}
               </Button>
-              {!feedback.error && feedback.data?.items.length === 0 && (
+              {!feedback.isPending && !feedback.error && feedbackItems.length === 0 && (
                 <p className="text-xs text-muted-foreground">尚未记录人工反馈，不能推断收益。</p>
               )}
-              {!feedback.error &&
-                feedback.data?.items.map((item) => (
-                  <div key={item.id} className="mt-4 border-t border-border pt-4 text-xs">
-                    <p className="text-muted-foreground">
-                      观察于 {new Date(item.snapshot.observed_at).toLocaleString()}
-                    </p>
-                    <ScrollArea className="overflow-x-auto">
-                      <table className={listStyles.table}>
-                        <thead>
-                          <tr>
-                            <th className="py-2 pr-3">组别</th>
-                            <th className="px-2">接纳／计划</th>
-                            <th className="px-2">已审核</th>
-                            <th className="px-2">驳回记录</th>
-                            <th className="px-2">纠正次数</th>
-                            <th className="px-2">记录标注／审核时间</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {item.snapshot.arms.map((arm) => (
-                            <tr key={arm.arm} className="border-t border-border">
-                              <td className="py-3 pr-3 whitespace-nowrap">{armLabel[arm.arm]}</td>
-                              <td className="px-2 tabular-nums">
-                                {arm.accepted_tasks}/{arm.planned_tasks}
-                              </td>
-                              <td className="px-2 tabular-nums">{arm.reviewed_tasks}</td>
-                              <td className="px-2 tabular-nums">{arm.reviewer_rejection_count}</td>
-                              <td className="px-2">{arm.correction_count ?? "未知"}</td>
-                              <td className="px-2">
-                                {recordedMinutes(arm.effort.annotate.recorded_ms)} /{" "}
-                                {recordedMinutes(arm.effort.review.recorded_ms)}（部分记录）
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </ScrollArea>
-                    <p className="text-muted-foreground">
-                      {item.snapshot.evaluations.reasons.join("；") ||
-                        "两份评估满足比较条件，变化不代表主动选样的因果收益"}
-                    </p>
-                    {item.snapshot.evaluations.delta_second_minus_first && (
-                      <p className="tabular-nums">
-                        F1 变化{" "}
-                        {item.snapshot.evaluations.delta_second_minus_first.f1?.toFixed(3) ??
-                          "未知"}
+              {!feedback.error && feedbackItems.length > 0 && (
+                <VirtualListViewport
+                  items={feedbackItems}
+                  getItemKey={(item) => item.id}
+                  estimateSize={220}
+                  ariaLabel="人工反馈快照列表"
+                  className="mt-2 max-h-96"
+                  scrollElementRef={feedbackScrollRef}
+                  sentinelRef={feedbackInfinite.sentinelRef}
+                  onVisibleRangeChange={feedbackInfinite.handleVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={feedbackItems.length}
+                      total={feedbackTotal}
+                      hasNextPage={Boolean(feedback.hasNextPage)}
+                      isFetchingNextPage={feedback.isFetchingNextPage}
+                      isFetchNextPageError={feedback.isFetchNextPageError}
+                      onRetryNextPage={() => void feedback.fetchNextPage()}
+                      onLoadMore={() => void feedback.fetchNextPage()}
+                      loadMoreLabel="加载更多反馈记录"
+                    />
+                  }
+                >
+                  {(item) => (
+                    <div className="mt-4 border-t border-border pt-4 text-xs">
+                      <p className="text-muted-foreground">
+                        观察于 {new Date(item.snapshot.observed_at).toLocaleString()}
                       </p>
-                    )}
-                    <p className="text-muted-foreground">
-                      未建立效率收益 · {item.snapshot.limitations.join("；")}
-                    </p>
-                  </div>
-                ))}
-              <ListPagination
-                label="人工反馈"
-                page={feedbackPage}
-                pageSize={feedbackPageSize}
-                total={feedback.data?.total}
-                count={feedback.data?.items.length}
-                hasNext={
-                  feedback.data?.total == null
-                    ? feedback.data?.items.length === feedbackPageSize
-                    : undefined
-                }
-                loading={feedback.isFetching}
-                onPageChange={setFeedbackPage}
-                onPageSizeChange={(size) => {
-                  setFeedbackPageSize(size);
-                  setFeedbackPage(0);
-                }}
-              />
+                      <ScrollArea className="overflow-x-auto">
+                        <table className={listStyles.table}>
+                          <thead>
+                            <tr>
+                              <th className="py-2 pr-3">组别</th>
+                              <th className="px-2">接纳／计划</th>
+                              <th className="px-2">已审核</th>
+                              <th className="px-2">驳回记录</th>
+                              <th className="px-2">纠正次数</th>
+                              <th className="px-2">记录标注／审核时间</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {item.snapshot.arms.map((arm) => (
+                              <tr key={arm.arm} className="border-t border-border">
+                                <td className="whitespace-nowrap py-3 pr-3">{armLabel[arm.arm]}</td>
+                                <td className="px-2 tabular-nums">
+                                  {arm.accepted_tasks}/{arm.planned_tasks}
+                                </td>
+                                <td className="px-2 tabular-nums">{arm.reviewed_tasks}</td>
+                                <td className="px-2 tabular-nums">
+                                  {arm.reviewer_rejection_count}
+                                </td>
+                                <td className="px-2">{arm.correction_count ?? "未知"}</td>
+                                <td className="px-2">
+                                  {recordedMinutes(arm.effort.annotate.recorded_ms)} /{" "}
+                                  {recordedMinutes(arm.effort.review.recorded_ms)}（部分记录）
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </ScrollArea>
+                      <p className="text-muted-foreground">
+                        {item.snapshot.evaluations.reasons.join("；") ||
+                          "两份评估满足比较条件，变化不代表主动选样的因果收益"}
+                      </p>
+                      {item.snapshot.evaluations.delta_second_minus_first && (
+                        <p className="tabular-nums">
+                          F1 变化{" "}
+                          {item.snapshot.evaluations.delta_second_minus_first.f1?.toFixed(3) ??
+                            "未知"}
+                        </p>
+                      )}
+                      <p className="text-muted-foreground">
+                        未建立效率收益 · {item.snapshot.limitations.join("；")}
+                      </p>
+                    </div>
+                  )}
+                </VirtualListViewport>
+              )}
             </section>
           )}
         </>

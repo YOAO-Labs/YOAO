@@ -729,10 +729,11 @@ it("selects the task first, filters compatible options and updates only generate
   expect(screen.queryByRole("option", { name: /^yolo11n ·/ })).not.toBeInTheDocument();
   expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
     "project-1",
-    0,
+    undefined,
     "ready",
     expect.any(Object),
     { task: "segment" },
+    20,
   );
   await user.selectOptions(screen.getByLabelText("训练数据"), segmented.id);
   await user.selectOptions(screen.getByLabelText("基础模型"), "yolo11n-seg");
@@ -1195,10 +1196,11 @@ it.each(["ultralytics-simple-polygon-1", "ultralytics-instance-rle-1"])(
     await waitFor(() => expect(trainedModelsApi.list).toHaveBeenCalledTimes(candidateReads + 1));
     expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
       "project-1",
-      0,
+      undefined,
       expect.any(Object),
       "include",
       { task: "segment", framework: "ultralytics" },
+      20,
     );
     expect(trainingRunsApi.preflight).not.toHaveBeenCalled();
   },
@@ -1635,7 +1637,12 @@ describe("configuration import and recovery", () => {
       schemaId: schema.schema_id,
       schemaDigest: schema.schema_digest,
     });
-    vi.mocked(trainingDatasetsApi.list).mockResolvedValue({ items: [], total: 21 });
+    vi.mocked(trainingDatasetsApi.list).mockImplementation(async (_p, cursor) => ({
+      items: cursor ? [dataset as never] : [],
+      total: 21,
+      next_cursor: cursor ? null : "ds-cur-2",
+      has_more: !cursor,
+    }));
     const user = userEvent.setup();
     mount();
     await waitFor(() => expect(screen.getByRole("button", { name: "下一步" })).toBeEnabled());
@@ -1644,10 +1651,11 @@ describe("configuration import and recovery", () => {
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
         "project-1",
-        20,
+        "ds-cur-2",
         "ready",
         expect.any(Object),
         { task: "detect" },
+        20,
       ),
     );
   });

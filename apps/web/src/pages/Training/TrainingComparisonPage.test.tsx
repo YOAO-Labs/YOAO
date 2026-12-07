@@ -451,7 +451,7 @@ it("retains fixed historical attempts and lets a missing attempt be explicitly r
       projectId,
       r1,
       a1,
-      0,
+      undefined,
       expect.anything(),
       20,
     ),
@@ -473,15 +473,17 @@ it("keeps deleted or unreadable selections independent and disables unsafe delta
   expect(screen.getByTestId("location").textContent).toContain(a1);
 });
 
-it("retains selections across picker pages and prevents duplicate/max-count choices", async () => {
-  vi.mocked(trainingRunsApi.list).mockImplementation(async (_p, offset = 0) => ({
+it("retains selections across picker cursor loads and prevents duplicate/max-count choices", async () => {
+  vi.mocked(trainingRunsApi.list).mockImplementation(async (_p, cursor) => ({
     total: 22,
-    items: offset ? [run(r2)] : [run(r1)],
+    next_cursor: cursor ? null : "run-cur-2",
+    has_more: !cursor,
+    items: cursor ? [run(r2)] : [run(r1)],
   }));
   mount("");
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "加入比较：路口基线" }));
-  await user.click(screen.getByRole("button", { name: "下一页实验" }));
+  await user.click(screen.getByRole("button", { name: "加载更多实验" }));
   await user.click(await screen.findByRole("button", { name: "加入比较：学习率实验" }));
   await screen.findByText("较最优 -10.0 个百分点");
   expect(screen.getByRole("button", { name: "加入比较：学习率实验" })).toBeDisabled();

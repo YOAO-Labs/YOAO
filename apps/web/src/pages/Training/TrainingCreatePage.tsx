@@ -609,12 +609,11 @@ function TrainingCreateContent({
         : (families[0] ?? "");
   const datasets = useInfiniteQuery({
     queryKey: ["training-datasets", projectId, "ready-pages", userId, queryScope, task],
-    initialPageParam: 0,
+    initialPageParam: undefined as string | undefined,
     enabled: !!task,
     queryFn: ({ pageParam, signal }) =>
-      trainingDatasetsApi.list(projectId, pageParam, "ready", { signal }, { task }),
-    getNextPageParam: (last, _pages, offset) =>
-      offset + 20 < last.total ? offset + 20 : undefined,
+      trainingDatasetsApi.list(projectId, pageParam, "ready", { signal }, { task }, 20),
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
   });
   const choices =
     datasets.data?.pages
@@ -1991,7 +1990,7 @@ function TrainingCreateContent({
                   {datasets.isFetchingNextPage ? "加载中…" : "加载更早的数据版本"}
                 </Button>
               )}
-              {datasets.isSuccess && !datasets.data.pages[0]?.total && (
+              {datasets.isSuccess && choices.length === 0 && (
                 <p className="mt-4 text-xs text-status-caution">
                   此任务暂无就绪数据版本，请先在「训练数据」中构建训练包。
                 </p>

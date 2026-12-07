@@ -283,7 +283,13 @@ describe("training entry", () => {
     const user = userEvent.setup();
     mount("/training?tab=queue&state=finished&framework=libreyolo");
     await waitFor(() =>
-      expect(trainingHubApi.runs).toHaveBeenCalledWith("finished", 0, "libreyolo", 20),
+      expect(trainingHubApi.runs).toHaveBeenCalledWith(
+        "finished",
+        null,
+        "libreyolo",
+        20,
+        expect.anything(),
+      ),
     );
     expect(screen.queryByRole("heading", { name: "可训练项目" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "训练仓库" }));
@@ -300,39 +306,56 @@ describe("training entry", () => {
     expect(screen.getByText("执行器状态读取失败")).toBeVisible();
     expect(screen.queryByText("训练未启用")).not.toBeInTheDocument();
   });
-  it("returns to a valid page when a polled queue shrinks", async () => {
-    let first = true;
-    const result = {
-      total: 1,
-      items: [
-        {
-          run: {
-            id: "run",
-            project_id: "ready",
-            name: "仍在排队",
-            status: "queued",
-            config: { framework: "ultralytics", parameters: { epochs: 10 } },
-            metrics: {},
-          },
-          project_name: "有数据的项目",
-          project_display_id: "P-1",
-        },
-      ],
-      counts: { active: 1, queued: 1, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+  it("loads additional queue rows using the server cursor without dropping earlier items", async () => {
+    const firstRun = {
+      run: {
+        id: "run",
+        project_id: "ready",
+        name: "仍在排队",
+        status: "queued",
+        config: { framework: "ultralytics", parameters: { epochs: 10 } },
+        metrics: {},
+      },
+      project_name: "有数据的项目",
+      project_display_id: "P-1",
     };
-    vi.mocked(trainingHubApi.runs).mockImplementation(async (_state, offset) => {
-      if (offset === 0 && first) {
-        first = false;
-        return { ...result, total: 21 } as never;
-      }
-      return offset === 20 ? ({ ...result, items: [] } as never) : (result as never);
-    });
+    const secondRun = {
+      run: {
+        id: "run-2",
+        project_id: "ready",
+        name: "后续排队实验",
+        status: "queued",
+        config: { framework: "ultralytics", parameters: { epochs: 10 } },
+        metrics: {},
+      },
+      project_name: "有数据的项目",
+      project_display_id: "P-1",
+    };
+    vi.mocked(trainingHubApi.runs).mockImplementation(
+      async (_state, cursor) =>
+        ({
+          total: 21,
+          next_cursor: cursor ? null : "q-cur-2",
+          has_more: !cursor,
+          items: cursor ? [secondRun] : [firstRun],
+          counts: { active: 21, queued: 21, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+        }) as never,
+    );
     const user = userEvent.setup();
     mount("/training?tab=queue");
-    await user.click(await screen.findByRole("button", { name: "下一页" }));
-    await waitFor(() => expect(trainingHubApi.runs).toHaveBeenCalledWith("active", 20, "", 20));
-    await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("active", 0, "", 20));
     expect(await screen.findByRole("link", { name: /仍在排队/ })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "加载更多" }));
+    await waitFor(() =>
+      expect(trainingHubApi.runs).toHaveBeenCalledWith(
+        "active",
+        "q-cur-2",
+        "",
+        20,
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByRole("link", { name: /后续排队实验/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /仍在排队/ })).toBeVisible();
   });
   it("shows loading feedback without claiming the queue is empty", async () => {
     vi.mocked(trainingHubApi.runs).mockReturnValue(new Promise(() => {}));
@@ -382,29 +405,49 @@ describe("training entry", () => {
     const user = userEvent.setup();
     mount("/training?tab=queue&state=failed&framework=libreyolo");
     await user.click(await screen.findByRole("button", { name: "重置筛选" }));
-    await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("all", 0, "", 20));
+    await waitFor(() =>
+      expect(trainingHubApi.runs).toHaveBeenLastCalledWith("all", null, "", 20, expect.anything()),
+    );
     await user.click(screen.getByRole("button", { name: /^筛选/ }));
     expect(screen.getByRole("combobox", { name: "筛选训练器" })).toHaveValue("");
     expect(screen.getByRole("radio", { name: "全部实验" })).toBeChecked();
     expect(screen.getByTestId("location")).toHaveTextContent("/training?tab=queue&state=all");
   });
-  it("starts queue pagination over after changing the trainer", async () => {
-    vi.mocked(trainingHubApi.runs).mockResolvedValue({
-      total: 21,
-      items: [{ run, project_name: "有数据的项目", project_display_id: "P-1" }],
-      counts: { active: 21, queued: 20, running: 1, succeeded: 0, failed: 0, cancelled: 0 },
-    });
+  it("starts queue cursor over after changing the trainer", async () => {
+    vi.mocked(trainingHubApi.runs).mockImplementation(
+      async (_state, cursor) =>
+        ({
+          total: 21,
+          next_cursor: cursor ? null : "q-cur-2",
+          has_more: !cursor,
+          items: [{ run, project_name: "有数据的项目", project_display_id: "P-1" }],
+          counts: { active: 21, queued: 20, running: 1, succeeded: 0, failed: 0, cancelled: 0 },
+        }) as never,
+    );
     const user = userEvent.setup();
     mount("/training?tab=queue");
-    await user.click(await screen.findByRole("button", { name: "下一页" }));
-    await waitFor(() => expect(trainingHubApi.runs).toHaveBeenLastCalledWith("active", 20, "", 20));
+    await user.click(await screen.findByRole("button", { name: "加载更多" }));
+    await waitFor(() =>
+      expect(trainingHubApi.runs).toHaveBeenLastCalledWith(
+        "active",
+        "q-cur-2",
+        "",
+        20,
+        expect.anything(),
+      ),
+    );
     await user.click(screen.getByRole("button", { name: /^筛选/ }));
     await user.click(screen.getByRole("combobox", { name: "筛选训练器" }));
     await user.click(await screen.findByRole("option", { name: "LibreYOLO" }));
     await waitFor(() =>
-      expect(trainingHubApi.runs).toHaveBeenLastCalledWith("active", 0, "libreyolo", 20),
+      expect(trainingHubApi.runs).toHaveBeenLastCalledWith(
+        "active",
+        null,
+        "libreyolo",
+        20,
+        expect.anything(),
+      ),
     );
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
   });
   it("clears an unsuccessful project search without leaving the training entry", async () => {
     vi.mocked(trainingHubApi.projects).mockImplementation(
@@ -452,22 +495,29 @@ describe("training entry", () => {
     await user.click(within(warehouse).getByRole("button", { name: "复制 yolo11n 基础权重哈希" }));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("sha256:weight-n"));
   });
-  it("uses the selected row count for server offsets and starts at page one after a size change", async () => {
-    vi.mocked(trainingHubApi.projects).mockResolvedValue({ items: projects, total: 65 } as never);
+  it("loads additional projects via cursor without rendering legacy pagination controls", async () => {
+    vi.mocked(trainingHubApi.projects).mockImplementation(
+      async (_q, cursor) =>
+        ({
+          items: cursor ? [{ ...projects[0], id: "proj-more", name: "更多训练项目" }] : projects,
+          total: 65,
+          next_cursor: cursor ? null : "proj-cur-2",
+          has_more: !cursor,
+        }) as never,
+    );
     const user = userEvent.setup();
     mount();
-    const size = await screen.findByRole("combobox", { name: "每页项目数" });
-    await waitFor(() => expect(size).toBeEnabled());
-    await user.selectOptions(size, "10");
-    await waitFor(() => expect(trainingHubApi.projects).toHaveBeenLastCalledWith("", 0, 10));
-    await waitFor(() => expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    await waitFor(() => expect(trainingHubApi.projects).toHaveBeenLastCalledWith("", 10, 10));
-    await waitFor(() => expect(size).toBeEnabled());
-    await user.selectOptions(size, "50");
-    await waitFor(() => expect(trainingHubApi.projects).toHaveBeenLastCalledWith("", 0, 50));
-    expect(
-      within(screen.getByRole("navigation", { name: "项目分页" })).getByRole("status"),
-    ).toHaveTextContent("第 1 / 2 页");
+    expect(await screen.findByRole("link", { name: "有数据的项目" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "加载更多" }));
+    await waitFor(() =>
+      expect(trainingHubApi.projects).toHaveBeenLastCalledWith(
+        "",
+        "proj-cur-2",
+        20,
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByRole("link", { name: "更多训练项目" })).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "每页项目数" })).not.toBeInTheDocument();
   });
 });

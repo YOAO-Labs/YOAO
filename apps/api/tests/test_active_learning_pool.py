@@ -93,13 +93,29 @@ async def test_labeling_candidate_reads_preserve_page_order_and_scope(
     world = await seed(db_session, owner, monkeypatch)
     candidate_sources, _assets_fence = candidate_ports(db_session)
     page = await candidate_sources.list_candidates(
-        CandidatePageRead(world.project.id, limit=2, offset=0)
+        CandidatePageRead(world.project.id, limit=2)
     )
-    expected_page = sorted(world.tasks, key=lambda task: (task.created_at, task.id))[:2]
+    ordered = sorted(world.tasks, key=lambda task: (task.created_at, task.id))
     assert [row["task_id"] for row in page["items"]] == [
-        str(task.id) for task in expected_page
+        str(task.id) for task in ordered[:2]
     ]
     assert page["total"] == len(world.tasks)
+    assert page["has_more"] is (len(world.tasks) > 2)
+    if page["has_more"]:
+        last = ordered[1]
+        page2 = await candidate_sources.list_candidates(
+            CandidatePageRead(
+                world.project.id,
+                limit=2,
+                after_created_at=last.created_at,
+                after_id=last.id,
+                include_total=False,
+            )
+        )
+        assert page2["total"] is None
+        assert [row["task_id"] for row in page2["items"]] == [
+            str(task.id) for task in ordered[2:4]
+        ]
     requested = tuple(task.id for task in reversed(world.tasks))
     snapshots = await candidate_sources.read_candidate_sources(
         CandidateSourcesRead(world.project.id, requested)

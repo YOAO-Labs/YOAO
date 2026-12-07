@@ -8,6 +8,16 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_int,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services.project_write_guard import lock_project_manager
 from app.db.models.project import Project
 from app.deps import get_current_user, get_db, require_project_owner, require_scopes
@@ -67,6 +77,63 @@ async def overview(
     }
 
 
+_CLASS_INDEX_ORDER = (CursorSortField("index", "asc"),)
+_SAMPLE_TASK_ORDER = (CursorSortField("task_id", "asc"),)
+_LABEL_ORDINAL_ORDER = (CursorSortField("ordinal", "asc"),)
+
+
+def _class_order(order_by: str, split: str | None) -> str | tuple[CursorSortField, ...]:
+    if order_by == "index":
+        return _CLASS_INDEX_ORDER
+    return f"{order_by}:{split or 'all'}:desc,index:asc"
+
+
+def _decode_class_cursor(cursor: str, order_by: str, split: str | None):
+    expected = _class_order(order_by, split)
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=expected)
+        idx = parse_cursor_int(decoded.tie_id)
+        if idx < 0:
+            raise InvalidCursorError("invalid class index")
+        if order_by == "index":
+            val_idx = parse_cursor_int(decoded.values.get("index"))
+            if val_idx != idx:
+                raise InvalidCursorError("class index mismatch")
+            return (idx,)
+        count = parse_cursor_int(decoded.values.get("count"))
+        if count < 0:
+            raise InvalidCursorError("invalid class count")
+        return (count, idx)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+
+
+def _decode_sample_cursor(cursor: str) -> uuid.UUID:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_SAMPLE_TASK_ORDER)
+        return parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+
+
+def _decode_label_cursor(cursor: str) -> int:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_LABEL_ORDINAL_ORDER)
+        ordinal = parse_cursor_int(decoded.values.get("ordinal"))
+        tie = parse_cursor_int(decoded.tie_id)
+        if ordinal < 0 or tie != ordinal:
+            raise InvalidCursorError("invalid label ordinal")
+        return ordinal
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+
+
 @router.get("/classes", response_model=TrainingDatasetClassPage)
 async def classes(
     version_id: uuid.UUID,
@@ -74,30 +141,70 @@ async def classes(
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(25, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=2147483647),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     search: str = Query("", max_length=200),
+    class_index: int | None = Query(None, ge=0),
     order_by: Literal["index", "instances", "images"] = "index",
     split: Literal["train", "val"] | None = None,
 ):
+    after_key = (
+        _decode_class_cursor(cursor, order_by, split) if cursor is not None else None
+    )
     _, analysis, _ = await authorized_analysis(db, project, user, version_id)
     values = [
         row
         for row in analysis.summary["classes"]
         if search.casefold() in row["name"].casefold()
+        and (class_index is None or row["index"] == class_index)
     ]
+    scopes = [split] if split else ["train", "val"]
     if order_by != "index":
-        scopes = [split] if split else ["train", "val"]
         values.sort(
             key=lambda row: (
                 -sum(row[f"{scope}_{order_by}"] for scope in scopes),
                 row["index"],
             )
         )
+    else:
+        values.sort(key=lambda row: row["index"])
+    total = len(values) if should_include_total(cursor, include_total) else None
+    if after_key is not None:
+        if order_by == "index":
+            (after_idx,) = after_key
+            filtered = [row for row in values if row["index"] > after_idx]
+        else:
+            after_count, after_idx = after_key
+            filtered = [
+                row
+                for row in values
+                if (
+                    (c := sum(row[f"{scope}_{order_by}"] for scope in scopes))
+                    < after_count
+                    or (c == after_count and row["index"] > after_idx)
+                )
+            ]
+    else:
+        filtered = values
+    order_token = _class_order(order_by, split)
+    page = slice_cursor_page(
+        filtered,
+        limit,
+        lambda row: encode_cursor(
+            order=order_token,
+            values=(
+                {"index": row["index"]}
+                if order_by == "index"
+                else {"count": sum(row[f"{scope}_{order_by}"] for scope in scopes)}
+            ),
+            tie_id=row["index"],
+        ),
+    )
     return {
-        "items": values[offset : offset + limit],
-        "total": len(values),
-        "limit": limit,
-        "offset": offset,
+        "items": page.items,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "total": total,
         "order_by": order_by,
         "split": split,
     }
@@ -125,7 +232,8 @@ async def samples(
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(25, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=2147483647),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     split: Literal["train", "val"] | None = None,
     class_index: int | None = Query(None, ge=0),
     content_sha256: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
@@ -147,6 +255,7 @@ async def samples(
         "source_unknown",
     ] = "all",
 ):
+    after_task_id = _decode_sample_cursor(cursor) if cursor is not None else None
     _, target, _ = await authorized_analysis(db, project, user, version_id)
     source_id, source = version_id, target
     selected_contents = None
@@ -162,24 +271,34 @@ async def samples(
         comparison_result(baseline, target)
     if class_index is not None and class_index >= len(source.summary["classes"]):
         raise HTTPException(status_code=422, detail="类别索引不属于当前样本版本")
-    total, items = await service.sample_page(
+    total, items, has_more = await service.sample_page(
         db,
         source_id,
         source.input_digest,
         limit=limit,
-        offset=offset,
+        after_task_id=after_task_id,
+        include_total=should_include_total(cursor, include_total),
         split=split,
         class_index=class_index,
         content_sha256=content_sha256,
         kind=kind,
         selected_contents=selected_contents,
     )
+    next_cursor = (
+        encode_cursor(
+            order=_SAMPLE_TASK_ORDER,
+            values={},
+            tie_id=items[-1]["task_id"],
+        )
+        if has_more and items
+        else None
+    )
     return {
         "source_version_id": source_id,
         "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
         "total": total,
-        "limit": limit,
-        "offset": offset,
     }
 
 
@@ -198,8 +317,10 @@ async def sample_detail(
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(500, ge=1, le=1000),
-    offset: int = Query(0, ge=0, le=2147483647),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
 ):
+    after_ordinal = _decode_label_cursor(cursor) if cursor is not None else None
     version, _, _ = await authorized_analysis(db, project, user, version_id)
     row = await sample_row(db, version_id, task_id)
     evidence = await data.read_sample_evidence(db, project.id, version_id, task_id)
@@ -235,12 +356,28 @@ async def sample_detail(
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="冻结来源证据不可用") from exc
+    start_idx = after_ordinal + 1 if after_ordinal is not None else 0
+    indexed_labels = [
+        (idx, label)
+        for idx, label in enumerate(
+            row.labels[start_idx : start_idx + limit + 1], start=start_idx
+        )
+    ]
+    page = slice_cursor_page(
+        indexed_labels,
+        limit,
+        lambda pair: encode_cursor(
+            order=_LABEL_ORDINAL_ORDER,
+            values={"ordinal": pair[0]},
+            tie_id=pair[0],
+        ),
+    )
     return {
         "sample": row,
-        "labels": row.labels[offset : offset + limit],
-        "total": row.instances,
-        "limit": limit,
-        "offset": offset,
+        "labels": [label for _, label in page.items],
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
+        "total": row.instances if should_include_total(cursor, include_total) else None,
         "source_lineage": lineage,
     }
 

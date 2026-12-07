@@ -243,10 +243,21 @@ describe("ProjectLearningPolicyPanel", () => {
     mount("/?policy_task=segment");
     await user.click(await screen.findByRole("button", { name: "配置自动策略" }));
     expect(learningPoliciesApi.get).toHaveBeenCalledWith("project", "segment");
-    expect(learningPoliciesApi.triggers).toHaveBeenCalledWith("project", 0, "segment", 20);
-    expect(trainingDatasetsApi.list).toHaveBeenCalledWith("project", 0, undefined, undefined, {
-      task: "segment",
-    });
+    expect(learningPoliciesApi.triggers).toHaveBeenCalledWith(
+      "project",
+      undefined,
+      "segment",
+      20,
+      expect.anything(),
+    );
+    expect(trainingDatasetsApi.list).toHaveBeenCalledWith(
+      "project",
+      undefined,
+      undefined,
+      expect.anything(),
+      { task: "segment" },
+      20,
+    );
     expect(within(screen.getByLabelText("自动训练器")).queryByText(/libreyolo/)).toBeNull();
     expect(within(screen.getByLabelText("自动基础权重")).queryByText("yolo11n")).toBeNull();
     expect(within(screen.getByLabelText("自动基础权重")).queryByText("yolo11s-seg")).toBeNull();
@@ -330,39 +341,84 @@ describe("ProjectLearningPolicyPanel", () => {
     expect(screen.getByRole("button", { name: "保存自动策略" })).toBeDisabled();
     expect(learningPoliciesApi.save).not.toHaveBeenCalled();
   });
-  it("uses the trigger history capacity for offsets and resets the page after changing it", async () => {
-    vi.mocked(learningPoliciesApi.triggers).mockResolvedValue({ total: 65, items: [] });
+  it("loads additional trigger history pages using the server cursor", async () => {
+    vi.mocked(learningPoliciesApi.triggers).mockImplementation(async (_project, cursor) => {
+      if (cursor === "cur-2") {
+        return {
+          total: 21,
+          next_cursor: null,
+          has_more: false,
+          items: [
+            {
+              id: "t-2",
+              policy_revision: 2,
+              status: "succeeded",
+              changed_samples: 12,
+              message: "第二批触发记录",
+              dataset_id: "ds-2",
+              run_id: null,
+            } as never,
+          ],
+        };
+      }
+      return {
+        total: 21,
+        next_cursor: "cur-2",
+        has_more: true,
+        items: [
+          {
+            id: "t-1",
+            policy_revision: 1,
+            status: "succeeded",
+            changed_samples: 10,
+            message: "第一批触发记录",
+            dataset_id: "ds-1",
+            run_id: null,
+          } as never,
+        ],
+      };
+    });
     const user = userEvent.setup();
     mount();
-    await user.click(await screen.findByText("自动触发记录（65）"));
-    const size = screen.getByLabelText("每页自动触发记录数");
-    await waitFor(() => expect(size).toBeEnabled());
-    await user.selectOptions(size, "10");
-    await waitFor(() =>
-      expect(learningPoliciesApi.triggers).toHaveBeenLastCalledWith("project", 0, "detect", 10),
+    await user.click(await screen.findByText("自动触发记录（21）"));
+    expect(await screen.findByText("第一批触发记录")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "加载更多触发记录" }));
+    expect(await screen.findByText("第二批触发记录")).toBeVisible();
+    expect(learningPoliciesApi.triggers).toHaveBeenLastCalledWith(
+      "project",
+      "cur-2",
+      "detect",
+      20,
+      expect.anything(),
     );
-    const next = screen.getByRole("button", { name: "下一页触发记录" });
-    await waitFor(() => expect(next).toBeEnabled());
-    await user.click(next);
-    await waitFor(() =>
-      expect(learningPoliciesApi.triggers).toHaveBeenLastCalledWith("project", 10, "detect", 10),
-    );
-    await waitFor(() => expect(size).toBeEnabled());
-    await user.selectOptions(size, "50");
-    await waitFor(() =>
-      expect(learningPoliciesApi.triggers).toHaveBeenLastCalledWith("project", 0, "detect", 50),
-    );
-    expect(screen.getByRole("button", { name: "上一页触发记录" })).toBeDisabled();
   });
-  it("resets drafts and paginated requests when changing task and ignores late trigger history", async () => {
+  it("resets drafts and cursor requests when changing task and ignores late trigger history", async () => {
     const late: { resolve?: (value: never) => void } = {};
     vi.mocked(learningPoliciesApi.get).mockResolvedValue(policy as never);
-    vi.mocked(learningPoliciesApi.triggers).mockImplementation(async (_project, offset, task) => {
-      if (offset === 20 && task !== "segment")
+    vi.mocked(learningPoliciesApi.triggers).mockImplementation(async (_project, cursor, task) => {
+      if (cursor === "cur-2" && task !== "segment")
         return new Promise((resolve) => {
           late.resolve = resolve;
         });
-      return { total: task === "segment" ? 0 : 21, items: [] };
+      if (task === "segment") {
+        return { total: 0, next_cursor: null, has_more: false, items: [] };
+      }
+      return {
+        total: 21,
+        next_cursor: "cur-2",
+        has_more: true,
+        items: [
+          {
+            id: "t-1",
+            policy_revision: 1,
+            status: "succeeded",
+            changed_samples: 10,
+            message: "检测触发记录",
+            dataset_id: "ds-1",
+            run_id: null,
+          } as never,
+        ],
+      };
     });
     const user = userEvent.setup();
     mount();
@@ -370,25 +426,41 @@ describe("ProjectLearningPolicyPanel", () => {
     await user.clear(screen.getByLabelText("变化样本门槛"));
     await user.type(screen.getByLabelText("变化样本门槛"), "99");
     await user.click(screen.getByText("自动触发记录（21）"));
-    await user.click(screen.getByRole("button", { name: "下一页触发记录" }));
+    await user.click(screen.getByRole("button", { name: "加载更多触发记录" }));
     await waitFor(() =>
-      expect(learningPoliciesApi.triggers).toHaveBeenCalledWith("project", 20, "detect", 20),
+      expect(learningPoliciesApi.triggers).toHaveBeenCalledWith(
+        "project",
+        "cur-2",
+        "detect",
+        20,
+        expect.anything(),
+      ),
     );
     vi.mocked(learningPoliciesApi.get).mockResolvedValue(null);
     prepareSegment();
     await user.selectOptions(screen.getByLabelText("自动训练任务"), "segment");
     await waitFor(() =>
-      expect(learningPoliciesApi.triggers).toHaveBeenCalledWith("project", 0, "segment", 20),
+      expect(learningPoliciesApi.triggers).toHaveBeenCalledWith(
+        "project",
+        undefined,
+        "segment",
+        20,
+        expect.anything(),
+      ),
     );
     await user.click(await screen.findByRole("button", { name: "配置自动策略" }));
     expect(screen.getByLabelText("变化样本门槛")).toHaveValue(null);
     expect(screen.getByLabelText("初始划分数据")).toHaveValue("");
     await act(async () =>
-      late.resolve?.({ total: 21, items: [{ id: "late", message: "过期检测记录" }] } as never),
+      late.resolve?.({
+        total: 21,
+        next_cursor: null,
+        has_more: false,
+        items: [{ id: "late", message: "过期检测记录" }],
+      } as never),
     );
     expect(screen.queryByText("过期检测记录")).not.toBeInTheDocument();
     expect(screen.getByText("自动触发记录（0）")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "上一页触发记录" })).toBeDisabled();
   });
   it("ignores a detection policy response that arrives after the task changes", async () => {
     let resolve: ((value: never) => void) | undefined;

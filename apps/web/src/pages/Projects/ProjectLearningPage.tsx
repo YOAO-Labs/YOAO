@@ -25,7 +25,6 @@ import { useProject } from "@/hooks/useProjects";
 import { useProjectDatasets } from "@/hooks/useDatasets";
 import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
@@ -242,8 +241,6 @@ function ProjectLearningContent({
       : "detect",
   );
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [diagnosticsPage, setDiagnosticsPage] = useState(0);
-  const [diagnosticsPageSize, setDiagnosticsPageSize] = useState(20);
   const taskChosen = useRef(params.has("data_task") || params.has("dataset"));
   const [mode, setMode] = useState<"reviewed" | "manager_confirmed">(
     initialBody?.mode ?? "reviewed",
@@ -253,9 +250,7 @@ function ProjectLearningContent({
   const [selected, setSelected] = useState<string[]>(initialBody?.task_ids ?? []);
   const [negatives, setNegatives] = useState<string[]>(initialBody?.confirmed_negative_ids ?? []);
   const datasetList = useTrainingListFilters("data_list");
-  const { page, setPage, pageSize, setPageSize } = datasetList;
   const datasetSearch = useDebouncedValue(datasetList.filters.q);
-  const [parentPage, setParentPage] = useState(0);
   const setDetailId = (value: string) => {
     if (!owns()) return;
     setParams((previous) => {
@@ -448,23 +443,22 @@ function ProjectLearningContent({
       negatives,
     ],
   );
-  const versions = useQuery({
+  const versions = useInfiniteQuery({
     queryKey: [
       "training-datasets",
       projectId,
       scope,
       browseTask,
-      page,
-      pageSize,
       datasetSearch,
       datasetList.filters.status,
       datasetList.filters.created_from,
       datasetList.filters.created_to,
     ],
-    queryFn: ({ signal }) =>
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
       trainingDatasetsApi.list(
         projectId,
-        page * pageSize,
+        pageParam,
         undefined,
         { signal },
         {
@@ -476,15 +470,27 @@ function ProjectLearningContent({
           }),
           ...(datasetList.filters.created_to && { created_to: datasetList.filters.created_to }),
         },
-        pageSize,
+        20,
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: tab === "data",
     refetchInterval: (query) =>
       tab === "data" &&
-      query.state.data?.items.some((item) => ["pending", "running"].includes(item.status))
+      query.state.data?.pages.some((p) =>
+        p.items.some((item) => ["pending", "running"].includes(item.status)),
+      )
         ? 2000
         : false,
   });
+  const versionItems = useMemo(
+    () => versions.data?.pages.flatMap((p) => p.items) ?? [],
+    [versions.data],
+  );
+  const versionTotal = versions.data?.pages[0]?.total ?? null;
+  const fetchNextVersions = useCallback(() => {
+    void versions.fetchNextPage();
+  }, [versions]);
   const taskDatasets = useQuery({
     queryKey: ["task-datasets", projectId, scope],
     queryFn: ({ signal }) => trainingDatasetsApi.taskDatasets(projectId, { signal }),
@@ -497,17 +503,32 @@ function ProjectLearningContent({
         ? 2000
         : false,
   });
-  const diagnostics = useQuery({
-    queryKey: ["task-dataset-diagnostics", projectId, scope, diagnosticsPage, diagnosticsPageSize],
-    queryFn: ({ signal }) =>
-      trainingDatasetsApi.unrecognizedVersions(
-        projectId,
-        diagnosticsPage * diagnosticsPageSize,
-        { signal },
-        diagnosticsPageSize,
-      ),
+  const diagnostics = useInfiniteQuery({
+    queryKey: ["task-dataset-diagnostics", projectId, scope],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      trainingDatasetsApi.unrecognizedVersions(projectId, pageParam, { signal }, 20),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: tab === "data" && diagnosticsOpen,
     retry: false,
+  });
+  const diagnosticItems = useMemo(
+    () => diagnostics.data?.pages.flatMap((p) => p.items) ?? [],
+    [diagnostics.data],
+  );
+  const diagnosticsScrollRef = useRef<HTMLDivElement | null>(null);
+  const fetchNextDiagnostics = useCallback(() => diagnostics.fetchNextPage(), [diagnostics]);
+  const diagnosticsInfinite = useVirtualInfiniteList({
+    itemCount: diagnosticItems.length,
+    estimateSize: 56,
+    hasNextPage: Boolean(diagnostics.hasNextPage),
+    isFetchingNextPage: diagnostics.isFetchingNextPage,
+    isFetchNextPageError: diagnostics.isFetchNextPageError,
+    fetchNextPage: fetchNextDiagnostics,
+    resetKey: `${projectId}:${scope}`,
+    scrollElementRef: diagnosticsScrollRef,
+    enabled: tab === "data" && diagnosticsOpen,
   });
   const catalog = useQuery({
     queryKey: ["training-catalog", projectId, scope],
@@ -517,18 +538,27 @@ function ProjectLearningContent({
   });
   const nativeMaskSupported = supportsInstanceMaskBridge(catalog.data);
   const bridgeQualified = bridge !== instanceMaskBridge || nativeMaskSupported;
-  const parents = useQuery({
-    queryKey: ["training-dataset-parents", projectId, scope, trainingTask, bridge, parentPage],
-    queryFn: ({ signal }) =>
+  const parents = useInfiniteQuery({
+    queryKey: ["training-dataset-parents", projectId, scope, trainingTask, bridge],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
       trainingDatasetsApi.list(
         projectId,
-        parentPage * 20,
+        pageParam,
         "ready",
         { signal },
         { task: trainingTask },
+        20,
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: tab === "data" && createOpen,
   });
+  const parentItems = useMemo(
+    () => parents.data?.pages.flatMap((p) => p.items) ?? [],
+    [parents.data],
+  );
+  const parentTotal = parents.data?.pages[0]?.total ?? null;
   const selectedParent = useQuery({
     queryKey: ["training-dataset-parent", projectId, scope, parentId],
     queryFn: ({ signal }) => trainingDatasetsApi.getSummary(projectId, parentId, { signal }),
@@ -949,7 +979,6 @@ function ProjectLearningContent({
       setStorageState(draft?.storageState ?? stored.storage);
       requestId.current = draft?.requestId ?? randomId();
       checkedDigest.current = draft?.checkedDigest ?? null;
-      setParentPage(0);
     },
     [storedRequests, params],
   );
@@ -1212,42 +1241,56 @@ function ProjectLearningContent({
                     这些记录未分配到任务版本流，原始冻结数据保持不变。
                   </p>
                   {diagnostics.isLoading && <p role="status">正在读取诊断…</p>}
-                  {diagnostics.error && (
+                  {diagnostics.isError && diagnosticItems.length === 0 && (
                     <TrainingError
                       message={diagnostics.error.message}
                       onRetry={() => void diagnostics.refetch()}
                     />
                   )}
-                  {diagnostics.data?.items.map((item, index) => (
-                    <div key={item.id} className={listStyles.row}>
-                      <p className="flex min-w-0 items-center gap-1 font-medium">
-                        <span className="min-w-0 truncate" title={item.name}>
-                          {item.name}
-                        </span>
-                        <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                          记录 {diagnosticsPage * diagnosticsPageSize + index + 1}
-                        </span>
-                        <CopyValueButton value={item.id} kind="id" label="复制历史数据版本 ID" />
-                      </p>
-                      <p className="mt-1 break-all text-muted-foreground">
-                        {item.raw_task ?? "任务缺失或非字符串"} · {item.reason}
-                      </p>
-                    </div>
-                  ))}
-                  <ListPagination
-                    label="历史版本诊断"
-                    page={diagnosticsPage}
-                    pageSize={diagnosticsPageSize}
-                    total={diagnostics.data?.total ?? 0}
-                    loading={diagnostics.isFetching}
-                    previousLabel="上一页诊断"
-                    nextLabel="下一页诊断"
-                    onPageChange={setDiagnosticsPage}
-                    onPageSizeChange={(size) => {
-                      setDiagnosticsPageSize(size);
-                      setDiagnosticsPage(0);
-                    }}
-                  />
+                  {diagnosticItems.length > 0 && (
+                    <VirtualListViewport
+                      items={diagnosticItems}
+                      getItemKey={(item) => item.id}
+                      estimateSize={56}
+                      ariaLabel="历史版本诊断列表"
+                      className="max-h-64 rounded-md border border-border"
+                      scrollElementRef={diagnosticsScrollRef}
+                      sentinelRef={diagnosticsInfinite.sentinelRef}
+                      onVisibleRangeChange={diagnosticsInfinite.handleVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={diagnosticItems.length}
+                          total={diagnostics.data?.pages[0]?.total ?? null}
+                          hasNextPage={Boolean(diagnostics.hasNextPage)}
+                          isFetchingNextPage={diagnostics.isFetchingNextPage}
+                          isFetchNextPageError={diagnostics.isFetchNextPageError}
+                          onRetryNextPage={() => void diagnostics.fetchNextPage()}
+                          onLoadMore={() => void diagnostics.fetchNextPage()}
+                        />
+                      }
+                    >
+                      {(item, index) => (
+                        <div className={listStyles.row}>
+                          <p className="flex min-w-0 items-center gap-1 font-medium">
+                            <span className="min-w-0 truncate" title={item.name}>
+                              {item.name}
+                            </span>
+                            <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                              记录 {index + 1}
+                            </span>
+                            <CopyValueButton
+                              value={item.id}
+                              kind="id"
+                              label="复制历史数据版本 ID"
+                            />
+                          </p>
+                          <p className="mt-1 break-all text-muted-foreground">
+                            {item.raw_task ?? "任务缺失或非字符串"} · {item.reason}
+                          </p>
+                        </div>
+                      )}
+                    </VirtualListViewport>
+                  )}
                 </div>
               )}
             </section>
@@ -1258,14 +1301,16 @@ function ProjectLearningContent({
             </p>
           )}
           <ProjectTrainingDataVersions
-            data={versions.data}
+            items={versionItems}
+            total={versionTotal}
             loading={versions.isLoading}
             error={versions.error?.message}
             pending={action.isPending}
-            page={page}
-            onPage={setPage}
-            pageSize={pageSize}
-            onPageSize={setPageSize}
+            hasNextPage={Boolean(versions.hasNextPage)}
+            isFetchingNextPage={versions.isFetchingNextPage}
+            isFetchNextPageError={versions.isFetchNextPageError}
+            onFetchNextPage={fetchNextVersions}
+            resetKey={`${browseTask}:${datasetSearch}:${datasetList.filters.status}:${datasetList.filters.created_from}:${datasetList.filters.created_to}`}
             onRetry={() => void versions.refetch()}
             href={(id) => trainingRecordPath(projectId, "data", id, params)}
             onAction={(kind, version) => action.mutate({ kind, version })}
@@ -1574,13 +1619,12 @@ function ProjectLearningContent({
                     onChange={(event) => updateSelection(() => setParentId(event.target.value))}
                   >
                     <option value="">首次划分</option>
-                    {parentId &&
-                      !parents.data?.items.some((version) => version.id === parentId) && (
-                        <option value={parentId}>
-                          {selectedParent.data?.name ?? "正在核验父版本…"}
-                        </option>
-                      )}
-                    {parents.data?.items
+                    {parentId && !parentItems.some((version) => version.id === parentId) && (
+                      <option value={parentId}>
+                        {selectedParent.data?.name ?? "正在核验父版本…"}
+                      </option>
+                    )}
+                    {parentItems
                       .filter(
                         (version) =>
                           version.status === "ready" && (version.task ?? "detect") === trainingTask,
@@ -1627,31 +1671,24 @@ function ProjectLearningContent({
                     父版本不可用：{parentReason}。服务端还会核验冻结分组证据。
                   </p>
                 )}
-                {((parents.data?.total ?? 0) > 20 || parentPage > 0) && (
-                  <nav
-                    aria-label="父版本分页"
-                    className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2"
-                  >
-                    <span className="mr-auto text-xs text-muted-foreground">
-                      第 {parentPage + 1} 页 · 共 {parents.data?.total ?? 0} 个已就绪版本
+                {(parents.hasNextPage || (parentTotal != null && parentTotal > 20)) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground sm:col-span-2">
+                    <span className="tabular-nums">
+                      已加载 {parentItems.length}
+                      {parentTotal != null ? ` / 共 ${parentTotal}` : ""} 个已就绪版本
                     </span>
-                    <Button
-                      size="sm"
-                      disabled={!parentPage || parents.isFetching}
-                      onClick={() => setParentPage((p) => p - 1)}
-                    >
-                      上一页父版本
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={
-                        parents.isFetching || (parentPage + 1) * 20 >= (parents.data?.total ?? 0)
-                      }
-                      onClick={() => setParentPage((p) => p + 1)}
-                    >
-                      下一页父版本
-                    </Button>
-                  </nav>
+                    {parents.hasNextPage && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={parents.isFetchingNextPage}
+                        onClick={() => void parents.fetchNextPage()}
+                      >
+                        {parents.isFetchingNextPage ? "正在加载…" : "加载更多父版本"}
+                      </Button>
+                    )}
+                  </div>
                 )}
                 <div className="rounded-md bg-muted p-3 text-xs sm:col-span-2" aria-live="polite">
                   <p className="font-medium">

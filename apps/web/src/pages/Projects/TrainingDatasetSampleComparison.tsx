@@ -1,18 +1,13 @@
-import { ListPagination } from "@/components/ui/ListPagination";
+import { useMemo, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  trainingDatasetsApi,
-  type DatasetSampleFilters,
-  type TrainingDatasetSamplePage,
-} from "@/api/trainingDatasets";
+import { trainingDatasetsApi, type DatasetSampleFilters } from "@/api/trainingDatasets";
 import { useAuthStore } from "@/stores/authStore";
 import { getAuthSessionRevision } from "@/stores/authSession";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { Modal } from "@/components/ui/Modal";
 import { TrainingDatasetSamplePanel } from "./TrainingDatasetSamplePreview";
 import { useTrainingSessionRevision } from "../Training/trainingViewOwner";
@@ -53,24 +48,21 @@ function ownsComparison(owner: Owner) {
 }
 
 function useContentMembers(owner: Owner, versionId: string) {
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [selectedTaskId, setSelectedTaskId] = useState("");
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: [
       "training-data-comparison-members",
       owner.key,
       owner.projectId,
       versionId,
       owner.contentSha256,
-      page,
-      pageSize,
     ],
-    queryFn: async ({ signal }) => {
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) => {
       if (!ownsComparison(owner)) throw new Error("登录会话已变化，请重新打开样本对照");
       const filters: DatasetSampleFilters & { content_sha256: string } = {
-        limit: pageSize,
-        offset: page * pageSize,
+        limit: 20,
+        cursor: pageParam,
         content_sha256: owner.contentSha256,
       };
       const result = await trainingDatasetsApi.samples(owner.projectId, versionId, filters, {
@@ -80,7 +72,6 @@ function useContentMembers(owner: Owner, versionId: string) {
         throw new DOMException("样本对照所属会话已变化", "AbortError");
       if (
         result.source_version_id !== versionId ||
-        result.offset !== page * pageSize ||
         result.items.some(
           (sample) =>
             sample.version_id !== versionId ||
@@ -92,33 +83,20 @@ function useContentMembers(owner: Owner, versionId: string) {
       }
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: CONTENT_HASH.test(owner.contentSha256) && ownsComparison(owner),
     retry: false,
   });
-  const lastPage = Math.max(0, Math.ceil((query.data?.total ?? 0) / pageSize) - 1);
-  useEffect(() => {
-    if (query.data && page > lastPage) {
-      setSelectedTaskId("");
-      setPage(lastPage);
-    }
-  }, [query.data, page, lastPage]);
-  const selected =
-    query.data?.items.find((sample) => sample.task_id === selectedTaskId) ?? query.data?.items[0];
+  const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
+  const total = query.data?.pages[0]?.total ?? (query.isSuccess ? items.length : null);
+  const selected = items.find((sample) => sample.task_id === selectedTaskId) ?? items[0];
   return {
     query,
-    page,
-    pageSize,
-    resize: (size: number) => {
-      setSelectedTaskId("");
-      setPage(0);
-      setPageSize(size);
-    },
+    items,
+    total,
     selected,
     select: setSelectedTaskId,
-    navigate: (next: number) => {
-      setSelectedTaskId("");
-      setPage(next);
-    },
   };
 }
 
@@ -215,7 +193,7 @@ function ComparisonContent({
           versionId={owner.baselineVersionId}
           owner={owner}
           members={baseline}
-          opposite={target.query.data}
+          oppositeTotal={target.total}
           unknownContents={baselineUnknownContents}
           onObserved={onObserved}
         />
@@ -224,7 +202,7 @@ function ComparisonContent({
           versionId={owner.targetVersionId}
           owner={owner}
           members={target}
-          opposite={baseline.query.data}
+          oppositeTotal={baseline.total}
           unknownContents={targetUnknownContents}
           onObserved={onObserved}
         />
@@ -238,7 +216,7 @@ function ComparisonSide({
   versionId,
   owner,
   members,
-  opposite,
+  oppositeTotal,
   unknownContents,
   onObserved,
 }: {
@@ -246,12 +224,11 @@ function ComparisonSide({
   versionId: string;
   owner: Owner;
   members: ReturnType<typeof useContentMembers>;
-  opposite: TrainingDatasetSamplePage | undefined;
+  oppositeTotal: number | null;
   unknownContents: number | null;
   onObserved: () => void;
 }) {
-  const { query, page, pageSize, resize, selected, select, navigate } = members;
-  const data = query.data;
+  const { query, items, total, selected, select } = members;
   return (
     <section aria-label={label} className="min-w-0">
       <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
@@ -261,8 +238,8 @@ function ComparisonSide({
             版本 <CopyValueButton value={versionId} kind="id" label={`复制${label}数据版本 ID`} />
           </p>
         </div>
-        {data && (
-          <p className="text-xs tabular-nums text-muted-foreground">共 {data.total} 个训练成员</p>
+        {total != null && (
+          <p className="text-xs tabular-nums text-muted-foreground">共 {total} 个训练成员</p>
         )}
       </header>
       {query.isLoading && (
@@ -286,30 +263,32 @@ function ComparisonSide({
           </Button>
         </div>
       )}
-      {data?.total === 0 && (
+      {total === 0 && (
         <p className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           {unknownContents !== 0
             ? `该版本已知身份中未找到匹配；内容身份未知 ${unknownContents ?? "待确认"} 张，新增或移除尚不能完全确认。`
-            : opposite?.total === 0
+            : oppositeTotal === 0
               ? "两侧都没有该内容的训练成员。"
-              : opposite && opposite.total > 0
+              : oppositeTotal != null && oppositeTotal > 0
                 ? label === "基线版本"
                   ? "新增内容：该内容未出现在基线版本中。"
                   : "移除内容：该内容未出现在当前版本中。"
                 : "该版本中没有该内容的训练成员；另一侧尚未确认。"}
         </p>
       )}
-      {data && data.total > 0 && (
+      {total != null && total > 0 && (
         <>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex w-full min-w-0 items-center gap-2">
               <div className="min-w-0 flex-1">
-                <FilterCombobox
+                <AsyncPaginatedCombobox
                   label={`${label}冻结成员`}
+                  hideLabel
+                  size="sm"
                   placeholder="选择冻结成员"
-                  options={data.items.map((sample, index) => ({
+                  options={items.map((sample, index) => ({
                     value: sample.task_id,
-                    label: `样本 ${page * pageSize + index + 1} · ${
+                    label: `样本 ${index + 1} · ${
                       sample.split === "val"
                         ? "验证集"
                         : sample.split === "train"
@@ -319,10 +298,16 @@ function ComparisonSide({
                   }))}
                   value={selected?.task_id ?? null}
                   clearable={false}
-                  disabled={query.isFetching || !data.items.length}
+                  disabled={query.isLoading || !items.length}
                   onValueChange={(next) => {
                     if (next) select(next);
                   }}
+                  loading={query.isLoading}
+                  loadingMore={query.isFetchingNextPage}
+                  hasMore={Boolean(query.hasNextPage)}
+                  onLoadMore={() => void query.fetchNextPage()}
+                  loadMoreLabel="加载更多成员"
+                  total={total}
                   className="w-full"
                 />
               </div>
@@ -333,10 +318,7 @@ function ComparisonSide({
               />
             </div>
             <span className="text-xs tabular-nums text-muted-foreground">
-              {data.items.length
-                ? `${page * pageSize + 1}–${page * pageSize + data.items.length}`
-                : "当前页为空"}{" "}
-              / {data.total} 个成员
+              已加载 {items.length} / {total} 个成员
             </span>
           </div>
           {selected && (
@@ -346,23 +328,8 @@ function ComparisonSide({
               onObserved={onObserved}
             />
           )}
-          {!selected && (
-            <p className="text-sm text-muted-foreground">当前成员页为空，请返回上一页。</p>
-          )}
         </>
       )}
-      <ListPagination
-        label={`${label}成员`}
-        page={page}
-        pageSize={pageSize}
-        total={data?.total}
-        count={data?.items.length}
-        loading={query.isFetching}
-        previousLabel="上一页成员"
-        nextLabel="下一页成员"
-        onPageChange={navigate}
-        onPageSizeChange={resize}
-      />
     </section>
   );
 }

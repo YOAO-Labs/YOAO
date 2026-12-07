@@ -21,7 +21,7 @@ import {
 
 export function ProtocolCatalogPanel() {
   const protocol = useProtocolCapabilities();
-  const models = useModelCatalog({ page_size: 1 });
+  const models = useModelCatalog({ limit: 1 });
   const [search, setSearch] = useSearchParams();
   const [detail, setDetail] = useState<ProtocolTask | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);

@@ -15,11 +15,11 @@ it("keeps default detection policy requests unchanged", () => {
   learningPoliciesApi.get("p");
   learningPoliciesApi.disable("p", 3);
   learningPoliciesApi.check("p");
-  learningPoliciesApi.triggers("p", 20);
+  learningPoliciesApi.triggers("p", "cur-1");
   learningPoliciesApi.remove("p");
   expect(client.get.mock.calls).toEqual([
     ["/projects/p/learning-policy"],
-    ["/projects/p/learning-policy/triggers?limit=20&offset=20"],
+    ["/projects/p/learning-policy/triggers?limit=20&cursor=cur-1", undefined],
   ]);
   expect(client.post.mock.calls).toEqual([
     ["/projects/p/learning-policy/disable?expected_revision=3"],
@@ -32,11 +32,11 @@ it("targets segmentation policy reads, mutations and history explicitly", () => 
   learningPoliciesApi.get("p", "segment");
   learningPoliciesApi.disable("p", 4, "segment");
   learningPoliciesApi.check("p", "segment");
-  learningPoliciesApi.triggers("p", 40, "segment");
+  learningPoliciesApi.triggers("p", "cur-2", "segment");
   learningPoliciesApi.remove("p", "segment");
   expect(client.get.mock.calls).toEqual([
     ["/projects/p/learning-policy?task=segment"],
-    ["/projects/p/learning-policy/triggers?limit=20&offset=40&task=segment"],
+    ["/projects/p/learning-policy/triggers?limit=20&cursor=cur-2&task=segment", undefined],
   ]);
   expect(client.post.mock.calls).toEqual([
     ["/projects/p/learning-policy/disable?expected_revision=4&task=segment"],

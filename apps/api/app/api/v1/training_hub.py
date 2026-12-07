@@ -3,11 +3,25 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    CursorSortField,
+    InvalidCursorError,
+    decode_created_uuid_cursor,
+    decode_cursor_raw,
+    encode_created_cursor,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.enums import MANAGER_PLATFORM_ROLES
 from app.db.models.project import Project
 from app.deps import get_current_user, get_db, require_roles, require_scopes
@@ -62,14 +76,36 @@ def preparation_reason(project):
     return "请先启用矩形框或 region 多边形，并配置不重复的类别"
 
 
+_PROJECT_ORDER = (
+    CursorSortField("updated_at", "desc"),
+    CursorSortField("id", "asc"),
+)
+
+
+def _decode_project_cursor(cursor: str):
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_PROJECT_ORDER)
+        ts = parse_cursor_datetime(decoded.values.get("updated_at"))
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        row_id = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return ts, row_id
+
+
 @router.get("/projects", response_model=TrainingProjectPage)
 async def projects(
     search: str = Query("", max_length=120),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    after_project = _decode_project_cursor(cursor) if cursor is not None else None
     count_projects = aliased(Project, project_facts(), adapt_on_names=True)
     count_predicates = project_scope(user, count_projects.id)
     search_value = None
@@ -84,8 +120,12 @@ async def projects(
                 count_projects.display_id.ilike(search_value, escape="\\"),
             )
         )
-    total = await db.scalar(
-        select(func.count()).select_from(count_projects).where(*count_predicates)
+    total = (
+        await db.scalar(
+            select(func.count()).select_from(count_projects).where(*count_predicates)
+        )
+        if should_include_total(cursor, include_total)
+        else None
     )
 
     project = aliased(Project, project_rows(), adapt_on_names=True)
@@ -95,6 +135,16 @@ async def projects(
             or_(
                 project.name.ilike(search_value, escape="\\"),
                 project.display_id.ilike(search_value, escape="\\"),
+            )
+        )
+    if after_project is not None:
+        after_updated_at, after_id = after_project
+        project_predicates.append(
+            keyset_after(
+                [(project.updated_at, after_updated_at, "desc", False)],
+                project.id,
+                after_id,
+                tie_direction="asc",
             )
         )
     dataset = dataset_lineage_row.c
@@ -123,26 +173,36 @@ async def projects(
             select(project, ready_count, active_count)
             .options(defer(project.annotation_guide), defer(project.guide_assets))
             .where(*project_predicates)
-            .order_by(project.updated_at.desc(), project.id)
-            .limit(limit)
-            .offset(offset)
+            .order_by(project.updated_at.desc(), project.id.asc())
+            .limit(limit + 1)
         )
     ).all()
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_PROJECT_ORDER,
+            values={"updated_at": row[0].updated_at},
+            tie_id=row[0].id,
+        ),
+    )
     return {
-        "total": total or 0,
+        "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
             {
-                "id": project.id,
-                "name": project.name,
-                "display_id": project.display_id,
-                "data_type": project.data_type or "image",
-                "status": project.status,
-                "can_prepare_dataset": preparation_reason(project) is None,
-                "preparation_reason": preparation_reason(project),
+                "id": item.id,
+                "name": item.name,
+                "display_id": item.display_id,
+                "data_type": item.data_type or "image",
+                "status": item.status,
+                "can_prepare_dataset": preparation_reason(item) is None,
+                "preparation_reason": preparation_reason(item),
                 "ready_dataset_count": ready,
                 "active_run_count": active,
             }
-            for project, ready, active in rows
+            for item, ready, active in page.items
         ],
     }
 
@@ -153,10 +213,12 @@ async def runs(
     project_id: uuid.UUID | None = None,
     framework: FrameworkId | None = None,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    after_run = decode_created_uuid_cursor(cursor) if cursor is not None else None
     if framework is not None:
         await adapters.ensure_known_framework(db, framework)
     await service.observe_all_lost(db)
@@ -205,20 +267,44 @@ async def runs(
         .join_from(run_summary_row, run_projects, run_projects.c.id == run.project_id)
         .where(*run_predicates)
     )
-    total = await db.scalar(select(func.count()).select_from(statement.subquery()))
+    total = (
+        await db.scalar(select(func.count()).select_from(statement.subquery()))
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    page_stmt = statement
+    if after_run is not None:
+        after_created_at, after_id = after_run
+        page_stmt = page_stmt.where(
+            keyset_after(
+                [(run.created_at, after_created_at, "desc", False)],
+                run.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
     rows = (
         (
             await db.execute(
-                statement.order_by(run.created_at.desc(), run.id)
-                .limit(limit)
-                .offset(offset)
+                page_stmt.order_by(run.created_at.desc(), run.id.desc()).limit(
+                    limit + 1
+                )
             )
         )
         .mappings()
         .all()
     )
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda row: encode_created_cursor(
+            row["created_at"], row["id"], order=CREATED_ID_DESC_ORDER
+        ),
+    )
     return {
-        "total": total or 0,
+        "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "counts": summary,
         "items": [
             {
@@ -226,6 +312,6 @@ async def runs(
                 "project_name": row["project_name"],
                 "project_display_id": row["project_display_id"],
             }
-            for row in rows
+            for row in page.items
         ],
     }

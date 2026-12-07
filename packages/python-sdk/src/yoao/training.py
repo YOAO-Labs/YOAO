@@ -70,12 +70,23 @@ class Training:
         )
 
     def projects(
-        self, search: str = "", limit: int = 20, offset: int = 0
+        self,
+        search: str = "",
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingProjectPage:
         resp = self._http.request(
             "GET",
             "/training/projects",
-            params={"search": search, "limit": limit, "offset": offset},
+            params=_drop_none(
+                {
+                    "search": search,
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                }
+            ),
         )
         return TrainingProjectPage.model_validate(resp.json())
 
@@ -85,7 +96,8 @@ class Training:
         project_id: IdLike | None = None,
         framework: str | None = None,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingQueuePage:
         resp = self._http.request(
             "GET",
@@ -96,7 +108,8 @@ class Training:
                     "project_id": project_id,
                     "framework": framework,
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                 }
             ),
         )
@@ -112,12 +125,18 @@ class TaskDatasets:
         return TrainingTaskDatasetPage.model_validate(resp.json())
 
     def unrecognized_versions(
-        self, project_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> UnrecognizedTrainingDatasetVersionPage:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/task-datasets/unrecognized-versions",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return UnrecognizedTrainingDatasetVersionPage.model_validate(resp.json())
 
@@ -150,7 +169,8 @@ class TrainingDatasets:
         self,
         project_id: IdLike,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         status: Literal["pending", "running", "ready", "failed", "cancelled"]
         | None = None,
         task: Literal["detect", "segment"] | None = None,
@@ -162,7 +182,8 @@ class TrainingDatasets:
             params=_drop_none(
                 {
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "status": status,
                     "task": task,
                     "task_dataset_id": task_dataset_id,
@@ -218,8 +239,10 @@ class TrainingDatasets:
         project_id: IdLike,
         version_id: IdLike,
         limit: int = 25,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         search: str = "",
+        class_index: int | None = None,
         order_by: Literal["index", "instances", "images"] = "index",
         split: Literal["train", "val"] | None = None,
     ) -> TrainingDatasetClassPage:
@@ -229,8 +252,10 @@ class TrainingDatasets:
             params=_drop_none(
                 {
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "search": search,
+                    "class_index": class_index,
                     "order_by": order_by,
                     "split": split,
                 }
@@ -253,7 +278,8 @@ class TrainingDatasets:
         project_id: IdLike,
         version_id: IdLike,
         limit: int = 25,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         split: Literal["train", "val"] | None = None,
         class_index: int | None = None,
         content_sha256: str | None = None,
@@ -278,7 +304,8 @@ class TrainingDatasets:
             params=_drop_none(
                 {
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "split": split,
                     "class_index": class_index,
                     "content_sha256": content_sha256,
@@ -296,12 +323,15 @@ class TrainingDatasets:
         version_id: IdLike,
         task_id: IdLike,
         limit: int = 500,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingDatasetSampleDetail:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/training-datasets/{version_id}/insights/samples/{task_id}",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return TrainingDatasetSampleDetail.model_validate(resp.json())
 
@@ -387,12 +417,18 @@ class TrainingRuns:
         return TrainingRunOut.model_validate(resp.json())
 
     def list(
-        self, project_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingRunPage:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/training-runs",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return TrainingRunPage.model_validate(resp.json())
 
@@ -424,13 +460,16 @@ class TrainingRuns:
         project_id: IdLike,
         run_id: IdLike,
         attempt_id: IdLike,
-        offset: int = 0,
+        cursor: str | None = None,
         limit: int = 50,
+        include_total: bool | None = None,
     ) -> TrainingEvaluation:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/training-runs/{run_id}/attempts/{attempt_id}/evaluation",
-            params={"offset": offset, "limit": limit},
+            params=_drop_none(
+                {"cursor": cursor, "limit": limit, "include_total": include_total}
+            ),
         )
         return TrainingEvaluation.model_validate(resp.json())
 
@@ -518,17 +557,21 @@ class TrainingRecipes:
         self,
         project_id: IdLike,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         include_archived: bool = False,
     ) -> TrainingRecipePage:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/training-recipes",
-            params={
-                "limit": limit,
-                "offset": offset,
-                "include_archived": include_archived,
-            },
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                    "include_archived": include_archived,
+                }
+            ),
         )
         return TrainingRecipePage.model_validate(resp.json())
 
@@ -556,12 +599,19 @@ class TrainingRecipes:
         return TrainingRecipeOut.model_validate(resp.json())
 
     def revisions(
-        self, project_id: IdLike, recipe_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        recipe_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> TrainingRecipePage:
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/training-recipes/{recipe_id}/revisions",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return TrainingRecipePage.model_validate(resp.json())
 

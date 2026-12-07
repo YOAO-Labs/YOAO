@@ -1,9 +1,11 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useMemo, useState } from "react";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { useMemo, useRef } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQueryClient, type Query } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { useAuthStore } from "@/stores/authStore";
@@ -21,6 +23,46 @@ import {
   type ComparisonSelection,
 } from "./trainingComparison";
 
+function useComparisonReport(
+  projectId: string,
+  scope: string,
+  selection: ComparisonSelection | undefined,
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
+    queryKey: [
+      "training-comparison-evaluation",
+      projectId,
+      scope,
+      selection?.runId ?? "",
+      selection?.attemptId ?? "",
+    ],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      const result = await trainingRunsApi.evaluation(
+        projectId,
+        selection!.runId,
+        selection!.attemptId,
+        pageParam,
+        { signal },
+        20,
+      );
+      signal.throwIfAborted();
+      if (
+        result.provenance.run_id !== selection!.runId ||
+        result.provenance.attempt_id !== selection!.attemptId
+      )
+        throw new Error("返回的评估执行身份不符");
+      return result;
+    },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
+    enabled: Boolean(selection) && enabled,
+    retry: false,
+    staleTime: 30000,
+  });
+}
+
 export function TrainingComparisonPage() {
   const { id = "" } = useParams();
   const userId = useAuthStore((state) => state.user?.id);
@@ -32,14 +74,32 @@ export function TrainingComparisonPage() {
 function TrainingComparisonContent({ projectId, scope }: { projectId: string; scope: string }) {
   const [params, setParams] = useSearchParams();
   const state = parseComparison(params);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const client = useQueryClient();
-  const runs = useQuery({
-    queryKey: ["training-comparison-picker", projectId, scope, page, pageSize],
-    queryFn: ({ signal }) =>
-      trainingRunsApi.list(projectId, page * pageSize, { signal }, {}, pageSize),
+  const runs = useInfiniteQuery({
+    queryKey: ["training-comparison-picker", projectId, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      trainingRunsApi.list(projectId, pageParam, { signal }, {}, 20),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     retry: false,
+  });
+  const pickerItems = useMemo(
+    () => runs.data?.pages.flatMap((page) => page.items) ?? [],
+    [runs.data?.pages],
+  );
+  const pickerTotal = runs.data?.pages[0]?.total ?? undefined;
+  const pickerScrollRef = useRef<HTMLDivElement | null>(null);
+  const pickerInfinite = useVirtualInfiniteList({
+    itemCount: pickerItems.length,
+    estimateSize: 64,
+    hasNextPage: Boolean(runs.hasNextPage),
+    isFetchingNextPage: runs.isFetchingNextPage,
+    isFetchNextPageError: runs.isFetchNextPageError,
+    fetchNextPage: () => runs.fetchNextPage(),
+    resetKey: `${projectId}:${scope}`,
+    scrollElementRef: pickerScrollRef,
+    enabled: !runs.isPending,
   });
   const details = useQueries({
     queries: state.selections.map((selection) => ({
@@ -79,60 +139,69 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
       retry: false,
     })),
   });
-  const reports = useQueries({
-    queries: state.selections.map((s, index) => ({
-      queryKey: [
-        "training-comparison-evaluation",
-        projectId,
-        scope,
-        s.runId,
-        s.attemptId,
-        state.classPage,
-        state.classPageSize,
-      ],
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const result = await trainingRunsApi.evaluation(
-          projectId,
-          s.runId,
-          s.attemptId,
-          state.classPage * state.classPageSize,
-          { signal },
-          state.classPageSize,
-        );
-        signal.throwIfAborted();
-        if (result.provenance.run_id !== s.runId || result.provenance.attempt_id !== s.attemptId)
-          throw new Error("返回的评估执行身份不符");
-        return result;
-      },
-      enabled: attempts[index]?.status === "succeeded",
-      retry: false,
-      staleTime: 30000,
-    })),
+  const report0 = useComparisonReport(
+    projectId,
+    scope,
+    state.selections[0],
+    attempts[0]?.status === "succeeded",
+  );
+  const report1 = useComparisonReport(
+    projectId,
+    scope,
+    state.selections[1],
+    attempts[1]?.status === "succeeded",
+  );
+  const report2 = useComparisonReport(
+    projectId,
+    scope,
+    state.selections[2],
+    attempts[2]?.status === "succeeded",
+  );
+  const report3 = useComparisonReport(
+    projectId,
+    scope,
+    state.selections[3],
+    attempts[3]?.status === "succeeded",
+  );
+  const reports = [report0, report1, report2, report3];
+  const experiments: ComparisonExperiment[] = state.selections.map((selection, index) => {
+    const reportQuery = reports[index];
+    const firstReport = reportQuery.data?.pages[0];
+    const mergedReport =
+      details[index].error || reportQuery.error || !firstReport
+        ? undefined
+        : {
+            ...firstReport,
+            per_class: reportQuery.data!.pages.flatMap((page) => page.per_class),
+          };
+    return {
+      selection,
+      run: details[index].error ? undefined : details[index].data?.run,
+      attempt: attempts[index],
+      attempts: details[index].data?.attempts ?? [],
+      events: details[index].error || events[index].error ? [] : (events[index].data ?? []),
+      report: mergedReport,
+      perClassHasMore: Boolean(reportQuery.hasNextPage),
+      perClassFetchingMore: reportQuery.isFetchingNextPage,
+      perClassFetchMoreError: reportQuery.isFetchNextPageError,
+      onFetchMorePerClass: () => void reportQuery.fetchNextPage(),
+      error:
+        details[index].error?.message ??
+        (details[index].data && !attempts[index]
+          ? "所选执行不存在或不属于此实验，请显式选择其他执行"
+          : undefined),
+      eventsError: events[index].error?.message,
+      reportError: reportQuery.error?.message,
+      loading:
+        details[index].isPending ||
+        (!!attempts[index] && events[index].isPending) ||
+        (attempts[index]?.status === "succeeded" && reportQuery.isPending),
+    };
   });
-  const experiments: ComparisonExperiment[] = state.selections.map((selection, index) => ({
-    selection,
-    run: details[index].error ? undefined : details[index].data?.run,
-    attempt: attempts[index],
-    attempts: details[index].data?.attempts ?? [],
-    events: details[index].error || events[index].error ? [] : (events[index].data ?? []),
-    report: details[index].error || reports[index].error ? undefined : reports[index].data,
-    error:
-      details[index].error?.message ??
-      (details[index].data && !attempts[index]
-        ? "所选执行不存在或不属于此实验，请显式选择其他执行"
-        : undefined),
-    eventsError: events[index].error?.message,
-    reportError: reports[index].error?.message,
-    loading:
-      details[index].isPending ||
-      (!!attempts[index] && events[index].isPending) ||
-      (attempts[index]?.status === "succeeded" && reports[index].isPending),
-  }));
   const update = (key: string, value: string) =>
     setParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set(key, value);
-      if (key === "class_page_size") next.delete("class_page");
       return next;
     });
   const choose = (selections: ComparisonSelection[]) =>
@@ -141,6 +210,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
       next.set("runs", selections.map(selectionValue).join(","));
       if (!selections.some((s) => s.runId === next.get("reference"))) next.delete("reference");
       next.delete("class_page");
+      next.delete("class_page_size");
       return next;
     });
   return (
@@ -172,7 +242,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
             · 已选实验保留到移除为止
           </span>
         </summary>
-        <div className="mt-4 divide-y divide-border">
+        <div className="mt-4">
           {runs.error && (
             <p role="alert" className="text-sm text-status-danger">
               <CopyableError message={runs.error.message} />
@@ -183,57 +253,69 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
               正在加载实验…
             </p>
           )}
-          {runs.data?.items.map((run) => {
-            const chosen = state.selections.some((s) => s.runId === run.id);
-            return (
-              <div key={run.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-medium">{run.name}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {String(run.config.framework)} ·{" "}
-                    {trainingStatusLabels[run.status] ?? run.status}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  disabled={
-                    !!state.error ||
-                    chosen ||
-                    state.selections.length >= 4 ||
-                    !run.current_attempt_id
-                  }
-                  onClick={() =>
-                    choose([
-                      ...state.selections,
-                      { runId: run.id, attemptId: run.current_attempt_id! },
-                    ])
-                  }
-                  aria-label={`加入比较：${run.name}`}
-                >
-                  <Plus className="size-3.5" />
-                  {chosen ? "已加入" : "加入比较"}
-                </Button>
-              </div>
-            );
-          })}
-          {runs.data && !runs.data.total && (
+          {!runs.isPending && !runs.error && pickerItems.length === 0 && (
             <p className="py-4 text-sm text-muted-foreground">项目尚无训练实验。</p>
           )}
+          {pickerItems.length > 0 && (
+            <VirtualListViewport
+              items={pickerItems}
+              getItemKey={(run) => run.id}
+              estimateSize={64}
+              ariaLabel="可选训练实验"
+              className="max-h-72"
+              listClassName="divide-y divide-border"
+              scrollElementRef={pickerScrollRef}
+              sentinelRef={pickerInfinite.sentinelRef}
+              onVisibleRangeChange={pickerInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={pickerItems.length}
+                  total={pickerTotal}
+                  hasNextPage={Boolean(runs.hasNextPage)}
+                  isFetchingNextPage={runs.isFetchingNextPage}
+                  isFetchNextPageError={runs.isFetchNextPageError}
+                  onRetryNextPage={() => void runs.fetchNextPage()}
+                  onLoadMore={() => void runs.fetchNextPage()}
+                  loadMoreLabel="加载更多实验"
+                />
+              }
+            >
+              {(run) => {
+                const chosen = state.selections.some((s) => s.runId === run.id);
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-medium">{run.name}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {String(run.config.framework)} ·{" "}
+                        {trainingStatusLabels[run.status] ?? run.status}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={
+                        !!state.error ||
+                        chosen ||
+                        state.selections.length >= 4 ||
+                        !run.current_attempt_id
+                      }
+                      onClick={() =>
+                        choose([
+                          ...state.selections,
+                          { runId: run.id, attemptId: run.current_attempt_id! },
+                        ])
+                      }
+                      aria-label={`加入比较：${run.name}`}
+                    >
+                      <Plus className="size-3.5" />
+                      {chosen ? "已加入" : "加入比较"}
+                    </Button>
+                  </div>
+                );
+              }}
+            </VirtualListViewport>
+          )}
         </div>
-        <ListPagination
-          label="实验"
-          page={page}
-          pageSize={pageSize}
-          total={runs.data?.total ?? 0}
-          loading={runs.isFetching}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(0);
-          }}
-          previousLabel="上一页实验"
-          nextLabel="下一页实验"
-        />
       </details>
       <div
         className={`mb-5 grid items-start gap-3 ${experiments.length === 2 ? "md:grid-cols-2" : experiments.length === 3 ? "md:grid-cols-2 xl:grid-cols-3" : "md:grid-cols-2 xl:grid-cols-4"}`}
@@ -311,9 +393,7 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           {experiments.length ? "再加入一个实验即可开始比较。" : "从上方列表加入需要比较的实验。"}
         </p>
       ) : (
-        <>
-          <TrainingComparisonResults experiments={experiments} state={state} onChange={update} />
-        </>
+        <TrainingComparisonResults experiments={experiments} state={state} onChange={update} />
       )}
     </Page>
   );

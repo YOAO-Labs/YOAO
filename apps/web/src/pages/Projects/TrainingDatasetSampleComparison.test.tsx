@@ -46,18 +46,22 @@ function page(
   versionId: string,
   items: TrainingDatasetAnalyzedSampleOut[],
   total = items.length,
-  offset = 0,
+  cursor?: { next_cursor?: string | null; has_more?: boolean },
 ): TrainingDatasetSamplePage {
   items.forEach((sample) => retained.set(`${sample.version_id}/${sample.task_id}`, sample));
-  return { source_version_id: versionId, items, total, offset, limit: 20 };
+  return {
+    source_version_id: versionId,
+    items,
+    total,
+    next_cursor: cursor?.next_cursor ?? null,
+    has_more: cursor?.has_more ?? false,
+  };
 }
 
 function normalMembers(_projectId: string, versionId: string, filters: DatasetSampleFilters) {
   const hash =
     (filters as DatasetSampleFilters & { content_sha256?: string }).content_sha256 ?? CONTENT;
-  return Promise.resolve(
-    page(versionId, [member(versionId, `${versionId}-member`, hash)], 1, filters.offset),
-  );
+  return Promise.resolve(page(versionId, [member(versionId, `${versionId}-member`, hash)], 1));
 }
 
 function client() {
@@ -95,7 +99,7 @@ beforeEach(() => {
   useAuthStore.getState().setAuth("session-a", { id: "user-a" } as MeResponse);
   vi.mocked(trainingDatasetsApi.samples).mockImplementation(normalMembers);
   vi.mocked(trainingDatasetsApi.sample).mockImplementation(
-    async (_projectId, versionId, taskId, offset = 0) => ({
+    async (_projectId, versionId, taskId) => ({
       sample: retained.get(`${versionId}/${taskId}`)!,
       labels: [
         {
@@ -106,8 +110,8 @@ beforeEach(() => {
         },
       ],
       total: 1,
-      offset,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     }),
   );
   vi.mocked(trainingDatasetsApi.sampleMedia).mockResolvedValue(
@@ -137,7 +141,7 @@ describe("frozen content comparison", () => {
       expect(trainingDatasetsApi.samples).toHaveBeenCalledWith(
         "project-1",
         versionId,
-        { limit: 20, offset: 0, content_sha256: CONTENT },
+        { limit: 20, cursor: null, content_sha256: CONTENT },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
       expect(trainingDatasetsApi.sampleMedia).toHaveBeenCalledWith(
@@ -209,28 +213,29 @@ describe("frozen content comparison", () => {
     expect(trainingDatasetsApi.sampleMedia).not.toHaveBeenCalled();
   });
 
-  it("selects duplicate members explicitly and paginates their actual total without changing the opposite member", async () => {
+  it("selects duplicate members explicitly and loads more via cursor without changing the opposite member", async () => {
     vi.mocked(trainingDatasetsApi.samples).mockImplementation(
       async (_projectId, versionId, filters) => {
         if (versionId === "target") return page(versionId, [member(versionId)]);
-        const offset = filters.offset ?? 0;
+        if (filters.cursor === "cur-2") {
+          return page(
+            versionId,
+            [member(versionId, "baseline-10"), member(versionId, "baseline-11")],
+            12,
+            { next_cursor: null, has_more: false },
+          );
+        }
         return page(
           versionId,
-          Array.from({ length: Math.min(filters.limit ?? 20, 12 - offset) }, (_, index) =>
-            member(versionId, `baseline-${index + offset}`),
-          ),
+          Array.from({ length: 10 }, (_, index) => member(versionId, `baseline-${index}`)),
           12,
-          offset,
+          { next_cursor: "cur-2", has_more: true },
         );
       },
     );
     mount();
     const baseline = screen.getByRole("region", { name: "基线版本" });
     expect(await within(baseline).findByText("共 12 个训练成员")).toBeVisible();
-    await userEvent.selectOptions(
-      within(baseline).getByRole("combobox", { name: "每页基线版本成员数" }),
-      "10",
-    );
     const user = userEvent.setup();
     await user.click(within(baseline).getByRole("combobox", { name: "基线版本冻结成员" }));
     await user.click(await screen.findByRole("option", { name: /样本 8 / }));
@@ -239,19 +244,20 @@ describe("frozen content comparison", () => {
         "project-1",
         "baseline",
         "baseline-7",
-        0,
+        null,
         expect.anything(),
         20,
       ),
     );
-    await user.click(within(baseline).getByRole("button", { name: "下一页成员" }));
-    expect(await within(baseline).findByText("11–12 / 12 个成员")).toBeVisible();
+    await user.click(within(baseline).getByRole("combobox", { name: "基线版本冻结成员" }));
+    await user.click(await screen.findByRole("button", { name: "加载更多成员" }));
+    await user.click(await screen.findByRole("option", { name: /样本 11 / }));
     await waitFor(() =>
       expect(trainingDatasetsApi.sample).toHaveBeenCalledWith(
         "project-1",
         "baseline",
         "baseline-10",
-        0,
+        null,
         expect.anything(),
         20,
       ),
@@ -289,7 +295,7 @@ describe("frozen content comparison", () => {
         "project-2",
         "next-target",
         "next-target-member",
-        0,
+        null,
         expect.anything(),
         20,
       ),
@@ -434,26 +440,5 @@ describe("frozen content comparison", () => {
     );
     expect(outerClose).not.toHaveBeenCalled();
     await waitFor(() => expect(opener).toHaveFocus());
-  });
-  it("changes one side's member page size without changing the opposite side", async () => {
-    const user = userEvent.setup();
-    mount();
-    const baseline = screen.getByRole("region", { name: "基线版本" });
-    await within(baseline).findByText("基线类别");
-    await user.selectOptions(
-      within(baseline).getByRole("combobox", { name: "每页基线版本成员数" }),
-      "50",
-    );
-    await waitFor(() =>
-      expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
-        "project-1",
-        "baseline",
-        { limit: 50, offset: 0, content_sha256: CONTENT },
-        expect.anything(),
-      ),
-    );
-    expect(
-      vi.mocked(trainingDatasetsApi.samples).mock.calls.filter((call) => call[1] === "target"),
-    ).toHaveLength(1);
   });
 });

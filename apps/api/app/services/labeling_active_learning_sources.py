@@ -10,6 +10,12 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.core.cursor import (
+    CursorSortField,
+    encode_cursor,
+    keyset_after,
+    slice_cursor_page,
+)
 from app.services.labeling_active_learning_source_contract import (
     CandidateBatchState,
     CandidateEditFence,
@@ -232,24 +238,50 @@ class SqlAlchemyLabelingActiveLearningSources(LabelingActiveLearningSources):
 
     async def list_candidates(self, request: CandidatePageRead) -> CandidatePoolPage:
         total = (
-            await execute_core_read(
-                self._db,
-                select(func.count()).select_from(
-                    self._candidate_query(request.project_id).subquery()
-                ),
+            (
+                await execute_core_read(
+                    self._db,
+                    select(func.count()).select_from(
+                        self._candidate_query(request.project_id).subquery()
+                    ),
+                )
+            ).scalar_one()
+            if request.include_total
+            else None
+        )
+        stmt = self._candidate_query(request.project_id)
+        if request.after_created_at is not None and request.after_id is not None:
+            stmt = stmt.where(
+                keyset_after(
+                    [(task_row.created_at, request.after_created_at, "asc", False)],
+                    task_row.id,
+                    request.after_id,
+                    tie_direction="asc",
+                )
             )
-        ).scalar_one()
         rows = (
             await execute_core_read(
                 self._db,
-                self._candidate_query(request.project_id)
-                .order_by(task_row.created_at, task_row.id)
-                .limit(request.limit)
-                .offset(request.offset),
+                stmt.order_by(task_row.created_at.asc(), task_row.id.asc()).limit(
+                    request.limit + 1
+                ),
             )
         ).all()
+        pool_order = (
+            CursorSortField("created_at", "asc"),
+            CursorSortField("id", "asc"),
+        )
+        page = slice_cursor_page(
+            rows,
+            request.limit,
+            lambda row: encode_cursor(
+                order=pool_order,
+                values={"created_at": row[0].created_at},
+                tie_id=row[0].id,
+            ),
+        )
         spatial_items, _ = await read_spatial_item_facts(
-            self._db, [item.id for _, item, _ in rows if item is not None]
+            self._db, [item.id for _, item, _ in page.items if item is not None]
         )
         items: list[CandidatePoolItem] = [
             {
@@ -265,12 +297,12 @@ class SqlAlchemyLabelingActiveLearningSources(LabelingActiveLearningSources):
                     else None
                 ),
             }
-            for task, item, _batch in rows
+            for task, item, _batch in page.items
         ]
         return {
             "total": total,
-            "limit": request.limit,
-            "offset": request.offset,
+            "next_cursor": page.next_cursor,
+            "has_more": page.has_more,
             "items": items,
         }
 

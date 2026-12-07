@@ -358,18 +358,18 @@ async def test_issue_status_filter_refreshes_stale_rows_before_pagination(
     engine = db_session.bind.sync_engine
     event.listen(engine, "before_cursor_execute", record_statement)
     try:
-        rows, total = await list_issues(
+        rows, total, has_more = await list_issues(
             db_session,
             project_id=project.id,
             status="open",
             limit=1,
-            offset=0,
         )
     finally:
         event.remove(engine, "before_cursor_execute", record_statement)
 
     assert [row.id for row in rows] == [valid_second.id]
     assert total == 1
+    assert has_more is False
     assert stale_first.status == "stale"
     assert not any(
         statement.startswith("update point_cloud_quality_issues")
@@ -881,28 +881,48 @@ async def test_issue_status_pages_use_refreshed_candidates_and_exact_filters(
     )
     await db_session.flush()
 
-    stale_rows, stale_total = await list_issues(
+    stale_first, stale_total, stale_has_more = await list_issues(
         db_session,
         project_id=project.id,
         status="stale",
         limit=1,
-        offset=1,
+    )
+    assert [row.id for row in stale_first] == [stale_blocker.id]
+    assert stale_total == 3 and stale_has_more is True
+    stale_rows, stale_total_p2, stale_has_more_p2 = await list_issues(
+        db_session,
+        project_id=project.id,
+        status="stale",
+        limit=1,
+        after_severity_rank=stale_first[-1].severity_rank,
+        after_created_at=stale_first[-1].created_at,
+        after_id=stale_first[-1].id,
     )
     assert [row.id for row in stale_rows] == [stale_warning.id]
-    assert stale_total == 3
+    assert stale_total_p2 == 3 and stale_has_more_p2 is True
     assert stale_blocker.status == "stale"
     assert stale_warning.status == "stale"
     assert already_stale.status == "stale"
 
-    open_rows, open_total = await list_issues(
+    open_first, open_total, open_has_more = await list_issues(
         db_session,
         project_id=project.id,
         status="open",
         limit=1,
-        offset=1,
+    )
+    assert [row.id for row in open_first] == [fresh_blocker.id]
+    assert open_total == 3 and open_has_more is True
+    open_rows, open_total_p2, open_has_more_p2 = await list_issues(
+        db_session,
+        project_id=project.id,
+        status="open",
+        limit=1,
+        after_severity_rank=open_first[-1].severity_rank,
+        after_created_at=open_first[-1].created_at,
+        after_id=open_first[-1].id,
     )
     assert [row.id for row in open_rows] == [fresh_warning.id]
-    assert open_total == 3
+    assert open_total_p2 == 3 and open_has_more_p2 is True
     assert [fresh_blocker.status, fresh_warning.status, fresh_info.status] == [
         "open",
         "open",

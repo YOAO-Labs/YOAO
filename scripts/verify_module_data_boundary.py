@@ -491,7 +491,7 @@ FUNCTION_BODY_ARTIFACTS = {
     "yoao_labeling_v1.raster_mask_retention_query(jsonb)": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._quality_exact_keys(jsonb,text[])": "0353_labeling_mask_quality.sql",
     "yoao_labeling_v1._raster_mask_reference_keys()": "0353_labeling_mask_quality.sql",
-    "yoao_labeling_v1.spatial_quality_command(jsonb)": "0354_labeling_spatial_quality.sql",
+    "yoao_labeling_v1.spatial_quality_command(jsonb)": "0540_learning_models_quality_cursor_pagination.sql",
     "yoao_labeling_v1.task_maintenance_command(jsonb)": "0383_labeling_task_delete_retention.sql",
     "yoao_labeling_v1.discussion_command(jsonb)": "0534_ism_phase3_boundary_contracts.sql",
     "yoao_labeling_v1.task_event_command(jsonb)": "0347_labeling_discussion.sql",
@@ -1488,6 +1488,22 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_assets_v1.migration_window_history_cursor(integer,timestamptz,uuid)",
         )
     },
+    **{
+        signature: "0540_learning_models_quality_cursor_pagination.sql"
+        for signature in (
+            "yoao_learning_v1.training_analysis_sample_page_cursor(uuid,text,integer,uuid,boolean,text,integer,text,text,text[])",
+            "yoao_learning_v1.selection_recipes_cursor(uuid,boolean,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_recipe_revisions_cursor(uuid,integer,integer)",
+            "yoao_learning_v1.selection_studies_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_model_candidates_cursor(uuid,text,text,text,text,timestamptz,timestamptz,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_project_model_releases_cursor(uuid,text,integer,integer)",
+            "yoao_learning_v1.selection_trigger_history_cursor(uuid,text,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_rounds_cursor(uuid,text,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_decisions_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.selection_feedback_cursor(uuid,integer,timestamptz,uuid)",
+            "yoao_learning_v1.list_project_evaluations_cursor(uuid,integer,timestamptz,uuid)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2178,6 +2194,7 @@ CURRENT_NAMESPACE_SQL = (
     "0537_tasks_dm_bugs_perf_cursor_pagination.sql",
     "0538_datasets_sources_replicas_quality_cursor_pagination.sql",
     "0539_storage_migration_reclamation_agents_cursor_pagination.sql",
+    "0540_learning_models_quality_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

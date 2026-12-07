@@ -267,7 +267,9 @@ class TrainingDatasetOut(TrainingDatasetSummary):
 
 class TrainingDatasetPage(_SDKModel):
     items: list[TrainingDatasetSummary]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingDatasetPreflight(_SDKModel):
@@ -313,7 +315,9 @@ class UnrecognizedTrainingDatasetVersion(_SDKModel):
 
 class UnrecognizedTrainingDatasetVersionPage(_SDKModel):
     items: list[UnrecognizedTrainingDatasetVersion]
-    total: int = Field(ge=0)
+    total: int | None = Field(default=None, ge=0)
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingDatasetInsightOverview(_SDKModel):
@@ -336,9 +340,9 @@ class TrainingDatasetClassStatistics(_SDKModel):
 
 class TrainingDatasetClassPage(_SDKModel):
     items: list[TrainingDatasetClassStatistics]
-    total: int
-    limit: int
-    offset: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     order_by: Literal["index", "instances", "images"] = "index"
     split: Literal["train", "val"] | None = None
 
@@ -366,17 +370,17 @@ class TrainingDatasetSample(_SDKModel):
 class TrainingDatasetSamplePage(_SDKModel):
     source_version_id: uuid.UUID
     items: list[TrainingDatasetSample]
-    total: int
-    limit: int
-    offset: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingDatasetSampleDetail(_SDKModel):
     sample: TrainingDatasetSample
     labels: list[dict[str, Any]]
-    total: int | None
-    limit: int
-    offset: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingDatasetInsightComparison(_SDKModel):
@@ -478,7 +482,9 @@ class TrainingProjectSummary(_SDKModel):
 
 
 class TrainingProjectPage(_SDKModel):
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[TrainingProjectSummary]
 
 
@@ -498,7 +504,9 @@ class TrainingQueueItem(_SDKModel):
 
 
 class TrainingQueuePage(_SDKModel):
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     counts: TrainingQueueCounts
     items: list[TrainingQueueItem]
 
@@ -566,7 +574,9 @@ class TrainingRunDetail(_SDKModel):
 
 
 class TrainingRunPage(_SDKModel):
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[TrainingRunOut]
 
 
@@ -602,7 +612,9 @@ class TrainingEvaluation(_SDKModel):
     compatibility_digest: str | None
     summary: dict[str, float | None]
     per_class_available: bool
-    per_class_total: int
+    per_class_total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     per_class: list[dict[str, Any]]
     provenance: dict[str, JsonValue]
 
@@ -700,7 +712,9 @@ class TrainingRecipeOut(_SDKModel):
 
 
 class TrainingRecipePage(_SDKModel):
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
     items: list[TrainingRecipeOut]
 
 

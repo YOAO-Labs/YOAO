@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Crosshair, MessageSquareText, RefreshCw, X } from "lucide-react";
@@ -12,13 +11,16 @@ import type {
   PointCloudQualitySeverity,
 } from "@/api/pointCloudQuality";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useCreateFeedback } from "@/hooks/useFeedbacks";
 import {
+  useInfinitePointCloudQualityIssues,
   usePatchPointCloudQualityIssue,
-  usePointCloudQualityIssues,
   usePointCloudQualityRun,
   useRunPointCloudQuality,
 } from "@/hooks/usePointCloudQuality";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { cn } from "@/lib/utils";
 
 import { PointCloudQualityGovernance } from "./PointCloudQualityGovernance";
@@ -95,7 +97,7 @@ export function PointCloudQualityPanel({
   const ownerChanged = runIdOwnerRef.current !== ownerKey;
   ownerKeyRef.current = ownerKey;
   const runQueryId = ownerChanged ? null : runId;
-  const issuesQuery = usePointCloudQualityIssues({
+  const issuesQuery = useInfinitePointCloudQualityIssues({
     projectId,
     ...(sceneId ? { sceneId } : { taskId }),
     ...(filter === "all" ? {} : { status: filter }),
@@ -111,7 +113,23 @@ export function PointCloudQualityPanel({
   const runQuery = usePointCloudQualityRun(projectId, runQueryId);
   const patchIssue = usePatchPointCloudQualityIssue(projectId);
   const createFeedback = useCreateFeedback({ project_id: projectId });
-  const issues = useMemo(() => issuesQuery.data?.items ?? [], [issuesQuery.data?.items]);
+  const issues = useMemo(
+    () => issuesQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [issuesQuery.data?.pages],
+  );
+  const issueTotal = issuesQuery.data?.pages[0]?.total ?? undefined;
+  const issuesScrollRef = useRef<HTMLDivElement | null>(null);
+  const issuesInfinite = useVirtualInfiniteList({
+    itemCount: issues.length,
+    estimateSize: 120,
+    hasNextPage: Boolean(issuesQuery.hasNextPage),
+    isFetchingNextPage: issuesQuery.isFetchingNextPage,
+    isFetchNextPageError: issuesQuery.isFetchNextPageError,
+    fetchNextPage: () => issuesQuery.fetchNextPage(),
+    resetKey: JSON.stringify([ownerKey, filter, severity, code]),
+    scrollElementRef: issuesScrollRef,
+    enabled: tab === "issues" && !issuesQuery.isLoading && !issuesQuery.isError,
+  });
   const counts = useMemo(
     () =>
       issues.reduce((out, issue) => ({ ...out, [issue.severity]: out[issue.severity] + 1 }), {
@@ -265,7 +283,7 @@ export function PointCloudQualityPanel({
           <span className="text-status-caution">已加载警告 {counts.warning}</span>
           <span>已加载提示 {counts.info}</span>
           <span className="ml-auto">
-            {issueScopeLabel} · 共 {issuesQuery.data?.total ?? 0}
+            {issueScopeLabel} · 共 {issueTotal ?? issues.length}
           </span>
         </div>
       )}
@@ -278,9 +296,9 @@ export function PointCloudQualityPanel({
           canGovern={canGovern}
         />
       ) : (
-        <ScrollArea className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="flex min-h-0 flex-1 flex-col p-2">
           {issuesQuery.isLoading && <p className="p-3 text-sm text-muted-foreground">正在加载…</p>}
-          {issuesQuery.isError && (
+          {issuesQuery.isError && issues.length === 0 && (
             <div className="p-3 text-sm text-status-danger">
               质量问题加载失败
               <Button size="xs" variant="ghost" onClick={() => void issuesQuery.refetch()}>
@@ -293,164 +311,188 @@ export function PointCloudQualityPanel({
               当前筛选下没有质量问题
             </div>
           )}
-          <div className="space-y-2">
-            {issues.map((issue) => (
-              <article
-                key={issue.id}
-                className="rounded-md border border-border bg-background p-2.5 text-sm"
-                data-testid={`point-cloud-quality-issue-${issue.code}`}
-              >
-                <div className="flex items-start gap-2">
-                  <span
-                    className={cn(
-                      "mt-0.5 rounded-sm px-1.5 py-0.5 text-xs font-medium",
-                      issue.severity === "blocker" && "bg-status-danger-soft text-status-danger",
-                      issue.severity === "warning" && "bg-status-caution-soft text-status-caution",
-                      issue.severity === "info" && "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {SEVERITY_LABEL[issue.severity]}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium text-foreground">
-                      {CODE_LABEL[issue.code] ?? issue.code}
-                    </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      F{issue.frame_start ?? "—"}
-                      {issue.frame_end != null && issue.frame_end !== issue.frame_start
-                        ? `–F${issue.frame_end}`
-                        : ""}
-                      <span className="mx-1">·</span>
-                      {metricSummary(issue)}
-                    </div>
-                    {issue.review_verdict && (
-                      <div className="mt-1 text-status-info-alt">
-                        人工判定：{VERDICT_LABEL[issue.review_verdict]}
+          {issues.length > 0 && (
+            <VirtualListViewport
+              items={issues}
+              getItemKey={(issue) => issue.id}
+              estimateSize={120}
+              ariaLabel="3D 质量问题列表"
+              className="min-h-0 flex-1"
+              listClassName="space-y-2"
+              scrollElementRef={issuesScrollRef}
+              sentinelRef={issuesInfinite.sentinelRef}
+              onVisibleRangeChange={issuesInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={issues.length}
+                  total={issueTotal}
+                  hasNextPage={Boolean(issuesQuery.hasNextPage)}
+                  isFetchingNextPage={issuesQuery.isFetchingNextPage}
+                  isFetchNextPageError={issuesQuery.isFetchNextPageError}
+                  onRetryNextPage={() => void issuesQuery.fetchNextPage()}
+                  onLoadMore={() => void issuesQuery.fetchNextPage()}
+                  loadMoreLabel="加载更多质量问题"
+                />
+              }
+            >
+              {(issue) => (
+                <article
+                  className="rounded-md border border-border bg-background p-2.5 text-sm"
+                  data-testid={`point-cloud-quality-issue-${issue.code}`}
+                >
+                  <div className="flex items-start gap-2">
+                    <span
+                      className={cn(
+                        "mt-0.5 rounded-sm px-1.5 py-0.5 text-xs font-medium",
+                        issue.severity === "blocker" && "bg-status-danger-soft text-status-danger",
+                        issue.severity === "warning" &&
+                          "bg-status-caution-soft text-status-caution",
+                        issue.severity === "info" && "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {SEVERITY_LABEL[issue.severity]}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-foreground">
+                        {CODE_LABEL[issue.code] ?? issue.code}
                       </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        F{issue.frame_start ?? "—"}
+                        {issue.frame_end != null && issue.frame_end !== issue.frame_start
+                          ? `–F${issue.frame_end}`
+                          : ""}
+                        <span className="mx-1">·</span>
+                        {metricSummary(issue)}
+                      </div>
+                      {issue.review_verdict && (
+                        <div className="mt-1 text-status-info-alt">
+                          人工判定：{VERDICT_LABEL[issue.review_verdict]}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <Button size="xs" variant="default" onClick={() => onLocate(issue)}>
+                      <Crosshair className="size-3" />
+                      定位
+                    </Button>
+                    {issue.status === "open" && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={patchIssue.isPending}
+                          onClick={() =>
+                            patchIssue.mutate({
+                              issueId: issue.id,
+                              status: "resolved",
+                              reviewVerdict: "confirmed",
+                            })
+                          }
+                        >
+                          <Check className="size-3" />
+                          确认问题
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            setDispositionId(issue.id);
+                            setVerdict("false_positive");
+                            setReason("");
+                          }}
+                        >
+                          其他判定
+                        </Button>
+                      </>
+                    )}
+                    {issue.status === "resolved" || issue.status === "wont_fix" ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => patchIssue.mutate({ issueId: issue.id, status: "open" })}
+                      >
+                        重新打开
+                      </Button>
+                    ) : null}
+                    {issue.task_id && (
+                      <Button size="xs" variant="ghost" onClick={() => setCommentIssueId(issue.id)}>
+                        <MessageSquareText className="size-3" />
+                        讨论
+                      </Button>
                     )}
                   </div>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Button size="xs" variant="default" onClick={() => onLocate(issue)}>
-                    <Crosshair className="size-3" />
-                    定位
-                  </Button>
-                  {issue.status === "open" && (
-                    <>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={patchIssue.isPending}
-                        onClick={() =>
-                          patchIssue.mutate({
-                            issueId: issue.id,
-                            status: "resolved",
-                            reviewVerdict: "confirmed",
-                          })
+                  {dispositionId === issue.id && (
+                    <div className="mt-2 space-y-1.5">
+                      <select
+                        aria-label="人工判定"
+                        value={verdict}
+                        onChange={(event) =>
+                          setVerdict(
+                            event.target.value as Exclude<
+                              PointCloudQualityReviewVerdict,
+                              "confirmed"
+                            >,
+                          )
                         }
+                        className="h-8 w-full rounded-sm border border-border bg-card px-2 text-foreground"
                       >
-                        <Check className="size-3" />
-                        确认问题
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          setDispositionId(issue.id);
-                          setVerdict("false_positive");
-                          setReason("");
-                        }}
-                      >
-                        其他判定
-                      </Button>
-                    </>
+                        <option value="false_positive">误报</option>
+                        <option value="accepted_exception">接受例外</option>
+                        <option value="uncertain">不确定</option>
+                      </select>
+                      <div className="flex gap-1.5">
+                        <input
+                          value={reason}
+                          onChange={(event) => setReason(event.target.value)}
+                          placeholder="填写判定依据"
+                          className="min-w-0 flex-1 rounded-sm border border-border bg-card px-2 py-1 text-foreground"
+                        />
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          disabled={!reason.trim() || patchIssue.isPending}
+                          onClick={() =>
+                            patchIssue.mutate(
+                              {
+                                issueId: issue.id,
+                                status: "wont_fix",
+                                reason: reason.trim(),
+                                reviewVerdict: verdict,
+                                reviewNote: reason.trim(),
+                              },
+                              { onSuccess: () => setDispositionId(null) },
+                            )
+                          }
+                        >
+                          确认
+                        </Button>
+                      </div>
+                    </div>
                   )}
-                  {issue.status === "resolved" || issue.status === "wont_fix" ? (
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => patchIssue.mutate({ issueId: issue.id, status: "open" })}
-                    >
-                      重新打开
-                    </Button>
-                  ) : null}
-                  {issue.task_id && (
-                    <Button size="xs" variant="ghost" onClick={() => setCommentIssueId(issue.id)}>
-                      <MessageSquareText className="size-3" />
-                      讨论
-                    </Button>
-                  )}
-                </div>
-                {dispositionId === issue.id && (
-                  <div className="mt-2 space-y-1.5">
-                    <select
-                      aria-label="人工判定"
-                      value={verdict}
-                      onChange={(event) =>
-                        setVerdict(
-                          event.target.value as Exclude<
-                            PointCloudQualityReviewVerdict,
-                            "confirmed"
-                          >,
-                        )
-                      }
-                      className="h-8 w-full rounded-sm border border-border bg-card px-2 text-foreground"
-                    >
-                      <option value="false_positive">误报</option>
-                      <option value="accepted_exception">接受例外</option>
-                      <option value="uncertain">不确定</option>
-                    </select>
-                    <div className="flex gap-1.5">
+                  {commentIssueId === issue.id && (
+                    <div className="mt-2 flex gap-1.5">
                       <input
-                        value={reason}
-                        onChange={(event) => setReason(event.target.value)}
-                        placeholder="填写判定依据"
+                        value={comment}
+                        onChange={(event) => setComment(event.target.value)}
+                        placeholder="记录判断或 @ 协作者"
                         className="min-w-0 flex-1 rounded-sm border border-border bg-card px-2 py-1 text-foreground"
                       />
                       <Button
                         size="xs"
                         variant="primary"
-                        disabled={!reason.trim() || patchIssue.isPending}
-                        onClick={() =>
-                          patchIssue.mutate(
-                            {
-                              issueId: issue.id,
-                              status: "wont_fix",
-                              reason: reason.trim(),
-                              reviewVerdict: verdict,
-                              reviewNote: reason.trim(),
-                            },
-                            { onSuccess: () => setDispositionId(null) },
-                          )
-                        }
+                        disabled={!comment.trim() || createFeedback.isPending}
+                        onClick={() => submitFeedback(issue)}
                       >
-                        确认
+                        发送
                       </Button>
                     </div>
-                  </div>
-                )}
-                {commentIssueId === issue.id && (
-                  <div className="mt-2 flex gap-1.5">
-                    <input
-                      value={comment}
-                      onChange={(event) => setComment(event.target.value)}
-                      placeholder="记录判断或 @ 协作者"
-                      className="min-w-0 flex-1 rounded-sm border border-border bg-card px-2 py-1 text-foreground"
-                    />
-                    <Button
-                      size="xs"
-                      variant="primary"
-                      disabled={!comment.trim() || createFeedback.isPending}
-                      onClick={() => submitFeedback(issue)}
-                    >
-                      发送
-                    </Button>
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </ScrollArea>
+                  )}
+                </article>
+              )}
+            </VirtualListViewport>
+          )}
+        </div>
       )}
     </aside>
   );

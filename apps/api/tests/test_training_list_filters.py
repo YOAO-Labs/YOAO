@@ -179,6 +179,20 @@ async def test_run_filters_precede_count_and_stable_pagination(
 
     await seed_enabled_trainer_plugin(db_session, framework_id="ultralytics")
     await db_session.flush()
+    first_run = await httpx_client.get(
+        f"/api/v1/projects/{project.id}/training-runs",
+        headers={"Authorization": f"Bearer {token}"},
+        params={
+            "q": " YOLO11N ",
+            "status": "succeeded",
+            "task": "detect",
+            "framework": "ultralytics",
+            "created_from": "2026-10-18",
+            "created_to": "2026-10-19",
+            "limit": 1,
+        },
+    )
+    assert first_run.status_code == 200 and first_run.json()["has_more"] is True
     response = await httpx_client.get(
         f"/api/v1/projects/{project.id}/training-runs",
         headers={"Authorization": f"Bearer {token}"},
@@ -190,7 +204,8 @@ async def test_run_filters_precede_count_and_stable_pagination(
             "created_from": "2026-10-18",
             "created_to": "2026-10-19",
             "limit": 2,
-            "offset": 1,
+            "cursor": first_run.json()["next_cursor"],
+            "include_total": True,
         },
     )
     assert response.status_code == 200, response.text
@@ -226,6 +241,19 @@ async def test_dataset_literal_search_dates_and_filtered_pagination(
     foreign = await create_project(db_session, owner_id=owner.id)
     await version(db_session, foreign, name=name)
     await db_session.flush()
+    first_ds = await httpx_client.get(
+        f"/api/v1/projects/{project.id}/training-datasets",
+        headers={"Authorization": f"Bearer {token}"},
+        params={
+            "q": " COCO_8%\\ ",
+            "status": "ready",
+            "task": "detect",
+            "created_from": "2026-10-18",
+            "created_to": "2026-10-19",
+            "limit": 1,
+        },
+    )
+    assert first_ds.status_code == 200 and first_ds.json()["has_more"] is True
     response = await httpx_client.get(
         f"/api/v1/projects/{project.id}/training-datasets",
         headers={"Authorization": f"Bearer {token}"},
@@ -236,7 +264,8 @@ async def test_dataset_literal_search_dates_and_filtered_pagination(
             "created_from": "2026-10-18",
             "created_to": "2026-10-19",
             "limit": 2,
-            "offset": 1,
+            "cursor": first_ds.json()["next_cursor"],
+            "include_total": True,
         },
     )
     assert response.status_code == 200, response.text
@@ -354,10 +383,21 @@ async def test_model_filters_precede_count_pagination_and_archive_selection(
         "created_from": "2026-10-18",
         "created_to": "2026-10-19",
         "limit": 2,
-        "offset": 1,
     }
     headers = {"Authorization": f"Bearer {token}"}
-    response = await httpx_client.get(base, headers=headers, params=params)
+    first_model = await httpx_client.get(
+        base, headers=headers, params={**params, "limit": 1}
+    )
+    assert first_model.status_code == 200 and first_model.json()["has_more"] is True
+    response = await httpx_client.get(
+        base,
+        headers=headers,
+        params={
+            **params,
+            "cursor": first_model.json()["next_cursor"],
+            "include_total": True,
+        },
+    )
     assert response.status_code == 200, response.text
     assert response.json()["total"] == 4
     ordered = sorted(
@@ -368,7 +408,7 @@ async def test_model_filters_precede_count_pagination_and_archive_selection(
     ]
     for archive, total in (("include", 5), ("only", 1)):
         response = await httpx_client.get(
-            base, headers=headers, params={**params, "archive": archive, "offset": 0}
+            base, headers=headers, params={**params, "archive": archive}
         )
         assert response.status_code == 200, response.text
         assert response.json()["total"] == total

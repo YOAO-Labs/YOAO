@@ -51,7 +51,7 @@ def _run(project_id, *, run_id=None, attempt_id=None, status="running"):
     }
 
 
-def _queue_page(runs, total):
+def _queue_page(runs, total, *, next_cursor=None, has_more=False):
     return SimpleNamespace(
         items=[
             SimpleNamespace(
@@ -62,6 +62,8 @@ def _queue_page(runs, total):
             for run in runs
         ],
         total=total,
+        next_cursor=next_cursor,
+        has_more=has_more,
     )
 
 
@@ -184,7 +186,7 @@ async def test_training_tab_is_lazy_and_renders_at_terminal_sizes(size):
                 "project_id": None,
                 "framework": None,
                 "limit": 20,
-                "offset": 0,
+                "cursor": None,
             }
         ]
         assert training.calls[0]["state"] in {"all", "active", "finished", "failed"}
@@ -201,8 +203,9 @@ async def test_training_project_state_filters_and_pagination():
     runs = [_run(project.id) for _ in range(25)]
     training = _Training(
         [
-            _queue_page(runs[:20], 25),
-            _queue_page(runs[20:], 25),
+            _queue_page(runs[:20], 25, next_cursor="cursor-page-2", has_more=True),
+            _queue_page(runs[:20], 25, next_cursor="cursor-page-2", has_more=True),
+            _queue_page(runs[20:], 25, next_cursor=None, has_more=False),
         ]
     )
     client = _StubClient(
@@ -223,7 +226,7 @@ async def test_training_project_state_filters_and_pagination():
             "project_id": str(project.id),
             "framework": None,
             "limit": 20,
-            "offset": 0,
+            "cursor": None,
         }
         assert {call["state"] for call in training.calls} <= {
             "all",
@@ -233,7 +236,7 @@ async def test_training_project_state_filters_and_pagination():
         }
         await pilot.click("#training-next")
         await _settle(app, pilot)
-        assert training.calls[-1]["offset"] == 20
+        assert training.calls[-1]["cursor"] == "cursor-page-2"
         assert training.calls[-1]["limit"] == 20
 
 

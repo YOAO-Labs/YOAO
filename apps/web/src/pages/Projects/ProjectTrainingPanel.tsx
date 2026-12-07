@@ -1,6 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { trainingRunsApi, type TrainingRunOut } from "@/api/trainingRuns";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, FlaskConical, GitCompareArrows, Trash2 } from "lucide-react";
@@ -51,7 +51,8 @@ export function ProjectTrainingPanel({
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const list = useTrainingListFilters("run");
-  const filters = { ...list.filters, q: useDebouncedValue(list.filters.q) };
+  const debouncedQ = useDebouncedValue(list.filters.q);
+  const filters = useMemo(() => ({ ...list.filters, q: debouncedQ }), [list.filters, debouncedQ]);
   const session = useTrainingViewOwner(projectId, scope);
   const revision = useRef(0);
   const attemptId = params.get("attempt") ?? initialAttemptId;
@@ -73,23 +74,29 @@ export function ProjectTrainingPanel({
     enabled: visible,
     refetchInterval: visible ? 5000 : false,
   });
-  const runs = useQuery({
-    queryKey: ["training-runs", projectId, scope, list.page, list.pageSize, filters],
-    queryFn: async ({ signal }) => {
+  const runs = useInfiniteQuery({
+    queryKey: ["training-runs", projectId, scope, filters],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       session.assert(signal);
-      const data = await trainingRunsApi.list(
-        projectId,
-        list.page * list.pageSize,
-        { signal },
-        filters,
-        list.pageSize,
-      );
+      const data = await trainingRunsApi.list(projectId, pageParam, { signal }, filters, 20);
       session.assert(signal);
       return data;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: visible && mode === "list",
     refetchInterval: visible && mode === "list" ? 3000 : false,
   });
+  const runItems = useMemo(
+    () => runs.data?.pages.flatMap((page) => page.items) ?? [],
+    [runs.data?.pages],
+  );
+  const runTotal = runs.data?.pages[0]?.total ?? undefined;
+  const runResetKey = useMemo(
+    () => JSON.stringify([projectId, scope, filters]),
+    [projectId, scope, filters],
+  );
   const detail = useQuery({
     queryKey: ["training-run", projectId, scope, detailId],
     queryFn: async ({ signal }) => {
@@ -358,13 +365,15 @@ export function ProjectTrainingPanel({
             statuses={labels}
           />
           <TrainingRunTable
-            data={runs.data}
+            items={runItems}
+            total={runTotal}
             loading={runs.isLoading}
-            failed={runs.isError}
-            page={list.page}
-            onPage={list.setPage}
-            pageSize={list.pageSize}
-            onPageSize={list.setPageSize}
+            failed={runs.isError && runItems.length === 0}
+            hasNextPage={Boolean(runs.hasNextPage)}
+            isFetchingNextPage={runs.isFetchingNextPage}
+            isFetchNextPageError={runs.isFetchNextPageError}
+            onFetchNextPage={() => void runs.fetchNextPage()}
+            resetKey={runResetKey}
             selectedId={detailId}
             href={(id) => trainingRecordPath(projectId, "experiments", id, params)}
           />
@@ -427,7 +436,7 @@ export function ProjectTrainingPanel({
               <h3 className="text-sm font-semibold">
                 {runs.error || detail.error
                   ? "暂时无法读取实验"
-                  : runs.data?.items.length
+                  : runItems.length
                     ? "选择一个训练实验"
                     : "创建你的第一个训练实验"}
               </h3>
@@ -436,7 +445,7 @@ export function ProjectTrainingPanel({
                   ? "请重试读取记录，再查看实验指标与产物。"
                   : "使用就绪数据创建实验，在这里跟进训练指标、执行资源与产物。"}
               </p>
-              {!runs.error && !detail.error && !runs.data?.items.length && (
+              {!runs.error && !detail.error && !runItems.length && (
                 <Button
                   size="sm"
                   className="mt-5"

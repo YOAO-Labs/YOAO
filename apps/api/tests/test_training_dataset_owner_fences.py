@@ -312,8 +312,11 @@ async def test_api_login_publishes_and_replays_immutable_training_package(
                 with read(Bucket=bucket, Key=published.package_key)["Body"] as stream:
                     assert stream.read() == package
                 insights = f"{path}/{version_id}/insights"
+                first = await client.get(f"{insights}/samples?limit=1", headers=headers)
+                assert first.status_code == 200 and first.json()["has_more"] is True
                 page = await client.get(
-                    f"{insights}/samples?limit=1&offset=1", headers=headers
+                    f"{insights}/samples?limit=1&cursor={first.json()['next_cursor']}&include_total=true",
+                    headers=headers,
                 )
                 assert page.status_code == 200, page.text
                 ordered = sorted(

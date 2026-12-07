@@ -158,9 +158,17 @@ async def test_source_filters_page_all_frozen_members_and_reject_foreign_baselin
     )
     assert response.status_code == 200, response.text
     assert response.json()["counts"]["source_relation_changed"] == 1
+    filtered_first = await httpx_client.get(
+        path
+        + f"/samples?baseline_id={before.id}&change=source_relation_changed&limit=1",
+        headers=headers,
+    )
+    assert (
+        filtered_first.status_code == 200 and filtered_first.json()["has_more"] is True
+    )
     filtered = await httpx_client.get(
         path
-        + f"/samples?baseline_id={before.id}&change=source_relation_changed&limit=1&offset=1",
+        + f"/samples?baseline_id={before.id}&change=source_relation_changed&limit=1&cursor={filtered_first.json()['next_cursor']}&include_total=true",
         headers=headers,
     )
     assert filtered.status_code == 200, filtered.text

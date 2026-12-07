@@ -6,6 +6,17 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_created_uuid_cursor,
+    decode_cursor_raw,
+    encode_created_cursor,
+    encode_cursor,
+    parse_cursor_int,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.services.project_write_guard import lock_project_manager
 from app.services.training_claims import project_lock
 from app.db.models.project import Project
@@ -65,12 +76,30 @@ async def register_model(
     return result
 
 
+_RELEASE_ORDER = (CursorSortField("generation", "desc"),)
+
+
+def _decode_release_cursor(cursor: str) -> int:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_RELEASE_ORDER)
+        generation = parse_cursor_int(decoded.values.get("generation"))
+        tie = parse_cursor_int(decoded.tie_id)
+        if generation < 1 or tie != generation:
+            raise InvalidCursorError("invalid release generation")
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return generation
+
+
 @router.get("/trained-models")
 async def list_models(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     archive: ArchiveFilter = "exclude",
     q: str = Query("", max_length=120),
     framework: FrameworkId | None = None,
@@ -82,10 +111,13 @@ async def list_models(
         None, description="创建日期上界，UTC 日期（含整天）"
     ),
 ) -> dict:
+    after_created_at, after_id = (
+        decode_created_uuid_cursor(cursor) if cursor is not None else (None, None)
+    )
     if framework is not None:
         await adapters.ensure_known_framework(db, framework)
     start, end = created_date_bounds(created_from, created_to)
-    total, items = await data.list_models(
+    total, rows = await data.list_models(
         db,
         project.id,
         archive=archive,
@@ -95,17 +127,26 @@ async def list_models(
         start=start,
         end=end,
         limit=limit,
-        offset=offset,
+        after_created_at=after_created_at,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
     )
-    metadata = await lineage.model_metadata(db, project.id, [i.id for i in items])
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda item: encode_created_cursor(item.created_at, item.id),
+    )
+    metadata = await lineage.model_metadata(db, project.id, [i.id for i in page.items])
     return {
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
             {
                 **TrainedModelOut.model_validate(i).model_dump(mode="json"),
                 **metadata[i.id],
             }
-            for i in items
+            for i in page.items
         ],
     }
 
@@ -299,16 +340,34 @@ async def list_releases(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     task: Literal["detect", "segment"] = "detect",
 ) -> dict:
+    after_generation = _decode_release_cursor(cursor) if cursor is not None else None
     selection = await data.get_selection(db, project.id, task)
     current = (
         await data.get_release(db, project.id, selection.release_id)
         if selection and selection.release_id
         else None
     )
-    total, items = await data.list_releases(db, project.id, task, limit, offset)
+    total, rows = await data.list_releases(
+        db,
+        project.id,
+        task,
+        limit,
+        after_generation=after_generation,
+        include_total=should_include_total(cursor, include_total),
+    )
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda rel: encode_cursor(
+            order=_RELEASE_ORDER,
+            values={"generation": rel.generation},
+            tie_id=rel.generation,
+        ),
+    )
     return {
         "task": task,
         "current": ModelReleaseOut.model_validate(current).model_dump(mode="json")
@@ -319,8 +378,11 @@ async def list_releases(
         if selection and selection.release_id
         else None,
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
-            ModelReleaseOut.model_validate(i).model_dump(mode="json") for i in items
+            ModelReleaseOut.model_validate(i).model_dump(mode="json")
+            for i in page.items
         ],
     }
 

@@ -240,14 +240,14 @@ def test_training_discovery_and_run_operations(client, monkeypatch, tmp_path):
     calls, downloads = _install_http(client, monkeypatch, routes)
     training, runs = Training(client._http), TrainingRuns(client._http)
     assert training.catalog().enabled
-    assert training.projects(search="vision", limit=4, offset=2).total == 0
+    assert training.projects(search="vision", limit=4, cursor="c-proj").total == 0
     assert (
         training.runs(
             state="failed",
             project_id=project_id,
             framework="libreyolo",
             limit=5,
-            offset=1,
+            cursor="c-q",
         ).total
         == 0
     )
@@ -264,7 +264,7 @@ def test_training_discovery_and_run_operations(client, monkeypatch, tmp_path):
     )
     assert runs.preflight(project_id, body).config_digest == "a" * 64
     assert runs.create(project_id, body).status == "succeeded"
-    assert runs.list(project_id, limit=10, offset=3).total == 1
+    assert runs.list(project_id, limit=10, cursor="c-runs").total == 1
     detail = runs.get(project_id, run_id)
     assert detail.run.current_attempt_id is None
     assert detail.registration_eligibility.reason == "not_qualified"
@@ -275,9 +275,9 @@ def test_training_discovery_and_run_operations(client, monkeypatch, tmp_path):
         == 1
     )
     assert (
-        runs.evaluation(project_id, run_id, attempt_id, offset=2, limit=7).summary[
-            "map50"
-        ]
+        runs.evaluation(
+            project_id, run_id, attempt_id, cursor="c-eval", limit=7
+        ).summary["map50"]
         == 0.7
     )
     assert (
@@ -304,7 +304,7 @@ def test_training_discovery_and_run_operations(client, monkeypatch, tmp_path):
         "project_id": project_id,
         "framework": "libreyolo",
         "limit": 5,
-        "offset": 1,
+        "cursor": "c-q",
     }
     assert calls[5][2]["params"]["dataset_id"] == dataset_id
     assert calls[13][2]["params"] == {"before": 9, "limit": 8}
@@ -359,7 +359,8 @@ def test_recipe_reuse_resolution_and_revision_operations(client, monkeypatch):
     calls, _downloads = _install_http(client, monkeypatch, routes)
     recipes = TrainingRecipes(client._http)
     assert (
-        recipes.list(project_id, limit=11, offset=2, include_archived=True).total == 1
+        recipes.list(project_id, limit=11, cursor="c-rec", include_archived=True).total
+        == 1
     )
     write = TrainingRecipeWrite(
         name="recipe",
@@ -372,7 +373,7 @@ def test_recipe_reuse_resolution_and_revision_operations(client, monkeypatch):
     )
     assert recipes.create(project_id, write).head_revision == 1
     assert str(recipes.get(project_id, recipe_id).id) == recipe_id
-    assert recipes.revisions(project_id, recipe_id, limit=8, offset=4).total == 1
+    assert recipes.revisions(project_id, recipe_id, limit=8, cursor="c-rev").total == 1
     assert recipes.create_revision(project_id, recipe_id, write).head_revision == 1
     resolved = recipes.resolve(project_id, write.configuration)
     assert resolved.configuration == {"epochs": 10}

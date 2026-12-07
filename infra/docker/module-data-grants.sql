@@ -5410,6 +5410,17 @@ ALTER FUNCTION yoao_learning_v1.selection_accepted_decisions(uuid) OWNER TO :"le
 ALTER FUNCTION yoao_learning_v1.selection_record_decision(uuid, uuid, uuid, uuid, text, text, uuid, integer[], jsonb, text) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.selection_feedback_request(uuid, uuid) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.selection_feedback(uuid, integer, integer) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.training_analysis_sample_page_cursor(uuid, text, integer, uuid, boolean, text, integer, text, text, text[]) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_recipes_cursor(uuid, boolean, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_recipe_revisions_cursor(uuid, integer, integer) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_studies_cursor(uuid, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_model_candidates_cursor(uuid, text, text, text, text, timestamptz, timestamptz, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_project_model_releases_cursor(uuid, text, integer, integer) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_trigger_history_cursor(uuid, text, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_rounds_cursor(uuid, text, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_decisions_cursor(uuid, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.selection_feedback_cursor(uuid, integer, timestamptz, uuid) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_project_evaluations_cursor(uuid, integer, timestamptz, uuid) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.selection_receipt_count(uuid, boolean) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.selection_record_feedback(uuid, uuid, uuid, text, jsonb, text) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.selection_retain_history(uuid, jsonb) OWNER TO :"learning_owner";

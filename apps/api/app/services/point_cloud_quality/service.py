@@ -860,14 +860,17 @@ async def list_issues(
     frame: int | None = None,
     allowed_task_ids: set[uuid.UUID] | None = None,
     limit: int = 100,
-    offset: int = 0,
-) -> tuple[list[PointCloudQualityIssue], int]:
-    values = {
+    after_severity_rank: int | None = None,
+    after_created_at: datetime | None = None,
+    after_id: uuid.UUID | None = None,
+    include_total: bool = True,
+) -> tuple[list[PointCloudQualityIssue], int | None, bool]:
+    values: dict[str, object] = {
         "project_id": project_id,
         "limit": limit,
-        "offset": offset,
         "review_status": status,
         "refresh_candidates": True,
+        "include_total": False,
         "severity_filter": severity,
         "code_filter": code,
         "scene_filter": scene_id,
@@ -876,6 +879,14 @@ async def list_issues(
         "track_filter": scene_track_id,
         "frame_filter": frame,
     }
+    if (
+        after_severity_rank is not None
+        and after_created_at is not None
+        and after_id is not None
+    ):
+        values["after_severity_rank"] = after_severity_rank
+        values["after_created_at"] = after_created_at.isoformat()
+        values["after_id"] = after_id
     if allowed_task_ids is not None:
         values["allowed_task_ids"] = sorted(allowed_task_ids, key=str)
     data = await spatial_quality_data(db, "list_point_issues", **values)
@@ -883,9 +894,13 @@ async def list_issues(
     await refresh_issue_staleness_bulk(db, rows)
     await db.flush()
     values["refresh_candidates"] = False
+    values["include_total"] = include_total
     data = await spatial_quality_data(db, "list_point_issues", **values)
-    return quality_rows(PointCloudQualityIssue, data.get("rows")), int(
-        data.get("total", 0)
+    total = data.get("total")
+    return (
+        quality_rows(PointCloudQualityIssue, data.get("rows")),
+        int(total) if total is not None else None,
+        bool(data.get("has_more", False)),
     )
 
 

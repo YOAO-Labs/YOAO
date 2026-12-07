@@ -198,7 +198,7 @@ async def source_pin(db, project_id, version_id):
         except (BotoCoreError, ClientError, OSError) as exc:
             raise ValueError("分割初始化的真实来源评估对象不可用") from exc
         checked = parse_evaluation(
-            report, run, attempt, metrics[0], weights[0], 0, len(version.classes)
+            report, run, attempt, metrics[0], weights[0], len(version.classes)
         )
         registered = normalized_registration_evaluation(report, checked)
         if checked["identity_status"] != "verified" or any(

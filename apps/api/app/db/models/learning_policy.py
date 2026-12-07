@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
     text,
 )
@@ -92,6 +93,12 @@ class LearningTrigger(Base):
             name="uq_learning_candidate",
         ),
         Index("ix_learning_trigger_project_created", "project_id", "created_at"),
+        Index(
+            "ix_learning_triggers_policy_created_id_desc",
+            "policy_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         Index(
             "uq_learning_active_project",
             "project_id",

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -19,6 +20,21 @@ from app.db.base import Base
 
 class TrainingRecipe(Base):
     __tablename__ = "training_recipes"
+    __table_args__ = (
+        Index(
+            "ix_training_recipes_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_training_recipes_project_archived_created_id_desc",
+            "project_id",
+            "archived",
+            desc("created_at"),
+            desc("id"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )

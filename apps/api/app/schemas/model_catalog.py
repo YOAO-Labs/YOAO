@@ -79,9 +79,9 @@ class CatalogCurrentRelease(BaseModel):
 
 class ModelCatalogResponse(BaseModel):
     items: list[CatalogEntry]
-    total: int
-    page: int
-    page_size: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     projects: list[CatalogProject] = Field(default_factory=list)
     current_release: CatalogCurrentRelease | None = None
     current_releases: dict[str, CatalogCurrentRelease] = Field(default_factory=dict)

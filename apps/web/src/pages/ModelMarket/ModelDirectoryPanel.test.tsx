@@ -36,8 +36,18 @@ function entry(id: string, size = "n", overrides: Partial<CatalogEntry> = {}): C
     ...overrides,
   };
 }
-function response(items: CatalogEntry[], total = items.length): ModelCatalogResponse {
-  return { items, total, page: 1, page_size: 200, projects: [{ id: "project", name: "测试项目" }] };
+function response(
+  items: CatalogEntry[],
+  total = items.length,
+  cursor?: { next_cursor?: string | null; has_more?: boolean },
+): ModelCatalogResponse {
+  return {
+    items,
+    total,
+    next_cursor: cursor?.next_cursor ?? null,
+    has_more: cursor?.has_more ?? false,
+    projects: [{ id: "project", name: "测试项目" }],
+  };
 }
 const clients: QueryClient[] = [];
 function renderPanel(url = "/model-market?model_project=project") {
@@ -126,19 +136,31 @@ describe("模型目录分组与详情", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("先合并跨 API 分页的完整型号，再按组分页", async () => {
-    const first = Array.from({ length: 200 }, (_, i) => entry(`variant-${i}`, String(i)));
+  it("首屏仅发起单次游标请求，并可通过游标加载更多规格合并到同组", async () => {
+    const user = userEvent.setup();
+    const first = Array.from({ length: 50 }, (_, i) => entry(`variant-${i}`, String(i)));
     vi.mocked(modelCatalogApi.list).mockImplementation(async (filters = {}) => {
-      if (filters.page_size === 1) return response(first.slice(0, 1), 201);
-      return response(filters.page === 2 ? [entry("last-variant", "last")] : first, 201);
+      if (filters.cursor === "cur-2") {
+        return response([entry("last-variant", "last")], 51, {
+          next_cursor: null,
+          has_more: false,
+        });
+      }
+      return response(first, 51, { next_cursor: "cur-2", has_more: true });
     });
-    renderPanel();
+    renderPanel("/model-market");
     await screen.findByText("1 组模型");
-    expect(within(screen.getByRole("table")).getByText("last")).toBeInTheDocument();
-    expect(screen.getByText(/201 个规格/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+    expect(modelCatalogApi.list).toHaveBeenCalledTimes(1);
     expect(modelCatalogApi.list).toHaveBeenCalledWith(
-      expect.objectContaining({ page: 2, page_size: 200 }),
+      expect.objectContaining({ limit: 50 }),
+      undefined,
+      expect.any(AbortSignal),
+    );
+    await user.click(screen.getByRole("button", { name: "加载更多模型" }));
+    expect(await within(screen.getByRole("table")).findByText("last")).toBeInTheDocument();
+    expect(screen.getByText(/51 个规格/)).toBeInTheDocument();
+    expect(modelCatalogApi.list).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: "cur-2", limit: 50 }),
       undefined,
       expect.any(AbortSignal),
     );
@@ -225,8 +247,7 @@ describe("模型目录分组与详情", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("模型目录读取失败");
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
-  it("按模型组切换页容量并回到首页，保留同组规格", async () => {
-    const user = userEvent.setup();
+  it("展示虚拟列表并合并同组规格，不渲染旧分页控件", async () => {
     const entries = Array.from({ length: 21 }, (_, index) =>
       entry(`model-${index}`, "n", {
         name: `模型 ${index}`,
@@ -241,12 +262,8 @@ describe("模型目录分组与详情", () => {
     );
     renderPanel();
     await screen.findByText("21 组模型");
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(21);
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
-    await user.selectOptions(screen.getByRole("combobox", { name: "每页模型目录数" }), "10");
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(11);
+    expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "每页模型目录数" })).not.toBeInTheDocument();
     expect(
       within(screen.getByRole("list", { name: "模型 0 series-0 型号规格" })).getByText("s"),
     ).toBeInTheDocument();

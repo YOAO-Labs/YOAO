@@ -82,12 +82,14 @@ beforeEach(() => {
   vi.mocked(trainingDatasetsApi.classes).mockResolvedValue({
     items: [insightClass],
     total: 1,
-    limit: 20,
-    offset: 0,
+    next_cursor: null,
+    has_more: false,
   });
   vi.mocked(trainingDatasetsApi.list).mockResolvedValue({
     items: [{ ...insightVersion, id: "dataset-old", name: "上一轮" }],
     total: 21,
+    next_cursor: "ds-cur-2",
+    has_more: true,
   });
   vi.mocked(trainingDatasetsApi.getSummary).mockResolvedValue({
     ...insightVersion,
@@ -99,8 +101,8 @@ beforeEach(() => {
     source_version_id: insightVersion.id,
     items: [insightSample],
     total: 26,
-    offset: 0,
-    limit: 20,
+    next_cursor: "sample-cur-2",
+    has_more: true,
   });
 });
 afterEach(() => {
@@ -128,7 +130,7 @@ describe("frozen training data insights", () => {
         expect.objectContaining({
           change: "source_relation_changed",
           baseline_id: "dataset-old",
-          offset: 0,
+          limit: 25,
         }),
         expect.anything(),
       ),
@@ -157,7 +159,7 @@ describe("frozen training data insights", () => {
     expect(query.get("dataset")).toBe("dataset-new");
     expect(query.get("data_baseline")).toBeNull();
     expect(query.get("data_class")).toBeNull();
-    expect(query.get("data_page")).toBe("0");
+    expect(query.get("data_page")).toBeNull();
     expect(query.get("data_change")).toBe("all");
   });
   it("retires paired preview state when a view changes so browser history cannot revive it", async () => {
@@ -186,8 +188,20 @@ describe("frozen training data insights", () => {
     expect(trainingDatasetsApi.get).not.toHaveBeenCalled();
     expect(trainingDatasetsApi.samples).not.toHaveBeenCalled();
   });
-  it("drills into class/split filters before server pagination and preserves URL history", async () => {
+  it("drills into class/split filters before cursor paging and loads more samples via cursor", async () => {
     const user = userEvent.setup();
+    vi.mocked(trainingDatasetsApi.samples).mockImplementation(async (_p, _v, filters) => ({
+      source_version_id: insightVersion.id,
+      items: [
+        {
+          ...insightSample,
+          task_id: filters.cursor ? "sample-page-2" : insightSample.task_id,
+        },
+      ],
+      total: 26,
+      next_cursor: filters.cursor ? null : "sample-cur-2",
+      has_more: !filters.cursor,
+    }));
     mount();
     await user.click(await screen.findByText("完整类别明细"));
     await user.click(await screen.findByRole("button", { name: "查看 冻结车辆 训练图片" }));
@@ -195,39 +209,47 @@ describe("frozen training data insights", () => {
     expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
       "project-1",
       insightVersion.id,
-      expect.objectContaining({ class_index: 0, split: "train", offset: 0, limit: 20 }),
+      expect.objectContaining({ class_index: 0, split: "train", limit: 25 }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    await user.click(screen.getByRole("button", { name: "下一页样本" }));
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
         "project-1",
         insightVersion.id,
-        expect.objectContaining({ offset: 20, class_index: 0 }),
+        expect.objectContaining({ cursor: "sample-cur-2", class_index: 0, limit: 25 }),
         expect.anything(),
       ),
     );
     await user.click(screen.getByRole("button", { name: "测试返回" }));
-    await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent("data_page=0"));
+    await waitFor(() =>
+      expect(screen.getByTestId("url")).not.toHaveTextContent("data_view=samples"),
+    );
   });
-  it("restores an older selected baseline independently of its list page and uses baseline media for removals", async () => {
+  it("restores an older selected baseline independently of its list cursor and uses baseline media for removals", async () => {
     const user = userEvent.setup();
-    vi.mocked(trainingDatasetsApi.list).mockResolvedValue({ items: [], total: 21 });
+    vi.mocked(trainingDatasetsApi.list).mockImplementation(async (_p, cursor) => ({
+      items: cursor ? [{ ...insightVersion, id: "dataset-older", name: "更早基线" }] : [],
+      total: 21,
+      next_cursor: cursor ? null : "ds-cur-2",
+      has_more: !cursor,
+    }));
     vi.mocked(trainingDatasetsApi.samples).mockResolvedValue({
       source_version_id: "dataset-old",
       items: [{ ...insightSample, version_id: "dataset-old" }],
       total: 1,
-      offset: 0,
-      limit: 20,
+      next_cursor: null,
+      has_more: false,
     });
     mount("&data_view=compare&data_baseline=dataset-old");
     expect(await screen.findByText("包含重复次数的评估基准：已变化")).toBeVisible();
     expect(screen.getByLabelText("选择比较基线")).toHaveDisplayValue("上一轮");
-    await user.click(screen.getByRole("button", { name: "下一页基线" }));
+    await user.click(screen.getByRole("combobox", { name: "选择比较基线" }));
+    await user.click(await screen.findByRole("button", { name: "加载更多基线" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.list).toHaveBeenLastCalledWith(
         "project-1",
-        20,
+        "ds-cur-2",
         "ready",
         expect.anything(),
         { task: "detect" },
@@ -256,8 +278,8 @@ describe("frozen training data insights", () => {
       source_version_id: insightVersion.id,
       items: [],
       total: 0,
-      limit: 20,
-      offset: 0,
+      next_cursor: null,
+      has_more: false,
     });
     await user.click(screen.getByRole("button", { name: "筛选" }));
     await user.click(await screen.findByRole("combobox", { name: "样本类型" }));
@@ -286,8 +308,8 @@ describe("frozen training data insights", () => {
     expect(trainingDatasetsApi.insights).not.toHaveBeenCalled();
     cleanup();
     clients.splice(0).forEach((c) => c.clear());
-    mount("&data_view=samples&data_page=999999999999999999999&data_class=999999999999999999999");
-    expect(screen.getByText(/URL 中的类别或页码无效/)).toBeVisible();
+    mount("&data_view=samples&data_class=999999999999999999999");
+    expect(screen.getByText(/URL 中的类别参数无效/)).toBeVisible();
     expect(trainingDatasetsApi.samples).not.toHaveBeenCalled();
     expect(
       vi.mocked(trainingDatasetsApi.classes).mock.calls.every((call) => call[2]?.limit !== 1),
@@ -316,75 +338,33 @@ describe("frozen training data insights", () => {
     await waitFor(() => expect(trainingDatasetsApi.insights).toHaveBeenCalledTimes(before + 1));
     expect(screen.getByRole("heading", { name: "新版本" })).toBeVisible();
   });
-  it("clamps a stale sample page after the server collection shrinks", async () => {
-    mount("&data_view=samples&data_page=8");
-    await waitFor(() =>
-      expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
-        "project-1",
-        insightVersion.id,
-        expect.objectContaining({ limit: 20, offset: 20 }),
-        expect.anything(),
-      ),
-    );
-    expect(screen.getByTestId("url")).toHaveTextContent("data_page=1");
-    expect(screen.getByRole("button", { name: "下一页样本" })).toBeDisabled();
-  });
-  it("restores sample page size from the URL and resets the real server offset when resizing", async () => {
+  it("loads additional class rows using the cursor in the class detail table", async () => {
     const user = userEvent.setup();
-    vi.mocked(trainingDatasetsApi.samples).mockResolvedValue({
-      source_version_id: insightVersion.id,
-      items: [insightSample],
-      total: 201,
-      offset: 50,
-      limit: 50,
-    });
-    mount("&data_view=samples&data_page=1&data_page_size=50");
-    await screen.findByRole("button", { name: "预览冻结样本" });
-    expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
-      "project-1",
-      insightVersion.id,
-      expect.objectContaining({ limit: 50, offset: 50 }),
-      expect.anything(),
-    );
-    await user.selectOptions(screen.getByRole("combobox", { name: "每页样本数" }), "100");
-    await waitFor(() =>
-      expect(trainingDatasetsApi.samples).toHaveBeenLastCalledWith(
-        "project-1",
-        insightVersion.id,
-        expect.objectContaining({ limit: 100, offset: 0 }),
-        expect.anything(),
-      ),
-    );
-    expect(screen.getByTestId("url")).toHaveTextContent("data_page_size=100");
-    expect(screen.getByTestId("url")).toHaveTextContent("data_page=0");
-  });
-  it("uses the class page size for both server pagination and URL state", async () => {
-    const user = userEvent.setup();
-    vi.mocked(trainingDatasetsApi.classes).mockResolvedValue({
-      items: [insightClass],
+    vi.mocked(trainingDatasetsApi.classes).mockImplementation(async (_p, _v, values) => ({
+      items: [
+        {
+          ...insightClass,
+          index: values?.cursor ? 1 : 0,
+          name: values?.cursor ? "冻结行人" : insightClass.name,
+        },
+      ],
       total: 101,
-      offset: 0,
-      limit: 20,
-    });
+      next_cursor: values?.cursor ? null : "cls-cur-2",
+      has_more: !values?.cursor,
+    }));
     mount();
-    await screen.findByRole("combobox", { name: "每页类别数" });
-    await user.selectOptions(screen.getByRole("combobox", { name: "每页类别数" }), "50");
+    await user.click(await screen.findByText("完整类别明细"));
+    await user.click(await screen.findByRole("button", { name: "加载更多类别" }));
     await waitFor(() =>
       expect(trainingDatasetsApi.classes).toHaveBeenLastCalledWith(
         "project-1",
         insightVersion.id,
-        expect.objectContaining({ limit: 50, offset: 0 }),
+        expect.objectContaining({ limit: 25, cursor: "cls-cur-2" }),
         expect.anything(),
       ),
     );
-    await user.click(screen.getByRole("button", { name: "下一页类别" }));
-    await waitFor(() =>
-      expect(trainingDatasetsApi.classes).toHaveBeenLastCalledWith(
-        "project-1",
-        insightVersion.id,
-        expect.objectContaining({ limit: 50, offset: 50 }),
-        expect.anything(),
-      ),
-    );
+    expect(
+      await within(screen.getByRole("table", { name: "冻结类别明细表" })).findByText("冻结行人"),
+    ).toBeVisible();
   });
 });

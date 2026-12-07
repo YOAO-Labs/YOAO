@@ -168,12 +168,12 @@ describe("ProjectDetailPanel", () => {
     readModelCatalog.mockReset().mockReturnValue([]);
     server.use(
       http.get("*/api/v1/projects/p1/model-catalog", ({ request }) => {
-        const items = readModelCatalog(new URL(request.url).searchParams.get("page_size"));
+        const items = readModelCatalog(new URL(request.url).searchParams.get("limit"));
         return HttpResponse.json<ModelCatalogResponse>({
           items,
           total: items.length,
-          page: 1,
-          page_size: 200,
+          next_cursor: null,
+          has_more: false,
         });
       }),
     );

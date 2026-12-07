@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -37,6 +38,12 @@ class ActiveLearningRound(Base):
         ),
         UniqueConstraint("project_id", "request_id", name="uq_active_learning_request"),
         Index("ix_active_learning_project_created", "project_id", "created_at"),
+        Index(
+            "ix_active_learning_rounds_project_created_id_desc",
+            "project_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         CheckConstraint(f"status IN ({STATUSES})", name="ck_active_learning_status"),
         CheckConstraint(
             "inference_dispatches >= 0 AND accepted_tasks >= 0",
@@ -214,6 +221,12 @@ class ActiveLearningDecision(Base):
         CheckConstraint(
             "action IN ('accept','reject')", name="ck_active_learning_decision_action"
         ),
+        Index(
+            "ix_active_learning_decisions_round_created_id_desc",
+            "round_id",
+            desc("created_at"),
+            desc("id"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -283,6 +296,12 @@ class ActiveLearningFeedback(Base):
     __table_args__ = (
         UniqueConstraint(
             "round_id", "request_id", name="uq_active_learning_feedback_request"
+        ),
+        Index(
+            "ix_active_learning_feedback_round_created_id_desc",
+            "round_id",
+            desc("created_at"),
+            desc("id"),
         ),
     )
 

@@ -189,7 +189,7 @@ def test_point_cloud_quality_issue_list_and_get(client, respx_mock):
         annotation_id=ANNOTATION_ID,
         frame=12,
         limit=25,
-        offset=50,
+        cursor="c-issue",
     )
     issue = resource.get_issue(ISSUE_ID)
 
@@ -206,7 +206,7 @@ def test_point_cloud_quality_issue_list_and_get(client, respx_mock):
         "annotation_id": ANNOTATION_ID,
         "frame": "12",
         "limit": "25",
-        "offset": "50",
+        "cursor": "c-issue",
     }
     assert isinstance(issue, PointCloudQualityIssue)
     assert issue.status == "stale"
@@ -312,7 +312,7 @@ def test_point_cloud_quality_evaluation_lifecycle(client, respx_mock):
     )
 
     resource = PointCloudQuality(client._http)
-    page = resource.list_evaluations(PROJECT_ID, limit=10, offset=20)
+    page = resource.list_evaluations(PROJECT_ID, limit=10, cursor="c-pcq-eval")
     result = resource.get_evaluation(PROJECT_ID, EVALUATION_ID)
     created = resource.create_evaluation(PROJECT_ID, candidate)
     promoted = resource.promote_evaluation(PROJECT_ID, EVALUATION_ID)
@@ -326,7 +326,7 @@ def test_point_cloud_quality_evaluation_lifecycle(client, respx_mock):
     assert created.promoted_config_revision is None
     assert dict(listing.calls.last.request.url.params) == {
         "limit": "10",
-        "offset": "20",
+        "cursor": "c-pcq-eval",
     }
     assert json.loads(create.calls.last.request.content) == {
         "candidate_config": candidate.model_dump(mode="json")
@@ -420,6 +420,6 @@ def test_point_cloud_quality_issue_query_bounds_fail_before_http(client, respx_m
     resource = PointCloudQuality(client._http)
     with pytest.raises(ValueError, match="limit"):
         resource.list_issues(PROJECT_ID, limit=201)
-    with pytest.raises(ValueError, match="offset"):
-        resource.list_issues(PROJECT_ID, offset=-1)
+    with pytest.raises(ValueError, match="limit"):
+        resource.list_evaluations(PROJECT_ID, limit=101)
     assert not respx_mock.calls

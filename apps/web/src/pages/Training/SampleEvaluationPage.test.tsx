@@ -287,19 +287,23 @@ beforeEach(() => {
     report(value, attemptId),
   );
   vi.mocked(sampleEvaluationsApi.samples).mockImplementation(
-    async (_p, value, attemptId, filters) => ({
-      evaluation_id: value,
-      attempt_id: attemptId,
-      spec_digest: hash,
-      report_sha256: hash,
-      total: 13,
-      offset: filters.offset ?? 0,
-      limit: filters.limit ?? 20,
-      items: report(value, attemptId).samples.slice(
-        filters.offset ?? 0,
-        (filters.offset ?? 0) + (filters.limit ?? 20),
-      ),
-    }),
+    async (_p, value, attemptId, filters) => {
+      const start = filters.cursor ? Number(filters.cursor) : 0;
+      const limit = filters.limit ?? 20;
+      const all = report(value, attemptId).samples;
+      const items = all.slice(start, start + limit);
+      const next = start + items.length < all.length ? String(start + items.length) : null;
+      return {
+        evaluation_id: value,
+        attempt_id: attemptId,
+        spec_digest: hash,
+        report_sha256: hash,
+        total: all.length,
+        next_cursor: next,
+        has_more: next !== null,
+        items,
+      };
+    },
   );
   vi.mocked(sampleEvaluationsApi.image).mockResolvedValue(
     new Blob(["image"], { type: "image/png" }),
@@ -367,8 +371,8 @@ describe("frozen evaluation evidence navigation", () => {
       spec_digest: hash,
       report_sha256: hash,
       total: 1,
-      offset: 0,
-      limit: 12,
+      next_cursor: null,
+      has_more: false,
       items: [maskSample],
     });
     vi.mocked(sampleEvaluationsApi.image).mockReturnValue(new Promise(() => {}));
@@ -387,7 +391,6 @@ describe("frozen evaluation evidence navigation", () => {
       "attempt=bad",
       `attempt=${attempt}&attempt=${historical}`,
       "sample=32",
-      "page=-1",
       "class=NaN",
       "confidence_min=0.9&confidence_max=0.2",
       "error=unknown",
@@ -395,12 +398,11 @@ describe("frozen evaluation evidence navigation", () => {
     ])
       expect(parseEvaluationState(new URLSearchParams(query)).error).toBeTruthy();
     expect(
-      parseEvaluationState(new URLSearchParams(`attempt=${attempt}&page=1&error=false_negative`)),
+      parseEvaluationState(new URLSearchParams(`attempt=${attempt}&error=false_negative`)),
     ).toMatchObject({
       attemptId: attempt,
-      page: 1,
       error: "",
-      filters: { offset: 20, limit: 20, error: "false_negative" },
+      filters: { error: "false_negative" },
     });
     expect(
       sourceWorkbenchUrl(
@@ -419,17 +421,21 @@ describe("frozen evaluation evidence navigation", () => {
     expect(url).not.toContain("annotationId");
   });
 
-  it("puts the first member of a filtered page in the URL and aligns the second candidate to that member", async () => {
-    mount(`attempt=${attempt}&page=1&page_size=10&second=${second}`);
+  it("puts the first member in the URL, preserves loaded gallery items on click, and aligns the second candidate", async () => {
+    mount(`attempt=${attempt}&second=${second}`);
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("sample=0"));
+    expect(await screen.findByRole("heading", { name: "样本 1" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /样本 11/ }));
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("sample=10"));
     expect(await screen.findByRole("heading", { name: "样本 11" })).toBeInTheDocument();
     const aligned = await screen.findByRole("link", { name: /同一冻结成员/ });
     expect(aligned.getAttribute("href")).toContain("sample=2");
+    expect(sampleEvaluationsApi.samples).toHaveBeenCalledTimes(1);
     expect(sampleEvaluationsApi.samples).toHaveBeenCalledWith(
       project,
       evaluation,
       attempt,
-      expect.objectContaining({ offset: 10, limit: 10 }),
+      expect.objectContaining({ limit: 20 }),
       { signal: expect.any(AbortSignal) },
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "预测，虚线" }));

@@ -1,9 +1,11 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   recipeCandidate,
   trainingRecipesApi,
@@ -152,23 +154,29 @@ export function TrainingRecipeSave({
   const [target, setTarget] = useState("");
   const [targetHead, setTargetHead] = useState(0);
   const [conflict, setConflict] = useState<TrainingRecipeOut | null>(null);
-  const [page, setPage] = useState(0);
-  const pageSize = 20;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<{ body: TrainingRecipeWrite; recipe?: string } | null>(null);
-  const recipes = useQuery({
-    queryKey: ["training-recipes", projectId, page, pageSize, false, owner.scope],
-    queryFn: () => trainingRecipesApi.list(projectId, page * pageSize, false, pageSize),
+  const recipes = useInfiniteQuery({
+    queryKey: ["training-recipes", projectId, false, owner.scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      trainingRecipesApi.list(projectId, pageParam, false, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!capture,
   });
+  const recipeItems = useMemo(
+    () => recipes.data?.pages.flatMap((page) => page.items) ?? [],
+    [recipes.data?.pages],
+  );
   const save = async () => {
     if (!capture || busy || disabled) return;
     const capturedOwner = owner.capture();
     if (!request.current) {
-      const selected = recipes.data?.items.find((item) => item.id === target);
+      const selected = recipeItems.find((item) => item.id === target);
       if (target && !selected) {
-        setError("目标配方已不在当前页，请重新选择");
+        setError("目标配方已不在已加载列表中，请重新选择");
         return;
       }
       request.current = {
@@ -225,7 +233,6 @@ export function TrainingRecipeSave({
           setTarget("");
           setTargetHead(0);
           setConflict(null);
-          setPage(0);
           setError("");
           request.current = null;
         }}
@@ -273,12 +280,10 @@ export function TrainingRecipeSave({
                   onValueChange={(next) => {
                     const id = next ?? "";
                     setTarget(id);
-                    setTargetHead(
-                      recipes.data?.items.find((item) => item.id === id)?.head_revision ?? 0,
-                    );
+                    setTargetHead(recipeItems.find((item) => item.id === id)?.head_revision ?? 0);
                   }}
                   staticOptions={[{ value: "", label: "新建项目配方" }]}
-                  options={(recipes.data?.items ?? []).map((item) => ({
+                  options={recipeItems.map((item) => ({
                     value: item.id,
                     label: `${item.revision.name}（当前修订 ${item.head_revision}）`,
                   }))}
@@ -290,13 +295,11 @@ export function TrainingRecipeSave({
                   disabled={busy || !!request.current}
                   clearable
                   clearLabel="改回新建项目配方"
-                  loading={recipes.isFetching}
-                  page={page}
-                  pageCount={Math.max(1, Math.ceil((recipes.data?.total ?? 0) / pageSize))}
-                  total={recipes.data?.total ?? 0}
-                  onPageChange={(next) => setPage(next)}
-                  previousPageLabel="上一页配方"
-                  nextPageLabel="下一页配方"
+                  loading={recipes.isLoading}
+                  total={recipes.data?.pages[0]?.total ?? undefined}
+                  hasMore={Boolean(recipes.hasNextPage)}
+                  loadingMore={recipes.isFetchingNextPage}
+                  onLoadMore={() => void recipes.fetchNextPage()}
                 />
               </div>
               <label className="block">
@@ -356,37 +359,52 @@ export function TrainingRecipeLibrary({
 }) {
   const client = useQueryClient();
   const owner = useRequestOwner(projectId);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState("");
-  const [historyPage, setHistoryPage] = useState(0);
-  const [historyPageSize, setHistoryPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const recipes = useQuery({
-    queryKey: ["training-recipes", projectId, page, pageSize, archived, owner.scope],
-    queryFn: () => trainingRecipesApi.list(projectId, page * pageSize, archived, pageSize),
+  const recipes = useInfiniteQuery({
+    queryKey: ["training-recipes", projectId, archived, owner.scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      trainingRecipesApi.list(projectId, pageParam, archived, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     refetchInterval: 5000,
   });
-  const history = useQuery({
-    queryKey: [
-      "training-recipe-history",
-      projectId,
-      selected,
-      historyPage,
-      historyPageSize,
-      owner.scope,
-    ],
-    queryFn: () =>
-      trainingRecipesApi.revisions(
-        projectId,
-        selected,
-        historyPage * historyPageSize,
-        historyPageSize,
-      ),
+  const history = useInfiniteQuery({
+    queryKey: ["training-recipe-history", projectId, selected, owner.scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      trainingRecipesApi.revisions(projectId, selected, pageParam, 20, { signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!selected,
     refetchInterval: 5000,
+  });
+  const recipeList = useMemo(
+    () => recipes.data?.pages.flatMap((page) => page.items) ?? [],
+    [recipes.data?.pages],
+  );
+  const historyList = useMemo(
+    () => history.data?.pages.flatMap((page) => page.items) ?? [],
+    [history.data?.pages],
+  );
+  const activeQuery = selected ? history : recipes;
+  const items = selected ? historyList : recipeList;
+  const total = activeQuery.data?.pages[0]?.total ?? undefined;
+  const recipesTotal = recipes.data?.pages[0]?.total ?? recipeList.length;
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const listInfinite = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 132,
+    hasNextPage: Boolean(activeQuery.hasNextPage),
+    isFetchingNextPage: activeQuery.isFetchingNextPage,
+    isFetchNextPageError: activeQuery.isFetchNextPageError,
+    fetchNextPage: () => activeQuery.fetchNextPage(),
+    resetKey: `${projectId}:${archived}:${selected}`,
+    scrollElementRef: listScrollRef,
+    enabled: !activeQuery.isLoading,
   });
   const archive = async (id: string, head: number) => {
     if (busy || disabled) return;
@@ -414,12 +432,9 @@ export function TrainingRecipeLibrary({
       if (owner.matches(capturedOwner)) setBusy(false);
     }
   };
-  const items = selected ? history.data?.items : recipes.data?.items;
   return (
     <details className="mb-4 text-xs">
-      <summary className="cursor-pointer font-medium">
-        项目训练配方（{recipes.data?.total ?? 0}）
-      </summary>
+      <summary className="cursor-pointer font-medium">项目训练配方（{recipesTotal}）</summary>
       <div className="mt-3 space-y-3">
         <p className="text-muted-foreground">
           选择具体修订后核对差异。新修订不会自动替换草稿或策略。
@@ -431,7 +446,6 @@ export function TrainingRecipeLibrary({
             disabled={disabled || busy}
             onChange={(event) => {
               setArchived(event.target.checked);
-              setPage(0);
               setSelected("");
             }}
           />
@@ -447,79 +461,83 @@ export function TrainingRecipeLibrary({
             返回配方列表
           </Button>
         )}
-        {items?.map((item) => (
-          <article key={item.revision.id} className="space-y-2 rounded-md border border-border p-3">
-            <p className="break-words font-medium">
-              {item.revision.name} · 修订 {item.revision.ordinal}
-              {item.head_revision > item.revision.ordinal ? ` · 最新 ${item.head_revision}` : ""}
-              {item.archived ? " · 已归档" : ""}
-            </p>
-            <p className="break-words text-muted-foreground">
-              {item.revision.description || "暂无说明"}
-            </p>
-            {"initialization" in item.revision.snapshot &&
-              item.revision.snapshot.initialization != null && (
-                <p className="text-muted-foreground">
-                  包含固定的项目模型初始化权重；采用前将核对完整来源。
+        {items.length > 0 && (
+          <VirtualListViewport
+            items={items}
+            getItemKey={(item) => item.revision.id}
+            estimateSize={132}
+            ariaLabel={selected ? "配方修订列表" : "项目训练配方列表"}
+            className="max-h-96"
+            listClassName="space-y-3"
+            scrollElementRef={listScrollRef}
+            sentinelRef={listInfinite.sentinelRef}
+            onVisibleRangeChange={listInfinite.handleVisibleRange}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total}
+                hasNextPage={Boolean(activeQuery.hasNextPage)}
+                isFetchingNextPage={activeQuery.isFetchingNextPage}
+                isFetchNextPageError={activeQuery.isFetchNextPageError}
+                onRetryNextPage={() => void activeQuery.fetchNextPage()}
+                onLoadMore={() => void activeQuery.fetchNextPage()}
+                loadMoreLabel={selected ? "加载更多修订" : "加载更多配方"}
+              />
+            }
+          >
+            {(item) => (
+              <article className="space-y-2 rounded-md border border-border p-3">
+                <p className="break-words font-medium">
+                  {item.revision.name} · 修订 {item.revision.ordinal}
+                  {item.head_revision > item.revision.ordinal
+                    ? ` · 最新 ${item.head_revision}`
+                    : ""}
+                  {item.archived ? " · 已归档" : ""}
                 </p>
-              )}
-            {!item.source_available && (
-              <p className="text-muted-foreground">原实验已删除；保存的完整配置仍保留。</p>
+                <p className="break-words text-muted-foreground">
+                  {item.revision.description || "暂无说明"}
+                </p>
+                {"initialization" in item.revision.snapshot &&
+                  item.revision.snapshot.initialization != null && (
+                    <p className="text-muted-foreground">
+                      包含固定的项目模型初始化权重；采用前将核对完整来源。
+                    </p>
+                  )}
+                {!item.source_available && (
+                  <p className="text-muted-foreground">原实验已删除；保存的完整配置仍保留。</p>
+                )}
+                {!item.compatible && <p className="text-status-caution">{item.incompatibility}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={disabled || busy || item.archived || !item.compatible}
+                    onClick={() => onChoose(recipeCandidate(item))}
+                  >
+                    核对修订 {item.revision.ordinal}
+                  </Button>
+                  {!selected && (
+                    <Button size="sm" variant="ghost" onClick={() => setSelected(item.id)}>
+                      修订历史
+                    </Button>
+                  )}
+                  {!item.archived && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled || busy}
+                      onClick={() => void archive(item.id, item.head_revision)}
+                    >
+                      归档配方
+                    </Button>
+                  )}
+                </div>
+              </article>
             )}
-            {!item.compatible && <p className="text-status-caution">{item.incompatibility}</p>}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                disabled={disabled || busy || item.archived || !item.compatible}
-                onClick={() => onChoose(recipeCandidate(item))}
-              >
-                核对修订 {item.revision.ordinal}
-              </Button>
-              {!selected && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setSelected(item.id);
-                    setHistoryPage(0);
-                  }}
-                >
-                  修订历史
-                </Button>
-              )}
-              {!item.archived && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={disabled || busy}
-                  onClick={() => void archive(item.id, item.head_revision)}
-                >
-                  归档配方
-                </Button>
-              )}
-            </div>
-          </article>
-        ))}
-        {items?.length === 0 && (
+          </VirtualListViewport>
+        )}
+        {!activeQuery.isLoading && items.length === 0 && (
           <p className="text-muted-foreground">暂无配方。在参数工作区或成功实验中保存一份配置。</p>
         )}
-        <ListPagination
-          label={selected ? "配方修订" : "配方"}
-          page={selected ? historyPage : page}
-          pageSize={selected ? historyPageSize : pageSize}
-          total={(selected ? history.data?.total : recipes.data?.total) ?? 0}
-          loading={selected ? history.isFetching : recipes.isFetching}
-          onPageChange={selected ? setHistoryPage : setPage}
-          onPageSizeChange={(size) => {
-            if (selected) {
-              setHistoryPageSize(size);
-              setHistoryPage(0);
-            } else {
-              setPageSize(size);
-              setPage(0);
-            }
-          }}
-        />
       </div>
     </details>
   );

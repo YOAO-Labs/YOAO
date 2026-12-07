@@ -22,6 +22,8 @@ class Project(Base):
     __tablename__ = "projects"
     __table_args__ = (
         Index("ix_projects_created_id_desc", desc("created_at"), desc("id")),
+        Index("ix_projects_updated_id", desc("updated_at"), "id"),
+        Index("ix_projects_owner_updated_id", "owner_id", desc("updated_at"), "id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

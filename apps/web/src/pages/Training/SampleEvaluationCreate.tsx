@@ -1,9 +1,11 @@
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useMemo, useState } from "react";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Plus } from "lucide-react";
 import { sampleEvaluationsApi, type SampleEvaluationCreate } from "@/api/sampleEvaluations";
 import { trainedModelsApi } from "@/api/trainedModels";
@@ -31,9 +33,6 @@ export function SampleEvaluationCreatePage() {
 function CreateContent({ projectId, scope }: { projectId: string; scope: string }) {
   const navigate = useNavigate();
   const { assert } = useTrainingViewOwner(projectId, scope);
-  const [modelPage, setModelPage] = useState(0);
-  const [datasetPage, setDatasetPage] = useState(0);
-  const [samplePage, setSamplePage] = useState(0);
   const [modelId, setModelId] = useState("");
   const [deploymentId, setDeploymentId] = useState("");
   const [datasetId, setDatasetId] = useState("");
@@ -51,12 +50,21 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
     assert(signal);
     return value;
   };
-  const models = useQuery({
-    queryKey: ["evaluation-models", projectId, scope, modelPage],
-    queryFn: ({ signal }) =>
-      guarded(signal, () => trainedModelsApi.list(projectId, modelPage * 20, { signal })),
+  const models = useInfiniteQuery({
+    queryKey: ["evaluation-models", projectId, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      guarded(signal, () =>
+        trainedModelsApi.list(projectId, pageParam, { signal }, "exclude", undefined, 20),
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     retry: false,
   });
+  const modelItems = useMemo(
+    () => models.data?.pages.flatMap((page) => page.items) ?? [],
+    [models.data?.pages],
+  );
   const model = useQuery({
     queryKey: ["evaluation-model", projectId, scope, modelId],
     queryFn: async ({ signal }) => {
@@ -72,14 +80,21 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
   });
   const backends = useMLBackends(projectId);
   const task = model.data?.model.task === "segment" ? "segment" : "detect";
-  const datasets = useQuery({
-    queryKey: ["evaluation-datasets", projectId, scope, datasetPage],
-    queryFn: ({ signal }) =>
+  const datasets = useInfiniteQuery({
+    queryKey: ["evaluation-datasets", projectId, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       guarded(signal, () =>
-        trainingDatasetsApi.list(projectId, datasetPage * 20, "ready", { signal }),
+        trainingDatasetsApi.list(projectId, pageParam, "ready", { signal }, {}, 20),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     retry: false,
   });
+  const datasetItems = useMemo(
+    () => datasets.data?.pages.flatMap((page) => page.items) ?? [],
+    [datasets.data?.pages],
+  );
   const dataset = useQuery({
     queryKey: ["evaluation-dataset", projectId, scope, datasetId, task],
     queryFn: async ({ signal }) => {
@@ -94,22 +109,42 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
     enabled: !!datasetId && !!model.data,
     retry: false,
   });
-  const samples = useQuery({
-    queryKey: ["evaluation-selection", projectId, scope, datasetId, samplePage],
-    queryFn: async ({ signal }) => {
+  const samples = useInfiniteQuery({
+    queryKey: ["evaluation-selection", projectId, scope, datasetId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       const data = await guarded(signal, () =>
         trainingDatasetsApi.samples(
           projectId,
           datasetId,
-          { split: "val", limit: 12, offset: samplePage * 12 },
+          { split: "val", limit: 12, ...(pageParam ? { cursor: pageParam } : {}) },
           { signal },
         ),
       );
       if (data.source_version_id !== datasetId) throw new Error("验证成员所属版本不符");
       return data;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!datasetId && dataset.isSuccess && !dataset.isError,
     retry: false,
+  });
+  const sampleItems = useMemo(
+    () => samples.data?.pages.flatMap((page) => page.items) ?? [],
+    [samples.data?.pages],
+  );
+  const sampleTotal = samples.data?.pages[0]?.total ?? undefined;
+  const sampleScrollRef = useRef<HTMLDivElement | null>(null);
+  const sampleInfinite = useVirtualInfiniteList({
+    itemCount: sampleItems.length,
+    estimateSize: 56,
+    hasNextPage: Boolean(samples.hasNextPage),
+    isFetchingNextPage: samples.isFetchingNextPage,
+    isFetchNextPageError: samples.isFetchNextPageError,
+    fetchNextPage: () => samples.fetchNextPage(),
+    resetKey: `${projectId}:${scope}:${datasetId}`,
+    scrollElementRef: sampleScrollRef,
+    enabled: !!datasetId && dataset.isSuccess && !samples.isPending && !samples.error,
   });
   const qualification = useQuery({
     queryKey: ["evaluation-qualification", projectId, scope, modelId, deploymentId],
@@ -241,18 +276,17 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                       setDeploymentId("");
                       setDatasetId("");
                       setSelected([]);
-                      setSamplePage(0);
                     }}
                   >
                     <option value="" disabled hidden>
                       选择候选模型
                     </option>
-                    {modelId && !models.data?.items.some((item) => item.id === modelId) && (
+                    {modelId && !modelItems.some((item) => item.id === modelId) && (
                       <option value={modelId}>
                         {model.data?.model.name ?? "已选候选模型（暂不可用）"}
                       </option>
                     )}
-                    {models.data?.items.map((item) => (
+                    {modelItems.map((item) => (
                       <option
                         key={item.id}
                         value={item.id}
@@ -271,12 +305,24 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
               <p className="mt-2 text-xs text-muted-foreground">
                 共享样本评估当前仅支持 Ultralytics。LibreYOLO 可在模型面板试用、人工发布与回滚。
               </p>
-              <PickerPage
-                page={modelPage}
-                total={models.data?.total ?? 0}
-                onChange={setModelPage}
-                label="模型"
-              />
+              {(models.hasNextPage || models.isFetchNextPageError) && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">已加载 {modelItems.length} 个模型</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={models.isFetchingNextPage}
+                    onClick={() => void models.fetchNextPage()}
+                  >
+                    {models.isFetchingNextPage
+                      ? "加载中…"
+                      : models.isFetchNextPageError
+                        ? "重试加载更多模型"
+                        : "加载更多模型"}
+                  </Button>
+                </div>
+              )}
               <div className="mt-4 space-y-1 text-xs">
                 <label htmlFor="evaluation-deployment">已安装部署</label>
                 <div className="flex items-center gap-2">
@@ -449,18 +495,17 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                   onChange={(e) => {
                     setDatasetId(e.target.value);
                     setSelected([]);
-                    setSamplePage(0);
                   }}
                 >
                   <option value="" disabled hidden>
                     选择冻结数据版本
                   </option>
-                  {datasetId && !datasets.data?.items.some((item) => item.id === datasetId) && (
+                  {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
                     <option value={datasetId}>
                       {dataset.data?.name ?? "已选数据版本（暂不可用）"}
                     </option>
                   )}
-                  {datasets.data?.items
+                  {datasetItems
                     .filter((item) => (item.task ?? "detect") === task)
                     .map((item) => (
                       <option key={item.id} value={item.id}>
@@ -468,17 +513,31 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                       </option>
                     ))}
                 </select>
-                {datasetId && !datasets.data?.items.some((item) => item.id === datasetId) && (
+                {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
                   <CopyValueButton value={datasetId} kind="id" label="复制已选数据版本 ID" />
                 )}
               </div>
             </div>
-            <PickerPage
-              page={datasetPage}
-              total={datasets.data?.total ?? 0}
-              onChange={setDatasetPage}
-              label="数据版本"
-            />
+            {(datasets.hasNextPage || datasets.isFetchNextPageError) && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-muted-foreground">
+                  已加载 {datasetItems.length} 个数据版本
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={datasets.isFetchingNextPage}
+                  onClick={() => void datasets.fetchNextPage()}
+                >
+                  {datasets.isFetchingNextPage
+                    ? "加载中…"
+                    : datasets.isFetchNextPageError
+                      ? "重试加载更多数据版本"
+                      : "加载更多数据版本"}
+                </Button>
+              </div>
+            )}
             {datasetId && samples.isPending && (
               <p role="status" className="mt-4 text-xs text-muted-foreground">
                 正在读取冻结验证成员…
@@ -486,75 +545,91 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
             )}
             {samples.data && !samples.error && (
               <>
-                <div className="mt-4 divide-y divide-border">
-                  {samples.data.items.map((item, index) => {
-                    const checked = selected.includes(item.task_id);
-                    const unsupported =
-                      !item.included ||
-                      !!item.issue ||
-                      !item.sha256 ||
-                      !item.label_sha256 ||
-                      !item.width ||
-                      !item.height ||
-                      (item.instances ?? 201) > 200 ||
-                      (item.size_bytes ?? Infinity) > 16 * 1024 * 1024 ||
-                      (item.width ?? Infinity) * (item.height ?? Infinity) >
-                        (qualification.data?.limits?.pixels ??
-                          (task === "segment" ? 1_280_000 : 16_000_000)) ||
-                      (task === "segment" &&
-                        Math.max(item.width ?? Infinity, item.height ?? Infinity) >
-                          (qualification.data?.limits?.max_dimension ?? 4096));
-                    return (
-                      <div key={item.task_id} className="flex items-start gap-3 py-3 text-xs">
-                        <label className="flex min-w-0 flex-1 items-start gap-3">
-                          <input
-                            aria-label={`选择验证成员 ${samplePage * 12 + index + 1}（${item.width ?? "?"} × ${item.height ?? "?"}）`}
-                            type="checkbox"
-                            className="mt-0.5"
-                            checked={checked}
-                            disabled={
-                              unsupported || (!checked && selected.length >= 32) || create.isPending
-                            }
-                            onChange={() =>
-                              setSelected((old) =>
-                                checked
-                                  ? old.filter((id) => id !== item.task_id)
-                                  : [...old, item.task_id],
-                              )
-                            }
-                          />
-                          <span className="min-w-0">
-                            <span className="block font-medium">
-                              样本 {samplePage * 12 + index + 1}
-                            </span>
-                            <span className="block text-muted-foreground">
-                              {item.width ?? "?"} × {item.height ?? "?"} · {item.instances ?? "?"}{" "}
-                              个真值{item.is_negative ? " · 冻结负样本" : ""}
-                              {unsupported
-                                ? ` · 不支持：${item.issue ?? "成员或预算不符合要求"}`
-                                : ""}
-                            </span>
-                          </span>
-                        </label>
-                        <CopyValueButton
-                          value={item.task_id}
-                          kind="id"
-                          label="复制验证成员任务 ID"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                {samples.data.total === 0 && (
+                {sampleItems.length === 0 ? (
                   <p className="mt-4 text-xs text-muted-foreground">此版本没有可选验证成员。</p>
+                ) : (
+                  <VirtualListViewport
+                    items={sampleItems}
+                    getItemKey={(item) => item.task_id}
+                    estimateSize={56}
+                    ariaLabel="冻结验证成员列表"
+                    className="mt-4 max-h-96"
+                    listClassName="divide-y divide-border"
+                    scrollElementRef={sampleScrollRef}
+                    sentinelRef={sampleInfinite.sentinelRef}
+                    onVisibleRangeChange={sampleInfinite.handleVisibleRange}
+                    footer={
+                      <VirtualListFooter
+                        loadedCount={sampleItems.length}
+                        total={sampleTotal}
+                        hasNextPage={Boolean(samples.hasNextPage)}
+                        isFetchingNextPage={samples.isFetchingNextPage}
+                        isFetchNextPageError={samples.isFetchNextPageError}
+                        onRetryNextPage={() => void samples.fetchNextPage()}
+                        onLoadMore={() => void samples.fetchNextPage()}
+                        loadMoreLabel="加载更多成员"
+                      />
+                    }
+                  >
+                    {(item, index) => {
+                      const checked = selected.includes(item.task_id);
+                      const unsupported =
+                        !item.included ||
+                        !!item.issue ||
+                        !item.sha256 ||
+                        !item.label_sha256 ||
+                        !item.width ||
+                        !item.height ||
+                        (item.instances ?? 201) > 200 ||
+                        (item.size_bytes ?? Infinity) > 16 * 1024 * 1024 ||
+                        (item.width ?? Infinity) * (item.height ?? Infinity) >
+                          (qualification.data?.limits?.pixels ??
+                            (task === "segment" ? 1_280_000 : 16_000_000)) ||
+                        (task === "segment" &&
+                          Math.max(item.width ?? Infinity, item.height ?? Infinity) >
+                            (qualification.data?.limits?.max_dimension ?? 4096));
+                      return (
+                        <div className="flex items-start gap-3 py-3 text-xs">
+                          <label className="flex min-w-0 flex-1 items-start gap-3">
+                            <input
+                              aria-label={`选择验证成员 ${index + 1}（${item.width ?? "?"} × ${item.height ?? "?"}）`}
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={checked}
+                              disabled={
+                                unsupported ||
+                                (!checked && selected.length >= 32) ||
+                                create.isPending
+                              }
+                              onChange={() =>
+                                setSelected((old) =>
+                                  checked
+                                    ? old.filter((id) => id !== item.task_id)
+                                    : [...old, item.task_id],
+                                )
+                              }
+                            />
+                            <span className="min-w-0">
+                              <span className="block font-medium">样本 {index + 1}</span>
+                              <span className="block text-muted-foreground">
+                                {item.width ?? "?"} × {item.height ?? "?"} · {item.instances ?? "?"}{" "}
+                                个真值{item.is_negative ? " · 冻结负样本" : ""}
+                                {unsupported
+                                  ? ` · 不支持：${item.issue ?? "成员或预算不符合要求"}`
+                                  : ""}
+                              </span>
+                            </span>
+                          </label>
+                          <CopyValueButton
+                            value={item.task_id}
+                            kind="id"
+                            label="复制验证成员任务 ID"
+                          />
+                        </div>
+                      );
+                    }}
+                  </VirtualListViewport>
                 )}
-                <PickerPage
-                  page={samplePage}
-                  total={samples.data.total}
-                  pageSize={12}
-                  onChange={setSamplePage}
-                  label="成员"
-                />
               </>
             )}
             <p className="mt-3 text-xs text-muted-foreground">
@@ -583,65 +658,5 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
         </fieldset>
       </form>
     </Page>
-  );
-}
-
-export function PickerPage({
-  page,
-  total,
-  pageSize = 20,
-  onChange,
-  label,
-  onPageSizeChange,
-  loading,
-}: {
-  page: number;
-  total: number;
-  pageSize?: number;
-  onChange: (page: number) => void;
-  label: string;
-  onPageSizeChange?: (size: number) => void;
-  loading?: boolean;
-}) {
-  if (onPageSizeChange) {
-    return (
-      <ListPagination
-        label={label}
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        loading={loading}
-        onPageChange={onChange}
-        onPageSizeChange={onPageSizeChange}
-        previousLabel={`${label}上一页`}
-        nextLabel={`${label}下一页`}
-      />
-    );
-  }
-  if (total <= pageSize && page === 0) return null;
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <Button
-        type="button"
-        size="xs"
-        disabled={page === 0}
-        onClick={() => onChange(page - 1)}
-        aria-label={`${label}上一页`}
-      >
-        上一页
-      </Button>
-      <span className="tabular-nums">
-        第 {page + 1} 页 · 共 {total} 项
-      </span>
-      <Button
-        type="button"
-        size="xs"
-        disabled={(page + 1) * pageSize >= total}
-        onClick={() => onChange(page + 1)}
-        aria-label={`${label}下一页`}
-      >
-        下一页
-      </Button>
-    </div>
   );
 }

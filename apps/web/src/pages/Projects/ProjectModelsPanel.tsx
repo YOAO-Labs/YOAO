@@ -1,5 +1,4 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -324,15 +323,18 @@ function ModelsContent({
       : params.get("archive") === "include"
         ? "include"
         : "exclude";
-  const { filters, page, pageSize, setPage, setPageSize, update } = useTrainingListFilters("model");
+  const { filters, update } = useTrainingListFilters("model");
   const q = useDebouncedValue(filters.q, 250, projectId);
-  const listFilters = {
-    q,
-    framework: filters.framework,
-    created_from: filters.created_from,
-    created_to: filters.created_to,
-    task: selectedTask === "all" ? undefined : selectedTask,
-  };
+  const listFilters = useMemo(
+    () => ({
+      q,
+      framework: filters.framework,
+      created_from: filters.created_from,
+      created_to: filters.created_to,
+      task: selectedTask === "all" ? undefined : selectedTask,
+    }),
+    [q, filters.framework, filters.created_from, filters.created_to, selectedTask],
+  );
   const detailId = initialModelId;
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [publicationModelId, setPublicationModelId] = useState("");
@@ -352,9 +354,6 @@ function ModelsContent({
   const [runId, setRunId] = useState("");
   const [attemptId, setAttemptId] = useState("");
   const [bindings, setBindings] = useState<Record<number, string>>({});
-  const [sourcePage, setSourcePage] = useState(0);
-  const [historyPage, setHistoryPage] = useState(0);
-  const [historyPageSize, setHistoryPageSize] = useState(20);
   const [registryId, setRegistryId] = useState("");
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [trialReady, setTrialReady] = useState<Record<string, boolean>>({});
@@ -380,22 +379,30 @@ function ModelsContent({
   const predictRequest = useRef<{ id: string; payload?: DataManagerTaskPreannotationPayload }>({
     id: randomId(),
   });
-  const runs = useQuery({
-    queryKey: ["training-runs", projectId, scope, sourcePage],
-    queryFn: ({ signal }) =>
+  const runs = useInfiniteQuery({
+    queryKey: ["training-runs", projectId, scope, selectedTask],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       read(signal, () =>
         trainingRunsApi.list(
           projectId,
-          sourcePage * 20,
+          pageParam,
           { signal },
           {
             task: selectedTask === "all" ? undefined : selectedTask,
           },
+          20,
         ),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: registrationOpen,
     refetchInterval: 5000,
   });
+  const sourceRuns = useMemo(
+    () => runs.data?.pages.flatMap((page) => page.items) ?? [],
+    [runs.data?.pages],
+  );
   const source = useQuery({
     queryKey: ["training-run", projectId, scope, runId],
     queryFn: ({ signal }) => read(signal, () => trainingRunsApi.get(projectId, runId)),
@@ -427,44 +434,71 @@ function ModelsContent({
     registrationTask === "detect" || registrationTask === "segment"
       ? (taskClasses?.[registrationTask] ?? (taskClasses ? [] : fallbackClasses))
       : [];
-  const models = useQuery({
-    queryKey: ["trained-models", projectId, scope, modelTask, archive, page, pageSize, listFilters],
-    queryFn: ({ signal }) =>
+  const models = useInfiniteQuery({
+    queryKey: ["trained-models", projectId, scope, modelTask, archive, listFilters],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       read(signal, () =>
         trainedModelsApi.list(
           projectId,
-          page * pageSize,
+          pageParam,
           { signal },
           archive,
           {
             ...listFilters,
             task: modelTask,
           },
-          pageSize,
+          20,
         ),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: mode === "list" || (!!modelTask && !publicationOnly),
     refetchInterval: 5000,
   });
+  const modelItems = useMemo(
+    () => models.data?.pages.flatMap((page) => page.items) ?? [],
+    [models.data?.pages],
+  );
+  const modelTotal = models.data?.pages[0]?.total ?? undefined;
+  const modelResetKey = useMemo(
+    () => JSON.stringify([projectId, scope, modelTask, archive, listFilters]),
+    [projectId, scope, modelTask, archive, listFilters],
+  );
   const backends = useQuery({
     queryKey: ["learning-backends", projectId, scope],
     enabled: mode === "detail",
     queryFn: ({ signal }) => read(signal, () => mlBackendsApi.listAvailable(projectId)),
     refetchInterval: 10000,
   });
-  const releases = useQuery({
-    queryKey: ["model-releases", projectId, scope, modelTask, historyPage, historyPageSize],
-    queryFn: ({ signal }) =>
+  const releases = useInfiniteQuery({
+    queryKey: ["model-releases", projectId, scope, modelTask],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       read(signal, () =>
-        trainedModelsApi.releases(
-          projectId,
-          historyPage * historyPageSize,
-          modelTask,
-          historyPageSize,
-        ),
+        trainedModelsApi.releases(projectId, pageParam, modelTask, 20, { signal }),
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!modelTask,
     refetchInterval: 5000,
+  });
+  const releaseHead = releases.data?.pages[0];
+  const releaseItems = useMemo(
+    () => releases.data?.pages.flatMap((page) => page.items) ?? [],
+    [releases.data?.pages],
+  );
+  const releasesScrollRef = useRef<HTMLDivElement | null>(null);
+  const releasesInfinite = useVirtualInfiniteList({
+    itemCount: releaseItems.length,
+    estimateSize: 52,
+    hasNextPage: Boolean(releases.hasNextPage),
+    isFetchingNextPage: releases.isFetchingNextPage,
+    isFetchNextPageError: releases.isFetchNextPageError,
+    fetchNextPage: () => releases.fetchNextPage(),
+    resetKey: `${projectId}:${scope}:${modelTask ?? ""}`,
+    scrollElementRef: releasesScrollRef,
+    enabled: mode === "list" && !!modelTask && !releases.isLoading,
   });
   const pendingTasks = useInfiniteQuery({
     queryKey: ["learning-pending-tasks", projectId, scope],
@@ -512,7 +546,7 @@ function ModelsContent({
   const registeredSourceModel = source.data?.registered_models?.find(
     (model) => model.attempt_id === selectedAttempt,
   );
-  const current = releases.data?.current;
+  const current = releaseHead?.current;
   const isCurrentTarget = (modelId: string | null, deploymentId: string | null) =>
     !!current && current.model_version_id === modelId && current.deployment_id === deploymentId;
   const currentModel = useQuery({
@@ -525,7 +559,7 @@ function ModelsContent({
     detail.data?.model.id === detailId && detail.data.model.project_id === projectId && !!modelTask
       ? detail.data.model
       : undefined;
-  const comparison = models.data?.items.find((item) => item.id === compareId);
+  const comparison = modelItems.find((item) => item.id === compareId);
   const comparable =
     activeModel &&
     comparison &&
@@ -636,7 +670,7 @@ function ModelsContent({
       view: View;
     }) => {
       assertView(target.view);
-      if (!modelTask || !releases.data) throw new Error("请等待读取该类型的默认预标设置");
+      if (!modelTask || !releaseHead) throw new Error("请等待读取该类型的默认预标设置");
       const allowed = await confirmDialog({
         title: target.rollbackFromId
           ? "恢复默认预标模型"
@@ -660,7 +694,7 @@ function ModelsContent({
           body: {
             request_id: randomId(),
             task: modelTask,
-            expected_generation: releases.data?.generation ?? 0,
+            expected_generation: releaseHead?.generation ?? 0,
             model_version_id: target.modelId,
             deployment_id: target.deploymentId,
             rollback_from_id: target.rollbackFromId,
@@ -755,7 +789,7 @@ function ModelsContent({
     (release.model_version_id === currentModel.data?.model.id
       ? currentModel.data.model.name
       : undefined) ??
-    models.data?.items.find((item) => item.id === release.model_version_id)?.name ??
+    modelItems.find((item) => item.id === release.model_version_id)?.name ??
     (release.model_version_id
       ? `模型 ${release.model_version_id.slice(0, 8)}`
       : "未设置默认预标模型");
@@ -828,14 +862,16 @@ function ModelsContent({
           }}
           archive={archive}
           onArchive={(value) => updateModelParams({ archive: value, model_page: undefined })}
-          models={models.data}
+          items={modelItems}
+          total={modelTotal}
           loading={models.isLoading}
           error={models.error?.message}
           onRetry={() => void models.refetch()}
-          page={page}
-          onPage={setPage}
-          pageSize={pageSize}
-          onPageSize={setPageSize}
+          hasNextPage={Boolean(models.hasNextPage)}
+          isFetchingNextPage={models.isFetchingNextPage}
+          isFetchNextPageError={models.isFetchNextPageError}
+          onFetchNextPage={() => void models.fetchNextPage()}
+          resetKey={modelResetKey}
           params={params}
           task={selectedTask}
           taskFilter={
@@ -1044,12 +1080,31 @@ function ModelsContent({
           {mode === "list" && modelTask && (
             <details className="p-4 text-xs">
               <summary className="cursor-pointer rounded-sm">默认预标切换记录</summary>
-              <div className="mt-3 divide-y divide-border">
-                {releases.data?.items.map((release) => (
-                  <div
-                    key={release.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-3"
-                  >
+              <VirtualListViewport
+                items={releaseItems}
+                getItemKey={(release) => release.id}
+                estimateSize={52}
+                ariaLabel="默认预标切换记录"
+                className="mt-3 max-h-72"
+                listClassName="divide-y divide-border"
+                scrollElementRef={releasesScrollRef}
+                sentinelRef={releasesInfinite.sentinelRef}
+                onVisibleRangeChange={releasesInfinite.handleVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={releaseItems.length}
+                    total={releaseHead?.total ?? undefined}
+                    hasNextPage={Boolean(releases.hasNextPage)}
+                    isFetchingNextPage={releases.isFetchingNextPage}
+                    isFetchNextPageError={releases.isFetchNextPageError}
+                    onRetryNextPage={() => void releases.fetchNextPage()}
+                    onLoadMore={() => void releases.fetchNextPage()}
+                    loadMoreLabel="加载更多记录"
+                  />
+                }
+              >
+                {(release) => (
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <span className="inline-flex flex-wrap items-center gap-1">
                       第 {release.generation} 次切换 · {modelName(release)}
                       {release.model_version_id && (
@@ -1060,9 +1115,9 @@ function ModelsContent({
                         />
                       )}
                       {release.rollback_from_id ? " · 恢复" : ""}
-                      {release.id === releases.data.current_release_id ? " · 默认选择" : ""}
+                      {release.id === releaseHead?.current_release_id ? " · 默认选择" : ""}
                     </span>
-                    {release.id !== releases.data.current_release_id &&
+                    {release.id !== releaseHead?.current_release_id &&
                       release.model_version_id &&
                       release.deployment_id && (
                         <Button
@@ -1086,22 +1141,8 @@ function ModelsContent({
                         </Button>
                       )}
                   </div>
-                ))}
-              </div>
-              <ListPagination
-                label="发布记录"
-                page={historyPage}
-                pageSize={historyPageSize}
-                total={releases.data?.total ?? 0}
-                loading={releases.isFetching}
-                onPageChange={setHistoryPage}
-                onPageSizeChange={(size) => {
-                  setHistoryPageSize(size);
-                  setHistoryPage(0);
-                }}
-                previousLabel="上一页记录"
-                nextLabel="下一页记录"
-              />
+                )}
+              </VirtualListViewport>
             </details>
           )}
         </ProjectModelList>
@@ -1174,14 +1215,14 @@ function ModelsContent({
                           选择模型
                         </option>
                         {compareId &&
-                          !models.data?.items.some(
+                          !modelItems.some(
                             (item) => item.id === compareId && item.id !== activeModel.id,
                           ) && (
                             <option value={compareId} disabled hidden>
                               已选对比模型（未在当前列表中）
                             </option>
                           )}
-                        {models.data?.items
+                        {modelItems
                           .filter((item) => item.id !== activeModel.id)
                           .map((model) => (
                             <option key={model.id} value={model.id}>
@@ -1190,6 +1231,17 @@ function ModelsContent({
                           ))}
                       </select>
                     </label>
+                    {models.hasNextPage && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={models.isFetchingNextPage}
+                        onClick={() => void models.fetchNextPage()}
+                      >
+                        {models.isFetchingNextPage ? "加载中…" : "加载更多模型"}
+                      </Button>
+                    )}
                     {compareId && (
                       <Button
                         type="button"
@@ -1540,10 +1592,10 @@ function ModelsContent({
                   选择成功实验
                 </option>
                 {source.data?.run.id === runId &&
-                  !runs.data?.items.some(
-                    (run) => run.id === runId && run.status === "succeeded",
-                  ) && <option value={runId}>{source.data.run.name}</option>}
-                {runs.data?.items
+                  !sourceRuns.some((run) => run.id === runId && run.status === "succeeded") && (
+                    <option value={runId}>{source.data.run.name}</option>
+                  )}
+                {sourceRuns
                   .filter(
                     (run) =>
                       run.status === "succeeded" &&
@@ -1557,36 +1609,21 @@ function ModelsContent({
                   ))}
               </select>
             </label>
-            {((runs.data?.total ?? 0) > 20 || sourcePage > 0) && (
+            {(runs.hasNextPage || runs.isFetchNextPageError) && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted-foreground">来源列表第 {sourcePage + 1} 页</span>
+                <span className="text-muted-foreground">已加载 {sourceRuns.length} 条来源实验</span>
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!sourcePage || register.isPending}
-                  onClick={() =>
-                    changeRegistration(() => {
-                      setSourcePage((p) => p - 1);
-                      setRunId("");
-                      setBindings({});
-                    })
-                  }
+                  variant="ghost"
+                  disabled={runs.isFetchingNextPage || register.isPending}
+                  onClick={() => void runs.fetchNextPage()}
                 >
-                  上一页实验
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={(sourcePage + 1) * 20 >= (runs.data?.total ?? 0) || register.isPending}
-                  onClick={() =>
-                    changeRegistration(() => {
-                      setSourcePage((p) => p + 1);
-                      setRunId("");
-                      setBindings({});
-                    })
-                  }
-                >
-                  下一页实验
+                  {runs.isFetchingNextPage
+                    ? "加载中…"
+                    : runs.isFetchNextPageError
+                      ? "重试加载更多实验"
+                      : "加载更多实验"}
                 </Button>
               </div>
             )}

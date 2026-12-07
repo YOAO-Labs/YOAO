@@ -169,7 +169,9 @@ class TrainingStudyListItem(_SDKModel):
 
 class TrainingStudyPage(_SDKModel):
     items: list[TrainingStudyListItem]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingStudyTrial(_SDKModel):
@@ -215,9 +217,9 @@ class ActiveLearningPoolItem(_SDKModel):
 
 class ActiveLearningPoolPage(_SDKModel):
     items: list[ActiveLearningPoolItem]
-    total: int
-    limit: int
-    offset: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class ActiveLearningPreview(_SDKModel):
@@ -270,7 +272,9 @@ class ActiveLearningRound(_SDKModel):
 
 class ActiveLearningRoundPage(_SDKModel):
     items: list[ActiveLearningRound]
-    total: int
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class ActiveLearningCandidate(_SDKModel):
@@ -314,6 +318,9 @@ class ActiveLearningDecision(_SDKModel):
 
 class ActiveLearningDecisionList(_SDKModel):
     items: list[ActiveLearningDecision]
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class ActiveLearningFeedback(_SDKModel):
@@ -326,3 +333,6 @@ class ActiveLearningFeedback(_SDKModel):
 
 class ActiveLearningFeedbackList(_SDKModel):
     items: list[ActiveLearningFeedback]
+    total: int | None = None
+    next_cursor: str | None = None
+    has_more: bool = False

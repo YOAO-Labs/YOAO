@@ -178,9 +178,9 @@ class TrainingDatasetClassStatistics(BaseModel):
 
 class TrainingDatasetClassPage(BaseModel):
     items: list[TrainingDatasetClassStatistics]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     order_by: Literal["index", "instances", "images"] = "index"
     split: Literal["train", "val"] | None = None
 
@@ -209,9 +209,9 @@ class TrainingDatasetAnalyzedSampleOut(BaseModel):
 class TrainingDatasetSamplePage(BaseModel):
     source_version_id: uuid.UUID
     items: list[TrainingDatasetAnalyzedSampleOut]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class TrainingDatasetNormalizedBox(BaseModel):
@@ -288,9 +288,9 @@ class TrainingDatasetSampleDetail(BaseModel):
         | TrainingDatasetNormalizedPolygon
         | TrainingDatasetInstanceMask
     ]
-    total: int | None
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     source_lineage: TrainingDatasetSourceLineageEvidence | None = None
 
 

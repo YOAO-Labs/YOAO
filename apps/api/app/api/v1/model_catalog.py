@@ -22,8 +22,9 @@ async def global_catalog(
     source: str | None = None,
     status: str | None = None,
     q: str | None = Query(default=None, max_length=200),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=1000),
+    include_total: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("super_admin", "project_admin")),
 ):
@@ -46,8 +47,9 @@ async def global_catalog(
         source=source,
         status=status,
         q=q,
-        page=page,
-        page_size=page_size,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 
@@ -59,8 +61,9 @@ async def project_catalog(
     source: str | None = None,
     status: str | None = None,
     q: str | None = Query(default=None, max_length=200),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=1000),
+    include_total: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -77,6 +80,7 @@ async def project_catalog(
         source=source,
         status=status,
         q=q,
-        page=page,
-        page_size=page_size,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )

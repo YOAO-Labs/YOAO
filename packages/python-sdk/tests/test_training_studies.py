@@ -210,12 +210,15 @@ def test_list_uses_real_total_items_envelope(client, respx_mock):
         )
     )
 
-    result = resource(client).list(PROJECT_ID, limit=4, offset=3)
+    result = resource(client).list(PROJECT_ID, limit=4, cursor="c-study")
 
     assert isinstance(result, TrainingStudyPage)
     assert result.total == 1
     assert result.items[0].trial_count == 2
-    assert dict(route.calls.last.request.url.params) == {"limit": "4", "offset": "3"}
+    assert dict(route.calls.last.request.url.params) == {
+        "limit": "4",
+        "cursor": "c-study",
+    }
 
 
 @pytest.mark.parametrize(

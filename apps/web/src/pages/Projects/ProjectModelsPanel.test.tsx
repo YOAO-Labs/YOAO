@@ -312,7 +312,7 @@ describe("ProjectModelsPanel", () => {
     }
     expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
       "project-1",
-      40,
+      undefined,
       expect.any(Object),
       "exclude",
       expect.objectContaining({ task: undefined }),
@@ -331,7 +331,7 @@ describe("ProjectModelsPanel", () => {
     await screen.findByRole("link", { name: segment.name });
     expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
       "project-1",
-      0,
+      undefined,
       expect.any(Object),
       "exclude",
       expect.objectContaining({ task: undefined }),
@@ -339,7 +339,13 @@ describe("ProjectModelsPanel", () => {
     );
     await user.click(screen.getByRole("link", { name: segment.name }));
     await screen.findByLabelText("模型版本详情");
-    expect(trainedModelsApi.releases).toHaveBeenLastCalledWith("project-1", 0, "segment", 20);
+    expect(trainedModelsApi.releases).toHaveBeenLastCalledWith(
+      "project-1",
+      undefined,
+      "segment",
+      20,
+      expect.anything(),
+    );
     await act(async () => navigate(-1));
     await screen.findByRole("link", { name: segment.name });
     expect(screen.getByLabelText("模型与发布任务")).toHaveValue("all");
@@ -908,7 +914,7 @@ it("loads a deep-linked archived candidate independently of the list page", asyn
   expect(await screen.findByRole("heading", { name: "第一候选" })).toBeInTheDocument();
   expect(trainedModelsApi.list).toHaveBeenCalledWith(
     "project-1",
-    40,
+    undefined,
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
     "only",
     expect.objectContaining({ q: "" }),
@@ -1125,7 +1131,7 @@ it("preserves model filters and pagination through detail navigation", async () 
   const link = await screen.findByRole("link", { name: "第一候选" });
   expect(trainedModelsApi.list).toHaveBeenCalledWith(
     "project-1",
-    40,
+    undefined,
     expect.any(Object),
     "include",
     {
@@ -1156,7 +1162,7 @@ it("resets pagination when filtering and clears archive together with model filt
   await waitFor(() =>
     expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
       "project-1",
-      0,
+      undefined,
       expect.any(Object),
       "only",
       expect.objectContaining({ framework: "libreyolo" }),
@@ -1403,13 +1409,19 @@ it("isolates task release generations, resets pagination and ignores a late dete
   expect(screen.getByTestId("location").textContent).not.toContain("model_page");
   expect(trainedModelsApi.list).toHaveBeenLastCalledWith(
     "project-1",
-    0,
+    undefined,
     expect.any(Object),
     "exclude",
     expect.objectContaining({ task: "segment" }),
     20,
   );
-  expect(trainedModelsApi.releases).toHaveBeenLastCalledWith("project-1", 0, "segment", 20);
+  expect(trainedModelsApi.releases).toHaveBeenLastCalledWith(
+    "project-1",
+    undefined,
+    "segment",
+    20,
+    expect.anything(),
+  );
   const row = screen.getByRole("link", { name: "分割候选" }).closest("tr")!;
   expect(within(row).getByText("默认预标")).toBeInTheDocument();
   expect(within(row).getByText("实例分割")).toBeInTheDocument();
@@ -1432,8 +1444,20 @@ it("loads the model's actual task for a direct detail URL before allowing public
   const user = userEvent.setup();
   mount("/projects/project-1/learning/models/model-1");
   await screen.findByLabelText("模型版本详情");
-  expect(trainedModelsApi.releases).toHaveBeenCalledWith("project-1", 0, "segment", 20);
-  expect(trainedModelsApi.releases).not.toHaveBeenCalledWith("project-1", 0, "detect");
+  expect(trainedModelsApi.releases).toHaveBeenCalledWith(
+    "project-1",
+    undefined,
+    "segment",
+    20,
+    expect.anything(),
+  );
+  expect(trainedModelsApi.releases).not.toHaveBeenCalledWith(
+    "project-1",
+    undefined,
+    "detect",
+    20,
+    expect.anything(),
+  );
   fireEvent.load(screen.getByAltText("冻结样本与逐实例掩码"));
   await waitFor(() =>
     expect(screen.getByLabelText("已查看固定验证样本，确认用于后续人工试用")).toBeEnabled(),

@@ -239,14 +239,29 @@ async def test_verified_reads_filter_before_pagination_and_preserve_failed_parti
     await db_session.flush()
     base = f"/api/v1/projects/{run.project_id}/sample-evaluations/{run.id}/attempts/{attempt.id}"
     headers = {"Authorization": "Bearer " + token}
+    first_page = await httpx_client.get(
+        base + "/samples?error=false_negative&confidence_min=0.99&limit=1",
+        headers=headers,
+    )
+    assert first_page.status_code == 200, first_page.text
+    assert first_page.json()["total"] == 2 and first_page.json()["has_more"] is True
     page = await httpx_client.get(
-        base + "/samples?error=false_negative&confidence_min=0.99&offset=1&limit=1",
+        base + "/samples",
+        params={
+            "error": "false_negative",
+            "confidence_min": 0.99,
+            "cursor": first_page.json()["next_cursor"],
+            "limit": 1,
+            "include_total": True,
+        },
         headers=headers,
     )
     assert page.status_code == 200, page.text
     assert page.json()["total"] == 2 and [
         s["ordinal"] for s in page.json()["items"]
     ] == [2]
+    assert page.json()["has_more"] is False
+    assert page.json()["next_cursor"] is None
     frozen = await httpx_client.get(base + "/samples/0/image", headers=headers)
     assert (
         frozen.status_code == 200

@@ -11,6 +11,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    keyset_after,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.db.models.project import Project
 from app.services import learning_models_data as models
 from app.services import training_run_data as data
@@ -164,7 +171,8 @@ async def list_runs(
     project: Project = Depends(require_project_owner),
     db: AsyncSession = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
+    include_total: bool | None = Query(None),
     q: str = Query("", max_length=120),
     status: str | None = Query(
         None,
@@ -179,6 +187,7 @@ async def list_runs(
         None, description="创建日期上界，UTC 日期（含整天）"
     ),
 ) -> dict:
+    after_cursor = decode_created_uuid_cursor(cursor) if cursor is not None else None
     start, end = created_date_bounds(created_from, created_to)
     fields = data.run_summary_row.c
     predicates = [fields.project_id == project.id]
@@ -204,27 +213,48 @@ async def list_runs(
     if end is not None:
         predicates.append(fields.created_at <= end)
     await service.observe_all_lost(db)
-    total = await db.scalar(
-        select(func.count()).select_from(data.run_summary_row).where(*predicates)
+    total = (
+        await db.scalar(
+            select(func.count()).select_from(data.run_summary_row).where(*predicates)
+        )
+        if should_include_total(cursor, include_total)
+        else None
     )
+    page_predicates = list(predicates)
+    if after_cursor is not None:
+        after_created_at, after_id = after_cursor
+        page_predicates.append(
+            keyset_after(
+                [(fields.created_at, after_created_at, "desc", False)],
+                fields.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
     items = (
         (
             await db.execute(
                 select(data.run_summary_row)
-                .where(*predicates)
+                .where(*page_predicates)
                 .order_by(fields.created_at.desc(), fields.id.desc())
-                .limit(limit)
-                .offset(offset)
+                .limit(limit + 1)
             )
         )
         .mappings()
         .all()
     )
+    page = slice_cursor_page(
+        items,
+        limit,
+        lambda item: encode_created_cursor(item["created_at"], item["id"]),
+    )
     return {
         "total": total,
+        "next_cursor": page.next_cursor,
+        "has_more": page.has_more,
         "items": [
             TrainingRunOut.model_validate(item).model_dump(mode="json")
-            for item in items
+            for item in page.items
         ],
     }
 
@@ -299,8 +329,9 @@ async def get_events(
 async def get_evaluation(
     run_id: uuid.UUID,
     attempt_id: uuid.UUID,
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=1000),
     limit: int = Query(50, ge=1, le=100),
+    include_total: bool | None = Query(None),
     project: Project = Depends(require_project_owner),
     user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -312,7 +343,14 @@ async def get_evaluation(
     attempt = await data.get_attempt(db, attempt_id)
     if run is None or attempt is None or attempt.run_id != run.id:
         raise HTTPException(status_code=404, detail="实验或执行尝试不存在")
-    result = await read_evaluation(run, attempt, offset, limit, db=db)
+    result = await read_evaluation(
+        run,
+        attempt,
+        limit,
+        db=db,
+        cursor=cursor,
+        include_total=include_total,
+    )
     await db.commit()
     return result
 

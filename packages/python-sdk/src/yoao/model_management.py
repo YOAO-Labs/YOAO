@@ -61,13 +61,21 @@ class TrainedModels:
         self,
         project_id: IdLike,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         archive: Literal["exclude", "include", "only"] = "exclude",
     ) -> TrainedModelPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/trained-models",
-            params={"limit": limit, "offset": offset, "archive": archive},
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                    "archive": archive,
+                }
+            ),
         )
         return TrainedModelPage.model_validate(response.json())
 
@@ -153,12 +161,18 @@ class ModelReleases:
         self._http = http
 
     def list(
-        self, project_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ModelReleasePage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/model-releases",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return ModelReleasePage.model_validate(response.json())
 
@@ -210,12 +224,18 @@ class LearningPolicies:
         self._http.request("DELETE", f"/projects/{project_id}/learning-policy")
 
     def triggers(
-        self, project_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> LearningTriggerPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/learning-policy/triggers",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return LearningTriggerPage.model_validate(response.json())
 
@@ -251,12 +271,18 @@ class SampleEvaluations:
         return SampleEvaluation.model_validate(response.json())
 
     def list(
-        self, project_id: IdLike, limit: int = 20, offset: int = 0
+        self,
+        project_id: IdLike,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> SampleEvaluationPage:
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/sample-evaluations",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
         return SampleEvaluationPage.model_validate(response.json())
 
@@ -297,8 +323,9 @@ class SampleEvaluations:
         | None = None,
         confidence_min: float | None = None,
         confidence_max: float | None = None,
-        offset: int = 0,
+        cursor: str | None = None,
         limit: int = 12,
+        include_total: bool | None = None,
     ) -> EvaluationSampleResultPage:
         response = self._http.request(
             "GET",
@@ -309,8 +336,9 @@ class SampleEvaluations:
                     "error": error,
                     "confidence_min": confidence_min,
                     "confidence_max": confidence_max,
-                    "offset": offset,
+                    "cursor": cursor,
                     "limit": limit,
+                    "include_total": include_total,
                 }
             ),
         )

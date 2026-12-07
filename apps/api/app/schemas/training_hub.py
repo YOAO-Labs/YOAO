@@ -130,8 +130,10 @@ class TrainingProjectSummary(BaseModel):
 
 
 class TrainingProjectPage(BaseModel):
-    total: int
+    total: int | None = None
     items: list[TrainingProjectSummary]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class TrainingQueueItem(BaseModel):
@@ -150,6 +152,8 @@ class TrainingQueueCounts(BaseModel):
 
 
 class TrainingQueuePage(BaseModel):
-    total: int
+    total: int | None = None
     counts: TrainingQueueCounts
     items: list[TrainingQueueItem]
+    next_cursor: str | None = None
+    has_more: bool = False

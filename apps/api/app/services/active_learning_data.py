@@ -48,7 +48,8 @@ _ROUND_REQUEST = text(
 )
 _ROUND_JOB = text("SELECT * FROM yoao_learning_v1.selection_round_for_job(:job)")
 _ROUNDS = text(
-    "SELECT * FROM yoao_learning_v1.selection_rounds(:project, :task, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_rounds_cursor("
+    ":project, :task, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _ROUND_COUNT = text("SELECT yoao_learning_v1.selection_round_count(:project, :task)")
 _ATTEMPT = text("SELECT * FROM yoao_learning_v1.selection_attempt(:attempt, :round)")
@@ -92,7 +93,8 @@ _DECISION_REQUEST = text(
     "SELECT * FROM yoao_learning_v1.selection_decision_request(:round, :request)"
 )
 _DECISIONS = text(
-    "SELECT * FROM yoao_learning_v1.selection_decisions(:round, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_decisions_cursor("
+    ":round, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _ACCEPTED_DECISIONS = text(
     "SELECT * FROM yoao_learning_v1.selection_accepted_decisions(:round)"
@@ -106,7 +108,8 @@ _FEEDBACK_REQUEST = text(
     "SELECT * FROM yoao_learning_v1.selection_feedback_request(:round, :request)"
 )
 _FEEDBACK = text(
-    "SELECT * FROM yoao_learning_v1.selection_feedback(:round, :limit, :offset)"
+    "SELECT * FROM yoao_learning_v1.selection_feedback_cursor("
+    ":round, :limit, CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid))"
 )
 _RECEIPT_COUNT = text(
     "SELECT yoao_learning_v1.selection_receipt_count(:round, :feedback)"
@@ -192,9 +195,17 @@ async def round_for_job(db, job_id):
     return await _one(db, _ROUND_JOB, job=job_id)
 
 
-async def rounds_page(db, project_id, task, limit, offset):
+async def rounds_page(
+    db, project_id, task, limit, after_created_at=None, after_id=None
+):
     return await _many(
-        db, _ROUNDS, project=project_id, task=task, limit=limit, offset=offset
+        db,
+        _ROUNDS,
+        project=project_id,
+        task=task,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
     )
 
 
@@ -299,8 +310,15 @@ async def decision_request(db, round_id, request_id):
     return await _one(db, _DECISION_REQUEST, round=round_id, request=request_id)
 
 
-async def decisions_page(db, round_id, limit, offset):
-    return await _many(db, _DECISIONS, round=round_id, limit=limit, offset=offset)
+async def decisions_page(db, round_id, limit, after_created_at=None, after_id=None):
+    return await _many(
+        db,
+        _DECISIONS,
+        round=round_id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+    )
 
 
 async def accepted_decisions(db, round_id):
@@ -340,8 +358,15 @@ async def feedback_request(db, round_id, request_id):
     return await _one(db, _FEEDBACK_REQUEST, round=round_id, request=request_id)
 
 
-async def feedback_page(db, round_id, limit, offset):
-    return await _many(db, _FEEDBACK, round=round_id, limit=limit, offset=offset)
+async def feedback_page(db, round_id, limit, after_created_at=None, after_id=None):
+    return await _many(
+        db,
+        _FEEDBACK,
+        round=round_id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+    )
 
 
 async def receipt_count(db, round_id, *, feedback=False):

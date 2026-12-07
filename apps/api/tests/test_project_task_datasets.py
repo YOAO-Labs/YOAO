@@ -275,8 +275,20 @@ async def test_filter_before_count_paging_and_keep_unassociated_old_writer_versi
     ).task_dataset_id
     headers = {"Authorization": f"Bearer {token}"}
     path = f"/api/v1/projects/{project.id}/training-datasets"
+    first = await httpx_client.get(
+        path, headers=headers, params={"task": "detect", "limit": 3}
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["total"] == 12 and first.json()["has_more"] is True
     response = await httpx_client.get(
-        path, headers=headers, params={"task": "detect", "limit": 3, "offset": 3}
+        path,
+        headers=headers,
+        params={
+            "task": "detect",
+            "limit": 3,
+            "cursor": first.json()["next_cursor"],
+            "include_total": True,
+        },
     )
     assert response.status_code == 200, response.text
     assert response.json()["total"] == 12

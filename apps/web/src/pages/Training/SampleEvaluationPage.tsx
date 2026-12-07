@@ -3,7 +3,7 @@ import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw } from "lucide-react";
 import {
   sampleEvaluationsApi,
@@ -12,10 +12,14 @@ import {
 } from "@/api/sampleEvaluations";
 import { Page } from "@/components/layout/Page";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
+import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { LineageOriginLink } from "./LineageOriginLink";
 import { useAuthStore } from "@/stores/authStore";
 import {
@@ -27,8 +31,6 @@ import {
 import { evaluationReportOptions, evaluationTask } from "./useSampleEvaluation";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "./trainingViewOwner";
 import { SampleEvaluationGallery } from "./SampleEvaluationGallery";
-import { PickerPage } from "./SampleEvaluationCreate";
-import { listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 
@@ -78,30 +80,46 @@ function EvaluationContent({
       },
       { replace },
     );
-  const [pickerPage, setPickerPage] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const client = useQueryClient();
   const navigate = useNavigate();
-  const listPage = evaluationId ? pickerPage : parsedState.page;
-  const pageSize = listPageSize(params.get("page_size"));
-  const list = useQuery({
-    queryKey: ["sample-evaluations", projectId, scope, listPage, pageSize],
-    queryFn: async ({ signal }) => {
+  const list = useInfiniteQuery({
+    queryKey: ["sample-evaluations", projectId, scope],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       assert(signal);
-      const result = await sampleEvaluationsApi.list(
-        projectId,
-        listPage * pageSize,
-        { signal },
-        pageSize,
-      );
+      const result = await sampleEvaluationsApi.list(projectId, pageParam, { signal }, 20);
       assert(signal);
       if (result.items.some((item) => item.project_id !== projectId))
         throw new Error("评估列表所属项目不符");
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     retry: false,
     refetchInterval: (q) =>
-      q.state.data?.items.some((item) => activeEvaluationStates.has(item.status)) ? 5000 : false,
+      q.state.data?.pages.some((page) =>
+        page.items.some((item) => activeEvaluationStates.has(item.status)),
+      )
+        ? 5000
+        : false,
+  });
+  const evaluationItems = useMemo(
+    () => list.data?.pages.flatMap((page) => page.items) ?? [],
+    [list.data?.pages],
+  );
+  const evaluationTotal = list.data?.pages[0]?.total ?? undefined;
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const listInfinite = useVirtualInfiniteList({
+    itemCount: evaluationItems.length,
+    estimateSize: 72,
+    hasNextPage: Boolean(list.hasNextPage),
+    isFetchingNextPage: list.isFetchingNextPage,
+    isFetchNextPageError: list.isFetchNextPageError,
+    fetchNextPage: () => list.fetchNextPage(),
+    resetKey: `${projectId}:${scope}`,
+    scrollElementRef: listScrollRef,
+    enabled: !evaluationId && !list.isPending && !list.error,
   });
   const detail = useQuery({
     queryKey: ["sample-evaluation", projectId, scope, evaluationId],
@@ -235,7 +253,12 @@ function EvaluationContent({
           action === "retry" &&
           result?.current_attempt_id
         )
-          update({ attempt: result.current_attempt_id, sample: undefined, page: undefined });
+          update({
+            attempt: result.current_attempt_id,
+            sample: undefined,
+            page: undefined,
+            page_size: undefined,
+          });
         void client.invalidateQueries({ queryKey: ["sample-evaluations", projectId] });
       }
     },
@@ -271,53 +294,65 @@ function EvaluationContent({
       )}
       {!evaluationId && !state.error && (
         <>
-          <ScrollArea className={listStyles.viewport}>
-            {list.isPending && (
-              <p role="status" className="text-sm text-muted-foreground">
-                正在加载评估历史…
+          {list.isPending && (
+            <p role="status" className="text-sm text-muted-foreground">
+              正在加载评估历史…
+            </p>
+          )}
+          {list.error && evaluationItems.length === 0 && (
+            <p role="alert" className="text-sm text-status-danger">
+              <CopyableError message={list.error.message} />
+            </p>
+          )}
+          {!list.isPending && !list.error && evaluationItems.length === 0 && (
+            <div className="rounded-lg border border-border bg-card">
+              <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                还没有逐样本评估。选择已安装候选和冻结验证成员，开始核对误差。
               </p>
-            )}
-            {list.error && (
-              <p role="alert" className="text-sm text-status-danger">
-                <CopyableError message={list.error.message} />
-              </p>
-            )}
-            {list.data && !list.error && (
-              <div className="divide-y divide-border rounded-lg border border-border bg-card">
-                {list.data.items.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/projects/${projectId}/learning/evaluations/${item.id}?attempt=${item.current_attempt_id}`}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 hover:bg-muted"
-                  >
-                    <div className="min-w-0">
-                      <p className="break-words text-sm font-medium">{item.name}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {item.spec.samples.length} 个冻结成员 ·{" "}
-                        {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
-                        {item.spec.role === "held_out_test" ? "独立测试" : "模型选择验证"}
-                      </p>
-                    </div>
-                    <Badge>{evaluationStatus[item.status]}</Badge>
-                  </Link>
-                ))}
-                {list.data.total === 0 && (
-                  <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                    还没有逐样本评估。选择已安装候选和冻结验证成员，开始核对误差。
-                  </p>
-                )}
-              </div>
-            )}
-          </ScrollArea>
-          <PickerPage
-            page={state.page}
-            total={list.data?.total ?? 0}
-            label="评估历史"
-            pageSize={pageSize}
-            loading={list.isFetching}
-            onPageSizeChange={(size) => update({ page_size: String(size), page: undefined })}
-            onChange={(page) => update({ page: String(page) })}
-          />
+            </div>
+          )}
+          {evaluationItems.length > 0 && (
+            <VirtualListViewport
+              items={evaluationItems}
+              getItemKey={(item) => item.id}
+              estimateSize={72}
+              ariaLabel="逐样本评估历史"
+              className={`${listStyles.viewport} rounded-lg border border-border bg-card`}
+              listClassName="divide-y divide-border"
+              scrollElementRef={listScrollRef}
+              sentinelRef={listInfinite.sentinelRef}
+              onVisibleRangeChange={listInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={evaluationItems.length}
+                  total={evaluationTotal}
+                  hasNextPage={Boolean(list.hasNextPage)}
+                  isFetchingNextPage={list.isFetchingNextPage}
+                  isFetchNextPageError={list.isFetchNextPageError}
+                  onRetryNextPage={() => void list.fetchNextPage()}
+                  onLoadMore={() => void list.fetchNextPage()}
+                  loadMoreLabel="加载更多评估"
+                />
+              }
+            >
+              {(item) => (
+                <Link
+                  to={`/projects/${projectId}/learning/evaluations/${item.id}?attempt=${item.current_attempt_id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 hover:bg-muted"
+                >
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-medium">{item.name}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {item.spec.samples.length} 个冻结成员 ·{" "}
+                      {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
+                      {item.spec.role === "held_out_test" ? "独立测试" : "模型选择验证"}
+                    </p>
+                  </div>
+                  <Badge>{evaluationStatus[item.status]}</Badge>
+                </Link>
+              )}
+            </VirtualListViewport>
+          )}
         </>
       )}
       {evaluationId && (
@@ -442,7 +477,13 @@ function EvaluationContent({
                           state.attemptId && !attempt ? "链接中的尝试不存在" : undefined
                         }
                         onValueChange={(next) => {
-                          if (next) update({ attempt: next, sample: undefined, page: undefined });
+                          if (next)
+                            update({
+                              attempt: next,
+                              sample: undefined,
+                              page: undefined,
+                              page_size: undefined,
+                            });
                         }}
                         className="w-full"
                       />
@@ -520,11 +561,27 @@ function EvaluationContent({
                           </p>
                         )}
                         <SampleEvaluationGallery
-                          key={`${scope}:${params.toString()}`}
+                          key={JSON.stringify([
+                            scope,
+                            run.id,
+                            report.data.attempt_id,
+                            state.filters.class_index ?? null,
+                            state.filters.error ?? null,
+                            state.filters.confidence_min ?? null,
+                            state.filters.confidence_max ?? null,
+                          ])}
                           run={run}
                           report={report.data}
                           state={state}
-                          scope={`${scope}:${params.toString()}`}
+                          scope={JSON.stringify([
+                            scope,
+                            run.id,
+                            report.data.attempt_id,
+                            state.filters.class_index ?? null,
+                            state.filters.error ?? null,
+                            state.filters.confidence_min ?? null,
+                            state.filters.confidence_max ?? null,
+                          ])}
                           update={update}
                         />
                       </>
@@ -540,17 +597,16 @@ function EvaluationContent({
                 </p>
                 <div className="mt-3 flex max-w-xl items-center gap-2">
                   <div className="min-w-0 flex-1">
-                    <FilterCombobox
+                    <AsyncPaginatedCombobox
                       label="第二个明确评估"
                       placeholder="选择第二个评估"
-                      options={(list.data?.items ?? [])
+                      options={evaluationItems
                         .filter((item) => item.id !== run.id)
                         .map((item) => ({
                           value: item.id,
                           label: `${item.name} · ${evaluationStatus[item.status]}`,
                         }))}
                       value={state.secondId ?? null}
-                      emptyValue=""
                       clearable={Boolean(state.secondId)}
                       selectedFallbackLabel={
                         state.secondId
@@ -559,6 +615,11 @@ function EvaluationContent({
                             : state.secondId
                           : undefined
                       }
+                      loading={list.isLoading}
+                      total={evaluationTotal}
+                      hasMore={Boolean(list.hasNextPage)}
+                      loadingMore={list.isFetchingNextPage}
+                      onLoadMore={() => void list.fetchNextPage()}
                       onValueChange={(next) => update({ second: next || undefined })}
                       className="w-full"
                     />
@@ -574,13 +635,6 @@ function EvaluationContent({
                     </Button>
                   )}
                 </div>
-                <PickerPage
-                  page={pickerPage}
-                  total={list.data?.total ?? 0}
-                  label="比较候选"
-                  pageSize={pageSize}
-                  onChange={setPickerPage}
-                />
                 {list.error && (
                   <p role="alert" className="mt-2 text-xs text-status-danger">
                     候选列表：
