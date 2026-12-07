@@ -399,13 +399,13 @@ yoao --error-format json learning runs create --project "$PROJECT_ID" --body - -
 
 ## 测试
 
-从平台仓库根目录运行与 CI 相同的发行物检查（Python 3.11、`uv`，以及 `.artifacts/python/plugin-sdk/` 中经平台清单校验的运行时 wheel）：
+从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本从官方发布获取固定版本的插件 wheel，校验清单及 wheel 的 SHA-256，并将制品缓存在 `.artifacts/python/plugin-sdk/`。
 
 ```bash
 python3.11 scripts/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
 ```
 
-核心安装直接使用 sdist，不装 CLI 依赖也能离线查询能力；完整测试使用从该 sdist 构建的非 editable wheel。可携带用例和冻结 JSON 夹具取自源码包，在仓库外执行。只有文档片段和 OpenAPI 对账留在仓内；缺少文档、快照或生成目录不同步都会失败，不会以跳过代替。报告目录含各自的 JUnit、仓内收集清单和制品 SHA-256。
+核心安装直接使用 sdist，不装 CLI 依赖也能离线查询能力；完整测试使用从该 sdist 构建的非 editable wheel。可携带用例和冻结 JSON 夹具取自源码包，在仓库外执行。仓内用例检查 OpenAPI 快照，分发用例验证安装包能读取固定插件 wheel 生成的生命周期证据。报告目录含各自的 JUnit、仓内收集清单和制品 SHA-256。
 
 ## 更多文档
 

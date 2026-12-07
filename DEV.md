@@ -1,6 +1,6 @@
 # 开发指南
 
-这是仓库的开发命令速查。首次搭建按[本地开发教程](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)安装依赖、核验 Plugin-SDK 制品并初始化 checkout。部署、权限和故障排查请查阅对应专题。
+这是仓库的开发命令速查。首次搭建按[本地开发教程](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)安装依赖并初始化 checkout。部署、权限和故障排查请查阅对应专题。
 
 ## 启动
 
@@ -22,6 +22,8 @@
 - 静态检查：`pnpm lint`、`pnpm format:check`。
 - Web：`pnpm test`、`pnpm typecheck`。首次直接运行类型检查前用 `pnpm codegen`；`pnpm dev:web` 与 `pnpm build:web` 启动前会按需生成。
 - 后端集成：`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/...'`。将 `tests/...` 替换为本次要验证的文件。
+- SDK 分发测试在仓库根目录运行 `python3.11 scripts/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`。脚本自动下载并校验固定上游版本的插件 wheel。独立工作树初始化会复用主目录的已核验制品，或从同一发布下载，并将 SDK 测试依赖装入 `packages/python-sdk/.venv`。
+- nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`。此命令生成两个测试场景，使用导出包自带的脚本取回媒体，再由独立 Python 环境中的官方 devkit 核对帧链与点云坐标。
 - 浏览器 E2E：`pnpm dev:worktree -- exec --mode e2e -- pnpm test:e2e`。专项入口见 [Playwright 运行说明](apps/web/e2e/README.md)。
 - 契约：API 变更运行 `pnpm openapi:export` 和 `pnpm codegen`，提交受跟踪快照。数据库变更按 [Alembic 迁移指南](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)执行。
 - 文档：产品与开发文档站已迁移至独立仓库 `YOAO-Labs/YOAO-Docs`（[在线文档](https://yoao-labs.github.io/YOAO-Docs/)）；本仓库保留 `README.md`、`DEV.md`、`docs/adr/`、`docs/plans/`、`CHANGELOG.md` 与 `ROADMAP/`，可用 `node scripts/check-dead-links.mjs docs` 检查仓内链接。
@@ -34,7 +36,7 @@
 
 `CI` 每天 UTC 20:17（北京时间次日 04:17）在默认分支运行全量。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。当前 `tier=pr` 也执行全量。
 
-`CI / Pytest 1` 至 `Pytest 4` 共用经过清单校验的 runtime wheel，各自在测试库执行 `alembic upgrade head`。`CI / API schema` 单独验证从空库和旧版升级的迁移路径。需要独立数据库的托管资源用例从封存至 `0267` 的迁移模板建库，后续迁移和写入在各自的库内完成。
+`CI / Python SDK` 使用仓库固定版本并校验发布清单和插件 wheel。`CI / Pytest 1` 至 `Pytest 4` 各自在测试库执行 `alembic upgrade head`。`CI / API schema` 单独验证从空库和旧版升级的迁移路径。需要独立数据库的托管资源用例从封存至 `0267` 的迁移模板建库，后续迁移和写入在各自的库内完成。
 
 CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版的 Ubuntu 签名源。APT 必须完整更新索引后才能安装软件包。主归档获取失败时，从 MIT 的 Ubuntu HTTPS 镜像重新获取索引并重试一次。
 

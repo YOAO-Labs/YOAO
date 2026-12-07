@@ -65,7 +65,9 @@ def config():
 
 
 def build_report(receipt, *, image_id: str | None = None):
-    from yoao_backend_runtime.lifecycle_evidence import build_managed_lifecycle_evidence
+    from yoao_plugin_sdk.inference.runtime.lifecycle_evidence import (
+        build_managed_lifecycle_evidence,
+    )
     from yoao_lifecycle_contract import memory_cycle_evidence
 
     manifest = receipt["config"]["manifest"]
@@ -320,7 +322,7 @@ class LocalDocker:
         if self.qualification_writer is not None:
             self.qualification_writer(run_cfg, context, env)
             return
-        from yoao_backend_runtime.lifecycle_evidence import (
+        from yoao_plugin_sdk.inference.runtime.lifecycle_evidence import (
             build_managed_lifecycle_evidence,
         )
         from yoao_lifecycle_contract import memory_cycle_evidence

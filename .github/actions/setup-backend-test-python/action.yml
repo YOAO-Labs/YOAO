@@ -1,5 +1,5 @@
 name: Set up backend test Python
-description: Install the locked API test dependencies with this run's verified Plugin SDK.
+description: Install the locked API test dependencies.
 runs:
   using: composite
   steps:
@@ -16,11 +16,9 @@ runs:
         key: backend-api-uv-${{ runner.os }}-${{ hashFiles('apps/api/uv.lock', 'apps/api/pyproject.toml') }}
         restore-keys: |
           backend-api-uv-${{ runner.os }}-
-    - uses: actions/download-artifact@v4
-      with:
-        name: plugin-sdk-runtime
-        path: .artifacts/python/plugin-sdk
     - name: Sync API test dependencies
       shell: bash
       working-directory: apps/api
-      run: uv sync --locked --extra test
+      run: |
+        uv sync --locked --extra test
+        uv pip check --python .venv/bin/python

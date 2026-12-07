@@ -2,10 +2,12 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -67,6 +69,35 @@ class ArtifactIntegrityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ARTIFACTS.fetch(str(self.manifest), digest, self.output, selected)
                 self.assertFalse(self.output.exists())
+
+    def test_pinned_release_refreshes_stale_cache_and_works_offline(self):
+        entry = self.wheel_entry(
+            "yoao_plugin_sdk-0.1.0-py3-none-any.whl", b"official wheel"
+        )
+        digest = self.manifest_digest([entry])
+        self.output.mkdir()
+        (self.output / "manifest.json").write_bytes(b"older release")
+        downloaded = []
+        base_url = f"https://github.com/{ARTIFACTS.PLUGIN_REPO}/releases/download/{ARTIFACTS.PLUGIN_RELEASE}/"
+
+        def download(url, timeout):
+            downloaded.append(url)
+            return io.BytesIO((self.root / url.removeprefix(base_url)).read_bytes())
+
+        with patch.object(ARTIFACTS, "PLUGIN_MANIFEST_SHA256", digest):
+            with patch.object(ARTIFACTS, "urlopen", side_effect=download):
+                staged = ARTIFACTS.stage_plugin_sdk(self.output)
+            self.assertEqual(
+                downloaded, [base_url + "manifest.json", base_url + entry["file"]]
+            )
+            self.assertEqual(staged, [self.output / entry["file"]])
+            self.assertEqual(staged[0].read_bytes(), b"official wheel")
+            original_inode = staged[0].stat().st_ino
+            with patch.object(
+                ARTIFACTS, "urlopen", side_effect=AssertionError("unexpected download")
+            ):
+                self.assertEqual(ARTIFACTS.stage_plugin_sdk(self.output), staged)
+            self.assertEqual(staged[0].stat().st_ino, original_inode)
 
     def test_empty_manifest_or_digest_raises_clear_value_error(self):
         with self.assertRaisesRegex(ValueError, "manifest path or URL is required"):

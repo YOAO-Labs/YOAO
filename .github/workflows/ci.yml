@@ -213,15 +213,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Stage verified Plugin-SDK artifacts
         env:
-          MANIFEST: ${{ vars.YOAO_SDK_MANIFEST }}
-          SHA256: ${{ vars.YOAO_SDK_MANIFEST_SHA256 }}
-        run: >-
-          python3 scripts/fetch-python-artifacts.py --manifest "$MANIFEST" --sha256 "$SHA256"
-          --output "$RUNNER_TEMP/plugin-sdk" --package yoao-backend-runtime
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-sdk-runtime
-          path: ${{ runner.temp }}/plugin-sdk/*.whl
+          path: ${{ runner.temp }}/plugin-sdk/
           if-no-files-found: error
 
   test-minio:
@@ -251,7 +248,7 @@ jobs:
 
   pytest:
     name: Pytest ${{ matrix.shard }}
-    needs: [plugin-sdk, test-minio]
+    needs: test-minio
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -356,7 +353,7 @@ jobs:
 
   backend-migration-checks:
     name: API schema
-    needs: plugin-sdk
+    needs: plan
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -412,7 +409,7 @@ jobs:
 
   backend-script-tests:
     name: Scripts
-    needs: plugin-sdk
+    needs: plan
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -433,6 +430,9 @@ jobs:
           --ignore=../../scripts/test_development_restart.py
           --ignore=../../scripts/test_check_comments.py
           --ignore=../../scripts/test_comment_tokens.py
+      - name: Verify NuScenes exports with the official devkit
+        working-directory: apps/api
+        run: uv run --locked python -m scripts.qualify_nuscenes_export
       - name: Upload repository script test results
         uses: actions/upload-artifact@v4
         if: always()
@@ -443,7 +443,7 @@ jobs:
 
   worktree-tests:
     name: Worktree
-    needs: [plugin-sdk, test-minio]
+    needs: test-minio
     runs-on: ubuntu-24.04
     permissions:
       contents: read
