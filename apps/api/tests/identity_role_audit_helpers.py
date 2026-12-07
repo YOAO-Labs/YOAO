@@ -145,7 +145,7 @@ async def historical_audit_database(test_engine, *, initialize=True, revision="0
 @asynccontextmanager
 async def audit_reader(test_engine, *, cli_role=False):
     """Compose private-table-free Identity, Workspace, and Labeling audit profiles."""
-    from tests.test_workspace_consumer_profile_native import _grants
+    from tests.workspace_consumer_test_support import _grants
 
     _verify_postgres(test_engine.url)
     role = (

@@ -215,8 +215,8 @@ async def test_insights_upgrade_recovers_legacy_mv_without_rebuilding(
 
     from app.db.models.task_event import TaskEvent
     from tests.factory import create_project, create_task, create_user
-    from tests.test_identity_recovery import _alembic
-    from tests.test_inference_backend_dependency_reads_restore import (
+    from tests.native_database_test_support import (
+        _alembic,
         _create_owned_clone,
         _drop_owned_clone,
     )

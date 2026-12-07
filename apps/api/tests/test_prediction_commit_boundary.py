@@ -961,8 +961,8 @@ async def test_frame_fanout_preserves_its_existing_reset_contract(
     from app.application.preannotation_contract import BatchPredictionRequest
     from app.application.preannotation_execution import run_preannotation
     from app.workers.frame_preannotate import JobsFramePreannotationDispatcher
-    from tests import test_video_input_ledger_execution as video_seed
-    from tests.test_video_input_ledger_lifecycle import _ready_plan
+    from tests import video_input_fixtures as video_seed
+    from tests.video_input_fixtures import _ready_plan
 
     world = managed_worker_world
     original_selection = video_seed._selection

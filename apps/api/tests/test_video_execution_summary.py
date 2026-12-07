@@ -80,7 +80,7 @@ async def test_concurrent_redelivery_keeps_one_summary_and_never_resets_terminal
 async def test_running_replacement_preserves_summary_after_worker_failure(db_session):
     from app.db.models.video_tracker_job import VideoTrackerJob
     from app.workers.video_tracker import _sync_terminal_summary
-    from tests.test_video_tracker_input_native import _seed_tracker_job
+    from tests.video_input_fixtures import _seed_tracker_job
 
     _, _, _, _, job = await _seed_tracker_job(db_session)
     job.status = "running"

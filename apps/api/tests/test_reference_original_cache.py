@@ -32,6 +32,7 @@ from app.db.models.dataset_source import (
 from app.db.models.original_cache import OriginalCacheEntry as Entry
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
+from app.db.models.storage_observation_rate import StorageObservationBucket
 from app.db.models.task import Task
 from app.db.models.user import User
 from app.services import dataset_references as refs, original_cache as cache
@@ -44,6 +45,22 @@ from tests.test_dataset_references import create_reference_world
 from tests.test_original_cache import MemoryStorage, snapshot as input_snapshot
 
 _REAL_STORAGE = cache.make_storage
+
+
+async def _observation_totals(engine, source_id, metric="original_read"):
+    async with engine.connect() as db:
+        rows = (
+            await db.execute(
+                select(
+                    StorageObservationBucket.success_count,
+                    StorageObservationBucket.failure_count,
+                ).where(
+                    StorageObservationBucket.source_id == source_id,
+                    StorageObservationBucket.metric == metric,
+                )
+            )
+        ).all()
+    return tuple(sum(row[index] for row in rows) for index in (0, 1))
 
 
 @pytest.fixture
@@ -234,11 +251,10 @@ async def test_real_cached_admission_has_initialized_source_context_and_no_read_
     from unittest.mock import AsyncMock
 
     from app.db.models.storage_observation_rate import StorageObservationBucket
-    from tests.test_storage_observation_readers import totals
 
     w = referenced_cache
     await seed_cache(w)
-    before = await totals(test_engine, w.source_id)
+    before = await _observation_totals(test_engine, w.source_id)
     admitted = AsyncMock()
     monkeypatch.setattr(
         refs,
@@ -260,7 +276,7 @@ async def test_real_cached_admission_has_initialized_source_context_and_no_read_
             finally:
                 image.close()
         admitted.assert_awaited_once()
-        assert await totals(test_engine, w.source_id) == before
+        assert await _observation_totals(test_engine, w.source_id) == before
         refs.reference_source_context.assert_not_awaited()
     finally:
         async with test_engine.begin() as db:

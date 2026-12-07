@@ -105,16 +105,25 @@ async def test_transfer_requires_active_target(db_session, httpx_client, super_a
     reason="requires the owned platform-role Identity verifier",
 )
 async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
-    test_engine, tmp_path
+    test_engine, monkeypatch
 ):
     from app.application import project_workspace
-    from tests.test_identity_admission_live import _start_identity, _world
-    from tests.test_identity_platform_role_live import (
+    from app.config import settings
+    from app.modules.identity.platform_role_contract import (
+        PlatformRoleFailure,
+        decode_platform_role_request,
+    )
+    from app.services.identity_gateway import IdentityGateway
+    from app.services.identity_platform_role_commands import (
+        IdentityPlatformRoleCommands,
+    )
+    from tests.identity_role_test_support import (
         _cleanup_platform_roles,
-        _node,
+        _dsn,
         _platform_role_request,
         _role_token,
         _user_snapshot,
+        _world,
     )
 
     maker, actor_id = await _world(test_engine)
@@ -122,7 +131,6 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
     user_ids = [actor_id]
     project_ids = []
     operation_ids = []
-    identity = None
     transfer_task = None
     project_lock_acquired = asyncio.Event()
     release_project_lock = asyncio.Event()
@@ -197,7 +205,7 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
             )
             project_ids.extend([demotion_project.id, transfer_project.id])
 
-        secret, control = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        secret = secrets.token_urlsafe(32)
         actor_token = _role_token(actor_id, "super_admin", secret)
         first_request = _platform_role_request(
             "change_platform_role",
@@ -207,27 +215,24 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
         )
         first_operation = uuid.UUID(first_request["operation_id"])
         operation_ids.append(first_operation)
-        identity = _start_identity(
-            test_engine,
-            tmp_path,
-            secret,
-            control,
-            enable_sessions=False,
-            enable_accounts=False,
-            enable_groups=False,
-            enable_invitations=False,
-            enable_directory=False,
-            enable_admin_password=False,
-            enable_platform_role=True,
-            enable_deactivation=False,
-            enable_presence=False,
+        monkeypatch.setattr(
+            settings,
+            "identity_platform_role_database_url",
+            _dsn("PLATFORM_ROLE", test_engine),
         )
-
-        blocked = await asyncio.to_thread(_node, identity, control, first_request)
-        assert blocked["ok"] is False
-        assert blocked["error"]["code"] == "platform_role_change_blocked"
-        assert blocked["error"]["status_code"] == 409
-        assert blocked["error"]["detail"] == {
+        monkeypatch.setattr(settings, "identity_platform_role_database_url_file", "")
+        commands = IdentityPlatformRoleCommands(
+            None,
+            IdentityGateway(
+                signing_secret=secret, auth_database_url=_dsn("AUTH", test_engine)
+            ),
+        )
+        first_request = decode_platform_role_request(first_request)
+        with pytest.raises(PlatformRoleFailure) as blocked:
+            await commands.execute(first_request)
+        assert blocked.value.code == "platform_role_change_blocked"
+        assert blocked.value.status_code == 409
+        assert blocked.value.detail == {
             "reason": "platform_role_change_blocked",
             "blockers": ["账号仍是项目负责人，请先转移项目后变更平台角色"],
         }
@@ -238,9 +243,9 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
             await committed_transfer(demotion_project.id, first_receiver.id)
             == first_receiver.id
         )
-        demotion = await asyncio.to_thread(_node, identity, control, first_request)
-        assert demotion["ok"] is True
-        assert demotion["data"]["user"]["role"] == "employee"
+        demotion = await commands.execute(first_request)
+        assert demotion.ok is True
+        assert demotion.data.user.role == "employee"
         assert (await _user_snapshot(maker, demotion_first.id))["role"] == "employee"
 
         second_request = _platform_role_request(
@@ -256,11 +261,12 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
             committed_transfer(transfer_project.id, second_receiver.id)
         )
         await asyncio.wait_for(project_lock_acquired.wait(), timeout=10)
-        busy = await asyncio.to_thread(_node, identity, control, second_request)
-        assert busy["ok"] is False
-        assert busy["error"]["code"] == "project_busy"
-        assert busy["error"]["status_code"] == 409
-        assert busy["error"]["detail"] == {"reason": "project_busy"}
+        second_request = decode_platform_role_request(second_request)
+        with pytest.raises(PlatformRoleFailure) as busy:
+            await commands.execute(second_request)
+        assert busy.value.code == "project_busy"
+        assert busy.value.status_code == 409
+        assert busy.value.detail == {"reason": "project_busy"}
         assert (await _user_snapshot(maker, transfer_first.id))[
             "role"
         ] == "project_admin"
@@ -268,19 +274,15 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
         transferred_owner = await asyncio.wait_for(transfer_task, timeout=20)
         transfer_task = None
         assert transferred_owner == second_receiver.id
-        raced_demotion = await asyncio.to_thread(
-            _node, identity, control, second_request
-        )
-        assert raced_demotion["ok"] is True
-        assert raced_demotion["data"]["user"]["role"] == "employee"
+        raced_demotion = await commands.execute(second_request)
+        assert raced_demotion.ok is True
+        assert raced_demotion.data.user.role == "employee"
         assert (await _user_snapshot(maker, transfer_first.id))["role"] == "employee"
     finally:
         release_project_lock.set()
         if transfer_task is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(transfer_task, timeout=20)
-        if identity is not None:
-            identity.stop()
         await _cleanup_platform_roles(
             maker,
             user_ids=user_ids,

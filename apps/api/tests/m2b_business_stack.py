@@ -27,8 +27,7 @@ from tests.test_asset_storage_cleanup_runtime import (
     _verify_bucket_owner,
     _verify_postgres,
 )
-from tests.test_identity_admission_live import Process
-from tests.test_identity_sessions_live import _verify_redis
+from tests.identity_role_test_support import Process, _verify_redis
 from tests.test_module_data_roles import _role_url
 
 ROOT = Path(__file__).resolve().parents[3]

@@ -20,7 +20,7 @@ pytestmark = pytest.mark.asyncio
 async def test_delete_batch_predict_jobs_rolls_back_and_retains_applied_receipt(
     db_session, super_admin
 ):
-    from tests.test_preannotation_results_native import (
+    from tests.batch_result_fixtures import (
         _assert_ok,
         _bundle_digest,
         _native,
