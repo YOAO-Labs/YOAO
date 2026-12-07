@@ -589,6 +589,18 @@ class CycleStats(Value):
         return self
 
 
+def validate_run_stats(request: RunRequest, result: CycleStats) -> None:
+    if type(request) is not RunRequest or type(result) is not CycleStats:
+        raise MaskGcFailure("invalid_response")
+    if (
+        request.dry_run != result.dry_run
+        or result.scan_pages > request.scan_pages
+        or result.delete_claims > request.delete_limit
+        or result.scanned > result.scan_pages * MAX_GC_PAGE
+    ):
+        raise MaskGcFailure("invalid_response")
+
+
 def _reject_constant(_value: str):
     raise ValueError("non-finite JSON number")
 
