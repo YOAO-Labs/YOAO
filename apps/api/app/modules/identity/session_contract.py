@@ -269,13 +269,6 @@ class SessionPolicy(ClosedModel):
         return value
 
 
-class SessionPolicyReply(ClosedModel):
-    protocol: Literal["aap-identity-sessions-policy/v1"] = Field(alias="schema")
-    issuer: Literal["aap-identity/v1"]
-    algorithm: Literal["HS256"]
-    refresh_grace_seconds: int = Field(ge=0, strict=True)
-
-
 class LoginCandidate(ClosedModel):
     actor_id: uuid.UUID
     password_hash: str = Field(min_length=1, max_length=255, strict=True, repr=False)

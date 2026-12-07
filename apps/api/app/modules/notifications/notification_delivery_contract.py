@@ -306,29 +306,10 @@ _SCHEMA_ADAPTER = TypeAdapter(
 )
 
 
-def notification_delivery_protocol_schema() -> dict:
-    schema = _SCHEMA_ADAPTER.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = NOTIFICATION_DELIVERY_PROTOCOL
-    return schema
-
-
 def decode_notification_delivery_policy(
     payload: dict | bytes | str,
 ) -> NotificationDeliveryPolicyReply:
     return _decode(_POLICY, payload)
-
-
-def decode_notification_claim_request(
-    payload: dict | bytes | str,
-) -> NotificationClaimRequest:
-    return _decode(_CLAIM_REQUEST, payload)
-
-
-def decode_notification_finish_request(
-    payload: dict | bytes | str,
-) -> NotificationFinishRequest:
-    return _decode(_FINISH_REQUEST, payload)
 
 
 def decode_notification_claim_reply(

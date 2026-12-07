@@ -219,9 +219,3 @@ class BatchPredictDeleteRequest(_ClosedModel):
 class TerminalDeleteRequest(_ClosedModel):
     cutoff: datetime
     statuses: list[StrictStr]
-
-
-def decode_lifecycle_apply_request(value: Any) -> LifecycleApplyRequest:
-    """Validate a closed lifecycle flush envelope without coercing JSON snapshots."""
-
-    return LifecycleApplyRequest.model_validate(value)

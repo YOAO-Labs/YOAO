@@ -223,13 +223,6 @@ def dataset_kind(data_type: str | None, has_scenes: bool) -> DatasetKind:
     return DatasetKind(canonical_media_kind(data_type), bool(has_scenes))
 
 
-def kind_matches(project: ProjectKind, dataset: DatasetKind) -> bool:
-    return (
-        project.data_type == dataset.data_type
-        and project.scene_mode == dataset.has_scenes
-    )
-
-
 def scene_mode_allowed(data_type: str | None) -> bool:
     return canonical_media_kind(data_type) in {"image", "lidar"}
 

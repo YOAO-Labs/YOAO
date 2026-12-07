@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from copy import deepcopy
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import (
@@ -576,54 +575,6 @@ def spatial_quality_request(action: str, **values: object) -> SpatialQualityRequ
 
 def spatial_quality_request_json(request: SpatialQualityRequest) -> str:
     return request.model_dump_json(by_alias=True, exclude_unset=True)
-
-
-def spatial_quality_json_schema() -> dict[str, object]:
-    schema = deepcopy(_REQUEST_ADAPTER.json_schema())
-    definitions = schema["$defs"]
-    source_models = [
-        ("read_point_source", "ReadPointSource"),
-        ("read_point_details", "ReadPointDetails"),
-        ("read_quality_facts", "ReadQualityFacts"),
-        ("read_video_annotations", "ReadVideoAnnotations"),
-        ("read_video_boundary", "ReadVideoBoundary"),
-        ("read_video_task_segments", "ReadVideoTaskSegments"),
-        ("read_video_chapters", "ReadVideoChapters"),
-        ("read_video_task_annotations", "ReadVideoTaskAnnotations"),
-    ]
-    variants = [{"$ref": f"#/$defs/{name}"} for _, name in source_models]
-    mapping = {action: f"#/$defs/{name}" for action, name in source_models}
-    source_actions = set(mapping)
-    for action, (allowed, required) in _ACTION_FIELDS.items():
-        if action in source_actions:
-            continue
-        name = "QualityCommand_" + action
-        properties = {
-            key: {"$ref": f"#/$defs/QualityCommand/properties/{key}"}
-            for key in sorted(allowed | {"schema", "action"})
-        }
-        if action == "list_point_issues":
-            properties["allowed_task_ids"] = {
-                "allOf": [
-                    {"$ref": "#/$defs/QualityCommand/properties/allowed_task_ids"},
-                    {"not": {"type": "null"}},
-                ]
-            }
-        properties["action"] = {"const": action, "type": "string"}
-        definitions[name] = {
-            "type": "object",
-            "properties": properties,
-            "required": ["schema", "action", *sorted(required)],
-            "additionalProperties": False,
-        }
-        variants.append({"$ref": f"#/$defs/{name}"})
-        mapping[action] = f"#/$defs/{name}"
-    schema["oneOf"] = variants
-    schema["discriminator"] = {"propertyName": "action", "mapping": mapping}
-    schema["x-response-data-keys"] = {
-        action: sorted(keys) for action, keys in _REPLY_KEYS.items()
-    }
-    return schema
 
 
 def decode_spatial_quality_reply(

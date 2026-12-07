@@ -67,10 +67,6 @@ def platform_role_request_fingerprint(secret: str, request: PlatformRoleRequest)
     return hmac.new(master, canonical, hashlib.sha256).hexdigest()
 
 
-def platform_role_derivation_id(secret: str) -> str:
-    return _derivation(secret)[1]
-
-
 def _strict_json(value: object) -> None:
     try:
         json.dumps(value, ensure_ascii=True, allow_nan=False)

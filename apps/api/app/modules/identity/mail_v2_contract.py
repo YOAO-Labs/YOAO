@@ -175,18 +175,6 @@ def decode_mail_v2_policy(payload: dict | bytes | str) -> MailV2PolicyReply:
     return _decode(_POLICY, payload)
 
 
-def decode_mail_v2_claim_request(payload: dict | bytes | str) -> MailV2ClaimRequest:
-    return _decode(_CLAIM_REQUEST, payload)
-
-
-def decode_mail_v2_renew_request(payload: dict | bytes | str) -> MailV2RenewRequest:
-    return _decode(_RENEW_REQUEST, payload)
-
-
-def decode_mail_v2_finish_request(payload: dict | bytes | str) -> MailV2FinishRequest:
-    return _decode(_FINISH_REQUEST, payload)
-
-
 def decode_mail_v2_claim_reply(payload: dict | bytes | str) -> MailV2ClaimReply:
     return _decode_success(_CLAIM_REPLY, payload)
 
