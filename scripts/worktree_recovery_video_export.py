@@ -206,7 +206,7 @@ def video_annotation(*, task, actor, case):
 async def _seed_sources(db, *, actor, storage, raw_by_case):
     from sqlalchemy import select
     from app.db.models.dataset import Dataset, DatasetItem
-    from app.db.models.dataset_asset import DatasetAssetLocation
+    from app.db.models.dataset_asset import DatasetAsset, DatasetAssetLocation
     from app.db.models.managed_original_creation import ManagedOriginalCreation
     from app.db.models.project import Project
     from app.db.models.task import Task
@@ -283,19 +283,30 @@ async def _seed_sources(db, *, actor, storage, raw_by_case):
             )
             db.add(item)
             await db.flush()
-            owner = await register_item_asset(
-                db, item, sha256=created.sha256, size_bytes=len(raw), etag=created.etag
+            registered = await register_item_asset(
+                db,
+                item,
+                sha256=created.sha256,
+                size_bytes=len(raw),
+                etag=created.etag,
+                storage_ref=creations.original_ref(allocation),
             )
             await creations.attach(db, item, created.creation_id)
             task.dataset_item_id = item.id
             task.file_path = item.file_path
-            locator = await db.scalar(
-                select(DatasetAssetLocation).where(
-                    DatasetAssetLocation.asset_id == owner.id,
-                    DatasetAssetLocation.creation_id == created.creation_id,
+            owner, locator = (
+                await db.execute(
+                    select(DatasetAsset, DatasetAssetLocation)
+                    .join(
+                        DatasetAssetLocation,
+                        DatasetAssetLocation.asset_id == DatasetAsset.id,
+                    )
+                    .where(
+                        DatasetAsset.id == registered.id,
+                        DatasetAssetLocation.creation_id == created.creation_id,
+                    )
                 )
-            )
-            assert locator is not None
+            ).one()
         else:
             allocation = await creations.allocate_task(
                 db,
@@ -316,7 +327,9 @@ async def _seed_sources(db, *, actor, storage, raw_by_case):
                 ContentType="video/mp4",
             )
             created = await creations.complete_direct(db, allocation)
-            await task_originals.publish(db, task, allocation, created)
+            await task_originals.publish(
+                db, task, allocation, created, actor_id=actor.id
+            )
             owner = await db.get(
                 TaskOriginal, created.creation_id, populate_existing=True
             )

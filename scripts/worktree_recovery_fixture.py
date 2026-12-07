@@ -209,7 +209,9 @@ async def seed_task_originals(db, *, actor, project, storage):
         if case != "unfinished":
             created = await creations.complete_direct(db, allocation)
             if case in ("current", "deleted"):
-                await task_originals.publish(db, task, allocation, created)
+                await task_originals.publish(
+                    db, task, allocation, created, actor_id=actor.id
+                )
                 task.status = "pending"
                 await db.flush()
         if case != "current":
@@ -568,7 +570,12 @@ async def seed_auxiliary_originals(db, *, actor, project):
     db.add(item)
     await db.flush()
     await register_item_asset(
-        db, item, sha256=created.sha256, size_bytes=len(pcd), etag=created.etag
+        db,
+        item,
+        sha256=created.sha256,
+        size_bytes=len(pcd),
+        etag=created.etag,
+        storage_ref=creations.original_ref(allocation),
     )
     await creations.attach(db, item, created.creation_id)
     db.add(
@@ -876,6 +883,7 @@ async def seed(db, external: Path):
             sha256=hashlib.sha256(green).hexdigest(),
             size_bytes=len(green),
             binding=binding,
+            storage_ref=creations.original_ref(allocation),
         )
         await creations.attach(db, managed, created.creation_id)
         authority = await capture_dataset_write(db, world[3].id, actor, None)
@@ -993,6 +1001,7 @@ async def seed(db, external: Path):
             sha256=hashlib.sha256(green).hexdigest(),
             size_bytes=len(green),
             binding=binding,
+            storage_ref=creations.original_ref(allocation),
         )
         await creations.attach(db, retired, created.creation_id)
         assert await DatasetService(db).delete_item(retired.id)
@@ -1185,7 +1194,9 @@ async def seed(db, external: Path):
         db.add(run)
         await db.flush()
         await run_storage.allocate(db, run)
-        attempt = TrainingAttempt(run_id=run.id, ordinal=1, status="failed")
+        attempt = TrainingAttempt(
+            run_id=run.id, ordinal=1, status="failed", completed_at=now
+        )
         db.add(attempt)
         await db.flush()
         run.current_attempt_id = attempt.id
