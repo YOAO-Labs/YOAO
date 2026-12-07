@@ -51,6 +51,29 @@ describe("VirtualListViewport & VirtualListFooter", () => {
     expect(elapsed).toBeLessThan(500);
   });
 
+  it("reports the visible viewport end index instead of the pinned last tab-stop", () => {
+    const items: Row[] = Array.from({ length: 1_000 }, (_, i) => ({
+      id: `row-${i}`,
+      label: `记录 ${i}`,
+    }));
+    const onVisibleRangeChange = vi.fn();
+    render(
+      <VirtualListViewport
+        items={items}
+        getItemKey={(item) => item.id}
+        estimateSize={48}
+        ariaLabel="千条列表"
+        onVisibleRangeChange={onVisibleRangeChange}
+      >
+        {(item) => <div>{item.label}</div>}
+      </VirtualListViewport>,
+    );
+    expect(onVisibleRangeChange).toHaveBeenCalled();
+    const calls = onVisibleRangeChange.mock.calls;
+    const [lastVisibleIndex] = calls[calls.length - 1]!;
+    expect(lastVisibleIndex).toBeLessThan(40);
+  });
+
   it("renders footer count, loading skeletons, retry button on error, and end marker", () => {
     const onRetry = vi.fn();
     const { rerender } = render(

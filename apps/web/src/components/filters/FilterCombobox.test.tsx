@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ShellPopover } from "@/components/shell/ShellPopover";
@@ -37,18 +37,28 @@ describe("FilterCombobox", () => {
       );
     }
 
-    render(<Harness />);
+    const { container } = render(<Harness />);
     const input = screen.getByRole("combobox", { name: "类型" });
+    expect(input).toHaveAttribute("placeholder", "选择类型");
+    expect(input).toHaveValue("");
+    const shell = container.querySelector<HTMLElement>("[data-filter-combobox]");
+    expect(shell).not.toBeNull();
+    expect(within(shell!).queryByText("类型")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "清空类型" })).not.toBeInTheDocument();
 
     await user.click(input);
     await user.type(input, "标注");
     await user.click(await screen.findByRole("option", { name: "标注评论" }));
     expect(onValueChange).toHaveBeenLastCalledWith("annotation_comment");
+    expect(input).toHaveValue("标注评论");
+
+    await user.click(screen.getByRole("button", { name: "展开类型" }));
+    expect(await screen.findByRole("option", { name: "导出" })).toBeInTheDocument();
 
     const clearBtn = screen.getByRole("button", { name: "清空类型" });
     await user.click(clearBtn);
     expect(onValueChange).toHaveBeenLastCalledWith("all");
+    expect(input).toHaveValue("");
   });
 
   it("supports multiple selection and clear all", async () => {
@@ -150,6 +160,7 @@ describe("FilterCombobox", () => {
     render(
       <DeferredFilterCombobox
         label="类型"
+        placeholder="筛选类型"
         options={TYPE_OPTIONS}
         value="all"
         emptyValue="all"
@@ -157,7 +168,7 @@ describe("FilterCombobox", () => {
       />,
     );
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "类型：全部类型" }));
+    await user.click(screen.getByRole("button", { name: "类型：筛选类型" }));
     expect(await screen.findByRole("combobox", { name: "类型" })).toBeInTheDocument();
   });
 });

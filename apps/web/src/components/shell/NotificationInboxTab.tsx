@@ -405,15 +405,15 @@ export function NotificationInboxTab({
         </SegmentedControl>
 
         <DeferredFilterCombobox
-          label="类型"
+          label="通知类型"
           size="sm"
           emptyValue="all"
-          placeholder="全部"
+          placeholder="筛选类型"
           options={TYPE_FILTER_OPTIONS}
           value={typeFilter}
           onValueChange={(next) => onTypeFilterChange((next ?? "all") as NotificationFilter)}
           testId="notification-type-filter"
-          className="max-w-44"
+          className="w-36"
         />
       </div>
 

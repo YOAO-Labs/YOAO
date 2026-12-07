@@ -136,15 +136,14 @@ export function VirtualGridViewport<T>({
   });
 
   const virtualRows = windowed ? virtualizer.getVirtualItems() : [];
-  const lastVisibleRow = virtualRows.length
-    ? virtualRows[virtualRows.length - 1].index
-    : rowCount - 1;
-  const lastVisibleIndex = Math.min(items.length - 1, (lastVisibleRow + 1) * columns - 1);
+  const lastVisibleRow = virtualizer.range?.endIndex ?? -1;
+  const lastVisibleIndex =
+    lastVisibleRow >= 0 ? Math.min(items.length - 1, (lastVisibleRow + 1) * columns - 1) : -1;
 
   useEffect(() => {
-    if (!windowed || !onVisibleRangeChange || virtualRows.length === 0) return;
+    if (!windowed || !onVisibleRangeChange || lastVisibleIndex < 0) return;
     onVisibleRangeChange(lastVisibleIndex, internalRef.current?.clientHeight ?? 0);
-  }, [items.length, lastVisibleIndex, onVisibleRangeChange, virtualRows.length, windowed]);
+  }, [items.length, lastVisibleIndex, onVisibleRangeChange, windowed]);
 
   const totalHeight = windowed ? virtualizer.getTotalSize() : undefined;
   const containerRef = useElementStyle<HTMLDivElement>(

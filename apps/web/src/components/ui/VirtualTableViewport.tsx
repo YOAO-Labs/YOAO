@@ -93,14 +93,12 @@ export function VirtualTableViewport<T>({
     windowed && virtualItems.length > 0
       ? Math.max(0, virtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end)
       : 0;
-  const lastVisibleIndex = virtualItems.length
-    ? virtualItems[virtualItems.length - 1].index
-    : items.length - 1;
+  const lastVisibleIndex = virtualizer.range?.endIndex ?? -1;
 
   useEffect(() => {
-    if (!windowed || !onVisibleRangeChange || virtualItems.length === 0) return;
+    if (!windowed || !onVisibleRangeChange || lastVisibleIndex < 0) return;
     onVisibleRangeChange(lastVisibleIndex, internalRef.current?.clientHeight ?? 0);
-  }, [items.length, lastVisibleIndex, onVisibleRangeChange, virtualItems.length, windowed]);
+  }, [items.length, lastVisibleIndex, onVisibleRangeChange, windowed]);
 
   return (
     <ScrollArea

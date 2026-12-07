@@ -14,7 +14,7 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
     label,
     options,
     size = "sm",
-    placeholder = "全部",
+    placeholder = `选择${label}`,
     disabled = false,
     clearable = true,
     clearLabel,
@@ -35,9 +35,9 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
       const first = labelMap.get(props.value[0]) ?? props.value[0];
       return props.value.length === 1 ? first : `${first} +${props.value.length - 1}`;
     }
-    if (props.value == null || props.value === "") return placeholder;
+    if (!hasActiveValue || props.value == null) return placeholder;
     return labelMap.get(props.value) ?? props.selectedFallbackLabel ?? props.value;
-  }, [isMultiple, options, placeholder, props]);
+  }, [hasActiveValue, isMultiple, options, placeholder, props]);
 
   const heightClass = size === "md" ? "h-(--sc-ctrl-h-md)" : "h-(--sc-ctrl-h-sm)";
   const padClass =
@@ -51,8 +51,8 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
       data-active={hasActiveValue ? "true" : undefined}
       data-testid={testId}
       className={cn(
-        "inline-flex min-w-0 max-w-full items-center gap-(--sc-ctrl-gap-xs) rounded-md border border-border bg-card text-sm leading-none transition-colors hover:border-strong hover:bg-accent/50",
-        hasActiveValue && "border-strong bg-selected hover:bg-selected",
+        "surface-shadow-sm inline-flex min-w-0 max-w-full items-center gap-(--sc-ctrl-gap-xs) rounded-md border border-input bg-card text-sm leading-none transition-colors duration-200 hover:border-strong",
+        hasActiveValue && "border-strong/70",
         disabled && "cursor-not-allowed opacity-50",
         heightClass,
         padClass,
@@ -72,19 +72,22 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
             setActivated(true);
           }
         }}
-        className="flex h-full min-w-0 flex-1 cursor-pointer appearance-none items-center gap-(--sc-ctrl-gap-xs) border-0 bg-transparent p-0 text-start text-sm leading-none disabled:cursor-not-allowed"
+        className="flex h-full min-w-0 flex-1 cursor-pointer appearance-none items-center border-0 bg-transparent p-0 text-start text-sm leading-none disabled:cursor-not-allowed"
       >
-        <span className="shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground">
-          {label}
-        </span>
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            hasActiveValue ? "font-medium text-foreground" : "font-normal text-muted-foreground",
-          )}
-        >
-          {displayLabel}
-        </span>
+        {isMultiple && hasActiveValue ? (
+          <span className="inline-flex h-5 max-w-28 shrink-0 items-center truncate rounded-sm bg-selected px-1.5 text-xs font-medium leading-none tabular-nums text-foreground">
+            {displayLabel}
+          </span>
+        ) : (
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              hasActiveValue ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {displayLabel}
+          </span>
+        )}
       </button>
       {clearable && hasActiveValue && !disabled && (
         <button
@@ -104,7 +107,7 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
         size={14}
         stroke={1.75}
         absoluteStrokeWidth
-        className="text-muted-foreground"
+        className="shrink-0 text-muted-foreground"
       />
     </div>
   );

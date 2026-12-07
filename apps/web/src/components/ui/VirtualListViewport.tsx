@@ -199,15 +199,13 @@ export function VirtualListViewport<T>({
   );
 
   const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
-  const lastVisibleIndex = virtualItems.length
-    ? virtualItems[virtualItems.length - 1].index
-    : items.length - 1;
+  const lastVisibleIndex = virtualizer.range?.endIndex ?? -1;
 
   useEffect(() => {
-    if (!windowed || !onVisibleRangeChange || virtualItems.length === 0) return;
+    if (!windowed || !onVisibleRangeChange || lastVisibleIndex < 0) return;
     const viewportHeight = internalViewportRef.current?.clientHeight ?? 0;
     onVisibleRangeChange(lastVisibleIndex, viewportHeight);
-  }, [items.length, lastVisibleIndex, onVisibleRangeChange, virtualItems.length, windowed]);
+  }, [items.length, lastVisibleIndex, onVisibleRangeChange, windowed]);
 
   const totalHeight = windowed ? virtualizer.getTotalSize() : undefined;
   const listRef = useElementStyle<HTMLOListElement>(
