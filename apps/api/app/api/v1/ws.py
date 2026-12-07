@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 import redis.asyncio as aioredis
 from redis.asyncio.connection import ConnectionPool
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
-from yoao_notifications.delivery_config import optional_notification_secret
-from yoao_notifications.websocket import serve_notification_socket
+from app.modules.notifications.delivery_config import optional_notification_secret
+from app.modules.notifications.websocket import serve_notification_socket
 
 from app.config import settings
 from app.db.enums import PlatformRole

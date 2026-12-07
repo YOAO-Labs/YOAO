@@ -12,7 +12,7 @@ from app.db.models.notification import Notification
 from app.db.models.notification_preference import NotificationPreference
 from app.services import notification as notification_module
 from app.services.notification import NotificationService
-from yoao_notifications.preferences_policy import (
+from app.modules.notifications.preferences_policy import (
     KNOWN_NOTIFICATION_TYPES,
     default_toast_for,
 )
@@ -21,8 +21,10 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from yoao_notifications.read_state import NotificationReadStateManager
-from yoao_notifications.read_state_postgres import NotificationReadStatePostgresData
+from app.modules.notifications.read_state import NotificationReadStateManager
+from app.modules.notifications.read_state_postgres import (
+    NotificationReadStatePostgresData,
+)
 
 
 def _bearer(token: str) -> dict[str, str]:

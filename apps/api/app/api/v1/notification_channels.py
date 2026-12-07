@@ -30,7 +30,7 @@ from app.services.notification_channel_delivery import (
     build_channel_http_client,
     channel_encryption_key,
 )
-from yoao_notifications.channel_contract import (
+from app.modules.notifications.channel_contract import (
     ChannelVerifyAddressRequest,
     ExtensionManifestV1,
     validate_channel_id,
@@ -40,7 +40,7 @@ from yoao_notifications.channel_contract import (
     validate_locale,
     validate_recipient_address,
 )
-from yoao_notifications.channel_crypto import (
+from app.modules.notifications.channel_crypto import (
     NotificationChannelCryptoError,
     NotificationChannelKeyNotConfigured,
     channel_token_sha256,
@@ -48,9 +48,9 @@ from yoao_notifications.channel_crypto import (
     encrypt_channel_token,
     validate_channel_token_plaintext,
 )
-from yoao_notifications.channel_host_guard import ChannelHostDenied
-from yoao_notifications.channel_http_client import ChannelSetupError
-from yoao_notifications.channel_store_postgres import (
+from app.modules.notifications.channel_host_guard import ChannelHostDenied
+from app.modules.notifications.channel_http_client import ChannelSetupError
+from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
 )
 

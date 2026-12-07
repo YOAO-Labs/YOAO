@@ -53,10 +53,6 @@
       "options": "--extra test --extra runtime"
     },
     {
-      "directory": "apps/notifications",
-      "options": "--extra test --extra postgres"
-    },
-    {
       "directory": "apps/labeling",
       "options": "--extra test --extra runtime"
     },

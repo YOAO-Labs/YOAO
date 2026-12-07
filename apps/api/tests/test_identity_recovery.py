@@ -42,7 +42,7 @@ from yoao_identity.mail_postgres import (
     MailPostgresData,
     MailSettingsPostgresData,
 )
-from yoao_identity.notification_delivery_postgres import (
+from app.modules.notifications.notification_delivery_postgres import (
     NotificationDeliveryPostgresData,
 )
 from yoao_identity.recovery_contract import RecoveryFailure, decode_recovery_request

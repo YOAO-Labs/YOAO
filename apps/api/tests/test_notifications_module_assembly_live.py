@@ -25,10 +25,10 @@ import websockets
 from yoao_assets_source.import_delivery_contract import (
     decode_dataset_import_delivery_claim,
 )
-from yoao_notifications.notification_delivery_contract import (
+from app.modules.notifications.notification_delivery_contract import (
     decode_notification_claim_reply,
 )
-from yoao_notifications.realtime_event_contract import notification_sync_message
+from app.modules.notifications.realtime_event_contract import notification_sync_message
 from app.db.models.async_job import AsyncJob
 from app.db.models.notification import Notification
 from app.db.models.user import User
@@ -274,8 +274,8 @@ async def _run_terminal_in_api(stack, job_id, *, commit, delay):
 async def _publish_terminal_then_exit(stack, job_id):
     source = """import asyncio, json, os, sys
 from redis.asyncio import Redis
-from yoao_notifications.delivery_config import NotificationPublisherSettings
-from yoao_notifications.delivery_worker import run_once
+from app.modules.notifications.delivery_config import NotificationPublisherSettings
+from app.modules.notifications.delivery_worker import run_once
 
 class ExitWithoutBrokerAck(Redis):
     async def publish(self, channel, message):
@@ -355,7 +355,7 @@ asyncio.run(main())
 async def _deliver_notification_import_in_worker(stack, delivery):
     source = """import asyncio, json, sys
 from yoao_assets_source.import_delivery_contract import DatasetImportDelivery
-from yoao_notifications.publication_contract import ImmediatePublicationUnavailable
+from app.modules.notifications.publication_contract import ImmediatePublicationUnavailable
 from app.workers._db import task_session
 from app.workers.dataset_import_delivery import _deliver_one
 

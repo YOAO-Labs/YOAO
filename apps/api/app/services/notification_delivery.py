@@ -8,9 +8,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
-from yoao_notifications.delivery_config import optional_notification_secret
-from yoao_notifications.delivery_worker import NotificationPublisher
-from yoao_notifications.notification_delivery_contract import (
+from app.modules.notifications.delivery_config import optional_notification_secret
+from app.modules.notifications.delivery_worker import NotificationPublisher
+from app.modules.notifications.notification_delivery_contract import (
     NOTIFICATION_DELIVERY_POLICY,
     NOTIFICATION_DELIVERY_PROTOCOL,
     NotificationDeliveryUnavailable,
@@ -21,7 +21,7 @@ from yoao_notifications.notification_delivery_contract import (
     native_notification_command_json,
     notification_claim_request,
 )
-from yoao_notifications.notification_delivery_postgres import (
+from app.modules.notifications.notification_delivery_postgres import (
     NotificationDeliveryPostgresData,
 )
 from app.config import settings

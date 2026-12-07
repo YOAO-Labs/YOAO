@@ -20,12 +20,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_notifications.preferences import (
+from app.modules.notifications.preferences import (
     KNOWN_NOTIFICATION_TYPES,
     NotificationPreferenceManager,
 )
-from yoao_notifications.preferences_contract import NotificationPreferenceChannelError
-from yoao_notifications.preferences_postgres import NotificationPreferencesPostgresData
+from app.modules.notifications.preferences_contract import (
+    NotificationPreferenceChannelError,
+)
+from app.modules.notifications.preferences_postgres import (
+    NotificationPreferencesPostgresData,
+)
 from app.core.cursor import InvalidCursorError
 from app.deps import get_db, get_current_user
 from app.schemas.notification import NotificationList, NotificationOut, UnreadCount

@@ -37,38 +37,47 @@ from app.db.models.notification import Notification
 from app.db.owner_orm_compat import mark_missing_identity, synchronize_owner_evaluate
 from app.services.identity_account_lock_data import IdentityAccountLockData
 from app.services.jobs_notification_scope import notification_scope_facts
-from yoao_notifications.preferences import NotificationPreferenceManager
-from yoao_notifications.preferences_postgres import NotificationPreferencesPostgresData
-from yoao_notifications.append import NotificationAppendManager
-from yoao_notifications.append_contract import AppendNotificationRequest
-from yoao_notifications.append_postgres import NotificationAppendPostgresData
-from yoao_notifications.read_state import NotificationReadStateManager
-from yoao_notifications.read_state_postgres import NotificationReadStatePostgresData
-from yoao_notifications.delete import NotificationDeleteManager
-from yoao_notifications.delete_postgres import NotificationDeletePostgresData
-from yoao_notifications.redis_pubsub import channel_for, publish_json as _publish_json
-from yoao_notifications.publication import NotificationPublicationManager
-from yoao_notifications.terminal_append import NotificationTerminalAppendManager
-from yoao_notifications.terminal_append_contract import (
+from app.modules.notifications.preferences import NotificationPreferenceManager
+from app.modules.notifications.preferences_postgres import (
+    NotificationPreferencesPostgresData,
+)
+from app.modules.notifications.append import NotificationAppendManager
+from app.modules.notifications.append_contract import AppendNotificationRequest
+from app.modules.notifications.append_postgres import NotificationAppendPostgresData
+from app.modules.notifications.read_state import NotificationReadStateManager
+from app.modules.notifications.read_state_postgres import (
+    NotificationReadStatePostgresData,
+)
+from app.modules.notifications.delete import NotificationDeleteManager
+from app.modules.notifications.delete_postgres import NotificationDeletePostgresData
+from app.modules.notifications.redis_pubsub import (
+    channel_for,
+    publish_json as _publish_json,
+)
+from app.modules.notifications.publication import NotificationPublicationManager
+from app.modules.notifications.terminal_append import NotificationTerminalAppendManager
+from app.modules.notifications.terminal_append_contract import (
     TERMINAL_APPEND_PROTOCOL,
     TerminalNotificationRequest,
 )
-from yoao_notifications.terminal_append_postgres import (
+from app.modules.notifications.terminal_append_postgres import (
     NotificationTerminalAppendPostgresData,
 )
-from yoao_notifications.inbox_query_postgres import NotificationInboxQueryPostgresData
-from yoao_notifications.delivery_read import (
+from app.modules.notifications.inbox_query_postgres import (
+    NotificationInboxQueryPostgresData,
+)
+from app.modules.notifications.delivery_read import (
     PRIVATE_MIGRATION_JOB_KINDS,
     NotificationDeliveryReadPolicy,
 )
-from yoao_notifications.delivery_read_postgres import (
+from app.modules.notifications.delivery_read_postgres import (
     NotificationDeliveryReadPostgresData,
 )
-from yoao_notifications.channel_contract import project_external_envelope_data
-from yoao_notifications.channel_store_postgres import (
+from app.modules.notifications.channel_contract import project_external_envelope_data
+from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
 )
-from yoao_notifications.preferences_policy import is_external_deliverable
+from app.modules.notifications.preferences_policy import is_external_deliverable
 from app.services.notification_publication import publish_notification_request
 
 

@@ -6,14 +6,16 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from app.config import settings
-from yoao_notifications.channel_delivery_postgres import (
+from app.modules.notifications.channel_delivery_postgres import (
     NotificationChannelDeliveryPostgresData,
     NotificationChannelDeliverySessionData,
     NotificationChannelDeliveryUnavailable,
 )
-from yoao_notifications.channel_delivery_worker import NotificationChannelDeliveryWorker
-from yoao_notifications.channel_http_client import NotificationChannelHttpClient
-from yoao_notifications.delivery_config import optional_notification_secret
+from app.modules.notifications.channel_delivery_worker import (
+    NotificationChannelDeliveryWorker,
+)
+from app.modules.notifications.channel_http_client import NotificationChannelHttpClient
+from app.modules.notifications.delivery_config import optional_notification_secret
 
 
 def channel_encryption_key() -> str:

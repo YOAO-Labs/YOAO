@@ -117,7 +117,6 @@ dependencies = [
     { name = "yoao-labeling", extra = ["postgres"] },
     { name = "yoao-mail-transport" },
     { name = "yoao-media-probe", extra = ["client"] },
-    { name = "yoao-notifications", extra = ["postgres", "publication-client"] },
     { name = "yoao-preannotation-results" },
     { name = "yoao-sdk", extra = ["protocol"] },
     { name = "yoao-site-agent-contract" },
@@ -181,7 +180,6 @@ requires-dist = [
     { name = "yoao-labeling", extras = ["postgres"], editable = "../labeling" },
     { name = "yoao-mail-transport", editable = "../_shared/mail_transport" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
-    { name = "yoao-notifications", extras = ["postgres", "publication-client"], editable = "../notifications" },
     { name = "yoao-preannotation-results", editable = "../preannotation-results" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
     { name = "yoao-site-agent-contract", editable = "../_shared/site_agent_contract" },
@@ -3116,7 +3114,6 @@ dependencies = [
     { name = "pydantic" },
     { name = "python-jose", extra = ["cryptography"] },
     { name = "yoao-identity-admission" },
-    { name = "yoao-notifications" },
 ]
 
 [package.optional-dependencies]
@@ -3141,8 +3138,6 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.30" },
     { name = "yoao-identity-admission", editable = "../_shared/identity_admission" },
     { name = "yoao-mail-transport", marker = "extra == 'runtime'", editable = "../_shared/mail_transport" },
-    { name = "yoao-notifications", editable = "../notifications" },
-    { name = "yoao-notifications", extras = ["runtime"], marker = "extra == 'runtime'", editable = "../notifications" },
 ]
 provides-extras = ["postgres", "runtime", "test"]
 
@@ -3270,50 +3265,6 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.32.0" },
 ]
 provides-extras = ["client", "server", "test"]
-
-[[package]]
-name = "yoao-notifications"
-version = "0.1.0"
-source = { editable = "../notifications" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.optional-dependencies]
-postgres = [
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
-publication-client = [
-    { name = "httpx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'runtime'", specifier = ">=0.30.0" },
-    { name = "asyncpg", marker = "extra == 'websocket'", specifier = ">=0.30.0" },
-    { name = "cryptography", marker = "extra == 'channels'", specifier = ">=43.0.0" },
-    { name = "cryptography", marker = "extra == 'test'", specifier = ">=43.0.0" },
-    { name = "httpx", marker = "extra == 'channels'", specifier = ">=0.28.1" },
-    { name = "httpx", marker = "extra == 'publication-client'", specifier = ">=0.28.1" },
-    { name = "httpx", marker = "extra == 'test'", specifier = ">=0.28.1" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pydantic-settings", marker = "extra == 'runtime'", specifier = ">=2.6.0" },
-    { name = "pydantic-settings", marker = "extra == 'test'", specifier = ">=2.6.0" },
-    { name = "pydantic-settings", marker = "extra == 'websocket'", specifier = ">=2.6.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
-    { name = "redis", marker = "extra == 'runtime'", specifier = ">=5.2.0" },
-    { name = "redis", marker = "extra == 'websocket'", specifier = ">=5.2.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'", specifier = ">=2.0.0" },
-    { name = "starlette", marker = "extra == 'runtime'", specifier = ">=1.0.0" },
-    { name = "starlette", marker = "extra == 'test'", specifier = ">=1.0.0" },
-    { name = "starlette", marker = "extra == 'websocket'", specifier = ">=1.0.0" },
-    { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.46.0" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'websocket'", specifier = ">=0.46.0" },
-    { name = "yoao-identity-admission", extras = ["http"], marker = "extra == 'websocket'", editable = "../_shared/identity_admission" },
-    { name = "yoao-owner-data", marker = "extra == 'websocket'", editable = "../_shared/owner_data" },
-]
-provides-extras = ["postgres", "runtime", "publication-client", "channels", "websocket", "test"]
 
 [[package]]
 name = "yoao-owner-data"

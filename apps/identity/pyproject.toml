@@ -9,7 +9,6 @@ description = "Portable Identity admission contract and credential verifier"
 requires-python = ">=3.11"
 dependencies = [
     "yoao-identity-admission>=0.1.0",
-    "yoao-notifications>=0.1.0",
     "pydantic>=2.5",
     "python-jose[cryptography]>=3.3.0",
     "bcrypt>=4.0",
@@ -27,7 +26,6 @@ cache-keys = [
 postgres = ["asyncpg>=0.29"]
 runtime = [
     "yoao-mail-transport>=0.1.0",
-    "yoao-notifications[runtime]>=0.1.0",
     "asyncpg>=0.29",
     "fastapi>=0.115",
     "pydantic-settings>=2.6",
@@ -44,7 +42,6 @@ test = [
 [tool.uv.sources]
 yoao-identity-admission = { path = "../_shared/identity_admission", editable = true }
 yoao-mail-transport = { path = "../_shared/mail_transport", editable = true }
-yoao-notifications = { path = "../notifications", editable = true }
 
 [project.scripts]
 yoao-identity = "yoao_identity_runtime.__main__:main"

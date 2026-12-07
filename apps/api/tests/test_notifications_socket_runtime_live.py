@@ -25,8 +25,8 @@ import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from yoao_identity.security import create_access_token, decode_access_token
-from yoao_notifications.realtime_event_contract import notification_event_message
-from yoao_notifications.websocket import (
+from app.modules.notifications.realtime_event_contract import notification_event_message
+from app.modules.notifications.websocket import (
     _NOTIFICATION_GATE_ATTEMPTS,
     _NOTIFICATION_GATE_RETRY_SECONDS,
 )

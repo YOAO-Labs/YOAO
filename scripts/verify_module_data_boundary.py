@@ -2087,7 +2087,7 @@ PACKAGED_CURRENT_SQL = {
     "0489_prediction_retry_pipeline_failure.sql": "apps/labeling/src/yoao_labeling/sql",
     "0495_original_capabilities.sql": "apps/assets-source/src/yoao_assets_source",
     "0502_jobs_ordinary_ledger.sql": "apps/api/app/modules/jobs/sql",
-    "0510_notification_channels.sql": "apps/notifications/src/yoao_notifications/sql",
+    "0510_notification_channels.sql": "apps/api/app/modules/notifications/sql",
 }
 INSIGHTS_STORAGE_SQL = (
     "0487_insights_perf_refresh.sql",
@@ -6551,7 +6551,7 @@ def _sql_artifact_path(name: str) -> Path:
     elif name in ASSETS_SOURCE_SQL_ARTIFACTS:
         directory = ROOT / "apps/assets-source/src/yoao_assets_source"
     elif name == "0484_notifications_terminal_outbox.sql":
-        directory = ROOT / "apps/notifications/src/yoao_notifications/sql"
+        directory = ROOT / "apps/api/app/modules/notifications/sql"
     elif name == "0485_audit_platform_maintenance.sql":
         directory = ROOT / "apps/api/app/modules/audit/sql"
     elif name in PACKAGED_CURRENT_SQL:

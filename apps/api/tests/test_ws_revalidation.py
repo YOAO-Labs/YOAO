@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from yoao_notifications.websocket import notification_message_allowed
+from app.modules.notifications.websocket import notification_message_allowed
 
 from app.api.v1 import ws
 from app.core.security import create_access_token

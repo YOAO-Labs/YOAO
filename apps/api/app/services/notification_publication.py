@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from yoao_notifications.delivery_config import optional_notification_secret
-from yoao_notifications.publication_client import RemotePublicationClient
-from yoao_notifications.publication_contract import ImmediatePublicationUnavailable
+from app.modules.notifications.delivery_config import optional_notification_secret
+from app.modules.notifications.publication_client import RemotePublicationClient
+from app.modules.notifications.publication_contract import (
+    ImmediatePublicationUnavailable,
+)
 
 from app.config import settings
 

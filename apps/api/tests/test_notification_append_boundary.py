@@ -5,8 +5,10 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from yoao_notifications.preferences import NotificationPreferenceManager
-from yoao_notifications.preferences_postgres import NotificationPreferencesPostgresData
+from app.modules.notifications.preferences import NotificationPreferenceManager
+from app.modules.notifications.preferences_postgres import (
+    NotificationPreferencesPostgresData,
+)
 from app.db.models.notification import Notification
 from app.services.notification import NotificationService
 
