@@ -1,6 +1,6 @@
 # 项目内分页列表虚拟化、游标分页与筛选交互统一规划
 
-> 状态：前置通知中心改造 [1796613685](1796613685_unified-notifications-and-jobs-ui.md) 已提前完成（落地了原 `PR-01`、`PR-02`、`PR-05` 与通知/异步任务纯游标），但早于 `/state-machine` 审查确定的最终筛选交互规范；需先通过 `PR-02B` 对已落地基础层与通知页签完成补齐修正，再按 `PR-03` 至 `PR-11` 推进全站迁移（当前未开始本规划代码实施）。
+> 状态：**已完成**。全部 12 项规划任务（`PR-01` / `PR-02A` / `PR-05` 随 `2f94d4a18` 落地，`PR-02B` 至 `PR-11` 顺序合入至 `ffac56003`）及同级公共文档仓库 `YOAO-Docs` 同步（`faff830`）均已交付并完成验证，详见文末 [Outcome](#outcome)。
 
 ## 变更总览
 
@@ -349,7 +349,7 @@ flowchart LR
   - 前后端防回归守卫：
     - 前端：新增 `apps/web/scripts/check-no-legacy-pagination.mjs`（集成至 `apps/web/package.json` `lint` 与 `lint:pagination`）禁止重新引入传统页码分页组件/Hook、`data-list-pagination` 与 Lucide `Filter`/`Funnel` 漏斗导入；清空 `apps/web/scripts/check-async-state-antipatterns.mjs` 的 `LEGACY_ALLOWLIST`（0 项豁免）。
     - 后端/OpenAPI：新增 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 断言 `apps/api/openapi.snapshot.json` 零分页 `offset`/`page`/`page_size` 查询参数与零分页 `offset`/`page`/`page_size`/`pages` Schema 字段（仅显式允许 4 处非分页领域字段：`AgentChunkAck.offset`、`Mention.offset`、`StorageMigrationInventoryLimits.page_size`、`StorageMigrationInventoryCounts.pages`）。
-  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**及移除清单）、本计划末尾补写 `## Outcome`（外部公共文档仓库 `YOAO-Labs/YOAO-Docs` 未在本地克隆，同步留作独立文档仓库跟进）。
+  - 文档与变更日志：`CHANGELOG.md`（Unreleased 段显式标注**破坏性变更**及移除清单）、本计划末尾补写 `## Outcome`，并已在同级公共文档仓库 `../YOAO-Docs` 完成同步（提交 `faff830`）。
 - [x] **本 PR 构建的单一变更**：彻底清零前后端与 SDK 遗留分页死代码，建立前后端双端静态防回归守卫，完成文档与变更日志收口。
 - [x] **可见结果**：代码库不再存在两套分页体系；CI 自动阻断新 PR 误引入 `offset`/`page` 列表接口、传统分页条或旧漏斗图标。
 - [x] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest apps/api/tests/test_openapi_cursor_pagination_contract.py`、`pnpm lint:python`、`pnpm openapi:check`、`pytest packages/python-sdk/tests/`、Python SDK `uv build` 校验、`git diff --check`。
@@ -374,9 +374,9 @@ flowchart LR
   - `9d51728b1`：`PR-08` 数据集、目录源、副本与质量域纯游标化 + 索引（`bo0538`）+ SDK/CLI
   - `7cc53886e`：`PR-09` 存储位置、绑定、迁移、原件回收与站点代理域纯游标化 + 索引（`bo0539`）+ SDK/CLI
   - `fba79e107`：`PR-10` 训练、模型、配方、研究、策略、主动学习、样本评估、模型目录与点云质检域纯游标化 + 索引（`bo0540`）+ SDK/CLI/TUI
-  - `PR-11`（本提交）：删除遗留分页代码与 `yoao.models.Page`、建立前后端防回归守卫、收口 `AGENT_GUIDE.md` 与 `CHANGELOG.md`
+  - `ffac56003`：`PR-11` 删除遗留分页代码与 `yoao.models.Page`、建立前后端防回归守卫、收口 `AGENT_GUIDE.md` 与 `CHANGELOG.md`
 - **关键性能与契约结果**：
   - `apps/api/openapi.snapshot.json` 全量列表接口 `0` 处残留 `offset`/`page`/`page_size`/`pages` 分页参数或响应字段，并由 `apps/api/tests/test_openapi_cursor_pagination_contract.py` 永久锁定。
   - 各域大表（20k–50k 行）深页 `EXPLAIN (ANALYZE, BUFFERS)` 均命中复合/部分索引，核心 SQL 查询耗时 `0.037ms – 0.221ms`、完整 `SECURITY DEFINER` 存储过程稳态耗时 `0.882ms – 5.232ms`（均远低于 `<= 15ms` 门禁）。
   - 前端全站通过 `check-no-legacy-pagination.mjs`、`check-filter-ownership.mjs`、`check-async-state-antipatterns.mjs`（`LEGACY_ALLOWLIST` 归零）、`.size-limit.json` 与 `check-ui-sdk-routes.mjs`。
-- **遗留外部跟进项**：公共在线文档仓库 `YOAO-Labs/YOAO-Docs` 未在当前工作区本地克隆，需在该独立文档仓库中同步更新 `api/` 纯游标分页契约、`dev/reference/design-system.md` 与 `user-guide/` 筛选交互说明。
+- **公共文档仓库同步（已完成）**：已在同级文档仓库 `../YOAO-Docs`（`main` 分支提交 `faff830`）同步更新 20 份文档（覆盖 `dev/reference/{design-system,filtering,data-manager-query}.md`、`dev/testing.md`、`user-guide/`、`api/index.md` 与 7 份 `api/guides/*.md`、`sdk/` 6 份指南），完成 `pnpm gen` 与 `pnpm build`（含 `sync-openapi`、`mirror-changelog`、`generate-llms`、图表与片段校验）及全部变更范围检查（`snippets` / `freshness` / `orphan-images` / `test:references` / `diagrams` / `readability --strict` / `check:codegen` / `dead-links` / `tokens` 全绿；`YOAO-Docs` 既有 `.agents/skills/verify/*.md` 的 frontmatter 与导航覆盖告警属仓库既有无关项，未扩大范围改动）。
