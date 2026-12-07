@@ -152,12 +152,6 @@ def _resolve_source_path(nuscenes_root: Path, filename: str) -> Path:
     return candidate
 
 
-def _source_storage_key(storage_root: str, filename: str) -> str:
-    root = _safe_source_path(storage_root)
-    path = _safe_source_path(filename)
-    return "/".join((*root.parts, "_nuscenes", "source", *path.parts))
-
-
 def _map_for_log(rows: list[dict], log_token: str) -> dict:
     matches = [row for row in rows if log_token in (row.get("log_tokens") or [])]
     if len(matches) != 1:
