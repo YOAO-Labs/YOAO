@@ -484,7 +484,7 @@ async def test_definitive_heartbeat_lease_loss_stops_further_writes(monkeypatch)
 async def test_six_hundred_results_fit_a_small_open_file_budget(monkeypatch):
     import json
     import app.application.preannotation_results as application
-    import yoao_preannotation_results.codec as codec
+    import yoao_labeling.preannotation_results.codec as codec
 
     _task, scope, request, _member, _result = facts()
     execution = BatchResultExecution(

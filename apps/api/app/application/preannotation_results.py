@@ -138,7 +138,7 @@ def _restore_request(value: dict) -> ApplyPredictionResultRequest:
 
 
 def _request(operation: str, value: dict):
-    from yoao_preannotation_results.contract import OPERATIONS
+    from yoao_labeling.preannotation_results.contract import OPERATIONS
 
     return OPERATIONS[operation].request.model_validate_json(_json_text(value))
 
@@ -186,7 +186,7 @@ class BatchResultExecution:
 
     @staticmethod
     def _validated_scope(value):
-        from yoao_preannotation_results.contract import Scope
+        from yoao_labeling.preannotation_results.contract import Scope
 
         return Scope.model_validate(value).model_dump(mode="python")
 
@@ -207,7 +207,7 @@ class BatchResultExecution:
             raise PreannotationResultDeferred("lease_lost")
 
     async def call(self, operation, *, leased=True, db=None, **values):
-        from yoao_preannotation_results.contract import BatchResultFailure
+        from yoao_labeling.preannotation_results.contract import BatchResultFailure
 
         request = _request(operation, self._values(leased=leased, **values))
         try:
@@ -304,12 +304,12 @@ class BatchResultExecution:
         )
 
     async def capture(self, ordinal, requests, *, stage, context):
-        from yoao_preannotation_results.codec import (
+        from yoao_labeling.preannotation_results.codec import (
             bundle_digest,
             encode_part,
             snapshot_file,
         )
-        from yoao_preannotation_results.contract import MAX_PART_BYTES, Scope
+        from yoao_labeling.preannotation_results.contract import MAX_PART_BYTES, Scope
         from app.services.prediction import derive_tool_unit_from_result
 
         with tempfile.TemporaryFile(mode="w+b") as archive:
@@ -415,7 +415,7 @@ class BatchResultExecution:
                 raise PreannotationResultDeferred("storage_unavailable") from None
 
     async def load(self, ordinal, *, stage):
-        from yoao_preannotation_results.codec import PayloadAssembler
+        from yoao_labeling.preannotation_results.codec import PayloadAssembler
         from app.services.labeling_prediction_contract import (
             BatchResultPredictionIdentity,
         )

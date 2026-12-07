@@ -484,7 +484,7 @@ async def _wait_task_delivery(
 async def _assert_cancelled_claim_refused(test_engine, job_id: str, deliveries) -> dict:
     """Ask the restricted Jobs owner to reject this exact cancelled, unstarted Job."""
     from sqlalchemy.engine import make_url
-    from yoao_preannotation_results.video_execution import (
+    from yoao_labeling.preannotation_results.video_execution import (
         ClaimRequest,
         VideoExecutionFailure,
     )

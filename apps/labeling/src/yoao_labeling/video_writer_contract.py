@@ -29,16 +29,20 @@ from yoao_assets_video_inputs.tracker import (
     TrackerExecutionSpec,
     TrackerVideoInputEvidence,
 )
-from yoao_preannotation_results.contract import CanonicalUUID, Digest, UtcDateTime
-from yoao_preannotation_results.video_execution import ExecutionProof
-from yoao_preannotation_results.video_execution_plan import (
+from yoao_labeling.preannotation_results.contract import (
+    CanonicalUUID,
+    Digest,
+    UtcDateTime,
+)
+from yoao_labeling.preannotation_results.video_execution import ExecutionProof
+from yoao_labeling.preannotation_results.video_execution_plan import (
     MAX_VIDEO_RESULT_ROWS,
     VideoExecutionContractFailure,
     VideoExecutionPlan,
     VideoFrameResultRow,
     normalize_video_frame_results,
 )
-from yoao_preannotation_results.video_window_checkpoint import (
+from yoao_labeling.preannotation_results.video_window_checkpoint import (
     VideoWindowCheckpointManifest,
     decode_video_window_checkpoint_manifest,
     decode_video_window_checkpoint_payload,

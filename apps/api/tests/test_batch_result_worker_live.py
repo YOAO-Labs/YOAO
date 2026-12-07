@@ -369,7 +369,7 @@ async def test_prefork_loss_resumes_captured_result_without_second_inference(
         await _wait_for_worker_ready(worker_ready_path, worker, timeout=60)
         if delivery_kind == "retry":
             from app.services.prediction_retry_data import SqlAlchemyPredictionRetryData
-            from yoao_preannotation_results.retry_contract import (
+            from yoao_labeling.preannotation_results.retry_contract import (
                 AdmitPredictionRetryRequest,
             )
 
@@ -447,7 +447,7 @@ async def test_prefork_loss_resumes_captured_result_without_second_inference(
                 from app.services.prediction_retry_data import (
                     SqlAlchemyPredictionRetryData,
                 )
-                from yoao_preannotation_results.retry_contract import (
+                from yoao_labeling.preannotation_results.retry_contract import (
                     ReadPredictionRetryRequest,
                 )
 

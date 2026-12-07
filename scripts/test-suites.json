@@ -57,10 +57,6 @@
       "options": "--extra test --extra runtime"
     },
     {
-      "directory": "apps/preannotation-results",
-      "options": "--extra test"
-    },
-    {
       "directory": "apps/media-probe",
       "options": "--extra test --extra server",
       "system_packages": "ffmpeg"

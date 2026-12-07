@@ -23,15 +23,17 @@ from yoao_labeling.video_writer_contract import (
     video_writer_command_digest,
 )
 from yoao_labeling.video_writer_postgres import VideoWriterPostgresProvider
-from yoao_preannotation_results.video_execution import (
+from yoao_labeling.preannotation_results.video_execution import (
     RenewRequest,
     VideoExecutionFailure,
 )
-from yoao_preannotation_results.video_execution_plan import decode_video_execution_plan
-from yoao_preannotation_results.video_window_checkpoint import (
+from yoao_labeling.preannotation_results.video_execution_plan import (
+    decode_video_execution_plan,
+)
+from yoao_labeling.preannotation_results.video_window_checkpoint import (
     decode_video_window_checkpoint_manifest,
 )
-from yoao_preannotation_results_runtime.video_execution_database import (
+from app.modules.preannotation_results_runtime.video_execution_database import (
     VideoExecutionPostgresData,
 )
 from yoao_protocol_v2.routing import ROUTE_ADMISSION_HEADER, ROUTE_STATUS_PATH

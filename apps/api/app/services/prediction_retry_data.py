@@ -51,8 +51,8 @@ class SqlAlchemyPredictionRetryData:
 
     async def _call(self, operation, request, *, pipeline_errors=None):
         from typing import get_args
-        from yoao_preannotation_results import retry_contract as c
-        from yoao_preannotation_results_runtime.retry_database import (
+        from yoao_labeling.preannotation_results import retry_contract as c
+        from app.modules.preannotation_results_runtime.retry_database import (
             prepare_native_call,
             validate_native_result,
         )
@@ -89,7 +89,9 @@ class IndependentPredictionRetryData:
         self.session_factory = session_factory
 
     async def call(self, operation, request):
-        from yoao_preannotation_results.retry_contract import PredictionRetryFailure
+        from yoao_labeling.preannotation_results.retry_contract import (
+            PredictionRetryFailure,
+        )
 
         async with self.session_factory() as db:
             try:
@@ -117,7 +119,7 @@ async def retry_executor_sessions(fallback):
     ):
         yield fallback
         return
-    from yoao_preannotation_results_runtime.config import (
+    from app.modules.preannotation_results_runtime.config import (
         ConfigurationError,
         load_config,
     )

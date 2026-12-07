@@ -542,7 +542,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             return None
 
         async def input_facts(self):
-            from yoao_preannotation_results.video_execution_planner import (
+            from yoao_labeling.preannotation_results.video_execution_planner import (
                 VideoExecutionInputFacts,
             )
 
@@ -586,7 +586,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             )
 
         async def freeze(self, plan):
-            from yoao_preannotation_results.video_execution_plan import (
+            from yoao_labeling.preannotation_results.video_execution_plan import (
                 decode_video_execution_plan,
             )
 
@@ -594,7 +594,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             return self.plan
 
         async def resume(self):
-            from yoao_preannotation_results.video_window_checkpoint import (
+            from yoao_labeling.preannotation_results.video_window_checkpoint import (
                 decide_video_window_resume,
             )
 
@@ -641,11 +641,11 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
                 raise AssertionError("unit journal has no held window payload") from exc
 
         async def save(self, window, attempt, payload):
-            from yoao_preannotation_results.video_window_checkpoint import (
+            from yoao_labeling.preannotation_results.video_window_checkpoint import (
                 decode_video_window_checkpoint_payload,
                 snapshot_video_window_checkpoint,
             )
-            from yoao_preannotation_results.video_execution_plan import (
+            from yoao_labeling.preannotation_results.video_execution_plan import (
                 canonical_video_json,
             )
 

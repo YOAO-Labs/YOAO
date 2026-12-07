@@ -11,7 +11,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from yoao_preannotation_results.video_execution_plan import BackendCompatibilityIdentity
+from yoao_labeling.preannotation_results.video_execution_plan import (
+    BackendCompatibilityIdentity,
+)
 
 from yoao_inference.tracker import (
     TrackerFrameResult,

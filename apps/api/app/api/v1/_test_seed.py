@@ -4937,12 +4937,12 @@ async def seed_tracker_review(
 async def _stage_tracker_review_fixture(db, captured, source_ids, source_versions):
     from yoao_assets_video_inputs.tracker import TrackerFailure
     from yoao_labeling.video_control_contract import StartWorkerJob
-    from yoao_preannotation_results.contract import json_bytes
-    from yoao_preannotation_results.video_execution_planner import (
+    from yoao_labeling.preannotation_results.contract import json_bytes
+    from yoao_labeling.preannotation_results.video_execution_planner import (
         build_video_execution_plan,
         freeze_video_window_settings,
     )
-    from yoao_preannotation_results.video_window_checkpoint import (
+    from yoao_labeling.preannotation_results.video_window_checkpoint import (
         make_video_window_checkpoint_payload,
     )
 

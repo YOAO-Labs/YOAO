@@ -15,14 +15,16 @@ from types import SimpleNamespace
 import redis.asyncio as aioredis
 from fastapi import HTTPException
 from yoao_protocol_v2 import CorrectionFramePrompt
-from yoao_preannotation_results import contract as video_contract
-from yoao_preannotation_results.video_execution import ExecutionSettled
-from yoao_preannotation_results.video_execution_plan import VideoContinuationPostState
-from yoao_preannotation_results.video_execution_planner import (
+from yoao_labeling.preannotation_results import contract as video_contract
+from yoao_labeling.preannotation_results.video_execution import ExecutionSettled
+from yoao_labeling.preannotation_results.video_execution_plan import (
+    VideoContinuationPostState,
+)
+from yoao_labeling.preannotation_results.video_execution_planner import (
     build_video_execution_plan,
     freeze_video_window_settings,
 )
-from yoao_preannotation_results.video_window_checkpoint import (
+from yoao_labeling.preannotation_results.video_window_checkpoint import (
     make_video_window_checkpoint_payload,
 )
 from sqlalchemy import inspect

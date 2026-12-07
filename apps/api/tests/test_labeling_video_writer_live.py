@@ -610,7 +610,7 @@ async def test_video_job_finalizes_through_real_labeling_writer_owner(
                                     .all()
                                 )
                             assert pins == [True, True]
-                        from yoao_preannotation_results.video_window_checkpoint import (
+                        from yoao_labeling.preannotation_results.video_window_checkpoint import (
                             decode_video_window_checkpoint_payload,
                         )
 

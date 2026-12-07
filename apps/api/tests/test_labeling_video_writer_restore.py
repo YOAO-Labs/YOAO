@@ -33,15 +33,15 @@ from yoao_labeling.video_writer_contract import (
 )
 from yoao_labeling.video_writer_postgres import VideoWriterPostgresProvider
 from yoao_owner_data.postgres import verify_function_only_role
-from yoao_preannotation_results.video_execution_journal import (
+from yoao_labeling.preannotation_results.video_execution_journal import (
     CaptureWindowRequest,
     PutPartRequest,
     SealWindowRequest,
 )
-from yoao_preannotation_results.video_execution_plan import (
+from yoao_labeling.preannotation_results.video_execution_plan import (
     VideoContinuationPostState,
 )
-from yoao_preannotation_results.video_window_checkpoint import (
+from yoao_labeling.preannotation_results.video_window_checkpoint import (
     make_video_window_checkpoint_payload,
     snapshot_video_window_checkpoint,
 )

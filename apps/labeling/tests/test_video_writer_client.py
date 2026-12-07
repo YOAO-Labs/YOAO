@@ -20,7 +20,7 @@ from yoao_labeling.video_writer_contract import (
     video_writer_operation_id,
     video_writer_status_request_bytes,
 )
-from yoao_preannotation_results.video_execution import ExecutionProof
+from yoao_labeling.preannotation_results.video_execution import ExecutionProof
 
 
 def command():

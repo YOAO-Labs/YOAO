@@ -1192,7 +1192,7 @@ async def run_preannotation(
             settings.preannotation_results_database_url
             or settings.preannotation_results_database_url_file
         ):
-            from yoao_preannotation_results_runtime.config import (
+            from app.modules.preannotation_results_runtime.config import (
                 ConfigurationError,
                 load_config,
             )

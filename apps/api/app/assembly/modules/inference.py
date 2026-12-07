@@ -15,10 +15,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="inference",
-    owner_packages=(
-        "yoao-inference",
-        "yoao-preannotation-results",
-    ),
+    owner_packages=("yoao-inference",),
     routers=(
         RouterMount(module_path="app.api.v1.model_catalog", tags=("model-catalog",)),
         RouterMount(module_path="app.api.v1.admin_backend_operations"),

@@ -117,7 +117,6 @@ dependencies = [
     { name = "yoao-labeling", extra = ["postgres"] },
     { name = "yoao-mail-transport" },
     { name = "yoao-media-probe", extra = ["client"] },
-    { name = "yoao-preannotation-results" },
     { name = "yoao-sdk", extra = ["protocol"] },
     { name = "yoao-site-agent-contract" },
     { name = "yoao-workspace", extra = ["postgres"] },
@@ -180,7 +179,6 @@ requires-dist = [
     { name = "yoao-labeling", extras = ["postgres"], editable = "../labeling" },
     { name = "yoao-mail-transport", editable = "../_shared/mail_transport" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
-    { name = "yoao-preannotation-results", editable = "../preannotation-results" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
     { name = "yoao-site-agent-contract", editable = "../_shared/site_agent_contract" },
     { name = "yoao-workspace", extras = ["postgres"], editable = "../workspace" },
@@ -3206,7 +3204,6 @@ dependencies = [
     { name = "pydantic" },
     { name = "yoao-assets-mask-content" },
     { name = "yoao-assets-media" },
-    { name = "yoao-preannotation-results" },
 ]
 
 [package.optional-dependencies]
@@ -3232,7 +3229,6 @@ requires-dist = [
     { name = "yoao-assets-media", editable = "../assets-media" },
     { name = "yoao-owner-data", marker = "extra == 'postgres'", editable = "../_shared/owner_data" },
     { name = "yoao-owner-data", marker = "extra == 'runtime'", editable = "../_shared/owner_data" },
-    { name = "yoao-preannotation-results", editable = "../preannotation-results" },
 ]
 provides-extras = ["client", "postgres", "runtime", "test"]
 
@@ -3270,25 +3266,6 @@ provides-extras = ["client", "server", "test"]
 name = "yoao-owner-data"
 version = "0.1.0"
 source = { editable = "../_shared/owner_data" }
-
-[[package]]
-name = "yoao-preannotation-results"
-version = "0.1.0"
-source = { editable = "../preannotation-results" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "yoao-owner-data" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'postgres'", specifier = ">=0.30.0" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-    { name = "ruff", marker = "extra == 'test'", specifier = "==0.15.22" },
-    { name = "yoao-owner-data", editable = "../_shared/owner_data" },
-]
-provides-extras = ["postgres", "test"]
 
 [[package]]
 name = "yoao-sdk"

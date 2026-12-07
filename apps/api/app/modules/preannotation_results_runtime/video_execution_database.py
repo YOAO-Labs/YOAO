@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from yoao_preannotation_results.video_execution import (
+from yoao_labeling.preannotation_results.video_execution import (
     SCHEMA,
     ClaimRequest,
     GuardRequest,
@@ -15,7 +15,7 @@ from yoao_preannotation_results.video_execution import (
     decode_native_reply,
     request_bytes,
 )
-from yoao_preannotation_results import contract as c
+from yoao_labeling.preannotation_results import contract as c
 
 _SCHEMA = "yoao_jobs_v1"
 _FUNCTION = "video_execution_step"
