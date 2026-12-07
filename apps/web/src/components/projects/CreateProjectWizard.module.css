@@ -10,13 +10,21 @@
   margin-inline: -4px;
   padding-inline: 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .classesContent,
-.classesStep {
+.classesStep,
+.classesStepHost,
+.classesStepPane {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.classesStepHost,
+.classesStepPane {
+  flex: 1;
 }
 
 .classesContent {
@@ -111,16 +119,36 @@
   font-weight: 600;
 }
 
-.stepperItem:not(:last-child)::after {
-  content: "";
+.stepperTrack {
+  position: relative;
   flex: 1;
   height: 1px;
   margin: 0 8px;
+  overflow: hidden;
   background: var(--sc-border);
 }
 
-.stepperItemDone:not(:last-child)::after {
+.stepperTrackFill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
   background: var(--sc-foreground);
+  transition: transform var(--sc-duration-spring-thumb) var(--sc-spring-thumb);
+}
+
+:global([dir="rtl"]) .stepperTrackFill {
+  transform-origin: right center;
+}
+
+.stepperTrackFillDone {
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stepperTrackFill {
+    transition: none;
+  }
 }
 
 @container (width >= 28rem) {
@@ -137,7 +165,7 @@
 @container (width < 28rem) {
   .stepperItem:not([aria-current]),
   .stepperDot,
-  .stepperItem:not(:last-child)::after {
+  .stepperTrack {
     display: none;
   }
 
@@ -357,6 +385,7 @@
 .datasetList,
 .memberList {
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--sc-border);
   border-radius: var(--radius-md);
@@ -565,7 +594,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--sc-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   background: var(--sc-card);
   transition:

@@ -47,7 +47,7 @@ function SheetContent({
         data-drawer-no-drag=""
         className={({ side }) =>
           cn(
-            "z-modal m-0 flex flex-col gap-4 bg-popover text-popover-foreground shadow-lg outline-none",
+            "z-modal m-0 flex flex-col gap-4 overscroll-contain bg-popover text-popover-foreground shadow-lg outline-none",
             side === "right" && "h-full w-3/4 border-l sm:max-w-sm",
             side === "left" && "h-full w-3/4 border-r sm:max-w-sm",
             side === "top" && "w-full border-b",

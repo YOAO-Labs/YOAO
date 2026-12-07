@@ -49,6 +49,38 @@ export interface SidebarPanelMotionProps {
   children: ReactNode;
 }
 
+export interface CountingValueMotionProps {
+  number: number;
+  decimals?: number;
+  thousandSeparator?: string;
+  prefix?: string;
+  suffix?: string;
+  formatted: string;
+}
+
+export interface WizardStepMotionProps {
+  stepKey: string | number;
+  direction: 1 | -1;
+  stepVersion: number;
+  focusHeading: boolean;
+  headingText: string;
+  autoHeight?: boolean;
+  className?: string;
+  paneClassName?: string;
+  children: ReactNode;
+}
+
+export interface WizardActionMotionProps {
+  present: boolean;
+  actionKey: string;
+  children: ReactNode;
+}
+
+export interface EmptyEntranceMotionProps {
+  className?: string;
+  children: ReactNode;
+}
+
 export interface AppMotionRuntime {
   AnimateIcon: ComponentType<AnimateIconWrapperProps>;
   BellIcon: ComponentType<AnimatedIconProps>;
@@ -57,6 +89,10 @@ export interface AppMotionRuntime {
   CopyFeedbackIcon: ComponentType<CopyFeedbackIconProps>;
   SelectionBarMotion: ComponentType<SelectionBarMotionProps>;
   SidebarPanelMotion: ComponentType<SidebarPanelMotionProps>;
+  CountingValueMotion: ComponentType<CountingValueMotionProps>;
+  WizardStepMotion: ComponentType<WizardStepMotionProps>;
+  WizardActionMotion: ComponentType<WizardActionMotionProps>;
+  EmptyEntranceMotion: ComponentType<EmptyEntranceMotionProps>;
 }
 
 export const AppMotionContext = createContext<AppMotionRuntime | null>(null);

@@ -69,17 +69,25 @@ export function ViewerDashboard() {
           icon="layers"
           label="数据总量"
           value={(stats?.total_data ?? 0).toLocaleString()}
+          animateValue
         />
         <StatCard
           icon="check"
           label="已完成标注"
           value={(stats?.completed ?? 0).toLocaleString()}
+          animateValue
         />
-        <StatCard icon="sparkles" label="AI 接管率" value={`${stats?.ai_rate ?? 0}%`} />
+        <StatCard
+          icon="sparkles"
+          label="AI 接管率"
+          value={`${stats?.ai_rate ?? 0}%`}
+          animateValue
+        />
         <StatCard
           icon="flag"
           label="待审核"
           value={(stats?.pending_review ?? 0).toLocaleString()}
+          animateValue
         />
       </StatStrip>
 

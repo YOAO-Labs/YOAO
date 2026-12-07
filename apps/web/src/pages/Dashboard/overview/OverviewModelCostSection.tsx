@@ -83,23 +83,27 @@ export function OverviewModelCostSection({
               icon="activity"
               label="本期调用数"
               value={isLoading ? "…" : totalCalls.toLocaleString()}
+              animateValue
             />
             <StatCard
               icon="clock"
               label="平均耗时"
               value={isLoading ? "…" : avgMs !== null ? `${Math.round(avgMs)} ms` : "—"}
+              animateValue
               hint={p95Ms !== null && !isLoading ? `P95 ${Math.round(p95Ms)} ms` : undefined}
             />
             <StatCard
               icon="warning"
               label="失败率"
               value={isLoading ? "…" : `${failureRatePct}%`}
+              animateValue
               hint={cost ? `${cost.failed_predictions.toLocaleString()} 次失败` : undefined}
             />
             <StatCard
               icon="sparkles"
               label="总成本"
               value={isLoading ? "…" : `$${totalCost.toFixed(4)}`}
+              animateValue
               hint={cost ? `${cost.total_tokens.toLocaleString()} tokens` : undefined}
             />
           </StatStrip>

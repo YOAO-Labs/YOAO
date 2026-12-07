@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import type { ProjectResponse } from "@/api/projects";
 import styles from "../CreateProjectWizard.module.css";
 
@@ -18,11 +19,16 @@ export function Step7Success({
   onOpenReadiness: () => void;
   onDone: () => void;
 }) {
+  const motion = useAppMotion();
   const canOpen = project.type_key === "image-det" || project.type_key === "video-track";
   return (
     <div className={styles.successRoot}>
       <div className={styles.successIcon}>
-        <Icon name="check" size={28} />
+        {motion ? (
+          <motion.CheckIcon size={28} animate aria-hidden />
+        ) : (
+          <Icon name="check" size={28} />
+        )}
       </div>
       <div className={styles.successTitle}>{project.name}</div>
       <div className={styles.successMeta}>

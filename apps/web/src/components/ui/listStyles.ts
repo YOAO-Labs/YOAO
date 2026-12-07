@@ -4,7 +4,7 @@ export const listStyles = {
   selectionHost:
     "relative flex min-h-0 min-w-0 flex-1 flex-col [&~[data-list-pagination]]:pr-16 [&~footer_[data-list-pagination]]:pr-16",
   viewport:
-    "min-h-24 min-w-0 flex-1 overflow-auto [&~[data-list-pagination]]:pr-16 [&~footer_[data-list-pagination]]:pr-16",
+    "min-h-24 min-w-0 flex-1 overflow-auto overscroll-contain [&~[data-list-pagination]]:pr-16 [&~footer_[data-list-pagination]]:pr-16",
   selectionViewportPadding: "pb-16",
   surface: "overflow-hidden rounded-xl border border-border bg-card",
   scroll: "overflow-x-auto",

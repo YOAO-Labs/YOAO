@@ -5,6 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
+import { WizardActionTransition, WizardStepTransition } from "@/components/ui/WizardStepTransition";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateProject } from "@/hooks/useProjects";
 import {
@@ -200,19 +202,46 @@ function buildFormFromTemplate(t: ProjectTemplateOut): FormState {
   };
 }
 
+interface StepMotionState {
+  step: Step;
+  direction: 1 | -1;
+  version: number;
+  navigated: boolean;
+}
+
+const INITIAL_STEP_MOTION: StepMotionState = {
+  step: 1,
+  direction: 1,
+  version: 0,
+  navigated: false,
+};
+
 export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId }: Props) {
   const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
   const createProject = useCreateProject();
 
-  const [step, setStep] = useState<Step>(1);
+  const [stepMotion, setStepMotion] = useState<StepMotionState>(INITIAL_STEP_MOTION);
+  const step = stepMotion.step;
+  const setStep = (next: Step | ((prev: Step) => Step)) => {
+    setStepMotion((prev) => {
+      const resolved = typeof next === "function" ? next(prev.step) : next;
+      if (resolved === prev.step) return prev;
+      return {
+        step: resolved,
+        direction: resolved > prev.step ? 1 : -1,
+        version: prev.version + 1,
+        navigated: true,
+      };
+    });
+  };
   const [form, setForm] = useState<FormState>(INITIAL);
   const [created, setCreated] = useState<ProjectResponse | null>(null);
   const [prefilling, setPrefilling] = useState(false);
 
   useEffect(() => {
     if (!open) {
-      setStep(1);
+      setStepMotion(INITIAL_STEP_MOTION);
       setForm(INITIAL);
       setCreated(null);
       setPrefilling(false);
@@ -440,68 +469,79 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
         )}
 
         <ScrollArea className={clsx(styles.stepContent, step === 2 && styles.classesContent)}>
-          {step === 1 && (
-            <Step1DataTypeAndTools
-              form={form}
-              setForm={setForm}
-              nameValid={nameValid || trimmedName.length === 0}
-              dueValid={dueValid}
-            />
-          )}
+          <WizardStepTransition
+            stepKey={step}
+            direction={stepMotion.direction}
+            stepVersion={stepMotion.version}
+            focusHeading={stepMotion.navigated}
+            headingText={step === 7 ? "创建完成" : `第 ${step} 步：${STEP_LABELS[step - 1] ?? ""}`}
+            autoHeight={step !== 2}
+            className={step === 2 ? styles.classesStepHost : undefined}
+            paneClassName={step === 2 ? styles.classesStepPane : undefined}
+          >
+            {step === 1 && (
+              <Step1DataTypeAndTools
+                form={form}
+                setForm={setForm}
+                nameValid={nameValid || trimmedName.length === 0}
+                dueValid={dueValid}
+              />
+            )}
 
-          {step === 2 && <Step2ClassesPerUnit form={form} setForm={setForm} />}
+            {step === 2 && <Step2ClassesPerUnit form={form} setForm={setForm} />}
 
-          {step === 3 && (
-            <Step3AttributesPerUnit form={form} setForm={setForm} error={step3AttrError} />
-          )}
+            {step === 3 && (
+              <Step3AttributesPerUnit form={form} setForm={setForm} error={step3AttrError} />
+            )}
 
-          {step === 4 && <Step4Ai form={form} setForm={setForm} />}
+            {step === 4 && <Step4Ai form={form} setForm={setForm} />}
 
-          {step === 5 && created && (
-            <Step5Datasets
-              project={created}
-              form={form}
-              setForm={setForm}
-              onNext={(linked) => {
-                void linked;
-                setStep(6);
-              }}
-            />
-          )}
+            {step === 5 && created && (
+              <Step5Datasets
+                project={created}
+                form={form}
+                setForm={setForm}
+                onNext={(linked) => {
+                  void linked;
+                  setStep(6);
+                }}
+              />
+            )}
 
-          {step === 6 && created && (
-            <Step6Members
-              project={created}
-              form={form}
-              setForm={setForm}
-              onNext={(added) => {
-                finishWizard(form.datasetIds.length, added);
-              }}
-            />
-          )}
+            {step === 6 && created && (
+              <Step6Members
+                project={created}
+                form={form}
+                setForm={setForm}
+                onNext={(added) => {
+                  finishWizard(form.datasetIds.length, added);
+                }}
+              />
+            )}
 
-          {step === 7 && created && (
-            <Step7Success
-              project={created}
-              summary={{
-                datasets: form.datasetIds.length,
-                members: form.members.length,
-              }}
-              onOpenProject={() => {
-                onClose();
-                navigate(`/projects/${created.id}/annotate`);
-              }}
-              onOpenSettings={() => {
-                onClose();
-                navigate(`/projects/${created.id}/settings`);
-              }}
-              onOpenReadiness={() => {
-                onClose();
-                navigate(`/projects/${created.id}/settings?section=readiness`);
-              }}
-              onDone={onClose}
-            />
-          )}
+            {step === 7 && created && (
+              <Step7Success
+                project={created}
+                summary={{
+                  datasets: form.datasetIds.length,
+                  members: form.members.length,
+                }}
+                onOpenProject={() => {
+                  onClose();
+                  navigate(`/projects/${created.id}/annotate`);
+                }}
+                onOpenSettings={() => {
+                  onClose();
+                  navigate(`/projects/${created.id}/settings`);
+                }}
+                onOpenReadiness={() => {
+                  onClose();
+                  navigate(`/projects/${created.id}/settings?section=readiness`);
+                }}
+                onDone={onClose}
+              />
+            )}
+          </WizardStepTransition>
         </ScrollArea>
 
         {(step === 1 || step === 2 || step === 3 || step === 4) && (
@@ -527,12 +567,14 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
 }
 
 function Stepper({ current }: { current: Exclude<Step, 7> }) {
+  const motion = useAppMotion();
   return (
     <ol aria-label="创建项目步骤" className={styles.stepper}>
       {STEP_LABELS.map((label, index) => {
         const n = index + 1;
         const active = n === current;
         const done = n < current;
+        const isLast = index === STEP_LABELS.length - 1;
         return (
           <li
             key={label}
@@ -547,7 +589,15 @@ function Stepper({ current }: { current: Exclude<Step, 7> }) {
                 active && styles.stepperDotCurrent,
               )}
             >
-              {done ? <Icon name="check" size={11} /> : n}
+              {done ? (
+                motion ? (
+                  <motion.CheckIcon size={11} animate aria-hidden />
+                ) : (
+                  <Icon name="check" size={11} />
+                )
+              ) : (
+                n
+              )}
             </span>
             {active && (
               <span className={styles.stepperCount}>
@@ -563,6 +613,13 @@ function Stepper({ current }: { current: Exclude<Step, 7> }) {
             >
               {label}
             </span>
+            {!isLast && (
+              <span aria-hidden="true" className={styles.stepperTrack}>
+                <span
+                  className={clsx(styles.stepperTrackFill, done && styles.stepperTrackFillDone)}
+                />
+              </span>
+            )}
           </li>
         );
       })}
@@ -591,12 +648,12 @@ function Footer({
       <Button variant="ghost" onClick={onCancel}>
         取消
       </Button>
-      {step > 1 && (
+      <WizardActionTransition present={step > 1} actionKey="create-project-prev">
         <Button onClick={onPrev}>
           <Icon name="chevLeft" size={12} />
           上一步
         </Button>
-      )}
+      </WizardActionTransition>
       <Button variant="primary" onClick={onNext} disabled={!canNext || loading}>
         {isFinalEditStep ? (loading ? "创建中..." : "创建") : "下一步"}
         {!isFinalEditStep && <Icon name="chevRight" size={12} />}

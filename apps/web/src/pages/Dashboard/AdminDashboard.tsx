@@ -51,19 +51,28 @@ export function AdminDashboard() {
               icon="users"
               label="用户总数"
               value={stats.total_users}
+              animateValue
               hint={`${stats.active_users} 在线`}
             />
             <StatCard
               icon="layers"
               label="项目总数"
               value={stats.total_projects}
+              animateValue
               hint={`${stats.projects_in_progress} 进行中`}
             />
-            <StatCard icon="target" label="任务总量" value={stats.total_tasks} hint="全平台任务" />
+            <StatCard
+              icon="target"
+              label="任务总量"
+              value={stats.total_tasks}
+              animateValue
+              hint="全平台任务"
+            />
             <StatCard
               icon="check"
               label="标注总量"
               value={stats.total_annotations}
+              animateValue
               hint="累计有效标注"
             />
           </StatStrip>

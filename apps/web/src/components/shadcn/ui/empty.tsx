@@ -1,18 +1,35 @@
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { cn } from "@/lib/utils";
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
-  return (
+function Empty({
+  className,
+  animated = true,
+  ...props
+}: React.ComponentProps<"div"> & { animated?: boolean }) {
+  const motion = useAppMotion();
+  const content = (
     <div
       data-slot="empty"
       className={cn(
         "flex min-w-0 flex-1 flex-col items-center justify-center gap-6 rounded-lg border-dashed p-6 text-center text-balance md:p-12",
+        animated && !motion && "sc-empty-enter",
         className,
       )}
       {...props}
     />
   );
+
+  if (animated && motion) {
+    return (
+      <motion.EmptyEntranceMotion className="flex min-w-0 flex-1 flex-col">
+        {content}
+      </motion.EmptyEntranceMotion>
+    );
+  }
+
+  return content;
 }
 
 function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {

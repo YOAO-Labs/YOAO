@@ -343,12 +343,13 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
       )}
       <SectionDivider label="产能" hint="完成数 / 单题耗时" />
       <StatStrip>
-        <StatCard icon="flag" label="待标任务" value={stats.assigned_tasks} />
-        <StatCard icon="check" label="今日完成" value={stats.today_completed} />
+        <StatCard icon="flag" label="待标任务" value={stats.assigned_tasks} animateValue />
+        <StatCard icon="check" label="今日完成" value={stats.today_completed} animateValue />
         <StatCard
           icon="activity"
           label="本周完成"
           value={stats.weekly_completed}
+          animateValue
           trend={trendPct}
           hint={`目标 ${weeklyTarget}`}
           sparkValues={stats.daily_counts}
@@ -357,23 +358,31 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
           icon="clock"
           label="平均单题耗时"
           value={formatMs(stats.median_duration_ms)}
+          animateValue
           hint="中位 / 30 天"
         />
       </StatStrip>
 
       <SectionDivider label="质量" hint="原创比例 / 退回率 / 重审次数" />
       <StatStrip className="lg:grid-cols-3">
-        <StatCard icon="sparkles" label="原创比例" value={`${stats.personal_accuracy}%`} />
+        <StatCard
+          icon="sparkles"
+          label="原创比例"
+          value={`${stats.personal_accuracy}%`}
+          animateValue
+        />
         <StatCard
           icon="alert-triangle"
           label="被退回率"
           value={stats.rejected_rate == null ? "—" : `${stats.rejected_rate}%`}
+          animateValue
           hint="所有提交"
         />
         <StatCard
           icon="rotate-ccw"
           label="重审次数 avg"
           value={stats.reopened_avg == null ? "—" : stats.reopened_avg.toFixed(2)}
+          animateValue
           hint="人均"
         />
       </StatStrip>
@@ -384,15 +393,17 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
           icon="clock"
           label="今日活跃时长"
           value={stats.active_minutes_today == null ? "—" : `${stats.active_minutes_today}m`}
+          animateValue
           hint="任务事件"
         />
         <StatCard
           icon="flame"
           label="连续标注天数"
           value={stats.streak_days == null ? "—" : `${stats.streak_days}天`}
+          animateValue
           hint="任务事件"
         />
-        <StatCard icon="layers" label="累计标注" value={stats.total_completed} />
+        <StatCard icon="layers" label="累计标注" value={stats.total_completed} animateValue />
       </StatStrip>
 
       <div className="mt-4">

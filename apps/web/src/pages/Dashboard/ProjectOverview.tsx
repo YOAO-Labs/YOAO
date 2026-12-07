@@ -22,10 +22,10 @@ export function ProjectOverview() {
       />
       {data ? (
         <StatStrip className="max-lg:[&>*:nth-child(odd)]:ps-0">
-          <StatCard icon="layers" label="任务总量" value={data.total_data} />
-          <StatCard icon="check" label="已完成" value={data.completed} />
-          <StatCard icon="clipboardCheck" label="待审核" value={data.pending_review} />
-          <StatCard icon="sparkles" label="AI 接管率" value={`${data.ai_rate}%`} />
+          <StatCard icon="layers" label="任务总量" value={data.total_data} animateValue />
+          <StatCard icon="check" label="已完成" value={data.completed} animateValue />
+          <StatCard icon="clipboardCheck" label="待审核" value={data.pending_review} animateValue />
+          <StatCard icon="sparkles" label="AI 接管率" value={`${data.ai_rate}%`} animateValue />
         </StatStrip>
       ) : isError ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 border-y border-border py-3">

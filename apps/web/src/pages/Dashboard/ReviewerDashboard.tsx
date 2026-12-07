@@ -225,11 +225,12 @@ export function ReviewerDashboard() {
 
       <SectionDivider label="产能" hint="待审 / 今日 / 单题耗时" />
       <StatStrip>
-        <StatCard icon="flag" label="待审队列" value={stats.pending_review_count} />
+        <StatCard icon="flag" label="待审队列" value={stats.pending_review_count} animateValue />
         <StatCard
           icon="check"
           label="今日已审"
           value={stats.today_reviewed}
+          animateValue
           trend={stats.weekly_compare_pct ?? undefined}
           sparkValues={stats.daily_review_counts}
         />
@@ -243,21 +244,33 @@ export function ReviewerDashboard() {
                 ? `${(stats.median_review_duration_ms / 1000).toFixed(1)}s`
                 : `${Math.round(stats.median_review_duration_ms / 60000)}m`
           }
+          animateValue
           hint="中位"
         />
-        <StatCard icon="layers" label="累计审核" value={stats.total_reviewed} />
+        <StatCard icon="layers" label="累计审核" value={stats.total_reviewed} animateValue />
       </StatStrip>
 
       <SectionDivider label="质量" hint="通过率 / 二次返修率" />
       <StatStrip className="lg:grid-cols-3">
-        <StatCard icon="activity" label="24h 通过率" value={`${stats.approval_rate_24h}%`} />
-        <StatCard icon="activity" label="历史通过率" value={`${stats.approval_rate}%`} />
+        <StatCard
+          icon="activity"
+          label="24h 通过率"
+          value={`${stats.approval_rate_24h}%`}
+          animateValue
+        />
+        <StatCard
+          icon="activity"
+          label="历史通过率"
+          value={`${stats.approval_rate}%`}
+          animateValue
+        />
         <StatCard
           icon="rotate-ccw"
           label="二次返修率"
           value={
             stats.reopen_after_approve_rate == null ? "—" : `${stats.reopen_after_approve_rate}%`
           }
+          animateValue
           hint="approve 后被 reopen"
         />
       </StatStrip>

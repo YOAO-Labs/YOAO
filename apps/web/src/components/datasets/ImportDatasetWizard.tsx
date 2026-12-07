@@ -22,6 +22,8 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { Icon } from "@/components/ui/Icon";
+import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
+import { WizardActionTransition, WizardStepTransition } from "@/components/ui/WizardStepTransition";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateDataset, useImportFromConnection } from "@/hooks/useDatasets";
@@ -81,8 +83,9 @@ function cx(...classes: Array<string | false | null | undefined>) {
 }
 
 function ProgressFill({ progress, color }: { progress: number; color: string }) {
+  const clamped = Math.max(0, Math.min(100, progress));
   const ref = useElementStyle<HTMLDivElement>({
-    "--progress": `${progress}%`,
+    "--progress-scale": String(clamped / 100),
     "--progress-color": color,
   } as CSSProperties);
   return <div ref={ref} className={styles.progressFill} />;
@@ -116,6 +119,25 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
     undefined,
     createInitialWizardState,
   );
+  const [stepMotion, setStepMotion] = useState<{
+    step: Step;
+    direction: 1 | -1;
+    version: number;
+    navigated: boolean;
+  }>({
+    step: state.step,
+    direction: 1,
+    version: 0,
+    navigated: false,
+  });
+  if (stepMotion.step !== state.step) {
+    setStepMotion({
+      step: state.step,
+      direction: state.step >= stepMotion.step ? 1 : -1,
+      version: stepMotion.version + 1,
+      navigated: true,
+    });
+  }
   const [storedDrafts, setStoredDrafts] = useState<StoredImportTextDraft[]>([]);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<StoredImportTextDraft | null>(null);
@@ -643,99 +665,109 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
         </section>
       )}
 
-      {state.step === 2 && !skipCreate && (
-        <Step1
-          name={state.metadata.name}
-          description={state.metadata.description}
-          dataType={state.metadata.dataType}
-          setName={(name) => dispatch({ type: "SET_NAME", name })}
-          setDescription={(description) => dispatch({ type: "SET_DESCRIPTION", description })}
-          setDataType={(dataType) => dispatch({ type: "SET_DATA_TYPE", dataType })}
-          axisConvention={state.metadata.axisConvention}
-          setAxisConvention={(axisConvention) =>
-            dispatch({ type: "SET_AXIS_CONVENTION", axisConvention })
-          }
-          isTemporal={state.metadata.isTemporal}
-          setIsTemporal={(isTemporal) => dispatch({ type: "SET_IS_TEMPORAL", isTemporal })}
-          nameValid={nameValid}
-        />
-      )}
+      <WizardStepTransition
+        stepKey={state.step}
+        direction={stepMotion.direction}
+        stepVersion={stepMotion.version}
+        focusHeading={stepMotion.navigated}
+        headingText={`第 ${Math.max(1, stepNums.indexOf(state.step) + 1)} 步：${STEP_LABELS[state.step]}`}
+      >
+        {state.step === 2 && !skipCreate && (
+          <Step1
+            name={state.metadata.name}
+            description={state.metadata.description}
+            dataType={state.metadata.dataType}
+            setName={(name) => dispatch({ type: "SET_NAME", name })}
+            setDescription={(description) => dispatch({ type: "SET_DESCRIPTION", description })}
+            setDataType={(dataType) => dispatch({ type: "SET_DATA_TYPE", dataType })}
+            axisConvention={state.metadata.axisConvention}
+            setAxisConvention={(axisConvention) =>
+              dispatch({ type: "SET_AXIS_CONVENTION", axisConvention })
+            }
+            isTemporal={state.metadata.isTemporal}
+            setIsTemporal={(isTemporal) => dispatch({ type: "SET_IS_TEMPORAL", isTemporal })}
+            nameValid={nameValid}
+          />
+        )}
 
-      {state.step === 1 && (
-        <Step2
-          source={state.source}
-          setMode={(mode) => {
-            if (mode !== "zip") zipUploadAttemptRef.current = null;
-            dispatch({ type: "SET_MODE", mode });
-          }}
-          onManageStorage={manageStorage}
-          onAddFiles={(incoming) => dispatch({ type: "ADD_FILES", incoming: Array.from(incoming) })}
-          onSetZip={(file) => {
-            zipUploadAttemptRef.current = null;
-            dispatch({ type: "SET_ZIP_FILE", file });
-          }}
-          onSetConnectionId={(connectionId) =>
-            dispatch({ type: "SET_CONNECTION_ID", connectionId })
-          }
-          onSetSourcePath={(sourcePath) =>
-            dispatch({ type: "SET_SOURCE_PATH", sourcePath, autoFillName: !skipCreate })
-          }
-          onSetRecursive={(recursive) => dispatch({ type: "SET_RECURSIVE", recursive })}
-          onSetIncludeGlobs={(includeGlobs) =>
-            dispatch({ type: "SET_INCLUDE_GLOBS", includeGlobs })
-          }
-          onRemove={(index) => dispatch({ type: "REMOVE_FILE", index })}
-        />
-      )}
+        {state.step === 1 && (
+          <Step2
+            source={state.source}
+            setMode={(mode) => {
+              if (mode !== "zip") zipUploadAttemptRef.current = null;
+              dispatch({ type: "SET_MODE", mode });
+            }}
+            onManageStorage={manageStorage}
+            onAddFiles={(incoming) =>
+              dispatch({ type: "ADD_FILES", incoming: Array.from(incoming) })
+            }
+            onSetZip={(file) => {
+              zipUploadAttemptRef.current = null;
+              dispatch({ type: "SET_ZIP_FILE", file });
+            }}
+            onSetConnectionId={(connectionId) =>
+              dispatch({ type: "SET_CONNECTION_ID", connectionId })
+            }
+            onSetSourcePath={(sourcePath) =>
+              dispatch({ type: "SET_SOURCE_PATH", sourcePath, autoFillName: !skipCreate })
+            }
+            onSetRecursive={(recursive) => dispatch({ type: "SET_RECURSIVE", recursive })}
+            onSetIncludeGlobs={(includeGlobs) =>
+              dispatch({ type: "SET_INCLUDE_GLOBS", includeGlobs })
+            }
+            onRemove={(index) => dispatch({ type: "REMOVE_FILE", index })}
+          />
+        )}
 
-      {state.step === 3 &&
-        (state.mode === "files" ? (
-          <Step3
-            files={state.files}
-            items={state.items}
-            running={state.running}
-            aborted={state.aborted}
-            onClose={() => {
-              void handleRequestClose();
-            }}
-            onView={viewDataset}
-          />
-        ) : state.mode === "zip" ? (
-          <Step3Zip
-            zipFile={state.zipFile}
-            progress={state.progress}
-            running={state.running}
-            result={state.result}
-            error={state.error}
-            onRetry={() => {
-              void startZipUpload(state.zipFile);
-            }}
-            onClose={() => {
-              void handleRequestClose();
-            }}
-            onView={viewDataset}
-          />
-        ) : (
-          <Step3Connection
-            jobId={state.jobId}
-            submitError={state.submitError}
-            retryable={state.retryable}
-            running={state.running}
-            onRetry={() => {
-              void startConnectionImport(state.source);
-            }}
-            onSettled={(job) => {
-              if (!currentOwner()) return;
-              dispatch({ type: "CONNECTION_SETTLED" });
-              const added = connectionImportAdded(job);
-              if (targetDatasetId) onUploaded?.(targetDatasetId, added);
-            }}
-            onClose={() => {
-              void handleRequestClose();
-            }}
-            onView={viewDataset}
-          />
-        ))}
+        {state.step === 3 &&
+          (state.mode === "files" ? (
+            <Step3
+              files={state.files}
+              items={state.items}
+              running={state.running}
+              aborted={state.aborted}
+              onClose={() => {
+                void handleRequestClose();
+              }}
+              onView={viewDataset}
+            />
+          ) : state.mode === "zip" ? (
+            <Step3Zip
+              zipFile={state.zipFile}
+              progress={state.progress}
+              running={state.running}
+              result={state.result}
+              error={state.error}
+              onRetry={() => {
+                void startZipUpload(state.zipFile);
+              }}
+              onClose={() => {
+                void handleRequestClose();
+              }}
+              onView={viewDataset}
+            />
+          ) : (
+            <Step3Connection
+              jobId={state.jobId}
+              submitError={state.submitError}
+              retryable={state.retryable}
+              running={state.running}
+              onRetry={() => {
+                void startConnectionImport(state.source);
+              }}
+              onSettled={(job) => {
+                if (!currentOwner()) return;
+                dispatch({ type: "CONNECTION_SETTLED" });
+                const added = connectionImportAdded(job);
+                if (targetDatasetId) onUploaded?.(targetDatasetId, added);
+              }}
+              onClose={() => {
+                void handleRequestClose();
+              }}
+              onView={viewDataset}
+            />
+          ))}
+      </WizardStepTransition>
 
       {state.step !== 3 && (
         <Footer
@@ -756,22 +788,36 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
 }
 
 function Stepper({ current, steps }: { current: Step; steps: Step[] }) {
+  const motion = useAppMotion();
   return (
-    <div className={styles.stepper}>
+    <ol aria-label="导入数据集步骤" className={styles.stepper}>
       {steps.map((n, i) => {
         const active = n === current;
         const done = n < current;
         const last = i === steps.length - 1;
         return (
-          <div key={n} className={cx(styles.stepItem, last && styles.stepItemLast)}>
+          <li
+            key={n}
+            aria-current={active ? "step" : undefined}
+            className={cx(styles.stepItem, last && styles.stepItemLast)}
+          >
             <div
+              aria-hidden="true"
               className={cx(
                 styles.stepDot,
                 active && styles.stepDotActive,
                 done && styles.stepDotDone,
               )}
             >
-              {done ? <Icon name="check" size={12} /> : i + 1}
+              {done ? (
+                motion ? (
+                  <motion.CheckIcon size={12} animate aria-hidden />
+                ) : (
+                  <Icon name="check" size={12} />
+                )
+              ) : (
+                i + 1
+              )}
             </div>
             <span
               className={cx(
@@ -782,11 +828,15 @@ function Stepper({ current, steps }: { current: Step; steps: Step[] }) {
             >
               {STEP_LABELS[n]}
             </span>
-            {!last && <div className={cx(styles.stepLine, n < current && styles.stepLineDone)} />}
-          </div>
+            {!last && (
+              <span aria-hidden="true" className={styles.stepLine}>
+                <span className={cx(styles.stepLineFill, done && styles.stepLineFillDone)} />
+              </span>
+            )}
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
@@ -1268,11 +1318,11 @@ function Footer({
   return (
     <div className={styles.footer}>
       <div>
-        {showPrev && (
+        <WizardActionTransition present={showPrev} actionKey="import-dataset-prev">
           <Button onClick={onPrev} disabled={loading}>
             <Icon name="chevLeft" size={12} /> 上一步
           </Button>
-        )}
+        </WizardActionTransition>
       </div>
       <div className={styles.footerActions}>
         <Button onClick={onCancel}>取消</Button>
