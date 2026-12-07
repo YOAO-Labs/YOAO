@@ -429,7 +429,6 @@ jobs:
           PYTHONPATH: ../..
         run: >-
           uv run pytest -q ../../scripts --junitxml=script-test-results.xml
-          --ignore-glob='../../scripts/test_worktree*.py'
           --ignore=../../scripts/test_production_health_recover.py
           --ignore=../../scripts/test_development_restart.py
           --ignore=../../scripts/test_check_comments.py
@@ -487,11 +486,11 @@ jobs:
             cp minio:/usr/bin/mc "$RUNNER_TEMP/minio-client/mc"
           chmod 700 "$RUNNER_TEMP/minio-client/mc"
           echo "$RUNNER_TEMP/minio-client" >> "$GITHUB_PATH"
-      - name: Worktree and local service maintenance unit tests
+      - name: Local service maintenance tests
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         working-directory: apps/api
         run: >-
-          uv run python -m pytest -q --tb=short ../../scripts/test_worktree*.py
+          uv run python -m pytest -q --tb=short
           ../../scripts/test_production_health_recover.py ../../scripts/test_development_restart.py
           --junitxml=worktree-unit-results.xml
       - name: Orca and Codex worktree setup

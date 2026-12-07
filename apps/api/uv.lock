@@ -110,11 +110,14 @@ dependencies = [
     { name = "yoao-assets-mask-content", extra = ["client", "storage"] },
     { name = "yoao-assets-media", extra = ["client", "runtime"] },
     { name = "yoao-assets-source" },
+    { name = "yoao-audit-contract" },
     { name = "yoao-filesystem-read" },
     { name = "yoao-inference" },
     { name = "yoao-media-probe", extra = ["client"] },
+    { name = "yoao-owner-data" },
     { name = "yoao-sdk", extra = ["protocol"] },
     { name = "yoao-site-agent-contract" },
+    { name = "yoao-workspace-contract" },
 ]
 
 [package.optional-dependencies]
@@ -165,12 +168,15 @@ requires-dist = [
     { name = "yoao-assets-mask-content", extras = ["client", "storage"], editable = "../assets-mask-content" },
     { name = "yoao-assets-media", extras = ["client", "runtime"], editable = "../assets-media" },
     { name = "yoao-assets-source", editable = "../assets-source" },
+    { name = "yoao-audit-contract", editable = "../_shared/audit_contract" },
     { name = "yoao-backend-runtime", marker = "extra == 'test'", path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" },
     { name = "yoao-filesystem-read", editable = "../_shared/filesystem_read" },
     { name = "yoao-inference", editable = "../inference" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
+    { name = "yoao-owner-data", editable = "../_shared/owner_data" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
     { name = "yoao-site-agent-contract", editable = "../_shared/site_agent_contract" },
+    { name = "yoao-workspace-contract", editable = "../_shared/workspace_contract" },
 ]
 provides-extras = ["test"]
 

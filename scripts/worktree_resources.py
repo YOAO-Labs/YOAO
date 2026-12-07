@@ -684,8 +684,8 @@ class LocalResources:
 
     async def grant_jobs_recovery(self) -> None:
         from asyncpg import PostgresError, connect
-        from yoao_jobs.dispatch_postgres import RECOVERY_FUNCTIONS
-        from yoao_jobs.publication_postgres import PUBLICATION_FUNCTIONS
+        from app.modules.jobs.dispatch_postgres import RECOVERY_FUNCTIONS
+        from app.modules.jobs.publication_postgres import PUBLICATION_FUNCTIONS
         from yoao_owner_data.postgres import (
             FunctionRoleUnavailable,
             verify_function_only_role,

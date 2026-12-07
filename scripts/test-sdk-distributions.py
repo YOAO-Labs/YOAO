@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "packages/python-sdk"
 SHARED = ROOT / "apps/_shared"
-REPOSITORY_ONLY = ("tests/test_docs_snippets.py", "tests/test_openapi_contract.py")
+REPOSITORY_ONLY = ("tests/test_openapi_contract.py",)
 
 
 def unpack_tests(dist: Path, name: str, into: Path) -> Path:
