@@ -179,7 +179,7 @@ def seed_staged_tracker_input(job, task, source_instance_map=None):
 def create_tracker_input_owner_fakes(db_session, monkeypatch):
     from sqlalchemy import text
     from app.services.video_tracking import recovery, runner
-    from tests.test_video_execution_native import _seed_claimable_input
+    from tests.video_input_fixtures import _seed_claimable_input
 
     claimed_execution = runner.tracker_execution
 

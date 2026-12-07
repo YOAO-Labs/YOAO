@@ -26,9 +26,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from tests import seed_router_scenarios as seed_cases
 from tests.seed_owner_support import private_owned_suite
-from tests.test_identity_admission_live import _dsn
-from tests.test_labeling_counter_deltas_workflows_native import _configure_actual_api
-from tests.test_workspace_consumer_profile_native import _grants, _world
+from tests.identity_role_test_support import _dsn
+from tests.workspace_consumer_test_support import _configure_actual_api, _grants, _world
 
 ROOT = Path(__file__).resolve().parents[3]
 STAMP = datetime(2025, 2, 3, 4, 5, 6, tzinfo=UTC)
@@ -338,7 +337,7 @@ async def fixture_routing_owner(test_engine, monkeypatch):
     from app.config import settings
 
     from tests.inference_health_observation_helpers import observation_provider
-    from tests.test_ml_routing_admin_pool_api import _routing_owner_http
+    from tests.workspace_consumer_test_support import _routing_owner_http
 
     target = test_engine.url
     routing = make_url(os.environ["AAP_MODULE_DATA_INFERENCE_ROUTING_URL"])

@@ -140,7 +140,7 @@ async def test_metrics_reads_current_tracker_and_accept_ledger_as_api_login(
     from tests.factory import create_user
     from tests.test_project_orphan_cleanup_transactions import _asgi_client_for_maker
     from tests.test_video_tracker_jobs_list import _make_job, _make_video_task
-    from tests.test_workspace_project_authority_locking import _api_url
+    from tests.workspace_consumer_test_support import _api_url
 
     async def scrape(client):
         response = await client.get("/metrics")

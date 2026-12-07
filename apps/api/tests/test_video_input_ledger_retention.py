@@ -118,7 +118,7 @@ async def test_image_and_video_garbage_clients_claim_only_their_prefix_partition
     db_session,
 ):
     await _installed(db_session)
-    from tests.test_video_input_ledger_execution import _seed_prepared_video_input
+    from tests.video_input_fixtures import _seed_prepared_video_input
 
     image_id, video_id = uuid.uuid4(), uuid.uuid4()
     token_worker = uuid.uuid4()

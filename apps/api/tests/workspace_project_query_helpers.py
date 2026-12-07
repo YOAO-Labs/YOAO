@@ -9,8 +9,6 @@ from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Mapped, mapped_column, registry
 
-from app.modules.workspace.api import create_app
-from app.modules.workspace.config import RuntimeSettings
 from yoao_workspace_contract.project_query_contract import (
     ProjectQueryReply,
     ProjectQueryRequest,
@@ -63,21 +61,6 @@ async def query_with_pending_orm_work(db, *, no_autoflush):
         assert await db.scalar(select(_PendingQueryWork.id)) == (
             None if no_autoflush else pending.id
         )
-
-
-def workspace_query_client(*, token: str, **options) -> httpx.AsyncClient:
-    settings = RuntimeSettings(
-        _env_prefix="__TEST_WORKSPACE_QUERY__",
-        membership_control_token=token,
-        timeout_seconds=15,
-        **options,
-    )
-    return httpx.AsyncClient(
-        base_url="http://workspace-owner",
-        transport=httpx.ASGITransport(
-            app=create_app(settings), raise_app_exceptions=False
-        ),
-    )
 
 
 def _dsn(test_engine, variable, role, database=None):

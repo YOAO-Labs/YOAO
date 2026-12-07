@@ -225,7 +225,7 @@ async def bound_api_client(
             test_engine, application_name=application_name
         )
     elif login == "lan":
-        from tests.test_jobs_creation_runtime_native import _lan_runtime
+        from tests.workspace_consumer_test_support import _lan_runtime
 
         runtime_engine = await _lan_runtime(test_engine)
         runtime_maker = async_sessionmaker(runtime_engine, expire_on_commit=False)

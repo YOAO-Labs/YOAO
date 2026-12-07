@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 
 from app.config import settings
 from tests.test_asset_storage_cleanup_runtime import _verify_postgres
-from tests.test_identity_admission_live import _port, _start
+from tests.identity_role_test_support import _port, _start
 from tests.test_module_data_roles import _role_url
 
 _BINDINGS = ("borrowed", "http")
