@@ -963,31 +963,6 @@ wheels = [
 ]
 
 [[package]]
-name = "yoao-assets-cleanup"
-version = "0.1.0"
-source = { editable = "../assets-cleanup" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'worker'", specifier = ">=0.30.0" },
-    { name = "boto3", marker = "extra == 'worker'", specifier = ">=1.43.77" },
-    { name = "httpx", marker = "extra == 'worker'", specifier = ">=0.28.1" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "yoao-assets-media", marker = "extra == 'worker'", editable = "../assets-media" },
-]
-provides-extras = ["worker"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", specifier = ">=0.24.0" },
-    { name = "ruff", specifier = "==0.15.22" },
-]
-
-[[package]]
 name = "yoao-assets-media"
 version = "0.1.0"
 source = { editable = "../assets-media" }
@@ -1023,7 +998,6 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "pydantic" },
-    { name = "yoao-assets-cleanup" },
     { name = "yoao-audit-contract" },
 ]
 
@@ -1082,7 +1056,6 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
     { name = "ruff", marker = "extra == 'test'", specifier = "==0.15.22" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.34.0" },
-    { name = "yoao-assets-cleanup", editable = "../assets-cleanup" },
     { name = "yoao-assets-media", marker = "extra == 'importer'", editable = "../assets-media" },
     { name = "yoao-assets-media", marker = "extra == 'server'", editable = "../assets-media" },
     { name = "yoao-assets-media", marker = "extra == 'test'", editable = "../assets-media" },

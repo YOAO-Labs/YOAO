@@ -1070,7 +1070,7 @@ async def test_native_saved_output_lifecycle_across_binding_switch(
         }
         cleanup_log = tmp_path / "native-cleanup.log"
         cleanup_process, cleanup_stream = _start_process(
-            [sys.executable, "-m", "yoao_assets_cleanup"],
+            [sys.executable, "-m", "app.modules.assets_cleanup"],
             cleanup_environment,
             cleanup_log,
         )

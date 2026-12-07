@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import json
+import re
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -16,9 +18,31 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_assets_cleanup.contract import CleanupBucket
 from yoao_audit_contract import ProjectDeletionAuditContext
 from yoao_workspace_contract.wire import _json_bytes
+
+_BUCKET_PATTERN = (
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+_IP_BUCKET_PATTERN = r"^[0-9]+(\.[0-9]+){3}$"
+
+
+def _non_ip_bucket(value: str) -> str:
+    if re.fullmatch(_IP_BUCKET_PATTERN, value):
+        raise ValueError("Storage bucket must not be an IP address")
+    return value
+
+
+CleanupBucket = Annotated[
+    str,
+    Field(
+        min_length=3,
+        max_length=63,
+        pattern=_BUCKET_PATTERN,
+        json_schema_extra={"not": {"pattern": _IP_BUCKET_PATTERN}},
+    ),
+    AfterValidator(_non_ip_bucket),
+]
 
 DATASET_UNLINK_PROTOCOL = "aap-dataset-unlink/v1"
 DATASET_UNLINK_PREVIEW_PROTOCOL = "aap-dataset-unlink-preview/v1"

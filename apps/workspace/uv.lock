@@ -993,7 +993,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
-    { name = "yoao-assets-cleanup" },
     { name = "yoao-audit-contract" },
     { name = "yoao-owner-data" },
     { name = "yoao-sdk" },
@@ -1037,7 +1036,6 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24" },
     { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.30" },
-    { name = "yoao-assets-cleanup", editable = "../assets-cleanup" },
     { name = "yoao-assets-source", extras = ["client"], marker = "extra == 'runtime'", editable = "../assets-source" },
     { name = "yoao-audit-contract", editable = "../_shared/audit_contract" },
     { name = "yoao-identity", extras = ["postgres"], marker = "extra == 'runtime'", editable = "../identity" },

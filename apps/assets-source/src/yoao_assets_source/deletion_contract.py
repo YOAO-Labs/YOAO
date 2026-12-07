@@ -1,12 +1,42 @@
 """Strict language-neutral contract for Assets source deletion."""
 
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    model_validator,
+)
 
 from yoao_audit_contract import ProjectDeletionAuditContext
-from yoao_assets_cleanup.contract import CleanupBucket
+
+_BUCKET_PATTERN = (
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+_IP_BUCKET_PATTERN = r"^[0-9]+(\.[0-9]+){3}$"
+
+
+def _non_ip_bucket(value: str) -> str:
+    if re.fullmatch(_IP_BUCKET_PATTERN, value):
+        raise ValueError("Storage bucket must not be an IP address")
+    return value
+
+
+CleanupBucket = Annotated[
+    str,
+    Field(
+        min_length=3,
+        max_length=63,
+        pattern=_BUCKET_PATTERN,
+        json_schema_extra={"not": {"pattern": _IP_BUCKET_PATTERN}},
+    ),
+    AfterValidator(_non_ip_bucket),
+]
 
 Count = Annotated[int, Field(strict=True, ge=0)]
 

@@ -499,7 +499,7 @@ async def exercise_video_input_lifecycle(
 async def _cleanup_process(cleanup_url, environment, tmp_path):
     log = tmp_path / "video-input-cleanup.log"
     process, stream = _start_process(
-        [sys.executable, "-m", "yoao_assets_cleanup"],
+        [sys.executable, "-m", "app.modules.assets_cleanup"],
         {
             **environment,
             "LANG": os.environ.get("LANG", "C.UTF-8"),

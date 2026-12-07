@@ -28,7 +28,6 @@ MANIFEST = BuiltinModuleManifest(
     owner_packages=(
         "yoao-assets-media",
         "yoao-assets-mask-content",
-        "yoao-assets-cleanup",
         "yoao-assets-source",
         "yoao-media-probe",
         "yoao-filesystem-read",

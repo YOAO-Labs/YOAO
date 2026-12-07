@@ -11,7 +11,6 @@ dependencies = [
     "pydantic>=2.10.0",
     "cryptography>=43.0.0",
     "yoao-audit-contract",
-    "yoao-assets-cleanup",
 ]
 
 [project.optional-dependencies]
@@ -46,7 +45,6 @@ test = [
 
 [tool.uv.sources]
 yoao-audit-contract = { path = "../_shared/audit_contract", editable = true }
-yoao-assets-cleanup = { path = "../assets-cleanup", editable = true }
 yoao-assets-media = { path = "../assets-media", editable = true }
 
 [tool.setuptools.package-data]

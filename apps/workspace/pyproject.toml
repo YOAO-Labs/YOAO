@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Portable Workspace membership, owner-transfer and configuration values/policy"
 requires-python = ">=3.11"
 dependencies = [
-    "yoao-assets-cleanup",
     "yoao-audit-contract",
     "yoao-sdk",
     "yoao-owner-data",
@@ -22,7 +21,6 @@ yoao-owner-data = { path = "../_shared/owner_data", editable = true }
 yoao-workspace-contract = { path = "../_shared/workspace_contract", editable = true }
 yoao-identity = { path = "../identity", editable = true }
 yoao-assets-source = { path = "../assets-source", editable = true }
-yoao-assets-cleanup = { path = "../assets-cleanup", editable = true }
 yoao-audit-contract = { path = "../_shared/audit_contract", editable = true }
 
 [tool.uv]

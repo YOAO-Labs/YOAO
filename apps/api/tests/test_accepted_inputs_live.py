@@ -251,7 +251,7 @@ async def _prove_cleanup_rescans_late_versions(
     }
     log = tmp_path / "input-cleanup.log"
     process, stream = _start_process(
-        [sys.executable, "-m", "yoao_assets_cleanup"], environment, log
+        [sys.executable, "-m", "app.modules.assets_cleanup"], environment, log
     )
     runtime.processes.append(process)
     runtime.streams.append(stream)

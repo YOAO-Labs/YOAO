@@ -12,7 +12,6 @@ dependencies = [
     "yoao-assets-mask-content[client,storage]",
     "yoao-labeling[postgres]",
     "yoao-preannotation-results",
-    "yoao-assets-cleanup",
     "yoao-assets-source",
     "yoao-notifications[postgres,publication-client]",
     "yoao-media-probe[client]",
@@ -62,7 +61,6 @@ yoao-assets-media = { path = "../assets-media", editable = true }
 yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
 yoao-labeling = { path = "../labeling", editable = true }
 yoao-preannotation-results = { path = "../preannotation-results", editable = true }
-yoao-assets-cleanup = { path = "../assets-cleanup", editable = true }
 yoao-assets-source = { path = "../assets-source", editable = true }
 yoao-audit-contract = { path = "../_shared/audit_contract", editable = true }
 yoao-notifications = { path = "../notifications", editable = true }

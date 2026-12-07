@@ -68,7 +68,7 @@ async def test_cleanup_container_reaps_video_attempts_and_late_versions(
                 identity=identity,
                 environment_file=env_file,
                 entrypoint=None,
-                command=["python", "-m", "yoao_assets_cleanup"],
+                command=["python", "-m", "app.modules.assets_cleanup"],
                 user="10001:10001",
                 cpus="0.5",
                 memory="256m",

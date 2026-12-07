@@ -70,10 +70,6 @@
       "system_packages": "ffmpeg"
     },
     {
-      "directory": "apps/assets-cleanup",
-      "options": "--group dev --extra worker"
-    },
-    {
       "directory": "apps/assets-source",
       "options": "--extra test --extra server"
     },
