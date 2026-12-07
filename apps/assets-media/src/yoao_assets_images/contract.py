@@ -30,6 +30,7 @@ REQUEST_BYTES = 8 * 1024 * 1024
 REPLY_BYTES = 16 * 1024 * 1024
 PAGE_BYTES = 15 * 1024 * 1024
 BATCH_SIZE = 500
+IMAGE_GARBAGE_BATCH_LIMIT = 100
 TILE_REFERENCE_MAX = 128
 PYRAMID_TILE_SIZE = 512
 PYRAMID_OVERLAP = 1
@@ -1343,7 +1344,7 @@ class ImageReconcileResult(Value):
 class ClaimImageGarbageRequest(Value):
     worker_id: UUID
     lease_seconds: Annotated[StrictInt, Field(ge=30, le=3600)] = 120
-    batch_size: Annotated[StrictInt, Field(ge=1, le=100)] = 20
+    batch_size: Annotated[StrictInt, Field(ge=1, le=IMAGE_GARBAGE_BATCH_LIMIT)] = 20
 
 
 class ImageGarbageItem(Value):
@@ -1374,7 +1375,9 @@ class ImageGarbageItem(Value):
 
 
 class ImageGarbageBatch(Value):
-    items: Annotated[list[ImageGarbageItem], Field(max_length=100)]
+    items: Annotated[
+        list[ImageGarbageItem], Field(max_length=IMAGE_GARBAGE_BATCH_LIMIT)
+    ]
 
 
 class CompleteImageGarbageRequest(Value):

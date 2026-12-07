@@ -81,6 +81,8 @@ class ComposeMailTests(unittest.TestCase):
             "docker-compose.prod.yml",
             "docker-compose.lan-prod.yml",
             "docker-compose.assets-source.yml",
+            "docker-compose.identity.yml",
+            "docker-compose.assets-cleanup.yml",
         ):
             shutil.copy(ROOT / name, self.root / name)
         alert_config_dir = Path("infra/alertmanager")
@@ -100,6 +102,7 @@ class ComposeMailTests(unittest.TestCase):
         profile=None,
         variables=None,
         source=False,
+        overlays=(),
         compose_file=None,
     ):
         values = {**(production or {}), **(variables or {})}
@@ -136,6 +139,8 @@ class ComposeMailTests(unittest.TestCase):
             command.extend(["-f", "docker-compose.prod.yml"])
         if source:
             command.extend(["-f", "docker-compose.assets-source.yml"])
+        for overlay in overlays:
+            command.extend(["-f", overlay])
         if profile is not None:
             command.extend(["--profile", profile])
         result = subprocess.run(
@@ -332,6 +337,73 @@ class ComposeMailTests(unittest.TestCase):
             self.assertFalse(env.get(key), key)
             self.assert_read_only_bind(source, source_secret_target(key), "/dev/null")
         self.assertFalse(env.get("ASSETS_SOURCE_SAVED_IO_SPOOL_DIR"))
+
+    def test_mail_and_cleanup_outboxes_have_isolated_consumers(self):
+        overlays = ("docker-compose.identity.yml", "docker-compose.assets-cleanup.yml")
+        mail_files = {
+            "IDENTITY_RUNTIME_MAIL_V2_DATABASE_URL_FILE",
+            "IDENTITY_RUNTIME_MAIL_SETTINGS_DATABASE_URL_FILE",
+            "IDENTITY_RUNTIME_RECOVERY_MAIL_KEY_FILE",
+        }
+        variables = {
+            **{key: str(self.root / key.lower()) for key in mail_files},
+            "ASSET_CLEANUP_BUCKET": "fixture-assets",
+            "ASSET_CLEANUP_S3_ENDPOINT": "http://minio:9000",
+        }
+        consumers = {
+            "identity-mail-v2": (
+                "app.modules.identity_runtime.mail_worker_v2",
+                "8171/ready",
+                "IDENTITY_MAIL_V2_",
+                {
+                    "identity_mail_v2_database_url",
+                    "identity_mail_settings_database_url",
+                    "identity_recovery_mail_key",
+                    "identity_mail_smtp_password",
+                },
+            ),
+            "assets-cleanup": (
+                "app.modules.assets_cleanup",
+                "8765/health/ready",
+                "ASSET_CLEANUP_",
+                {
+                    "cleanup_database_url",
+                    "cleanup_s3_access_key",
+                    "cleanup_s3_secret_key",
+                    "cleanup_native_storage_token",
+                },
+            ),
+        }
+        for production, lan in ((None, False), (PRODUCTION, False), (PRODUCTION, True)):
+            with self.subTest(production=bool(production), lan=lan):
+                network = "shared" if lan else "default"
+                services = self.config(
+                    production=production,
+                    lan=lan,
+                    variables={
+                        **variables,
+                        "IDENTITY_MAIL_NETWORK": network,
+                        "ASSETS_SOURCE_NETWORK": network,
+                    },
+                    overlays=overlays,
+                )
+                for name, (module, health, prefix, secrets) in consumers.items():
+                    service = services[name]
+                    self.assertEqual(service["entrypoint"], ["python", "-m", module])
+                    self.assertEqual(
+                        service["build"]["dockerfile"], "infra/docker/Dockerfile.api"
+                    )
+                    if lan:
+                        self.assertEqual(service["image"], services["api"]["image"])
+                    self.assertIn(health, service["healthcheck"]["test"][-1])
+                    self.assertEqual(set(service["networks"]), {network})
+                    self.assertTrue(service["read_only"])
+                    self.assertTrue(
+                        all(key.startswith(prefix) for key in service["environment"])
+                    )
+                    self.assertEqual(
+                        {secret["source"] for secret in service["secrets"]}, secrets
+                    )
 
     def test_development_mailpit_and_monitoring_route(self):
         self.assertIn("mailpit", self.config())

@@ -287,6 +287,11 @@ MANIFEST = BuiltinModuleManifest(
             services=("assets-import",),
         ),
         ComposeOverlaySpec(
+            file="docker-compose.assets-cleanup.yml",
+            tier="optional_split",
+            services=("assets-cleanup",),
+        ),
+        ComposeOverlaySpec(
             file="docker-compose.assets-media.yml",
             tier="optional_split",
             services=(
