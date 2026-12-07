@@ -25,12 +25,24 @@ class Groups:
         return [Group.model_validate(item) for item in response.json()]
 
     def query(
-        self, *, page: int = 1, page_size: int = 50, search: str | None = None
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+        search: str | None = None,
     ) -> GroupPage:
         response = self._http.request(
             "GET",
             "/groups/query",
-            params=_drop_none({"page": page, "page_size": page_size, "search": search}),
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                    "search": search,
+                }
+            ),
         )
         return GroupPage.model_validate(response.json())
 

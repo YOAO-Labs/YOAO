@@ -3,29 +3,18 @@
     "ProjectClassRenameEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "class_rename",
-          "title": "Source",
-          "type": "string"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
-        },
-        "source_operation": {
-          "const": "rename_class",
-          "title": "Source Operation",
-          "type": "string"
-        },
         "actor_id": {
           "format": "uuid",
           "title": "Actor Id",
           "type": "string"
         },
-        "project_id": {
+        "is_active": {
+          "title": "Is Active",
+          "type": "boolean"
+        },
+        "operation_id": {
           "format": "uuid",
-          "title": "Project Id",
+          "title": "Operation Id",
           "type": "string"
         },
         "owner_id": {
@@ -37,9 +26,20 @@
           "title": "Platform Role",
           "type": "string"
         },
-        "is_active": {
-          "title": "Is Active",
-          "type": "boolean"
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "source": {
+          "const": "class_rename",
+          "title": "Source",
+          "type": "string"
+        },
+        "source_operation": {
+          "const": "rename_class",
+          "title": "Source Operation",
+          "type": "string"
         }
       },
       "required": [
@@ -58,9 +58,9 @@
     "ProjectConfigurationEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "configuration",
-          "title": "Source",
+        "operation": {
+          "enum": ["create_project", "update_project"],
+          "title": "Operation",
           "type": "string"
         },
         "operation_id": {
@@ -68,9 +68,9 @@
           "title": "Operation Id",
           "type": "string"
         },
-        "operation": {
-          "enum": ["create_project", "update_project"],
-          "title": "Operation",
+        "source": {
+          "const": "configuration",
+          "title": "Source",
           "type": "string"
         }
       },
@@ -81,9 +81,9 @@
     "ProjectOwnerTransferEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "owner_transfer",
-          "title": "Source",
+        "new_owner_id": {
+          "format": "uuid",
+          "title": "New Owner Id",
           "type": "string"
         },
         "operation_id": {
@@ -91,9 +91,9 @@
           "title": "Operation Id",
           "type": "string"
         },
-        "new_owner_id": {
-          "format": "uuid",
-          "title": "New Owner Id",
+        "source": {
+          "const": "owner_transfer",
+          "title": "Source",
           "type": "string"
         }
       },
@@ -121,13 +121,13 @@
           "title": "Actor Id",
           "type": "string"
         },
-        "platform_role": {
-          "title": "Platform Role",
-          "type": "string"
-        },
         "is_active": {
           "title": "Is Active",
           "type": "boolean"
+        },
+        "platform_role": {
+          "title": "Platform Role",
+          "type": "string"
         }
       },
       "required": ["actor_id", "platform_role", "is_active"],
@@ -137,13 +137,13 @@
     "ProjectQueryActiveMember": {
       "additionalProperties": false,
       "properties": {
+        "project_role": {
+          "title": "Project Role",
+          "type": "string"
+        },
         "user_id": {
           "format": "uuid",
           "title": "User Id",
-          "type": "string"
-        },
-        "project_role": {
-          "title": "Project Role",
           "type": "string"
         }
       },
@@ -201,6 +201,24 @@
       "title": "ProjectQueryActorFacts",
       "type": "object"
     },
+    "ProjectQueryAfter": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": ["created_at", "id"],
+      "title": "ProjectQueryAfter",
+      "type": "object"
+    },
     "ProjectQueryAiCountsFacts": {
       "additionalProperties": false,
       "properties": {
@@ -219,6 +237,10 @@
     "ProjectQueryAnnotationCountParameters": {
       "additionalProperties": false,
       "properties": {
+        "ai_only": {
+          "title": "Ai Only",
+          "type": "boolean"
+        },
         "project_ids": {
           "items": {
             "format": "uuid",
@@ -226,10 +248,6 @@
           },
           "title": "Project Ids",
           "type": "array"
-        },
-        "ai_only": {
-          "title": "Ai Only",
-          "type": "boolean"
         }
       },
       "required": ["project_ids", "ai_only"],
@@ -239,16 +257,6 @@
     "ProjectQueryAnnotationSeriesFacts": {
       "additionalProperties": false,
       "properties": {
-        "total": {
-          "items": {
-            "pattern": "^(0|[1-9][0-9]*)$",
-            "type": "string"
-          },
-          "maxItems": 12,
-          "minItems": 12,
-          "title": "Total",
-          "type": "array"
-        },
         "ai_derived": {
           "items": {
             "pattern": "^(0|[1-9][0-9]*)$",
@@ -257,6 +265,16 @@
           "maxItems": 12,
           "minItems": 12,
           "title": "Ai Derived",
+          "type": "array"
+        },
+        "total": {
+          "items": {
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "maxItems": 12,
+          "minItems": 12,
+          "title": "Total",
           "type": "array"
         }
       },
@@ -267,15 +285,6 @@
     "ProjectQueryBatch": {
       "additionalProperties": false,
       "properties": {
-        "id": {
-          "format": "uuid",
-          "title": "Id",
-          "type": "string"
-        },
-        "status": {
-          "title": "Status",
-          "type": "string"
-        },
         "annotator_id": {
           "anyOf": [
             {
@@ -288,6 +297,11 @@
           ],
           "title": "Annotator Id"
         },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
         "reviewer_id": {
           "anyOf": [
             {
@@ -299,6 +313,10 @@
             }
           ],
           "title": "Reviewer Id"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
         }
       },
       "required": ["id", "status", "annotator_id", "reviewer_id"],
@@ -442,11 +460,6 @@
     "ProjectQueryError": {
       "additionalProperties": false,
       "properties": {
-        "status_code": {
-          "enum": [401, 403, 404, 422, 503],
-          "title": "Status Code",
-          "type": "integer"
-        },
         "detail": {
           "enum": [
             "\u8d26\u53f7\u5df2\u505c\u7528\u6216\u4e0d\u5b58\u5728",
@@ -481,6 +494,11 @@
             }
           ],
           "title": "Headers"
+        },
+        "status_code": {
+          "enum": [401, 403, 404, 422, 503],
+          "title": "Status Code",
+          "type": "integer"
         }
       },
       "required": ["status_code", "detail", "headers"],
@@ -490,10 +508,8 @@
     "ProjectQueryFailure": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
-          "type": "string"
+        "error": {
+          "$ref": "#/$defs/ProjectQueryError"
         },
         "ok": {
           "const": false,
@@ -503,8 +519,10 @@
         "request": {
           "$ref": "#/$defs/ProjectQueryRequest"
         },
-        "error": {
-          "$ref": "#/$defs/ProjectQueryError"
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "request", "error"],
@@ -529,13 +547,13 @@
     "ProjectQueryJobStatusCount": {
       "additionalProperties": false,
       "properties": {
-        "status": {
-          "title": "Status",
-          "type": "string"
-        },
         "count": {
           "pattern": "^(0|[1-9][0-9]*)$",
           "title": "Count",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
           "type": "string"
         }
       },
@@ -593,11 +611,6 @@
           "title": "Project Id",
           "type": "string"
         },
-        "user_id": {
-          "format": "uuid",
-          "title": "User Id",
-          "type": "string"
-        },
         "role": {
           "anyOf": [
             {
@@ -608,6 +621,11 @@
             }
           ],
           "title": "Role"
+        },
+        "user_id": {
+          "format": "uuid",
+          "title": "User Id",
+          "type": "string"
         }
       },
       "required": ["id", "project_id", "user_id", "role"],
@@ -632,19 +650,30 @@
     "ProjectQueryPagination": {
       "additionalProperties": false,
       "properties": {
-        "page": {
-          "pattern": "^[1-9][0-9]*$",
-          "title": "Page",
-          "type": "string"
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectQueryAfter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
-        "page_size": {
+        "include_total": {
+          "default": true,
+          "title": "Include Total",
+          "type": "boolean"
+        },
+        "limit": {
           "maximum": 100,
           "minimum": 1,
-          "title": "Page Size",
+          "title": "Limit",
           "type": "integer"
         }
       },
-      "required": ["page", "page_size"],
+      "required": ["limit"],
       "title": "ProjectQueryPagination",
       "type": "object"
     },
@@ -697,14 +726,14 @@
     "ProjectQueryProjectCount": {
       "additionalProperties": false,
       "properties": {
-        "project_id": {
-          "format": "uuid",
-          "title": "Project Id",
-          "type": "string"
-        },
         "count": {
           "pattern": "^(0|[1-9][0-9]*)$",
           "title": "Count",
+          "type": "string"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
           "type": "string"
         }
       },
@@ -768,15 +797,19 @@
     "ProjectQueryRequest": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
-          "type": "string"
+        "admitted_actor": {
+          "$ref": "#/$defs/ProjectQueryActor"
         },
-        "request_id": {
-          "format": "uuid",
-          "title": "Request Id",
-          "type": "string"
+        "filters_ascii": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Filters Ascii"
         },
         "operation": {
           "enum": [
@@ -793,32 +826,6 @@
           ],
           "title": "Operation",
           "type": "string"
-        },
-        "admitted_actor": {
-          "$ref": "#/$defs/ProjectQueryActor"
-        },
-        "target_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Target Id"
-        },
-        "filters_ascii": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Filters Ascii"
         },
         "pagination": {
           "anyOf": [
@@ -858,6 +865,28 @@
             }
           ],
           "title": "Projection Evidence"
+        },
+        "request_id": {
+          "format": "uuid",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
+          "type": "string"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Id"
         }
       },
       "required": [
@@ -907,14 +936,6 @@
     "ProjectQuerySeriesParameters": {
       "additionalProperties": false,
       "properties": {
-        "project_ids": {
-          "items": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "title": "Project Ids",
-          "type": "array"
-        },
         "bucket_ends": {
           "items": {
             "type": "string"
@@ -922,6 +943,14 @@
           "maxItems": 12,
           "minItems": 12,
           "title": "Bucket Ends",
+          "type": "array"
+        },
+        "project_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Project Ids",
           "type": "array"
         }
       },
@@ -931,135 +960,6 @@
     },
     "ProjectQueryStep": {
       "additionalProperties": false,
-      "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
-          "type": "string"
-        },
-        "request": {
-          "$ref": "#/$defs/ProjectQueryRequest"
-        },
-        "action": {
-          "enum": [
-            "list_rows",
-            "count_rows",
-            "visible_rows",
-            "get_row",
-            "actor_status",
-            "member_access",
-            "access_member_rows",
-            "ai_counts",
-            "member_count",
-            "pool",
-            "my_roles",
-            "annotation_count",
-            "task_series",
-            "annotation_series",
-            "dataset_ids",
-            "dataset_item_count",
-            "linked_task_count",
-            "task_count",
-            "job_counts",
-            "latest_job_status",
-            "batches",
-            "batch_task_counts",
-            "active_members",
-            "projection_row",
-            "search_rows"
-          ],
-          "title": "Action",
-          "type": "string"
-        },
-        "parameters": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProjectQueryDateBounds"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryProjectIds"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryProjectId"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryPoolId"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryAnnotationCountParameters"
-            },
-            {
-              "$ref": "#/$defs/ProjectQuerySeriesParameters"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryDatasetIds"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Parameters"
-        },
-        "facts": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProjectQueryRowFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryRowsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryCountFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryActorFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryMemberFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryAccessMemberRowsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryAiCountsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryPoolFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryMyRolesFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryTaskSeriesFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryAnnotationSeriesFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryDatasetIdsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryJobCountsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryLatestJobFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryBatchesFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryBatchCountsFacts"
-            },
-            {
-              "$ref": "#/$defs/ProjectQueryActiveMembersFacts"
-            }
-          ],
-          "title": "Facts"
-        }
-      },
-      "required": ["schema", "request", "action", "parameters", "facts"],
-      "title": "ProjectQueryStep",
-      "type": "object",
       "allOf": [
         {
           "if": {
@@ -1072,11 +972,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryDateBounds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryRowsFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryDateBounds"
               }
             }
           }
@@ -1092,11 +992,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryDateBounds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryDateBounds"
               }
             }
           }
@@ -1112,11 +1012,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryRowsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1132,11 +1032,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryRowFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1152,11 +1052,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryActorFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1172,11 +1072,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryMemberFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1192,11 +1092,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryAccessMemberRowsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1212,11 +1112,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryProjectIds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryAiCountsFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryProjectIds"
               }
             }
           }
@@ -1232,11 +1132,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryProjectId"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryProjectId"
               }
             }
           }
@@ -1252,11 +1152,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryPoolId"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryPoolFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryPoolId"
               }
             }
           }
@@ -1272,11 +1172,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryProjectIds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryMyRolesFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryProjectIds"
               }
             }
           }
@@ -1292,11 +1192,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryAnnotationCountParameters"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryAnnotationCountParameters"
               }
             }
           }
@@ -1312,11 +1212,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQuerySeriesParameters"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryTaskSeriesFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQuerySeriesParameters"
               }
             }
           }
@@ -1332,11 +1232,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQuerySeriesParameters"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryAnnotationSeriesFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQuerySeriesParameters"
               }
             }
           }
@@ -1352,11 +1252,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryDatasetIdsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1372,11 +1272,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryDatasetIds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryDatasetIds"
               }
             }
           }
@@ -1392,11 +1292,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "$ref": "#/$defs/ProjectQueryDatasetIds"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "$ref": "#/$defs/ProjectQueryDatasetIds"
               }
             }
           }
@@ -1412,11 +1312,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryCountFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1432,11 +1332,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryJobCountsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1452,11 +1352,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryLatestJobFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1472,11 +1372,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryBatchesFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1492,11 +1392,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryBatchCountsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1512,11 +1412,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryActiveMembersFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1532,11 +1432,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryRowFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1552,11 +1452,11 @@
           },
           "then": {
             "properties": {
-              "parameters": {
-                "type": "null"
-              },
               "facts": {
                 "$ref": "#/$defs/ProjectQueryRowsFacts"
+              },
+              "parameters": {
+                "type": "null"
               }
             }
           }
@@ -1802,14 +1702,142 @@
             }
           }
         }
-      ]
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "list_rows",
+            "count_rows",
+            "visible_rows",
+            "get_row",
+            "actor_status",
+            "member_access",
+            "access_member_rows",
+            "ai_counts",
+            "member_count",
+            "pool",
+            "my_roles",
+            "annotation_count",
+            "task_series",
+            "annotation_series",
+            "dataset_ids",
+            "dataset_item_count",
+            "linked_task_count",
+            "task_count",
+            "job_counts",
+            "latest_job_status",
+            "batches",
+            "batch_task_counts",
+            "active_members",
+            "projection_row",
+            "search_rows"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "facts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectQueryRowFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryRowsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryCountFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryActorFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryMemberFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryAccessMemberRowsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryAiCountsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryPoolFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryMyRolesFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryTaskSeriesFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryAnnotationSeriesFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryDatasetIdsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryJobCountsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryLatestJobFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryBatchesFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryBatchCountsFacts"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryActiveMembersFacts"
+            }
+          ],
+          "title": "Facts"
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectQueryDateBounds"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryProjectIds"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryProjectId"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryPoolId"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryAnnotationCountParameters"
+            },
+            {
+              "$ref": "#/$defs/ProjectQuerySeriesParameters"
+            },
+            {
+              "$ref": "#/$defs/ProjectQueryDatasetIds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parameters"
+        },
+        "request": {
+          "$ref": "#/$defs/ProjectQueryRequest"
+        },
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
+          "type": "string"
+        }
+      },
+      "required": ["schema", "request", "action", "parameters", "facts"],
+      "title": "ProjectQueryStep",
+      "type": "object"
     },
     "ProjectQuerySuccess": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
+        "data_json": {
+          "title": "Data Json",
           "type": "string"
         },
         "ok": {
@@ -1820,8 +1848,9 @@
         "request": {
           "$ref": "#/$defs/ProjectQueryRequest"
         },
-        "data_json": {
-          "title": "Data Json",
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
           "type": "string"
         }
       },
@@ -1832,16 +1861,6 @@
     "ProjectQueryTaskSeriesFacts": {
       "additionalProperties": false,
       "properties": {
-        "total_data": {
-          "items": {
-            "pattern": "^(0|[1-9][0-9]*)$",
-            "type": "string"
-          },
-          "maxItems": 12,
-          "minItems": 12,
-          "title": "Total Data",
-          "type": "array"
-        },
         "completed": {
           "items": {
             "pattern": "^(0|[1-9][0-9]*)$",
@@ -1861,6 +1880,16 @@
           "minItems": 12,
           "title": "Pending Review",
           "type": "array"
+        },
+        "total_data": {
+          "items": {
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "maxItems": 12,
+          "minItems": 12,
+          "title": "Total Data",
+          "type": "array"
         }
       },
       "required": ["total_data", "completed", "pending_review"],
@@ -1868,6 +1897,8 @@
       "type": "object"
     }
   },
+  "$id": "aap-workspace-project-query/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {
       "$ref": "#/$defs/ProjectQueryRequest"
@@ -1885,8 +1916,27 @@
       "$ref": "#/$defs/ProjectQueryStep"
     }
   ],
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "aap-workspace-project-query/v1",
+  "x-bigint-codec": "canonical decimal strings; persisted int4 counters remain signed numbers",
+  "x-json-text-columns": [
+    "default_variants",
+    "preannotate_pipeline",
+    "label_config",
+    "tool_bindings",
+    "mask_qc_config",
+    "point_cloud_quality_config",
+    "rendering_config",
+    "guide_assets",
+    "batch_summary",
+    "video_sampling",
+    "video_collaboration"
+  ],
+  "x-project-enrichment-columns": [
+    "ml_backend_id",
+    "owner_name",
+    "owner_avatar_ref",
+    "member_count",
+    "ai_completed_tasks"
+  ],
   "x-project-row-columns": [
     "id",
     "organization_id",
@@ -1932,26 +1982,5 @@
     "due_date",
     "created_at",
     "updated_at"
-  ],
-  "x-json-text-columns": [
-    "default_variants",
-    "preannotate_pipeline",
-    "label_config",
-    "tool_bindings",
-    "mask_qc_config",
-    "point_cloud_quality_config",
-    "rendering_config",
-    "guide_assets",
-    "batch_summary",
-    "video_sampling",
-    "video_collaboration"
-  ],
-  "x-project-enrichment-columns": [
-    "ml_backend_id",
-    "owner_name",
-    "owner_avatar_ref",
-    "member_count",
-    "ai_completed_tasks"
-  ],
-  "x-bigint-codec": "canonical decimal strings; persisted int4 counters remain signed numbers"
+  ]
 }

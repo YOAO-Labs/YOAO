@@ -33,7 +33,9 @@ export function VirtualListFooter({
   endLabel = "已加载全部",
   className,
 }: VirtualListFooterProps) {
-  if (loadedCount === 0 && !isFetchingNextPage && !isFetchNextPageError) return null;
+  if (loadedCount === 0 && !hasNextPage && !isFetchingNextPage && !isFetchNextPageError) {
+    return null;
+  }
 
   const countText =
     total != null && total >= loadedCount

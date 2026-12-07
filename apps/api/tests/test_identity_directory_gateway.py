@@ -93,10 +93,8 @@ def _reply(request, principal):
         row = {**row, "role": "super_admin", "is_active": True, "status": "online"}
         data = {
             "items": [{**row, "is_managed": False, "is_lifecycle_managed": False}],
-            "total": 1,
-            "page": request.payload.page,
-            "page_size": request.payload.page_size,
-            "pages": 1,
+            "has_more": False,
+            "total": 1 if request.payload.include_total else None,
         }
     elif operation == "user_stats":
         data = {"total": 1, "online": 0, "weekly_active": 1}

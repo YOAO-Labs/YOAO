@@ -8,7 +8,9 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Text,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -18,6 +20,9 @@ from app.db.base import Base
 
 class Project(Base):
     __tablename__ = "projects"
+    __table_args__ = (
+        Index("ix_projects_created_id_desc", desc("created_at"), desc("id")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

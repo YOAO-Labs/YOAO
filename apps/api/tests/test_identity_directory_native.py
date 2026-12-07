@@ -203,8 +203,9 @@ async def test_directory_reads_validate_filters_and_projection(test_engine):
         (
             "query_users",
             {
-                "page": 1,
-                "page_size": 10,
+                "limit": 10,
+                "after": None,
+                "include_total": True,
                 "status": "all",
                 "project_id": None,
                 "group_id": None,
@@ -274,9 +275,8 @@ async def test_directory_reads_validate_filters_and_projection(test_engine):
                     )
                     assert "password_hash" not in user
                 elif operation == "query_users":
-                    assert raw["data"]["page"] == 1
-                    assert raw["data"]["page_size"] == 10
-                    assert raw["data"]["pages"] >= 1
+                    assert raw["data"]["total"] >= 1
+                    assert isinstance(raw["data"]["has_more"], bool)
                     assert all(
                         item["is_managed"] and item["is_lifecycle_managed"]
                         for item in raw["data"]["items"]

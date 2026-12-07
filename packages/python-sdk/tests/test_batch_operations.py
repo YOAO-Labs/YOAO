@@ -105,30 +105,37 @@ def test_count_and_audit_use_exact_project_scoped_routes_and_limit(client, respx
     ).mock(
         return_value=httpx.Response(
             200,
-            json=[
-                {
-                    "id": 81,
-                    "created_at": "2026-10-17T00:00:00Z",
-                    "actor_id": str(uuid4()),
-                    "actor_email": "owner@example.test",
-                    "actor_role": "project_admin",
-                    "action": "batch.admin_lock",
-                    "target_type": "batch",
-                    "target_id": BATCH_ID,
-                    "detail": {"reason": "review requested", "nested": {"v": 1}},
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "id": 81,
+                        "created_at": "2026-10-17T00:00:00Z",
+                        "actor_id": str(uuid4()),
+                        "actor_email": "owner@example.test",
+                        "actor_role": "project_admin",
+                        "action": "batch.admin_lock",
+                        "target_type": "batch",
+                        "target_id": BATCH_ID,
+                        "detail": {"reason": "review requested", "nested": {"v": 1}},
+                    }
+                ],
+                "next_cursor": "cur-81",
+                "has_more": True,
+                "total": 2,
+            },
         )
     )
 
     count = client.batches.unclassified_count(PROJECT_ID)
-    entries = client.batches.audit_logs(PROJECT_ID, BATCH_ID, limit=17)
+    page = client.batches.audit_logs(PROJECT_ID, BATCH_ID, limit=17, cursor="cur-0")
 
     assert isinstance(count, UnclassifiedTaskCount) and count.count == 9
-    assert isinstance(entries[0], BatchAuditLogEntry)
-    assert entries[0].detail["nested"] == {"v": 1}
+    assert isinstance(page.items[0], BatchAuditLogEntry)
+    assert page.items[0].detail["nested"] == {"v": 1}
+    assert page.has_more is True and page.next_cursor == "cur-81"
     assert count_route.called
     assert audit_route.calls.last.request.url.params["limit"] == "17"
+    assert audit_route.calls.last.request.url.params["cursor"] == "cur-0"
 
 
 def test_batch_audit_foreign_or_missing_pair_404_is_not_hidden(client, respx_mock):

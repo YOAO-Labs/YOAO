@@ -40,18 +40,18 @@ def test_request_defaults_page_bounds_and_unrestricted_role_values():
 
     query = directory_request(
         "query_users",
-        payload={"page": 2**63 - 1, "page_size": 500, "search": "\u00a0x\u2003"},
+        payload={"limit": 500, "include_total": True, "search": "\u00a0x\u2003"},
     )
-    assert query.payload.page == 2**63 - 1
+    assert query.payload.limit == 500
     assert query.payload.status == "active"
     assert query.payload.search == "\u00a0x\u2003"
 
     with pytest.raises(ValidationError):
-        directory_request("query_users", payload={"page": 2**63})
+        directory_request("query_users", payload={"limit": 0})
     with pytest.raises(ValidationError):
-        directory_request("query_users", payload={"page": True})
+        directory_request("query_users", payload={"include_total": 1})
     with pytest.raises(ValidationError):
-        directory_request("query_users", payload={"page_size": 501})
+        directory_request("query_users", payload={"limit": 501})
 
 
 def test_wire_is_closed_duplicate_safe_and_hides_bearer_from_native_command():
@@ -172,26 +172,29 @@ def test_list_and_export_preserve_historical_strings_and_opaque_preferences():
 def test_query_pagination_and_scope_flags_are_closed_and_bound():
     actor = principal(role="project_admin")
     request = directory_request(
-        "query_users", payload={"page": 1, "page_size": 1, "status": "active"}
+        "query_users",
+        payload={"limit": 1, "include_total": True, "status": "active"},
     )
     item = directory_user(role="employee", is_managed=True, is_lifecycle_managed=True)
-    data = {"items": [item], "total": 7, "page": 1, "page_size": 1, "pages": 7}
+    data = {"items": [item], "has_more": True, "total": 7}
     reply = decode_directory_reply(
         request,
         wire_success(request, data, current_principal=actor),
         expected_principal=actor,
     )
-    assert reply.data.pages == 7
+    assert reply.data.has_more is True
+    assert reply.data.total == 7
 
-    wrong_echo = {**data, "page": 2}
+    missing_total = {**data, "total": None}
     with pytest.raises(IdentityUnavailable):
         decode_directory_reply(
-            request, wire_success(request, wrong_echo, current_principal=actor)
+            request, wire_success(request, missing_total, current_principal=actor)
         )
-    underfilled = {**data, "items": []}
+    underfilled_has_more = {**data, "items": []}
     with pytest.raises(IdentityUnavailable):
         decode_directory_reply(
-            request, wire_success(request, underfilled, current_principal=actor)
+            request,
+            wire_success(request, underfilled_has_more, current_principal=actor),
         )
     impossible_flags = {
         **data,
@@ -227,7 +230,7 @@ def test_query_and_stats_reject_inconsistent_counts_and_unordered_rows():
             ),
         )
 
-    query = directory_request("query_users", payload={"page_size": 2})
+    query = directory_request("query_users", payload={"limit": 2})
     rows = [
         directory_user(
             id=uuid.UUID(int=1), created_at=datetime(2026, 10, 20, tzinfo=UTC)
@@ -241,7 +244,7 @@ def test_query_and_stats_reject_inconsistent_counts_and_unordered_rows():
             query,
             wire_success(
                 query,
-                {"items": rows, "total": 2, "page": 1, "page_size": 2, "pages": 1},
+                {"items": rows, "has_more": False, "total": 2},
                 current_principal=actor,
             ),
         )

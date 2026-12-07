@@ -1,4 +1,3 @@
-import base64
 import csv
 import io
 import json
@@ -21,6 +20,14 @@ from yoao_audit import (
 )
 from yoao_audit.query_postgres import AuditQueryPostgresData
 
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    decode_created_int_cursor,
+    encode_created_cursor,
+    keyset_after,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.deps import get_db, require_roles
 from app.db.enums import UserRole
 from app.services.audit_read_relations import audit_event
@@ -371,22 +378,11 @@ def _managed_audit_scope(actor: IdentityActorFacts, *, project_id: UUID | None =
     )
 
 
-def _encode_cursor(created_at: datetime, id_: int) -> str:
-    payload = f"{created_at.isoformat()}|{id_}"
-    return base64.urlsafe_b64encode(payload.encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[datetime, int]:
-    payload = base64.urlsafe_b64decode(cursor.encode()).decode()
-    ts_str, id_str = payload.rsplit("|", 1)
-    return datetime.fromisoformat(ts_str), int(id_str)
-
-
 @router.get("", response_model=AuditLogList)
 async def list_audit_logs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=200),
-    cursor: str | None = None,
+    limit: int = Query(20, ge=1, le=200),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     action: str | None = None,
     target_type: str | None = None,
     target_id: str | None = None,
@@ -407,11 +403,11 @@ async def list_audit_logs(
         require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
     ),
 ):
+    want_total = should_include_total(cursor, include_total)
     if actor.role == UserRole.SUPER_ADMIN:
         after = None
-        if cursor:
-            cur_ts, cur_id = _decode_cursor(cursor)
-            cur_ts = _legacy_query_datetime(cur_ts)
+        if cursor is not None:
+            cur_ts, cur_id = decode_created_int_cursor(cursor)
             after = AuditQueryAfter(created_at=cur_ts.isoformat(), id=str(cur_id))
         reply = await AuditQueryPostgresData(db).query(
             AuditQueryRequest.list_page(
@@ -426,22 +422,23 @@ async def list_audit_logs(
                     detail_key=detail_key,
                     detail_value=detail_value,
                 ),
-                page=page,
-                page_size=page_size,
+                limit=limit,
                 after=after,
+                include_total=want_total,
             )
         )
         items = [_query_event_to_out(event) for event in reply.data.events]
-        next_cursor = None
-        if len(items) == page_size and items:
-            last = items[-1]
-            next_cursor = _encode_cursor(last.created_at, last.id)
+        has_more = reply.data.has_more
+        next_cursor = (
+            encode_created_cursor(items[-1].created_at, items[-1].id)
+            if has_more and items
+            else None
+        )
         return AuditLogList(
             items=items,
-            total=int(reply.data.total),
-            page=page,
-            page_size=page_size,
             next_cursor=next_cursor,
+            has_more=has_more,
+            total=int(reply.data.total) if reply.data.total is not None else None,
         )
 
     base, count_q = _build_base_query(
@@ -461,38 +458,42 @@ async def list_audit_logs(
         base = base.where(scope)
         count_q = count_q.where(scope)
 
-    total = (await db.execute(count_q)).scalar_one()
+    total = (await db.execute(count_q)).scalar_one() if want_total else None
 
-    if cursor:
-        cur_ts, cur_id = _decode_cursor(cursor)
+    paged = base
+    if cursor is not None:
+        cur_ts, cur_id = decode_created_int_cursor(cursor)
         paged = base.where(
-            (audit_event.created_at < cur_ts)
-            | ((audit_event.created_at == cur_ts) & (audit_event.id < cur_id))
+            keyset_after(
+                [(audit_event.created_at, cur_ts, "desc", False)],
+                audit_event.id,
+                cur_id,
+                tie_direction="desc",
+            )
         )
-    else:
-        paged = base.offset((page - 1) * page_size)
 
     rows = (
         await db.execute(
             paged.order_by(audit_event.created_at.desc(), audit_event.id.desc()).limit(
-                page_size
+                limit + 1
             )
         )
     ).all()
 
-    items = [_row_to_out(r) for r in rows]
-
-    next_cursor = None
-    if len(items) == page_size and items:
-        last = items[-1]
-        next_cursor = _encode_cursor(last.created_at, last.id)
+    out_items = [_row_to_out(r) for r in rows]
+    sliced = slice_cursor_page(
+        out_items,
+        limit,
+        lambda item: encode_created_cursor(
+            item.created_at, item.id, order=CREATED_ID_DESC_ORDER
+        ),
+    )
 
     return AuditLogList(
-        items=items,
+        items=sliced.items,
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
         total=total,
-        page=page,
-        page_size=page_size,
-        next_cursor=next_cursor,
     )
 
 
@@ -544,13 +545,21 @@ async def read_audit_archive(
     year: int = Path(..., ge=2000, le=9999),
     month: int = Path(..., ge=1, le=12),
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
-    """完整核验已发布归档，返回指定范围的行。"""
+    """完整核验已发布归档，返回指定游标范围的行。"""
     return await audit_archive_reads.read_archive_rows(
-        db, current_user, request, year, month, limit=limit, offset=offset
+        db,
+        current_user,
+        request,
+        year,
+        month,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 

@@ -61,7 +61,7 @@ async def test_users_query_stats_and_export_keep_the_same_filtered_scope(
     params = {"status": "all", "search": "Contract"}
     query = await httpx_client.get(
         "/api/v1/users/query",
-        params={**params, "page": 1, "page_size": 50},
+        params={**params, "limit": 50},
         headers=_headers(project_admin),
     )
     stats = await httpx_client.get(
@@ -98,7 +98,7 @@ async def test_users_query_stats_and_export_keep_the_same_filtered_scope(
     enabled_params = {"status": "active", "search": "Contract Enabled"}
     enabled_query = await httpx_client.get(
         "/api/v1/users/query",
-        params={**enabled_params, "page": 1, "page_size": 50},
+        params={**enabled_params, "limit": 50},
         headers=_headers(project_admin),
     )
     enabled_export = await httpx_client.get(
@@ -155,7 +155,7 @@ async def test_invitations_query_stats_and_export_keep_the_same_filtered_scope(
     params = {"scope": "me", "status": "all", "search": "invite-contract"}
     query = await httpx_client.get(
         "/api/v1/invitations/query",
-        params={**params, "page": 1, "page_size": 50},
+        params={**params, "limit": 50},
         headers=_headers(project_admin),
     )
     stats = await httpx_client.get(

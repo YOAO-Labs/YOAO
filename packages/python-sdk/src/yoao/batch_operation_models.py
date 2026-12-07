@@ -13,7 +13,7 @@ from yoao.export_models import (
     LidarExportIssue as LidarExportIssue,
     LidarExportPreflightResult as LidarExportPreflightResult,
 )
-from yoao.models import _SDKModel
+from yoao.models import CursorPage, _SDKModel
 
 
 class _BatchRequest(BaseModel):
@@ -38,6 +38,10 @@ class BatchAuditLogEntry(_SDKModel):
     target_type: str | None = None
     target_id: str | None = None
     detail: dict[str, Any] | None = None
+
+
+class BatchAuditLogPage(CursorPage[BatchAuditLogEntry]):
+    pass
 
 
 class BatchSubmitReviewResult(_SDKModel):

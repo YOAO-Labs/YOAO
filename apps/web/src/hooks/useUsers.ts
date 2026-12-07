@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
 import {
   usersApi,
@@ -6,6 +6,7 @@ import {
   type BulkInviteItemPayload,
   type InvitePayload,
   type OffboardingCommitRequest,
+  type UserPageParams,
   type UserStatusFilter,
 } from "../api/users";
 
@@ -21,11 +22,34 @@ export function useUsers(
   });
 }
 
-export function useUserPage(params: import("@/api/users").UserPageParams) {
+export function useUserPage(params: UserPageParams) {
   const ownerId = useAuthStore((state) => state.user?.id);
   return useQuery({
     queryKey: ["users", "page", ownerId, params],
     queryFn: ({ signal }) => usersApi.page(params, signal),
+  });
+}
+
+export function useUsersInfinite(
+  params?: Omit<UserPageParams, "cursor">,
+  options?: { enabled?: boolean },
+) {
+  const ownerId = useAuthStore((state) => state.user?.id);
+  const limit = params?.limit ?? 50;
+  return useInfiniteQuery({
+    queryKey: ["users", "infinite", ownerId, params],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      usersApi.page(
+        {
+          ...params,
+          limit,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        signal,
+      ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled: options?.enabled ?? true,
   });
 }
 

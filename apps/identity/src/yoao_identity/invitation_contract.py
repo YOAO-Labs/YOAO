@@ -181,9 +181,30 @@ class InvitationFilters(ClosedModel):
     created_to: datetime | None = None
 
 
+class InvitationCursorAfter(ClosedModel):
+    created_at: datetime
+    id: uuid.UUID
+
+    @field_validator("created_at")
+    @classmethod
+    def aware_created_at(cls, value: datetime) -> datetime:
+        result = _aware(value)
+        if result is None:
+            raise ValueError("Invitation cursor timestamp is required")
+        return result
+
+
 class QueryInvitationsPayload(InvitationFilters):
-    page: int = Field(default=1, ge=1, strict=True)
-    page_size: int = Field(default=50, ge=1, le=500, strict=True)
+    limit: int = Field(default=50, ge=1, le=500, strict=True)
+    after: InvitationCursorAfter | None = None
+    include_total: bool = True
+
+    @field_validator("include_total", mode="before")
+    @classmethod
+    def strict_include_total(cls, value):
+        if type(value) is not bool:
+            raise ValueError("Invitation include_total must be a boolean")
+        return value
 
 
 class ExportInvitationsPayload(InvitationFilters):
@@ -443,19 +464,22 @@ class BulkInvitationData(ClosedModel):
 
 class InvitationPageData(ClosedModel):
     items: list[InvitationRecord]
-    total: int = Field(ge=0, lt=2**63, strict=True)
-    page: int = Field(ge=1, strict=True)
-    page_size: int = Field(ge=1, le=500, strict=True)
-    pages: int = Field(ge=0, lt=2**63, strict=True)
+    has_more: bool
+    total: int | None = Field(default=None, ge=0, lt=2**63, strict=True)
 
-    @model_validator(mode="after")
-    def pages_match_total(self) -> InvitationPageData:
-        expected = (
-            (self.total + self.page_size - 1) // self.page_size if self.total else 0
-        )
-        if self.pages != expected or len(self.items) > self.page_size:
-            raise ValueError("Invitation pagination metadata does not match rows")
-        return self
+    @field_validator("has_more", mode="before")
+    @classmethod
+    def strict_has_more(cls, value):
+        if type(value) is not bool:
+            raise ValueError("Invitation has_more must be a boolean")
+        return value
+
+    @field_validator("total", mode="before")
+    @classmethod
+    def strict_total(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("Invitation total must be an integer or null")
+        return value
 
 
 class InvitationListData(ClosedModel):
@@ -1252,8 +1276,13 @@ def decode_invitation_reply(
             ):
                 raise IdentityUnavailable()
         if isinstance(reply, QueryInvitationsReply) and (
-            reply.data.page != request.payload.page
-            or reply.data.page_size != request.payload.page_size
+            (reply.data.total is not None) != request.payload.include_total
+            or len(reply.data.items) > request.payload.limit
+            or (reply.data.has_more and len(reply.data.items) != request.payload.limit)
+            or (
+                reply.data.total is not None
+                and len(reply.data.items) > reply.data.total
+            )
         ):
             raise IdentityUnavailable()
         if isinstance(reply, SendInvitationEmailReply) and (
@@ -1452,9 +1481,7 @@ class InvitationNativeResult(ClosedModel):
     invitations: list[InvitationRecord] | None
     items: list[NativeBatchResultItem] | None
     total: int | None = Field(ge=0, lt=2**63, strict=True)
-    page: int | None = Field(ge=1, strict=True)
-    page_size: int | None = Field(ge=1, le=500, strict=True)
-    pages: int | None = Field(ge=0, lt=2**63, strict=True)
+    has_more: bool | None
     stats: InvitationStats | None
     user: AccountRecord | None
     claims: SessionClaims | None
@@ -1471,7 +1498,9 @@ class InvitationNativeResult(ClosedModel):
     mail_failure_code: MailFailureCode | None
     frontend_base_url: str | None = Field(strict=True)
 
-    @field_validator("email_verification_required", "preview", mode="before")
+    @field_validator(
+        "email_verification_required", "preview", "has_more", mode="before"
+    )
     @classmethod
     def strict_optional_flags(cls, value):
         if value is not None and type(value) is not bool:
@@ -1501,9 +1530,7 @@ class InvitationNativeResult(ClosedModel):
             "query_invitations": {
                 "invitations",
                 "total",
-                "page",
-                "page_size",
-                "pages",
+                "has_more",
             },
             "invitation_stats": {"stats"},
             "export_invitations": {
@@ -1568,25 +1595,9 @@ class InvitationNativeResult(ClosedModel):
             if self.invitations is None:
                 raise IdentityUnavailable()
         elif operation == "query_invitations":
-            if any(
-                value is None
-                for value in (
-                    self.invitations,
-                    self.total,
-                    self.page,
-                    self.page_size,
-                    self.pages,
-                )
-            ):
+            if self.invitations is None or self.has_more is None:
                 raise IdentityUnavailable()
-            expected_pages = (
-                (self.total + self.page_size - 1) // self.page_size
-                if self.total and self.page_size
-                else 0
-            )
-            if self.pages != expected_pages or len(self.invitations or []) > (
-                self.page_size or 0
-            ):
+            if self.total is not None and len(self.invitations) > self.total:
                 raise IdentityUnavailable()
         elif operation == "invitation_stats":
             if self.stats is None:

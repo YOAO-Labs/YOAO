@@ -295,22 +295,24 @@ def validate_project_query_data(request, data_json):
         if operation == "query_projects":
             if type(value) is not dict or set(value) != {
                 "items",
+                "has_more",
                 "total",
-                "page",
-                "page_size",
-                "pages",
             }:
                 raise ProjectQueryUnavailable()
-            for field in ("total", "pages"):
-                _integer(value[field])
-            if (
-                value["page"] != request.pagination.page
-                or type(value["page_size"]) is not int
-                or value["page_size"] != request.pagination.page_size
-            ):
+            if type(value["has_more"]) is not bool:
+                raise ProjectQueryUnavailable()
+            if request.pagination.include_total:
+                _integer(value["total"])
+            elif value["total"] is not None:
                 raise ProjectQueryUnavailable()
             rows = value["items"]
-            if type(rows) is not list or len(rows) > request.pagination.page_size:
+            if (
+                type(rows) is not list
+                or len(rows) > request.pagination.limit
+                or (value["has_more"] and len(rows) != request.pagination.limit)
+            ):
+                raise ProjectQueryUnavailable()
+            if value["total"] is not None and len(rows) > int(value["total"]):
                 raise ProjectQueryUnavailable()
         else:
             rows = value
@@ -506,12 +508,12 @@ def materialize_project_query_data(reply):
         return [materialize_project_row(row, with_my_role=True) for row in value]
     if request.operation == "query_projects":
         return {
-            **value,
             "items": [
                 materialize_project_row(row, with_my_role=True)
                 for row in value["items"]
             ],
-            **{key: int(value[key]) for key in ("page", "total", "pages")},
+            "has_more": value["has_more"],
+            "total": int(value["total"]) if value["total"] is not None else None,
         }
     if request.operation in ("get_project", "get_project_projection"):
         return (

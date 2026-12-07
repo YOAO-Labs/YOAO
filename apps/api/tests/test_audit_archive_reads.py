@@ -252,27 +252,52 @@ async def test_saved_bucket_and_bounded_page_include_literal_metadata(
     objects.objects[objects.audit_archive_bucket, original[1]] = (
         b"unrelated replacement"
     )
-    response = await read(httpx_client, super_admin[1], limit=1, offset=1)
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "items": [expected[1]],
-        "total": 3,
-        "limit": 1,
-        "offset": 1,
+    first = await read(httpx_client, super_admin[1], limit=1)
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["items"] == [expected[0]]
+    assert first_body["total"] == 3
+    assert first_body["has_more"] is True
+    assert first_body["next_cursor"]
+    assert first_body["year"] == 2024
+    assert first_body["month"] == 1
+
+    second = await read(
+        httpx_client,
+        super_admin[1],
+        limit=1,
+        cursor=first_body["next_cursor"],
+        include_total=True,
+    )
+    assert second.status_code == 200, second.text
+    second_body = second.json()
+    assert second_body["items"] == [expected[1]]
+    assert second_body["total"] == 3
+    assert second_body["has_more"] is True
+    assert second_body["next_cursor"]
+
+    trailer = await read(
+        httpx_client,
+        super_admin[1],
+        limit=1,
+        cursor=second_body["next_cursor"],
+        include_total=False,
+    )
+    assert trailer.status_code == 200, trailer.text
+    assert trailer.json() == {
+        "items": [storage.metadata(row)],
+        "next_cursor": None,
+        "has_more": False,
+        "total": None,
         "year": 2024,
         "month": 1,
     }
-    trailer = await read(httpx_client, super_admin[1], limit=1, offset=2)
-    assert trailer.status_code == 200, trailer.text
-    assert trailer.json()["items"] == [storage.metadata(row)]
-    beyond = await read(httpx_client, super_admin[1], limit=1, offset=300)
-    assert beyond.status_code == 200 and beyond.json()["items"] == []
     assert objects.reads == [original] * 3
     assert all(body.closed for body in objects.bodies)
     assert not await owned_operations(db_session, row)
 
 
-@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 1001}, {"offset": -1}])
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 1001}, {"cursor": "bad"}])
 async def test_page_validation_has_zero_io(params, httpx_client, super_admin, objects):
     response = await read(httpx_client, super_admin[1], **params)
     assert response.status_code == 422, response.text

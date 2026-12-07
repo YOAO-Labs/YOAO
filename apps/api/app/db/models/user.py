@@ -3,11 +3,13 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Index,
     String,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
+    desc,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -35,6 +37,7 @@ class User(Base):
             "OR (account_status = 'deleted' AND is_active IS FALSE AND disabled_kind = 'deleted' AND deactivation_scheduled_at IS NULL)",
             name="ck_users_account_status_binding",
         ),
+        Index("ix_users_created_id_desc", desc("created_at"), desc("id")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

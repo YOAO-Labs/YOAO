@@ -8,7 +8,8 @@ import { server } from "@/mocks/server";
 export interface UsersApiOptions {
   users?: UserResponse[];
   total?: number;
-  pages?: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
   stats?: UsersStats;
   projects?: ProjectResponse[];
   groups?: GroupResponse[];
@@ -97,12 +98,23 @@ export function installUsersApi(options: UsersApiOptions = {}): CapturedUsersReq
         );
       }
       const items = filterUsers(users, params);
+      const cursor = params.get("cursor");
+      const limit = Number(params.get("limit") ?? 50);
+      const startIndex = cursor ? Math.max(0, Number(cursor)) : 0;
+      const sliced = items.slice(startIndex, startIndex + limit);
+      const hasMore =
+        options.hasMore !== undefined ? options.hasMore : startIndex + sliced.length < items.length;
+      const nextCursor =
+        options.nextCursor !== undefined
+          ? options.nextCursor
+          : hasMore
+            ? String(startIndex + sliced.length)
+            : null;
       const response: UserPageResponse = {
-        items,
-        total: options.total ?? items.length,
-        page: Number(params.get("page") ?? 1),
-        page_size: Number(params.get("page_size") ?? 25),
-        pages: options.pages ?? 1,
+        items: sliced,
+        next_cursor: nextCursor,
+        has_more: hasMore,
+        total: cursor ? null : (options.total ?? items.length),
       };
       return HttpResponse.json(response);
     }),

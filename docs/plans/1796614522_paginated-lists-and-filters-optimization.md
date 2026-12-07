@@ -266,20 +266,20 @@ flowchart LR
 
 ### PR-07A：身份、工作区与审计核心域纯游标化、内部域契约与 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-06`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-06`。
+- [x] **允许修改文件**：
   - 后端与内部域包（破坏性移除 `page`/`page_size`/`pages`/`offset`，统一纯游标）：
-    - `apps/api/app/api/v1/projects.py`、`apps/api/alembic/sql/0377_workspace_project_snapshots.sql`、`apps/workspace/src/yoao_workspace/`（`project_queries.py`、`project_query_postgres.py`、`configuration_protocol.schema.json`）与对应测试
-    - `apps/api/app/api/v1/users.py`、`invitations_admin.py`、`groups.py`、`apps/identity/src/yoao_identity/`（`directory_*`、`group_*`、`invitation_*` 契约、协议 JSON Schema 与 manager）及 `apps/api/alembic/sql/0240_*`、`0242_*`、`0243_*`、`0423_*`
-    - `apps/api/app/api/v1/audit_logs.py`（移除 `GET /audit-logs` 遗留 `page`/`page_size` 与 `GET /audit-logs/archives/{y}/{m}` 的 `offset`）、`apps/audit/src/yoao_audit/`（`query_contract.py`、`query.schema.json`）、`apps/api/app/services/audit_archive_reads.py`、`apps/api/app/api/v1/batches.py`（`batches/{bid}/audit-logs`）
-    - 新增 Alembic 复合索引迁移：`projects(created_at DESC, id DESC)`、`users(created_at DESC, id DESC)`、`user_invitations(created_at DESC, id DESC)`、`user_groups(name, id)`、`audit_logs(created_at DESC, id DESC)` 及 `(target_type, target_id, created_at DESC, id DESC)`
-  - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/`（`client.py`、`users.py`、`groups.py`、`invitations.py`、`audit_logs.py`、`models.py`、`*_models.py`）、`cli/`（`projects.py`、`users.py`、`groups.py`、`invitations.py`、`audit_logs.py`、`discovery.py`）、`tui/app.py` 对应标签页、`_operation_catalog.generated.json`、`api-coverage.toml` 与 SDK 测试；重生成 `apps/api/openapi.snapshot.json` 与 `apps/web/src/api/generated/*`。
-  - 前端：`DashboardPage.tsx`、`AdminProjectsDashboard.tsx`、`ProjectTable.tsx`、`ProjectGrid.tsx`、`ProjectContextNav.tsx`、`UsersPage.tsx`、`InvitationListPanel.tsx`、`StorageLocationAccessFields.tsx`、`BatchAuditLogDrawer.tsx` 及对应 hooks/tests；删除 `ProjectPagination.tsx`。
-- [ ] **本 PR 构建的单一变更**：将强依赖内部域包的 7 个核心身份/工作区/审计列表接口彻底升级为纯游标协议（移除 `page`/`page_size`/`pages`/`offset`），补齐复合索引，并同步迁移后端域包、Python SDK/CLI/TUI 与前端看板/成员/邀请/项目切换器。
-- [ ] **可见结果**：项目看板（表格/卡片双视图）、侧栏项目切换器、成员管理、邀请列表、批次审计日志全部无分页流畅滚动；CLI 对应 `list`/`query` 命令改用 `--cursor`/`--limit`。
-- [ ] **单元测试**：运行 `apps/workspace`、`apps/identity`、`apps/audit` 与 `apps/api` 受影响 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与对应 SDK/CLI/TUI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser` + CLI）**：在独立测试栈（已应用新 Alembic 迁移）走通 `/` 项目看板（表/卡切换与滚动续载）、侧栏项目搜索滚动、`/users`（成员多选分配数据组 + 邀请列表）、`/audit`（验证无 `page`/`page_size` 参数）、批次审计日志弹窗，并实跑 `yoao projects`、`yoao users`、`yoao audit-logs` CLI 游标翻页。
-- [ ] **性能指标**：在 50,000 条 `audit_logs` 与 10,000 条 `projects`/`users` 样本上对比主干 `OFFSET`/`page` 深页基线与新游标查询：`EXPLAIN (ANALYZE, BUFFERS)` 必须走 `Index Scan` 且耗时 `<= 15ms`（超基线或超 `15ms` 即失败）。
+    - `apps/api/app/api/v1/projects.py`、`apps/workspace/src/yoao_workspace/`（`project_queries.py`、`project_query_postgres.py`、`configuration_protocol.schema.json`）、`apps/_shared/workspace_contract/` 与对应测试
+    - `apps/api/app/api/v1/users.py`、`invitations_admin.py`、`groups.py`、`apps/identity/src/yoao_identity/`（`directory_*`、`group_*`、`invitation_*` 契约、协议 JSON Schema 与 manager）
+    - `apps/api/app/api/v1/audit_logs.py`（移除 `GET /audit-logs` 遗留 `page`/`page_size` 与 `GET /audit-logs/archives/{y}/{m}` 的 `offset`）、`apps/audit/src/yoao_audit/`（`query_contract.py`、`query.schema.json`）、`apps/api/app/services/audit_archive_reads.py`、`audit_archive_storage.py`、`apps/api/app/api/v1/batches.py`（`batches/{bid}/audit-logs`）
+    - 新增 Alembic 迁移 `bo0536`（`0536_identity_workspace_audit_cursor_pagination.py` + `.sql`/`.previous.sql`，保持冻结历史 SQL `0240`/`0242`/`0243`/`0317`/`0377`/`0423` 不变，新增 6 个复合索引并替换 8 个 `yoao_*` 函数；同步 `identity.contracts.json`、`audit.contracts.json` 与 `scripts/verify_module_data_boundary.py`）
+  - Python SDK / CLI / 契约目录同步：`packages/python-sdk/src/yoao/`（`client.py`、`users.py`、`groups.py`、`invitations.py`、`audit_logs.py`、`*_models.py`、`__init__.py`）、`cli/`（`projects.py`、`users.py`、`groups.py`、`invitations.py`、`audit_logs.py`、`batches.py`）、`_operation_catalog.generated.json` 与 SDK 测试；重生成 `apps/api/openapi.snapshot.json` 与 `apps/web/src/api/generated/*`。
+  - 前端：`DashboardPage.tsx`、`AdminProjectsDashboard.tsx`、`ProjectTable.tsx`、`ProjectGrid.tsx`、`ProjectContextNav.tsx`、`UsersPage.tsx`、`InvitationListPanel.tsx`、`StorageLocationAccessFields.tsx`、`BatchAuditLogDrawer.tsx`、`Sidebar.tsx`、`OverviewProjectsSection.tsx`、`OverviewAuditSection.tsx` 及对应 hooks/URL codecs/tests；删除 `ProjectPagination.tsx`。
+- [x] **本 PR 构建的单一变更**：将强依赖内部域包的 7 个核心身份/工作区/审计列表接口彻底升级为纯游标协议（移除 `page`/`page_size`/`pages`/`offset`），补齐复合索引，并同步迁移后端域包、Python SDK/CLI 与前端看板/成员/邀请/项目切换器/批次操作历史。
+- [x] **可见结果**：项目看板（表格/卡片双视图）、侧栏项目切换器、成员管理、邀请列表、批次审计日志全部无分页流畅滚动；CLI 对应 `list`/`query` 命令改用 `--cursor`/`--limit`。
+- [x] **单元测试**：`apps/audit`（35/35）、`apps/workspace`（473/473）、`apps/identity`（86/86）、`scripts/test_contract_schemas.py`（3/3）、19 个受影响 `apps/api` 数据库集成测试套件与 Python SDK/CLI 套件（含 `test_openapi_contract.py` 15/15）全部通过；前端 19 个 Vitest 套件（含新增 `StorageLocationAccessFields.test.tsx`）、`tsc --noEmit`、变更文件 `eslint`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、`pnpm openapi:check` 与 `pnpm lint:python` 全部 0 错误。
+- [x] **实机验证（`agent-browser` + CLI）**：在独立测试栈（`bo0536` 迁移的临时 DB `yoao_live_pr07a` + 端口 `18000`/`13000`）实测 `/projects`（表/卡切换与虚拟滚动 18 行 DOM 承载 35/35 条）、侧栏项目切换器、批次审计日志弹窗（设计门禁移除弹窗内嵌套边框）、`/users`（成员跨滚屏多选 `17` 行 DOM 承载 `50 -> 66` 条 + 邀请列表 `21` 行 DOM 承载 `50 -> 65` 条）、`/audit`（零 `page`/`page_size`/`offset` 请求与零报错）；实跑 `yoao projects query`、`users query`、`groups query`、`invitations query`、`audit-logs list`、`batches audit-logs` 游标翻页全通过。
+- [x] **性能指标**：在 50,000 条 `audit_logs` 与 10,000 条 `projects`/`users`/`user_invitations`/`groups` 上实测 `EXPLAIN (ANALYZE, BUFFERS)` 全部走 `Index Only Scan` 且耗时 `0.035–0.101 ms <= 15 ms`（详见 `docs/plans/evidence/1796614522_paginated-lists-and-filters-optimization/pr07a-evidence.md`）；`check-ui-sdk-routes.mjs` 相对 `PR-02B` 全路由包体积负增长且 0 意外模块。
 
 ### PR-07B：任务、数据管理、问题反馈、绩效与预标注域纯游标化及 SDK 同步（交互评审门禁；通知与异步任务子集已迁入 `1796613685` Slice 4）
 

@@ -370,14 +370,19 @@ async def test_group_receipts_replay_frozen_results_and_assignment_is_atomic(
                     "query_groups",
                     uuid.uuid4(),
                     actor,
-                    {"page": 1, "page_size": 10, "search": group_label},
+                    {
+                        "limit": 10,
+                        "after": None,
+                        "include_total": True,
+                        "search": group_label,
+                    },
                     fingerprint="2" * 64,
                 ),
             )
             assert any(item["id"] == str(group_id) for item in listed["data"]["items"])
             assert queried["data"]["items"][0]["id"] == str(group_id)
             assert queried["data"]["total"] == 1
-            assert queried["data"]["pages"] == 1
+            assert queried["data"]["has_more"] is False
 
         rename = _command(
             "update_group",

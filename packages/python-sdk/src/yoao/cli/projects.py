@@ -197,8 +197,11 @@ def delete(
 
 @app.command("query")
 def query(
-    page: int = typer.Option(1, min=1, help="页码，从 1 开始"),
-    page_size: int = typer.Option(20, min=1, max=100, help="每页条数"),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="每页条数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     status: str | None = typer.Option(None, "--status", help="项目状态"),
     search: str | None = typer.Option(None, "--search", help="名称关键字"),
     type_key: list[str] | None = typer.Option(
@@ -215,12 +218,13 @@ def query(
     created_to: str | None = typer.Option(None, "--created-to", help="创建日期截止"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """分页查询项目。重复的 type-key / data-type 会作为重复 query 参数发送。"""
+    """游标查询项目。重复的 type-key / data-type 会作为重复 query 参数发送。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             page_result = client.projects.query(
-                page=page,
-                page_size=page_size,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
                 status=status,
                 search=search,
                 type_key=type_key,
@@ -248,9 +252,12 @@ def query(
             _tasks_progress(project),
         )
     console.print(table)
-    console.print(
-        f"第 {page_result.page}/{page_result.pages} 页 · 共 {page_result.total} 个"
-    )
+    summary = [f"本页 {len(page_result.items)} 个"]
+    if page_result.total is not None:
+        summary.append(f"共 {page_result.total} 个")
+    if page_result.next_cursor:
+        summary.append(f"next_cursor={page_result.next_cursor}")
+    console.print(" · ".join(summary))
 
 
 @app.command("readiness")

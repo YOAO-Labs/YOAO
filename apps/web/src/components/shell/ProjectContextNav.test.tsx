@@ -48,12 +48,13 @@ function installApi(
     http.get("*/api/v1/projects/query", ({ request }) => {
       const params = new URL(request.url).searchParams;
       listRequests(params.toString());
+      const secondPage = params.get("cursor") === "cur-2";
+      const searching = params.get("search") === "北区";
       return HttpResponse.json({
-        items: params.get("search") === "北区" || params.get("page") === "2" ? [OTHER] : [CURRENT],
-        page: Number(params.get("page")),
-        page_size: Number(params.get("page_size")),
-        pages: params.has("search") ? 1 : 2,
-        total: params.has("search") ? 1 : 2,
+        items: searching || secondPage ? [OTHER] : [CURRENT],
+        next_cursor: searching || secondPage ? null : "cur-2",
+        has_more: !(searching || secondPage),
+        total: searching ? 1 : secondPage ? null : 2,
       });
     }),
     http.get("*/api/v1/projects/current", () => HttpResponse.json(CURRENT)),
@@ -152,9 +153,7 @@ describe("ProjectContextNav", () => {
     expect(screen.getByTestId("location-state")).toHaveTextContent("null");
     expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
     expect(trigger).not.toBeInTheDocument();
-    expect(listRequests).toHaveBeenCalledWith(
-      `page=1&page_size=10&search=${encodeURIComponent("北区")}`,
-    );
+    expect(listRequests).toHaveBeenCalledWith(`limit=20&search=${encodeURIComponent("北区")}`);
     expect(targetRequests).toHaveBeenCalledTimes(1);
   });
 
@@ -174,7 +173,7 @@ describe("ProjectContextNav", () => {
     trigger.focus();
     await actor.keyboard("{Enter}");
     const picker = await screen.findByRole("dialog", { name: "切换项目" });
-    await actor.click(await within(picker).findByRole("button", { name: "下一页项目" }));
+    await actor.click(await within(picker).findByRole("button", { name: "加载更多项目" }));
     await actor.click(await within(picker).findByRole("button", { name: /北区标注/ }));
     expect(await within(picker).findByText("无法进入所选项目，请选择其他项目。")).toBeVisible();
     expect(screen.getByTestId("location").textContent).toBe(entry);

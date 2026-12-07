@@ -164,7 +164,7 @@ describe("UsersPage", () => {
   });
 
   it("resumes search while a browser-navigation draft is still debouncing", async () => {
-    const captured = installUsersApi({ total: 1000, pages: 40 });
+    const captured = installUsersApi({ total: 1000 });
     const view = renderUsers([
       "/users?q=restored&page=3&status=all&role=annotator&keep=yes",
       "/users?q=old&status=all&role=annotator&keep=yes",
@@ -247,7 +247,7 @@ describe("UsersPage", () => {
   it("项目管理员打开带全局范围的邀请记录，只查询、统计和导出自己的邀请", async () => {
     seedAuthUser(createTestUser({ id: ACTOR_ID, role: "project_admin" }));
     const actor = userEvent.setup();
-    installUsersApi({ total: 21, pages: 2 });
+    installUsersApi({ total: 21 });
     const reads: URL[] = [];
     const own = {
       id: "own-invite",
@@ -620,22 +620,26 @@ describe("UsersPage", () => {
     expect(await screen.findByText("Alice")).toBeInTheDocument();
 
     onlineManager.setOnline(false);
-    void queryClient.invalidateQueries({ queryKey: ["users", "page"] });
+    void queryClient.invalidateQueries({ queryKey: ["users", "infinite"] });
 
     expect(await screen.findByText(/当前离线，正在等待网络恢复/)).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 
-  it("paginates 1000 members and passes the same project and role filters to stats and export", async () => {
-    const captured = installUsersApi({ total: 1000, pages: 40 });
+  it("loads cursor pages and passes the same project and role filters to stats and export", async () => {
+    const captured = installUsersApi({
+      total: 1000,
+      hasMore: true,
+      nextCursor: "50",
+    });
     renderUsers();
     await screen.findByText("Alice");
 
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() => {
       const query = capturedQuery(captured.pageQueries);
-      expect(query.get("page")).toBe("2");
-      expect(query.get("page_size")).toBe("20");
+      expect(query.get("cursor")).toBe("50");
+      expect(query.get("limit")).toBe("50");
     });
 
     const user = userEvent.setup();
@@ -649,7 +653,8 @@ describe("UsersPage", () => {
       const query = capturedQuery(captured.pageQueries);
       expect(query.get("project_id")).toBe("project-1");
       expect(query.get("role")).toBe("employee");
-      expect(query.get("page")).toBe("1");
+      expect(query.get("limit")).toBe("50");
+      expect(query.get("cursor")).toBeNull();
     });
     await waitFor(() => {
       const stats = capturedQuery(captured.statsQueries);
@@ -666,21 +671,17 @@ describe("UsersPage", () => {
     expect(exported.get("status")).toBe("active");
   });
 
-  it("changes the server page size and returns to page one", async () => {
-    const captured = installUsersApi({ total: 1000, pages: 50 });
-    renderUsers("/users?page=2");
-    await screen.findByText("Alice");
-    fireEvent.change(screen.getByLabelText("每页成员数"), { target: { value: "50" } });
-    await waitFor(() => {
-      const query = capturedQuery(captured.pageQueries);
-      expect(query.get("page")).toBe("1");
-      expect(query.get("page_size")).toBe("50");
+  it("clears selected members when filters change and preserves them across cursor loads", async () => {
+    installUsersApi({
+      users: [
+        createUser({ id: "u1", name: "Alice", email: "alice@example.com" }),
+        createUser({ id: "u2", name: "Bob", email: "bob@example.com" }),
+      ],
+      total: 100,
+      hasMore: true,
+      nextCursor: "1",
     });
-  });
-
-  it("clears selected members when filters change and preserves them across pages", async () => {
-    installUsersApi({ total: 1000, pages: 40 });
-    renderUsers("/users?page=2");
+    renderUsers();
     await screen.findByText("Alice");
 
     fireEvent.click(screen.getByLabelText("选择 Alice"));
@@ -696,29 +697,20 @@ describe("UsersPage", () => {
     expect(screen.queryByText(/已选择 1 名成员/)).not.toBeInTheDocument();
     await screen.findByText("Alice");
 
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search")).toHaveTextContent("?role=employee&page=2"),
-    );
-    await screen.findByText("Alice");
     fireEvent.click(screen.getByLabelText("选择 Alice"));
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    await waitFor(() =>
-      expect(screen.getByTestId("location-search")).toHaveTextContent("?role=employee&page=3"),
-    );
-    expect(screen.getByText(/已选择 1 名成员/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    await waitFor(() => expect(screen.getByText(/已选择 1 名成员/)).toBeInTheDocument());
   });
 
   it("rehydrates filter state on browser back and forward", async () => {
     const captured = installUsersApi({
       total: 1000,
-      pages: 40,
       users: [
         createUser({ id: "u1", name: "Alice", email: "alice@example.com", is_active: false }),
         createUser({ id: "u2", name: "Bob", email: "bob@example.com" }),
       ],
     });
-    renderUsers(["/users", "/users?status=inactive&page=2&q=Alice&project_id=project-1"]);
+    renderUsers(["/users", "/users?status=inactive&q=Alice&project_id=project-1"]);
     await screen.findByText("Alice");
 
     fireEvent.click(screen.getByRole("button", { name: /^筛选/ }));
@@ -741,7 +733,7 @@ describe("UsersPage", () => {
       expect(screen.getByPlaceholderText(/搜索姓名或邮箱/)).toHaveValue("Alice");
       expect(screen.getByRole("combobox", { name: "项目筛选" })).toHaveValue("Test project");
       expect(screen.getByTestId("location-search")).toHaveTextContent(
-        "?status=inactive&page=2&q=Alice&project_id=project-1",
+        "?status=inactive&q=Alice&project_id=project-1",
       );
     });
     await waitFor(() => {
@@ -749,8 +741,7 @@ describe("UsersPage", () => {
       expect(query.get("status")).toBe("inactive");
       expect(query.get("project_id")).toBe("project-1");
       expect(query.get("search")).toBe("Alice");
-      expect(query.get("page")).toBe("2");
-      expect(query.get("page_size")).toBe("20");
+      expect(query.get("limit")).toBe("50");
     });
   });
 
@@ -776,7 +767,7 @@ describe("UsersPage", () => {
     renderUsers();
     await screen.findByText("Alice");
 
-    const selectAll = screen.getByRole("checkbox", { name: "选择本页成员" });
+    const selectAll = screen.getByRole("checkbox", { name: "选择已加载成员" });
     expect(selectAll).toBeInstanceOf(HTMLInputElement);
     if (!(selectAll instanceof HTMLInputElement)) {
       throw new Error("expected select-all checkbox input");
@@ -797,7 +788,7 @@ describe("UsersPage", () => {
     const bar = screen.getByRole("region", { name: "成员批量操作" });
     expect(bar).toHaveAttribute("data-placement", "dock");
     expect(within(bar).getByText("已选择 1 名成员")).toBeInTheDocument();
-    expect(within(bar).getByText("可跨页累计")).toBeInTheDocument();
+    expect(within(bar).getByText("已选成员跨滚动保留")).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "批量分配数据组" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 Bob" }));

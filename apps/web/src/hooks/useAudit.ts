@@ -16,11 +16,11 @@ export function useAuditLogs(
 }
 
 export function useAuditLogsInfinite(
-  params?: Omit<AuditQuery, "page" | "cursor">,
+  params?: Omit<AuditQuery, "cursor">,
   options?: { enabled?: boolean; refetchInterval?: number | false },
 ) {
   const ownerId = useAuthStore((state) => state.user?.id);
-  const pageSize = params?.page_size ?? 50;
+  const limit = params?.limit ?? 50;
   return useInfiniteQuery({
     queryKey: ["audit-logs", "infinite", ownerId, params],
     initialPageParam: undefined as string | undefined,
@@ -28,7 +28,7 @@ export function useAuditLogsInfinite(
       auditApi.list(
         {
           ...params,
-          page_size: pageSize,
+          limit,
           ...(pageParam ? { cursor: pageParam } : {}),
         },
         signal,

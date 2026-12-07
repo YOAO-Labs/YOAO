@@ -30,7 +30,7 @@ function relativeTime(iso: string): string {
 
 export function OverviewAuditSection() {
   const [scope, setScope] = useState<AuditScope>("changes");
-  const { data: audit, isLoading } = useAuditLogs({ page: 1, page_size: 20, business_only: true });
+  const { data: audit, isLoading } = useAuditLogs({ limit: 20, business_only: true });
 
   const items = audit?.items ?? [];
   const visibleItems = (

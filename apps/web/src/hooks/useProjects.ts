@@ -1,5 +1,5 @@
 import { projectOptions } from "./workbenchOpeningQueries";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   projectsApi,
   type ProjectCreatePayload,
@@ -22,14 +22,39 @@ export function useProjects(params?: ProjectListParams) {
   });
 }
 
-export function useProjectPage(params: ProjectPageParams) {
+export function useProjectPage(params: ProjectPageParams = {}, options?: { enabled?: boolean }) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const tokenEpoch = useAuthStore((state) => state.token);
   return useQuery({
     queryKey: ["projects", "page", params, userId, tokenEpoch],
     queryFn: ({ signal }) => projectsApi.page(params, { signal }),
     staleTime: 0,
-    enabled: Boolean(userId),
+    enabled: Boolean(userId) && (options?.enabled ?? true),
+  });
+}
+
+export function useProjectsInfinite(
+  params?: Omit<ProjectPageParams, "cursor">,
+  options?: { enabled?: boolean },
+) {
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const tokenEpoch = useAuthStore((state) => state.token);
+  const limit = params?.limit ?? 20;
+  return useInfiniteQuery({
+    queryKey: ["projects", "infinite", params, userId, tokenEpoch],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      projectsApi.page(
+        {
+          ...params,
+          limit,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        { signal },
+      ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    staleTime: 0,
+    enabled: Boolean(userId) && (options?.enabled ?? true),
   });
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import (
@@ -155,9 +156,26 @@ class ProjectQueryActor(ClosedModel):
     role: StrictStr
 
 
+class ProjectQueryAfter(ClosedModel):
+    created_at: StrictStr = Field(json_schema_extra={"format": "date-time"})
+    id: uuid.UUID
+
+    @field_validator("created_at")
+    @classmethod
+    def timestamp_string(cls, value: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("created_at must be an ISO 8601 timestamp") from None
+        if parsed.utcoffset() is None:
+            raise ValueError("created_at must include a timezone")
+        return value
+
+
 class ProjectQueryPagination(ClosedModel):
-    page: PositiveDecimal
-    page_size: Annotated[StrictInt, Field(ge=1, le=100)]
+    limit: Annotated[StrictInt, Field(ge=1, le=100)]
+    after: ProjectQueryAfter | None = None
+    include_total: StrictBool = True
 
 
 class ProjectConfigurationEvidence(ClosedModel):

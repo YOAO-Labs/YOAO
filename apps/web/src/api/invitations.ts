@@ -66,16 +66,16 @@ export interface InvitationPageParams {
   search?: string;
   role?: string;
   project_id?: string;
-  page?: number;
-  page_size?: number;
+  limit?: number;
+  cursor?: string;
+  include_total?: boolean;
 }
 
 export interface InvitationPageResponse {
   items: InvitationResponse[];
-  total: number;
-  page: number;
-  page_size: number;
-  pages: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface InvitationStats {
@@ -144,13 +144,18 @@ export const invitationsApi = {
       ? apiClient.get<InvitationPageResponse>(path, { signal })
       : apiClient.get<InvitationPageResponse>(path);
   },
-  stats: (params: Omit<InvitationPageParams, "page" | "page_size"> = {}, signal?: AbortSignal) => {
+  stats: (
+    params: Omit<InvitationPageParams, "limit" | "cursor" | "include_total"> = {},
+    signal?: AbortSignal,
+  ) => {
     const path = `/invitations/stats?${invitationQuery(params)}`;
     return signal
       ? apiClient.get<InvitationStats>(path, { signal })
       : apiClient.get<InvitationStats>(path);
   },
-  exportInvitations: async (params: Omit<InvitationPageParams, "page" | "page_size"> = {}) => {
+  exportInvitations: async (
+    params: Omit<InvitationPageParams, "limit" | "cursor" | "include_total"> = {},
+  ) => {
     const token = localStorage.getItem("token");
     const response = await fetch(
       `/api/v1/invitations/export?format=csv&${invitationQuery(params)}`,

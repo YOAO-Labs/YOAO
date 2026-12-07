@@ -142,6 +142,19 @@ export interface BatchAuditLogEntry {
   detail: Record<string, unknown> | null;
 }
 
+export interface BatchAuditLogPage {
+  items: BatchAuditLogEntry[];
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
+}
+
+export interface BatchAuditLogsParams {
+  limit?: number;
+  cursor?: string;
+  include_total?: boolean;
+}
+
 export interface BatchReject {
   feedback: string;
 }
@@ -275,10 +288,22 @@ export const batchesApi = {
       feedback,
     }),
 
-  auditLogs: (projectId: string, batchId: string, limit = 50, offset = 0) =>
-    apiClient.get<BatchAuditLogEntry[]>(
-      `/projects/${projectId}/batches/${batchId}/audit-logs?limit=${limit}&offset=${offset}`,
-    ),
+  auditLogs: (
+    projectId: string,
+    batchId: string,
+    params: BatchAuditLogsParams = {},
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams();
+    if (params.limit !== undefined) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
+    const path = `/projects/${projectId}/batches/${batchId}/audit-logs${qs ? `?${qs}` : ""}`;
+    return signal
+      ? apiClient.get<BatchAuditLogPage>(path, { signal })
+      : apiClient.get<BatchAuditLogPage>(path);
+  },
 
   unclassifiedCount: (projectId: string) =>
     apiClient.get<{ count: number }>(`/projects/${projectId}/batches/unclassified-count`),

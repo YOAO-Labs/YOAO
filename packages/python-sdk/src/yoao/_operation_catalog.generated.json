@@ -5423,22 +5423,11 @@
       ],
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page",
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          }
-        },
-        {
-          "name": "page_size",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Page Size",
+            "title": "Limit",
             "type": "integer",
             "default": 20,
             "minimum": 1,
@@ -5454,6 +5443,22 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -5672,7 +5677,7 @@
       "path": "/api/v1/audit-logs/archives/{year}/{month}",
       "operation_id": "read_audit_archive_api_v1_audit_logs_archives__year___month__get",
       "summary": "Read Audit Archive",
-      "description": "完整核验已发布归档，返回指定范围的行。",
+      "description": "完整核验已发布归档，返回指定游标范围的行。",
       "tags": [
         "audit"
       ],
@@ -5719,14 +5724,35 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
@@ -11111,23 +11137,47 @@
       ],
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page",
+            "title": "Limit",
             "type": "integer",
-            "default": 1
+            "default": 50,
+            "minimum": 1,
+            "maximum": 500
           }
         },
         {
-          "name": "page_size",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page Size",
-            "type": "integer",
-            "default": 50
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -11447,26 +11497,47 @@
       ],
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page",
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          }
-        },
-        {
-          "name": "page_size",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Page Size",
+            "title": "Limit",
             "type": "integer",
             "default": 50,
             "minimum": 1,
             "maximum": 500
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -13115,26 +13186,47 @@
       ],
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page",
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          }
-        },
-        {
-          "name": "page_size",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Page Size",
+            "title": "Limit",
             "type": "integer",
             "default": 20,
             "minimum": 1,
             "maximum": 100
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -14251,20 +14343,48 @@
           }
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Offset",
-            "type": "integer",
-            "default": 0,
-            "minimum": 0
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       ],
       "responses": {
         "200": {
-          "description": "Successful Response"
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchAuditLogPage"
+              }
+            }
+          }
         },
         "422": {
           "description": "Validation Error",
@@ -27712,26 +27832,47 @@
       ],
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "in": "query",
           "required": false,
           "schema": {
-            "title": "Page",
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          }
-        },
-        {
-          "name": "page_size",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Page Size",
+            "title": "Limit",
             "type": "integer",
             "default": 50,
             "minimum": 1,
             "maximum": 500
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Cursor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_total",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Total",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -56254,11 +56395,18 @@
           "default": 100
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "keyword_only",
-          "annotation": "int",
+          "annotation": "str | None",
           "required": false,
-          "default": 0
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "AuditArchiveRowsOut",
@@ -56375,7 +56523,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Project admins see only currently managed-project events, filtered before counts/cursors; superadmins see global events. detail_key/detail_value must be paired; total remains the full filtered count, not remaining rows."
+        "Project admins see only currently managed-project events, filtered before counts/cursors; superadmins see global events. detail_key/detail_value must be paired; total is computed on the first slice by default unless include_total overrides it."
       ],
       "cli_aliases": [
         "audit-logs.list"
@@ -57131,9 +57279,23 @@
           "annotation": "int",
           "required": false,
           "default": 50
+        },
+        {
+          "name": "cursor",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         }
       ],
-      "return_type": "list[BatchAuditLogEntry]",
+      "return_type": "BatchAuditLogPage",
       "python_only": false,
       "constructed_models": [],
       "direct_api_operations": [
@@ -57145,7 +57307,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "limit 1..200. Live batch/project pairing is checked; deleted direct history requires reliable project detail or exact project/batch path. Returns raw array with detail, not the global audit page shape."
+        "limit 1..200 with cursor pagination. Live batch/project pairing is checked; deleted direct history requires reliable project detail or exact project/batch path. Returns a cursor page of batch audit items with detail."
       ],
       "cli_aliases": [
         "batches.audit-logs"
@@ -62042,18 +62204,25 @@
       "method": "query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": false,
-          "default": 1
-        },
-        {
-          "name": "page_size",
+          "name": "limit",
           "kind": "keyword_only",
           "annotation": "int",
           "required": false,
           "default": 50
+        },
+        {
+          "name": "cursor",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         },
         {
           "name": "search",
@@ -62624,18 +62793,25 @@
       "method": "query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": false,
-          "default": 1
-        },
-        {
-          "name": "page_size",
+          "name": "limit",
           "kind": "keyword_only",
           "annotation": "int",
           "required": false,
           "default": 50
+        },
+        {
+          "name": "cursor",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         },
         {
           "name": "status",
@@ -68714,18 +68890,25 @@
       "method": "query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": false,
-          "default": 1
-        },
-        {
-          "name": "page_size",
+          "name": "limit",
           "kind": "keyword_only",
           "annotation": "int",
           "required": false,
           "default": 20
+        },
+        {
+          "name": "cursor",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         },
         {
           "name": "status",
@@ -68796,7 +68979,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Paged current-user-visible projects, page_size 1..100. Repeated type_key/data_type filters and current project roles are independent of account roles; date validation and authority remain server-owned."
+        "Cursor-paginated current-user-visible projects, limit 1..100. Repeated type_key/data_type filters and current project roles are independent of account roles; date validation and authority remain server-owned."
       ],
       "cli_aliases": [
         "projects.query"
@@ -76709,18 +76892,25 @@
       "method": "query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": false,
-          "default": 1
-        },
-        {
-          "name": "page_size",
+          "name": "limit",
           "kind": "keyword_only",
           "annotation": "int",
           "required": false,
           "default": 50
+        },
+        {
+          "name": "cursor",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_total",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         },
         {
           "name": "status",
@@ -80356,15 +80546,26 @@
           "description": null
         },
         {
-          "name": "offset",
+          "name": "cursor",
           "kind": "option",
           "options": [
-            "--offset"
+            "--cursor"
           ],
           "required": false,
-          "default": 0,
-          "type": "<class 'int'>",
-          "description": null
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "json_output",
@@ -81271,6 +81472,28 @@
           "description": "最多返回 200 条"
         },
         {
+          "name": "cursor",
+          "kind": "option",
+          "options": [
+            "--cursor"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
+        },
+        {
           "name": "json_output",
           "kind": "option",
           "options": [
@@ -81279,7 +81502,7 @@
           "required": false,
           "default": false,
           "type": "bool",
-          "description": "输出裸 JSON 数组"
+          "description": "输出分页 JSON 信封"
         }
       ],
       "sdk_methods": [
@@ -86563,22 +86786,37 @@
       "alias": "groups.query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "argument",
-          "options": [],
-          "required": false,
-          "default": 1,
-          "type": "int",
-          "description": "页码，从 1 开始"
-        },
-        {
-          "name": "page_size",
-          "kind": "argument",
-          "options": [],
+          "name": "limit",
+          "kind": "option",
+          "options": [
+            "--limit"
+          ],
           "required": false,
           "default": 50,
           "type": "int",
           "description": "每页条数"
+        },
+        {
+          "name": "cursor",
+          "kind": "option",
+          "options": [
+            "--cursor"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "search",
@@ -87259,26 +87497,37 @@
       "alias": "invitations.query",
       "parameters": [
         {
-          "name": "page",
+          "name": "limit",
           "kind": "option",
           "options": [
-            "--page"
-          ],
-          "required": false,
-          "default": 1,
-          "type": "int",
-          "description": null
-        },
-        {
-          "name": "page_size",
-          "kind": "option",
-          "options": [
-            "--page-size"
+            "--limit"
           ],
           "required": false,
           "default": 50,
           "type": "int",
           "description": null
+        },
+        {
+          "name": "cursor",
+          "kind": "option",
+          "options": [
+            "--cursor"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "status",
@@ -100541,22 +100790,37 @@
       "alias": "projects.query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "argument",
-          "options": [],
-          "required": false,
-          "default": 1,
-          "type": "int",
-          "description": "页码，从 1 开始"
-        },
-        {
-          "name": "page_size",
-          "kind": "argument",
-          "options": [],
+          "name": "limit",
+          "kind": "option",
+          "options": [
+            "--limit"
+          ],
           "required": false,
           "default": 20,
           "type": "int",
           "description": "每页条数"
+        },
+        {
+          "name": "cursor",
+          "kind": "option",
+          "options": [
+            "--cursor"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "status",
@@ -106127,22 +106391,37 @@
       "alias": "users.query",
       "parameters": [
         {
-          "name": "page",
-          "kind": "argument",
-          "options": [],
-          "required": false,
-          "default": 1,
-          "type": "int",
-          "description": "页码，从 1 开始"
-        },
-        {
-          "name": "page_size",
-          "kind": "argument",
-          "options": [],
+          "name": "limit",
+          "kind": "option",
+          "options": [
+            "--limit"
+          ],
           "required": false,
           "default": 50,
           "type": "int",
           "description": "每页条数"
+        },
+        {
+          "name": "cursor",
+          "kind": "option",
+          "options": [
+            "--cursor"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "下一页游标"
+        },
+        {
+          "name": "include_total",
+          "kind": "option",
+          "options": [
+            "--include-total/--no-include-total"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "是否返回总数"
         },
         {
           "name": "status",

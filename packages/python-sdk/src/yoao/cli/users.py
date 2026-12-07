@@ -32,7 +32,7 @@ app = typer.Typer(
     no_args_is_help=True,
     rich_markup_mode="rich",
     epilog=(
-        "示例: [dim]yoao users query --page 2 --page-size 100 --json[/] · "
+        "示例: [dim]yoao users query --limit 100 --json[/] · "
         "[dim]yoao users offboarding-preview <user-id> --json[/]"
     ),
 )
@@ -100,8 +100,11 @@ def list_(
 
 @app.command("query")
 def query(
-    page: int = typer.Option(1, min=1, help="页码，从 1 开始"),
-    page_size: int = typer.Option(50, min=1, max=500, help="每页条数"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="每页条数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     status: UserStatus = typer.Option(UserStatus.active, "--status", help="账号状态"),
     project_id: str | None = typer.Option(None, "--project-id", help="项目 ID"),
     group_id: str | None = typer.Option(None, "--group-id", help="数据组 ID"),
@@ -109,12 +112,13 @@ def query(
     search: str | None = typer.Option(None, "--search", help="姓名或邮箱关键字"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """分页查询并应用 project_id 过滤，保留 API 返回的管理能力标记。"""
+    """游标查询并应用 project_id 过滤，保留 API 返回的管理能力标记。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.users.query(
-                page=page,
-                page_size=page_size,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
                 status=status.value,
                 project_id=project_id,
                 group_id=group_id,
@@ -125,10 +129,12 @@ def query(
         print_json(result.model_dump(mode="json"))
         return
     _text_users(result.items)
-    console.print(
-        f"第 {result.page}/{result.pages} 页 · 共 {result.total} 个 · "
-        f"page_size={result.page_size}"
-    )
+    summary = [f"本页 {len(result.items)} 个"]
+    if result.total is not None:
+        summary.append(f"共 {result.total} 个")
+    if result.next_cursor:
+        summary.append(f"next_cursor={result.next_cursor}")
+    console.print(" · ".join(summary))
     for user in result.items:
         if not user.is_managed or not user.is_lifecycle_managed:
             flags = []

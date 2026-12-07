@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "DirectoryCursorAfter": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": ["created_at", "id"],
+      "title": "DirectoryCursorAfter",
+      "type": "object"
+    },
     "DirectoryExportData": {
       "additionalProperties": false,
       "properties": {
@@ -419,6 +437,10 @@
     "DirectoryQueryData": {
       "additionalProperties": false,
       "properties": {
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/DirectoryPageItem"
@@ -426,32 +448,21 @@
           "title": "Items",
           "type": "array"
         },
-        "page": {
-          "maximum": 9223372036854775807,
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "page_size": {
-          "maximum": 500,
-          "minimum": 1,
-          "title": "Page Size",
-          "type": "integer"
-        },
-        "pages": {
-          "maximum": 9223372036854775807,
-          "minimum": 0,
-          "title": "Pages",
-          "type": "integer"
-        },
         "total": {
-          "maximum": 9223372036854775807,
-          "minimum": 0,
-          "title": "Total",
-          "type": "integer"
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total"
         }
       },
-      "required": ["items", "total", "page", "page_size", "pages"],
+      "required": ["items", "has_more", "total"],
       "title": "DirectoryQueryData",
       "type": "object"
     },
@@ -1080,6 +1091,17 @@
     "QueryUsersPayload": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DirectoryCursorAfter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "group_id": {
           "anyOf": [
             {
@@ -1093,18 +1115,16 @@
           "default": null,
           "title": "Group Id"
         },
-        "page": {
-          "default": 1,
-          "maximum": 9223372036854775807,
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
+        "include_total": {
+          "default": true,
+          "title": "Include Total",
+          "type": "boolean"
         },
-        "page_size": {
+        "limit": {
           "default": 50,
           "maximum": 500,
           "minimum": 1,
-          "title": "Page Size",
+          "title": "Limit",
           "type": "integer"
         },
         "project_id": {

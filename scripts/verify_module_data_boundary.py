@@ -1428,6 +1428,19 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_jobs_v1.async_job_list_page_cursor_v2(uuid,text,text[],text[],uuid,text,integer,timestamptz,uuid,boolean,boolean)",
         )
     },
+    **{
+        signature: "0536_identity_workspace_audit_cursor_pagination.sql"
+        for signature in (
+            "yoao_audit_v1.query_events(pg_catalog.jsonb)",
+            "yoao_identity_directory_v1._valid_payload(text,jsonb)",
+            "yoao_identity_directory_v1.execute_directory_command(jsonb)",
+            "yoao_identity_groups_v1.execute_group_command(jsonb)",
+            "yoao_identity_invitations_v1._empty_result()",
+            "yoao_identity_invitations_v1._args_valid(text,jsonb)",
+            "yoao_identity_invitations_v1._read_result(text,uuid,jsonb)",
+            "yoao_workspace_project_query_v1._project_query_step_impl(jsonb,text,jsonb,text,text,text[],text[],uuid,text,timestamp with time zone,timestamp with time zone,bigint,integer)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2114,6 +2127,7 @@ CURRENT_NAMESPACE_SQL = (
     "0533_ism_media_leases_and_cache_quarantine.sql",
     "0534_ism_phase3_boundary_contracts.sql",
     "0535_notifications_jobs_cursor_pagination.sql",
+    "0536_identity_workspace_audit_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

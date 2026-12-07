@@ -19,6 +19,11 @@ from app.api.v1.invitation_commands import (
     get_invitation_manager_commands,
     require_invitation_manager,
 )
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+)
 from app.deps import bearer_scheme
 from app.schemas.invitation import InvitationOut, InvitationResendResponse
 from app.schemas.management import (
@@ -71,8 +76,9 @@ async def list_invitations(
 @router.get("/query", response_model=InvitationPage)
 async def query_invitations(
     request: Request,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=500),
+    limit: int = Query(50, ge=1, le=500),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     status_filter: _StatusFilter = Query("all", alias="status"),
     scope: _ScopeFilter = Query("me"),
     project_id: uuid.UUID | None = Query(None),
@@ -84,16 +90,38 @@ async def query_invitations(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
 ):
+    after = None
+    if cursor is not None:
+        cur_ts, cur_id = decode_created_uuid_cursor(cursor)
+        after = {"created_at": cur_ts.isoformat(), "id": str(cur_id)}
     payload = _filters(
         status_filter, scope, project_id, role, email, search, created_from, created_to
     )
-    return await execute_invitation(
+    result = await execute_invitation(
         request,
         credentials,
         commands,
         "query_invitations",
-        {**payload, "page": page, "page_size": page_size},
+        {
+            **payload,
+            "limit": limit,
+            "after": after,
+            "include_total": should_include_total(cursor, include_total),
+        },
     )
+    items = result["items"]
+    has_more = bool(result["has_more"])
+    next_cursor = (
+        encode_created_cursor(items[-1]["created_at"], items[-1]["id"])
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": result["total"],
+    }
 
 
 @router.get("/stats", response_model=InvitationStats)

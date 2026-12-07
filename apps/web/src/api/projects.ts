@@ -222,8 +222,9 @@ export interface ProjectListParams {
 }
 
 export interface ProjectPageParams extends ProjectListParams {
-  page: number;
-  page_size: number;
+  limit?: number;
+  cursor?: string;
+  include_total?: boolean;
 }
 
 export type ProjectPage = Omit<GenProjectPage, "items"> & {
@@ -252,8 +253,11 @@ export const projectsApi = {
       : apiClient.get<ProjectResponse[]>(path);
   },
 
-  page: (params: ProjectPageParams, init?: RequestInit) =>
-    apiClient.get<ProjectPage>(`/projects/query?${projectQueryString(params)}`, init),
+  page: (params: ProjectPageParams = {}, init?: RequestInit) => {
+    const qs = projectQueryString(params);
+    const path = `/projects/query${qs ? `?${qs}` : ""}`;
+    return apiClient.get<ProjectPage>(path, init);
+  },
 
   stats: () => apiClient.get<ProjectStatsResponse>("/projects/stats"),
 

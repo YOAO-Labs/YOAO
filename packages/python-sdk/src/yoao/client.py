@@ -13,7 +13,7 @@ from yoao._http import HttpTransport, _drop_none, _idempotency_headers
 from yoao.batch_operation_models import (
     AdminBatchLockRequest,
     BatchAssignmentPreviewRequest,
-    BatchAuditLogEntry,
+    BatchAuditLogPage,
     BatchDistributionPreview,
     BatchDistributionRequest,
     BatchIdsRequest,
@@ -296,8 +296,9 @@ class Projects:
     def query(
         self,
         *,
-        page: int = 1,
-        page_size: int = 20,
+        limit: int = 20,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         status: str | None = None,
         search: str | None = None,
         type_key: Sequence[str] | None = None,
@@ -307,14 +308,15 @@ class Projects:
         created_from: str | None = None,
         created_to: str | None = None,
     ) -> ProjectPage:
-        """Return one page using the same filters as :meth:`list`."""
+        """Return one cursor slice using the same filters as :meth:`list`."""
         resp = self._http.request(
             "GET",
             "/projects/query",
             params=_drop_none(
                 {
-                    "page": page,
-                    "page_size": page_size,
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "status": status,
                     "search": search,
                     "type_key": type_key,
@@ -1487,15 +1489,23 @@ class Batches:
         return UnclassifiedTaskCount.model_validate(resp.json())
 
     def audit_logs(
-        self, project_id: IdLike, batch_id: IdLike, limit: int = 50
-    ) -> list[BatchAuditLogEntry]:
+        self,
+        project_id: IdLike,
+        batch_id: IdLike,
+        limit: int = 50,
+        *,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+    ) -> BatchAuditLogPage:
         """Read the bounded batch audit history (project-visible access)."""
         resp = self._http.request(
             "GET",
             f"/projects/{project_id}/batches/{batch_id}/audit-logs",
-            params={"limit": limit},
+            params=_drop_none(
+                {"limit": limit, "cursor": cursor, "include_total": include_total}
+            ),
         )
-        return [BatchAuditLogEntry.model_validate(item) for item in resp.json()]
+        return BatchAuditLogPage.model_validate(resp.json())
 
     def bulk_archive(
         self, project_id: IdLike, batch_ids: Sequence[IdLike]

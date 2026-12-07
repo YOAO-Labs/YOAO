@@ -78,9 +78,29 @@ class _FilteredUsersPayload(ClosedModel):
     search: str | None = Field(default=None, max_length=255, strict=True)
 
 
+class DirectoryCursorAfter(ClosedModel):
+    created_at: datetime
+    id: uuid.UUID
+
+    @field_validator("created_at")
+    @classmethod
+    def aware_created_at(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("Directory cursor timestamp must include a timezone")
+        return value.astimezone(UTC)
+
+
 class QueryUsersPayload(_FilteredUsersPayload):
-    page: PositiveInt64 = 1
-    page_size: int = Field(default=50, ge=1, le=500, strict=True)
+    limit: int = Field(default=50, ge=1, le=500, strict=True)
+    after: DirectoryCursorAfter | None = None
+    include_total: bool = True
+
+    @field_validator("include_total", mode="before")
+    @classmethod
+    def strict_include_total(cls, value):
+        if type(value) is not bool:
+            raise ValueError("Directory include_total must be a boolean")
+        return value
 
 
 class UserStatsPayload(_FilteredUsersPayload):
@@ -292,16 +312,21 @@ class DirectoryListData(ClosedModel):
 
 class DirectoryQueryData(ClosedModel):
     items: list[DirectoryPageItem]
-    total: Int64Count
-    page: PositiveInt64
-    page_size: int = Field(ge=1, le=500, strict=True)
-    pages: Int64Count
+    has_more: bool
+    total: Int64Count | None
 
-    @field_validator("total", "page", "page_size", "pages", mode="before")
+    @field_validator("has_more", mode="before")
     @classmethod
-    def strict_pagination_numbers(cls, value):
-        if type(value) is not int:
-            raise ValueError("Directory pagination values must be integers")
+    def strict_has_more(cls, value):
+        if type(value) is not bool:
+            raise ValueError("Directory has_more must be a boolean")
+        return value
+
+    @field_validator("total", mode="before")
+    @classmethod
+    def strict_total(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("Directory total must be an integer or null")
         return value
 
 
@@ -734,19 +759,21 @@ def _validate_data_binding(
         _validate_created_order(data.users, id_ties=False)
     elif operation == "query_users":
         _validate_filters(payload, data.items)
-        expected_pages = (data.total + payload.page_size - 1) // payload.page_size
-        offset = (payload.page - 1) * payload.page_size
-        expected_item_count = (
-            0 if offset >= data.total else min(payload.page_size, data.total - offset)
-        )
-        if (
-            data.page != payload.page
-            or data.page_size != payload.page_size
-            or data.pages != expected_pages
-            or len(data.items) != expected_item_count
-            or (data.page > expected_pages and bool(data.items))
+        if (data.total is not None) != payload.include_total:
+            raise IdentityUnavailable()
+        if len(data.items) > payload.limit or (
+            data.has_more and len(data.items) != payload.limit
         ):
             raise IdentityUnavailable()
+        if data.total is not None and len(data.items) > data.total:
+            raise IdentityUnavailable()
+        if payload.after is not None and data.items:
+            first = data.items[0]
+            if (first.created_at, first.id.int) >= (
+                payload.after.created_at,
+                payload.after.id.int,
+            ):
+                raise IdentityUnavailable()
         _validate_created_order(data.items, id_ties=True)
         _validate_query_flags(principal, data)
     elif operation == "user_stats":

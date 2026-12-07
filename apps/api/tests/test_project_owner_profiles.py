@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event
 
+from app.core.cursor import encode_created_cursor
 from app.services import user_brief
 from tests.factory import create_membership, create_project
 
@@ -97,7 +98,14 @@ async def test_owner_profiles_match_legacy_with_one_lookup_per_response(
             (
                 "page",
                 "/api/v1/projects/query",
-                {"search": "project-owner-profiles-", "page": 2, "page_size": 2},
+                {
+                    "search": "project-owner-profiles-",
+                    "limit": 2,
+                    "cursor": encode_created_cursor(
+                        projects[2].created_at, projects[2].id
+                    ),
+                    "include_total": "true",
+                },
                 {projects[0].owner_id, projects[1].owner_id},
             ),
             (
@@ -112,7 +120,16 @@ async def test_owner_profiles_match_legacy_with_one_lookup_per_response(
                 path, params=params, headers={"Authorization": "Bearer " + token}
             )
             assert response.status_code == 200, response.text
-            assert response.json() == _persisted_response(phase)
+            expected = _persisted_response(phase)
+            if phase == "page":
+                assert response.json() == {
+                    "items": expected["items"],
+                    "next_cursor": None,
+                    "has_more": False,
+                    "total": expected["total"],
+                }
+            else:
+                assert response.json() == expected
             assert len(native) - before == 1
             assert calls[-1] == expected_owners
         assert len(calls) == 3
@@ -139,7 +156,7 @@ async def test_only_visible_returned_project_owners_are_requested(
     monkeypatch.setattr(user_brief.IdentityBriefsCommands, "execute", execute)
     visible = await httpx_client.get(
         "/api/v1/projects/query",
-        params={"page_size": 1},
+        params={"limit": 1},
         headers={"Authorization": "Bearer " + token},
     )
     assert visible.status_code == 200, visible.text
@@ -160,7 +177,7 @@ async def test_empty_and_out_of_range_pages_never_acquire_profile_owner(
     db_session, httpx_client, super_admin, monkeypatch
 ):
     _, token = super_admin
-    await _seed(db_session)
+    projects = await _seed(db_session)
 
     async def forbid(*_args, **_kwargs):
         pytest.fail("An empty project page must not acquire the profile owner")
@@ -170,7 +187,11 @@ async def test_empty_and_out_of_range_pages_never_acquire_profile_owner(
         ("/api/v1/projects", {"search": "does-not-exist"}),
         (
             "/api/v1/projects/query",
-            {"search": "project-owner-profiles-", "page": 3, "page_size": 2},
+            {
+                "search": "project-owner-profiles-",
+                "limit": 2,
+                "cursor": encode_created_cursor(projects[0].created_at, projects[0].id),
+            },
         ),
     ):
         response = await httpx_client.get(

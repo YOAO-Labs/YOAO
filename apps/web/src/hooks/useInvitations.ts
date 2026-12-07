@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   invitationsApi,
   type InvitationPageParams,
@@ -25,7 +25,32 @@ export function useInvitationPage(params: InvitationPageParams) {
   });
 }
 
-export function useInvitationStats(params: Omit<InvitationPageParams, "page" | "page_size">) {
+export function useInvitationsInfinite(
+  params?: Omit<InvitationPageParams, "cursor">,
+  options?: { enabled?: boolean },
+) {
+  const ownerId = useAuthStore((state) => state.user?.id);
+  const limit = params?.limit ?? 50;
+  return useInfiniteQuery({
+    queryKey: ["invitations", "infinite", ownerId, params],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      invitationsApi.page(
+        {
+          ...params,
+          limit,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        signal,
+      ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useInvitationStats(
+  params: Omit<InvitationPageParams, "limit" | "cursor" | "include_total">,
+) {
   const ownerId = useAuthStore((state) => state.user?.id);
   return useQuery({
     queryKey: ["invitations", "stats", ownerId, params],

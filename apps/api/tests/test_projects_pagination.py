@@ -31,19 +31,31 @@ async def test_project_pages_are_stable_complete_and_keep_legacy_array(
     await db_session.flush()
 
     first = await httpx_client.get("/api/v1/projects/query", headers=headers(token))
+    assert first.status_code == 200
+    first_page = first.json()
+    assert first_page["total"] == 23
+    assert first_page["has_more"] is True
+    assert first_page["next_cursor"]
     second = await httpx_client.get(
-        "/api/v1/projects/query", params={"page": 2}, headers=headers(token)
+        "/api/v1/projects/query",
+        params={"cursor": first_page["next_cursor"]},
+        headers=headers(token),
     )
     legacy = await httpx_client.get("/api/v1/projects", headers=headers(token))
-    assert first.status_code == second.status_code == legacy.status_code == 200
-    first_page, second_page = first.json(), second.json()
-    assert (first_page["total"], first_page["page_size"], first_page["pages"]) == (
-        23,
-        20,
-        2,
-    )
+    assert second.status_code == legacy.status_code == 200
+    second_page = second.json()
+    assert second_page["has_more"] is False
+    assert second_page["next_cursor"] is None
     assert len(first_page["items"]) == 20
     assert len(second_page["items"]) == 3
+    no_total = await httpx_client.get(
+        "/api/v1/projects/query",
+        params={"limit": 5, "include_total": "false"},
+        headers=headers(token),
+    )
+    assert no_total.status_code == 200
+    assert no_total.json()["total"] is None
+    assert no_total.json()["has_more"] is True
     expected_ids = [
         str(project.id)
         for project in sorted(projects, key=lambda p: p.id, reverse=True)
@@ -80,7 +92,7 @@ async def test_project_page_count_and_filters_share_visible_scope(
     await db_session.flush()
 
     params = [
-        ("page_size", "1"),
+        ("limit", "1"),
         ("status", "in_progress"),
         ("search", "matching"),
         ("type_key", "image-det"),
@@ -101,7 +113,7 @@ async def test_project_page_count_and_filters_share_visible_scope(
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["total"] == expected_total
-        assert body["pages"] == expected_total
+        assert body["has_more"] is (expected_total > 1)
         assert len(body["items"]) == 1
         assert body["items"][0]["id"] in expected_ids
         legacy = await httpx_client.get(
@@ -122,7 +134,7 @@ async def test_project_page_count_and_filters_share_visible_scope(
     assert response.json()["items"] == []
 
 
-async def test_project_page_empty_and_out_of_range(
+async def test_project_page_empty_and_single_item(
     httpx_client, db_session, super_admin
 ):
     admin, token = super_admin
@@ -130,23 +142,20 @@ async def test_project_page_empty_and_out_of_range(
     assert empty.status_code == 200
     assert empty.json() == {
         "items": [],
+        "next_cursor": None,
+        "has_more": False,
         "total": 0,
-        "page": 1,
-        "page_size": 20,
-        "pages": 0,
     }
-    await create_project(db_session, owner_id=admin.id)
-    beyond = await httpx_client.get(
-        "/api/v1/projects/query", params={"page": 2}, headers=headers(token)
+    project = await create_project(db_session, owner_id=admin.id)
+    single = await httpx_client.get(
+        "/api/v1/projects/query", params={"limit": 1}, headers=headers(token)
     )
-    assert beyond.status_code == 200
-    assert beyond.json() == {
-        "items": [],
-        "total": 1,
-        "page": 2,
-        "page_size": 20,
-        "pages": 1,
-    }
+    assert single.status_code == 200
+    body = single.json()
+    assert [item["id"] for item in body["items"]] == [str(project.id)]
+    assert body["has_more"] is False
+    assert body["next_cursor"] is None
+    assert body["total"] == 1
 
 
 async def test_project_date_filter_includes_the_entire_end_date(
@@ -168,11 +177,11 @@ async def test_project_date_filter_includes_the_entire_end_date(
 @pytest.mark.parametrize(
     "params",
     [
-        {"page": 0},
-        {"page": -1},
-        {"page": "bad"},
-        {"page_size": 0},
-        {"page_size": 101},
+        {"limit": 0},
+        {"limit": -1},
+        {"limit": "bad"},
+        {"limit": 101},
+        {"cursor": "not-a-valid-cursor"},
         {"created_from": "bad"},
         {"created_from": "2026-02-01", "created_to": "2026-01-01"},
     ],

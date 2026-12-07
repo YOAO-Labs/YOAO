@@ -147,10 +147,9 @@ class ProjectOut(BaseModel):
 
 class ProjectPage(BaseModel):
     items: list[ProjectOut]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class ProjectStats(BaseModel):

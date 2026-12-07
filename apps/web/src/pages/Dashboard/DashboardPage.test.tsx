@@ -18,7 +18,7 @@ const mockUseAuditLogs = vi.fn();
 const mockAuthStore = vi.fn(<T,>(sel: (s: MockAuthState) => T) => sel({ user: null }));
 
 vi.mock("@/hooks/useProjects", () => ({
-  useProjectPage: (...args: unknown[]) => mockUseProjectPage(...args),
+  useProjectsInfinite: (...args: unknown[]) => mockUseProjectPage(...args),
   useProjectStats: () => mockUseProjectStats(),
 }));
 
@@ -51,8 +51,11 @@ vi.mock("@/components/guards/Can", () => ({
   Can: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-function pageResult(items: unknown[] = [], total = items.length, page = 1, pageSize = 20) {
-  return { items, total, page, page_size: pageSize, pages: Math.ceil(total / pageSize) };
+function pageResult(items: unknown[] = [], total = items.length) {
+  return {
+    pages: [{ items, total, next_cursor: null, has_more: false }],
+    pageParams: [undefined],
+  };
 }
 
 import { DashboardPage } from "./DashboardPage";
@@ -108,7 +111,7 @@ describe("DashboardPage", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
-  it("clears search and filters without resetting page size or grid mode", () => {
+  it("clears search and filters without resetting grid mode", () => {
     renderUI("/dashboard?q=ship&status=completed&layout=grid&page_size=50&keep=1");
     expect(screen.getByText("没有匹配的项目")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
@@ -116,7 +119,7 @@ describe("DashboardPage", () => {
     const params = new URLSearchParams(screen.getByTestId("location-search").textContent ?? "");
     expect(params.has("q")).toBe(false);
     expect(params.has("status")).toBe(false);
-    expect(params.get("page_size")).toBe("50");
+    expect(params.has("page_size")).toBe(false);
     expect(params.get("layout")).toBe("grid");
     expect(params.get("keep")).toBe("1");
   });

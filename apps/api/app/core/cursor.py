@@ -7,7 +7,7 @@ import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Generic, Literal, TypeVar
 
@@ -148,6 +148,75 @@ def parse_cursor_uuid(raw: Any, *, field_name: str = "id") -> uuid.UUID:
         return uuid.UUID(raw)
     except ValueError as exc:
         raise InvalidCursorError(f"invalid uuid in cursor field {field_name}") from exc
+
+
+def parse_cursor_int(raw: Any, *, field_name: str = "id") -> int:
+    if isinstance(raw, bool):
+        raise InvalidCursorError(f"invalid int in cursor field {field_name}")
+    if isinstance(raw, int):
+        return raw
+    if not isinstance(raw, str) or not raw:
+        raise InvalidCursorError(f"cursor missing int field {field_name}")
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise InvalidCursorError(f"invalid int in cursor field {field_name}") from exc
+
+
+def parse_cursor_str(raw: Any, *, field_name: str = "name") -> str:
+    if not isinstance(raw, str) or not raw:
+        raise InvalidCursorError(f"cursor missing string field {field_name}")
+    return raw
+
+
+CREATED_ID_DESC_ORDER = (CursorSortField("created_at", "desc"),)
+
+
+def encode_created_cursor(
+    created_at: datetime | str,
+    tie_id: uuid.UUID | int | str,
+    *,
+    order: Sequence[CursorSortField] | str = CREATED_ID_DESC_ORDER,
+) -> str:
+    return encode_cursor(
+        order=order,
+        values={"created_at": created_at},
+        tie_id=tie_id,
+    )
+
+
+def decode_created_uuid_cursor(
+    cursor: str,
+    *,
+    order: Sequence[CursorSortField] | str = CREATED_ID_DESC_ORDER,
+    detail: str = "Invalid pagination cursor",
+) -> tuple[datetime, uuid.UUID]:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=order)
+        ts = parse_cursor_datetime(decoded.values.get("created_at"))
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        uid = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(status_code=422, detail=detail) from exc
+    return ts.astimezone(timezone.utc), uid
+
+
+def decode_created_int_cursor(
+    cursor: str,
+    *,
+    order: Sequence[CursorSortField] | str = CREATED_ID_DESC_ORDER,
+    detail: str = "Invalid pagination cursor",
+) -> tuple[datetime, int]:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=order)
+        ts = parse_cursor_datetime(decoded.values.get("created_at"))
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        row_id = parse_cursor_int(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(status_code=422, detail=detail) from exc
+    return ts.astimezone(timezone.utc), row_id
 
 
 def _column_after(

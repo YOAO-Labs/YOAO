@@ -828,6 +828,25 @@
       "title": "GroupAssignmentsResultData",
       "type": "object"
     },
+    "GroupCursorAfter": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": ["name", "id"],
+      "title": "GroupCursorAfter",
+      "type": "object"
+    },
     "GroupData": {
       "additionalProperties": false,
       "properties": {
@@ -1263,6 +1282,10 @@
     "QueryGroupsData": {
       "additionalProperties": false,
       "properties": {
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/GroupRecord"
@@ -1270,44 +1293,46 @@
           "title": "Items",
           "type": "array"
         },
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "page_size": {
-          "maximum": 500,
-          "minimum": 1,
-          "title": "Page Size",
-          "type": "integer"
-        },
-        "pages": {
-          "minimum": 0,
-          "title": "Pages",
-          "type": "integer"
-        },
         "total": {
-          "minimum": 0,
-          "title": "Total",
-          "type": "integer"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total"
         }
       },
-      "required": ["items", "total", "page", "page_size", "pages"],
+      "required": ["items", "has_more", "total"],
       "title": "QueryGroupsData",
       "type": "object"
     },
     "QueryGroupsPayload": {
       "additionalProperties": false,
       "properties": {
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupCursorAfter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
-        "page_size": {
+        "include_total": {
+          "default": true,
+          "title": "Include Total",
+          "type": "boolean"
+        },
+        "limit": {
           "maximum": 500,
           "minimum": 1,
-          "title": "Page Size",
+          "title": "Limit",
           "type": "integer"
         },
         "search": {
@@ -1322,7 +1347,7 @@
           "title": "Search"
         }
       },
-      "required": ["page", "page_size", "search"],
+      "required": ["limit", "search"],
       "title": "QueryGroupsPayload",
       "type": "object"
     },

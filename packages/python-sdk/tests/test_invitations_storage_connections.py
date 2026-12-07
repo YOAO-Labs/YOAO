@@ -82,18 +82,18 @@ def test_invitation_query_forwards_page_filters_and_iso_dates(client, respx_mock
             200,
             json={
                 "items": [INVITATION],
+                "next_cursor": "cur-next",
+                "has_more": True,
                 "total": 1,
-                "page": 2,
-                "page_size": 10,
-                "pages": 1,
             },
         )
     )
     created_from = datetime(2026, 10, 1, tzinfo=timezone.utc)
 
     page = Invitations(client._http).query(
-        page=2,
-        page_size=10,
+        limit=10,
+        cursor="cur-prev",
+        include_total=True,
         status="pending",
         scope="all",
         project_id=PROJECT_ID,
@@ -105,9 +105,10 @@ def test_invitation_query_forwards_page_filters_and_iso_dates(client, respx_mock
 
     assert isinstance(page, InvitationPage)
     assert str(page.items[0].id) == INVITATION_ID
-    assert page.total == 1 and page.page == 2
+    assert page.total == 1 and page.has_more is True and page.next_cursor == "cur-next"
     params = route.calls.last.request.url.params
-    assert params["page"] == "2" and params["page_size"] == "10"
+    assert params["limit"] == "10" and params["cursor"] == "cur-prev"
+    assert params["include_total"] == "true"
     assert params["status"] == "pending" and params["scope"] == "all"
     assert params["project_id"] == PROJECT_ID
     assert params["created_from"] == created_from.isoformat()

@@ -92,7 +92,7 @@ export function OverviewProjectsSection({
     isLoading,
     isError,
     refetch,
-  } = useProjectPage({ page: 1, page_size: 5 });
+  } = useProjectPage({ limit: 5, include_total: false });
 
   const projects = projectPage?.items ?? [];
   const denom = Math.max(1, totalProjects);

@@ -311,7 +311,8 @@ class ProjectQueryManager:
     async def _list(self, request, transaction, filters):
         total = None
         bounds = _date_bounds(filters)
-        if request.operation == "query_projects":
+        is_query = request.operation == "query_projects"
+        if is_query and request.pagination.include_total:
             total = (
                 await self._step(
                     request, transaction, "count_rows", bounds, filters=filters
@@ -321,6 +322,11 @@ class ProjectQueryManager:
             request, transaction, "list_rows", bounds, filters=filters
         )
         rows = decode_project_rows(facts.rows_json)
+        has_more = False
+        if is_query:
+            limit = request.pagination.limit
+            has_more = len(rows) > limit
+            rows = rows[:limit]
         batch_summaries = {row["id"]: self._batch_summary(row) for row in rows}
         ai_lookup = {}
         if rows:
@@ -346,17 +352,12 @@ class ProjectQueryManager:
         roles = await self._roles(request, transaction, rows)
         for item in items:
             item["my_project_role"] = roles.get(item["id"])
-        if total is None:
+        if not is_query:
             return items
-        pagination = request.pagination
         return {
             "items": items,
+            "has_more": has_more,
             "total": total,
-            "page": pagination.page,
-            "page_size": pagination.page_size,
-            "pages": str(
-                (int(total) + pagination.page_size - 1) // pagination.page_size
-            ),
         }
 
     async def _detail(self, request, transaction, row):

@@ -1,5 +1,5 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
@@ -14,12 +14,13 @@ import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import {
   useInvitationStats,
-  useInvitationPage,
+  useInvitationsInfinite,
   useResendInvitation,
   useRevokeInvitation,
   useSendInvitationEmail,
 } from "@/hooks/useInvitations";
 import { useProjects } from "@/hooks/useProjects";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { ROLE_LABELS } from "@/constants/roles";
 import { usePermissions } from "@/hooks/usePermissions";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
@@ -64,8 +65,7 @@ export function InvitationListPanel() {
   const [exporting, setExporting] = useState(false);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const scope = role === "super_admin" ? filters.scope : "me";
-  const page = filters.page;
-  const [pageSize, setPageSize] = useState(20);
+  const scrollElementRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (lastUrlQuery.current === filters.q) return;
@@ -84,7 +84,7 @@ export function InvitationListPanel() {
     const nextSearch = debouncedSearch.trim();
     if (nextSearch !== searchDraft.trim()) return;
     if (nextSearch === filters.q) return;
-    patch({ q: nextSearch, page: 1 }, { replace: true });
+    patch({ q: nextSearch }, { replace: true });
   }, [debouncedSearch, filters.q, patch, searchDraft]);
 
   useEffect(() => {
@@ -102,16 +102,35 @@ export function InvitationListPanel() {
     }),
     [filters.projectId, filters.q, filters.role, filters.status, scope],
   );
-  const query = useInvitationPage({ ...appliedFilters, page, page_size: pageSize });
+  const query = useInvitationsInfinite({ ...appliedFilters, limit: 50 });
   const statsQuery = useInvitationStats(appliedFilters);
   const { data: projects = [] } = useProjects();
-  const invites = query.data?.items ?? [];
+  const invites = useMemo(() => {
+    const seen = new Set<string>();
+    const out: InvitationResponse[] = [];
+    for (const page of query.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [query.data]);
+  const totalInvites = query.data?.pages[0]?.total ?? null;
   const stats = statsQuery.data;
-  useEffect(() => {
-    if (!query.data || query.isFetching) return;
-    const lastPage = Math.max(1, Math.ceil(query.data.total / pageSize));
-    if (page > lastPage) patch({ page: lastPage }, { replace: true });
-  }, [query.data, query.isFetching, pageSize, page, patch]);
+  const resetKey = useMemo(() => JSON.stringify(appliedFilters), [appliedFilters]);
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: invites.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(query.hasNextPage),
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey,
+    scrollElementRef,
+    enabled: !query.isLoading,
+  });
   const revoke = useRevokeInvitation();
   const resend = useResendInvitation();
   const sendEmail = useSendInvitationEmail();
@@ -180,7 +199,7 @@ export function InvitationListPanel() {
           aria-label="邀请状态"
           value={filters.status}
           onValueChange={(status) => {
-            if (status !== null) patch({ status, page: 1 }, { replace: false });
+            if (status !== null) patch({ status }, { replace: false });
           }}
           className="flex-wrap"
         >
@@ -223,7 +242,7 @@ export function InvitationListPanel() {
                   size="sm"
                   variant="ghost"
                   onClick={() =>
-                    patch({ scope: "me", projectId: "", role: "", page: 1 }, { replace: false })
+                    patch({ scope: "me", projectId: "", role: "" }, { replace: false })
                   }
                 >
                   恢复默认范围
@@ -247,7 +266,7 @@ export function InvitationListPanel() {
                   emptyValue="me"
                   clearable={scope !== "me"}
                   onValueChange={(next) =>
-                    patch({ scope: (next ?? "me") as "me" | "all", page: 1 }, { replace: false })
+                    patch({ scope: (next ?? "me") as "me" | "all" }, { replace: false })
                   }
                   className="w-full"
                 />
@@ -261,9 +280,7 @@ export function InvitationListPanel() {
                 }))}
                 value={filters.projectId || null}
                 emptyValue=""
-                onValueChange={(next) =>
-                  patch({ projectId: next ?? "", page: 1 }, { replace: false })
-                }
+                onValueChange={(next) => patch({ projectId: next ?? "" }, { replace: false })}
                 className="w-full"
               />
               <FilterCombobox
@@ -272,7 +289,7 @@ export function InvitationListPanel() {
                 options={Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }))}
                 value={filters.role || null}
                 emptyValue=""
-                onValueChange={(next) => patch({ role: next ?? "", page: 1 }, { replace: false })}
+                onValueChange={(next) => patch({ role: next ?? "" }, { replace: false })}
                 className="w-full"
               />
             </div>
@@ -293,7 +310,7 @@ export function InvitationListPanel() {
               label="范围"
               value="全部邀请"
               onClick={() => setFiltersOpen(true)}
-              onRemove={() => patch({ scope: "me", page: 1 }, { replace: false })}
+              onRemove={() => patch({ scope: "me" }, { replace: false })}
             />
           )}
           {filters.projectId && (
@@ -303,7 +320,7 @@ export function InvitationListPanel() {
                 projects.find((project) => project.id === filters.projectId)?.name ?? "指定项目"
               }
               onClick={() => setFiltersOpen(true)}
-              onRemove={() => patch({ projectId: "", page: 1 }, { replace: false })}
+              onRemove={() => patch({ projectId: "" }, { replace: false })}
             />
           )}
           {filters.role && (
@@ -311,7 +328,7 @@ export function InvitationListPanel() {
               label="角色"
               value={ROLE_LABELS[filters.role as UserRole] ?? filters.role}
               onClick={() => setFiltersOpen(true)}
-              onRemove={() => patch({ role: "", page: 1 }, { replace: false })}
+              onRemove={() => patch({ role: "" }, { replace: false })}
             />
           )}
         </div>
@@ -330,7 +347,7 @@ export function InvitationListPanel() {
           <span>已撤销 {stats.revoked}</span>
         </div>
       )}
-      {(query.isError || statsQuery.isError) && (
+      {((query.isError && !query.isFetchNextPageError) || statsQuery.isError) && (
         <div
           role="alert"
           className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-status-danger"
@@ -358,128 +375,129 @@ export function InvitationListPanel() {
           />
         </label>
       )}
-      <ScrollArea className={`${styles.tableScroller} ${listStyles.viewport}`}>
-        <table className={`${styles.table} ${listStyles.table}`}>
-          <thead>
+      <VirtualTableViewport
+        items={query.isLoading ? [] : invites}
+        getItemKey={(invitation) => invitation.id}
+        columnCount={8}
+        estimateSize={48}
+        scrollElementRef={scrollElementRef}
+        sentinelRef={query.isLoading ? undefined : sentinelRef}
+        onVisibleRangeChange={handleVisibleRange}
+        className={`${styles.tableScroller} ${listStyles.viewport}`}
+        tableClassName={`${styles.table} ${listStyles.table}`}
+        header={
+          <tr>
+            {["邮箱", "角色", "数据组", "项目", "状态", "邀请人", "过期时间", "操作"].map(
+              (title) => (
+                <th key={title} className={styles.th}>
+                  {title}
+                </th>
+              ),
+            )}
+          </tr>
+        }
+        empty={
+          query.isLoading ? (
             <tr>
-              {["邮箱", "角色", "数据组", "项目", "状态", "邀请人", "过期时间", "操作"].map(
-                (title) => (
-                  <th key={title} className={styles.th}>
-                    {title}
-                  </th>
-                ),
-              )}
+              <td colSpan={8} className={styles.cell}>
+                加载邀请中…
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {query.isLoading && (
-              <tr>
-                <td colSpan={8} className={styles.cell}>
-                  加载邀请中…
-                </td>
-              </tr>
-            )}
-            {!query.isLoading && !query.isError && invites.length === 0 && (
-              <tr>
-                <td colSpan={8} className={styles.cell}>
-                  没有符合筛选条件的邀请。
-                </td>
-              </tr>
-            )}
-            {invites.map((invitation) => (
-              <tr key={invitation.id}>
-                <td className={styles.cell}>
-                  <span className={`mono ${styles.email}`} title={invitation.email}>
-                    {invitation.email}
-                  </span>
-                </td>
-                <td className={styles.cell}>
-                  {ROLE_LABELS[invitation.role as UserRole] ?? invitation.role}
-                </td>
-                <td className={styles.cell}>
-                  <span className={styles.truncateText} title={invitation.group_name ?? undefined}>
-                    {invitation.group_name ?? "—"}
-                  </span>
-                </td>
-                <td className={styles.cell}>
-                  <span
-                    className={styles.truncateText}
-                    title={invitation.project_name ?? undefined}
+          ) : !query.isError ? (
+            <tr>
+              <td colSpan={8} className={styles.cell}>
+                没有符合筛选条件的邀请。
+              </td>
+            </tr>
+          ) : undefined
+        }
+        renderRow={(invitation) => (
+          <tr key={invitation.id}>
+            <td className={styles.cell}>
+              <span className={`mono ${styles.email}`} title={invitation.email}>
+                {invitation.email}
+              </span>
+            </td>
+            <td className={styles.cell}>
+              {ROLE_LABELS[invitation.role as UserRole] ?? invitation.role}
+            </td>
+            <td className={styles.cell}>
+              <span className={styles.truncateText} title={invitation.group_name ?? undefined}>
+                {invitation.group_name ?? "—"}
+              </span>
+            </td>
+            <td className={styles.cell}>
+              <span className={styles.truncateText} title={invitation.project_name ?? undefined}>
+                {invitation.project_name ?? "未指定"}
+              </span>
+            </td>
+            <td className={styles.cell}>
+              <Badge variant={STATUS_COLORS[invitation.status]}>
+                {STATUS_LABEL[invitation.status]}
+              </Badge>
+            </td>
+            <td className={styles.cell}>
+              <span className={styles.truncateText} title={invitation.invited_by_name ?? undefined}>
+                {invitation.invited_by_name ?? "—"}
+              </span>
+            </td>
+            <td className={`${styles.cell} ${styles.dateCell}`}>
+              {new Date(invitation.expires_at).toLocaleString("zh-CN")}
+            </td>
+            <td className={`${styles.cell} ${styles.actionsCell}`}>
+              {invitation.status !== "accepted" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void actOnInvite(invitation, "resend")}
+                    title="生成新链接（旧链接将失效）"
                   >
-                    {invitation.project_name ?? "未指定"}
-                  </span>
-                </td>
-                <td className={styles.cell}>
-                  <Badge variant={STATUS_COLORS[invitation.status]}>
-                    {STATUS_LABEL[invitation.status]}
-                  </Badge>
-                </td>
-                <td className={styles.cell}>
-                  <span
-                    className={styles.truncateText}
-                    title={invitation.invited_by_name ?? undefined}
-                  >
-                    {invitation.invited_by_name ?? "—"}
-                  </span>
-                </td>
-                <td className={`${styles.cell} ${styles.dateCell}`}>
-                  {new Date(invitation.expires_at).toLocaleString("zh-CN")}
-                </td>
-                <td className={`${styles.cell} ${styles.actionsCell}`}>
-                  {invitation.status !== "accepted" && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => void actOnInvite(invitation, "resend")}
-                        title="生成新链接（旧链接将失效）"
-                      >
-                        <Icon name="refresh" size={11} />
-                        新链接
-                      </Button>
-                      {invitation.status === "pending" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => void actOnInvite(invitation, "email")}
-                          title="发送邀请邮件（保留当前链接）"
-                        >
-                          <Icon name="mail" size={11} />
-                          邮件
-                        </Button>
-                      )}
-                      {invitation.status !== "revoked" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => void actOnInvite(invitation, "revoke")}
-                          title="撤销邀请"
-                        >
-                          <Icon name="x" size={11} />
-                        </Button>
-                      )}
-                    </>
+                    <Icon name="refresh" size={11} />
+                    新链接
+                  </Button>
+                  {invitation.status === "pending" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void actOnInvite(invitation, "email")}
+                      title="发送邀请邮件（保留当前链接）"
+                    >
+                      <Icon name="mail" size={11} />
+                      邮件
+                    </Button>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </ScrollArea>
-      <ListPagination
-        label="邀请"
-        page={page - 1}
-        pageSize={pageSize}
-        total={query.data?.total ?? 0}
-        loading={query.isLoading}
-        onPageChange={(next) => patch({ page: next + 1 }, { replace: false })}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          patch({ page: 1 }, { replace: false });
-        }}
+                  {invitation.status !== "revoked" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void actOnInvite(invitation, "revoke")}
+                      title="撤销邀请"
+                    >
+                      <Icon name="x" size={11} />
+                    </Button>
+                  )}
+                </>
+              )}
+            </td>
+          </tr>
+        )}
+        footer={
+          !query.isLoading && invites.length > 0 ? (
+            <VirtualListFooter
+              loadedCount={invites.length}
+              total={totalInvites}
+              hasNextPage={Boolean(query.hasNextPage)}
+              isFetchingNextPage={query.isFetchingNextPage}
+              isFetchNextPageError={query.isFetchNextPageError}
+              onRetryNextPage={() => void query.fetchNextPage()}
+              onLoadMore={() => void query.fetchNextPage()}
+            />
+          ) : undefined
+        }
       />
     </div>
   );

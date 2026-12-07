@@ -14,8 +14,8 @@ beforeEach(() => get.mockClear());
 
 describe("auditApi", () => {
   it("preserves an empty detail value when a detail key is present", () => {
-    auditApi.list({ detail_key: "role", detail_value: "", page: 1 });
+    auditApi.list({ detail_key: "role", detail_value: "", limit: 20 });
 
-    expect(get).toHaveBeenCalledWith("/audit-logs?detail_key=role&detail_value=&page=1");
+    expect(get).toHaveBeenCalledWith("/audit-logs?detail_key=role&detail_value=&limit=20");
   });
 });

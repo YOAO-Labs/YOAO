@@ -55,7 +55,7 @@ export function useDashboardQuerySync(
     }
     const nextQuery = debouncedQuery.trim();
     if (nextQuery !== query.trim() || nextQuery === currentUrl.query) return;
-    patchUrl({ query: nextQuery, page: 1 });
+    patchUrl({ query: nextQuery });
   }, [currentUrl.query, debouncedQuery, query, patchUrl]);
   const setQuery = useCallback((next: string) => {
     syncingQuery.current = false;
@@ -63,7 +63,7 @@ export function useDashboardQuerySync(
   }, []);
   const clearFilters = () => {
     setQuery("");
-    patchUrl({ ...EMPTY_FILTERS, query: "", page: 1 }, { replace: false });
+    patchUrl({ ...EMPTY_FILTERS, query: "" }, { replace: false });
   };
   return { currentUrl, query, setQuery, clearFilters, patchUrl, writeSearchParams };
 }

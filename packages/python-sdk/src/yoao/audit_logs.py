@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.audit_models import (
     AuditArchiveOut,
     AuditArchiveQuery,
@@ -44,14 +44,32 @@ class AuditLogs:
         return [AuditArchiveOut.model_validate(item) for item in response.json()]
 
     def archive(
-        self, year: int, month: int, *, limit: int = 100, offset: int = 0
+        self,
+        year: int,
+        month: int,
+        *,
+        limit: int = 100,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> AuditArchiveRowsOut:
-        query = AuditArchiveQuery(year=year, month=month, limit=limit, offset=offset)
+        query = AuditArchiveQuery(
+            year=year,
+            month=month,
+            limit=limit,
+            cursor=cursor,
+            include_total=include_total,
+        )
         year, month = query.year, query.month
         response = self._http.request(
             "GET",
             f"/audit-logs/archives/{year}/{month}",
-            params={"limit": query.limit, "offset": query.offset},
+            params=_drop_none(
+                {
+                    "limit": query.limit,
+                    "cursor": query.cursor,
+                    "include_total": query.include_total,
+                }
+            ),
         )
         return AuditArchiveRowsOut.model_validate(response.json())
 

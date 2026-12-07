@@ -233,10 +233,8 @@ async def test_group_http_routes_use_principal_values_without_user_hydration():
                 "list_groups": {"items": []},
                 "query_groups": {
                     "items": [],
+                    "has_more": False,
                     "total": 0,
-                    "page": 1,
-                    "page_size": 50,
-                    "pages": 0,
                 },
                 "create_group": {"group": {**group, "id": str(command.operation_id)}},
                 "update_group": {"group": group},

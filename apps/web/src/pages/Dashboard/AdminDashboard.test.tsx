@@ -58,7 +58,7 @@ describe("AdminDashboard", () => {
     mockUseFailedPredictions.mockReset();
     mockUsePredictionCostStats.mockReturnValue({ data: undefined, isLoading: false });
     mockUseProjectPage.mockReturnValue({
-      data: { items: [], total: 0, page: 1, page_size: 5, pages: 1 },
+      data: { items: [], total: 0, next_cursor: null, has_more: false },
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
@@ -301,16 +301,15 @@ describe("AdminDashboard", () => {
           },
         ],
         total: 1,
-        page: 1,
-        page_size: 5,
-        pages: 1,
+        next_cursor: null,
+        has_more: false,
       },
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
     });
     renderUI();
-    expect(mockUseProjectPage).toHaveBeenCalledWith({ page: 1, page_size: 5 });
+    expect(mockUseProjectPage).toHaveBeenCalledWith({ limit: 5, include_total: false });
     expect(screen.getByText("Demo")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("5 名成员")).toBeInTheDocument();
@@ -348,8 +347,7 @@ describe("AdminDashboard", () => {
     });
     renderUI();
     expect(mockUseAuditLogs).toHaveBeenCalledWith({
-      page: 1,
-      page_size: 20,
+      limit: 20,
       business_only: true,
     });
     expect(screen.getByRole("heading", { level: 2, name: "近期业务活动" })).toBeInTheDocument();

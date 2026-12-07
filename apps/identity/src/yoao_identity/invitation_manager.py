@@ -725,23 +725,12 @@ class InvitationManager:
                 raise IdentityUnavailable()
             data = InvitationListData(items=result.invitations).model_dump(mode="json")
         elif operation == "query_invitations":
-            if any(
-                value is None
-                for value in (
-                    result.invitations,
-                    result.total,
-                    result.page,
-                    result.page_size,
-                    result.pages,
-                )
-            ):
+            if result.invitations is None or result.has_more is None:
                 raise IdentityUnavailable()
             data = InvitationPageData(
                 items=result.invitations,
+                has_more=result.has_more,
                 total=result.total,
-                page=result.page,
-                page_size=result.page_size,
-                pages=result.pages,
             ).model_dump(mode="json")
         elif operation == "invitation_stats":
             if result.stats is None:
@@ -941,9 +930,7 @@ class InvitationManager:
                         "invitations": None,
                         "items": [],
                         "total": None,
-                        "page": None,
-                        "page_size": None,
-                        "pages": None,
+                        "has_more": None,
                         "stats": None,
                         "user": None,
                         "claims": None,

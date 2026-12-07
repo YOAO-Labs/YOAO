@@ -44,10 +44,8 @@ def project_query_step_arguments(request, action, parameters=None, filters=None)
             )
         ]
         if action == "list_rows" and request.pagination is not None:
-            values[8] = (
-                int(request.pagination.page) - 1
-            ) * request.pagination.page_size
-            values[9] = request.pagination.page_size
+            values[8] = None
+            values[9] = request.pagination.limit + 1
     elif action == "search_rows":
         if filters is None:
             raise ProjectQueryUnavailable()

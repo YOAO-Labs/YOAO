@@ -22,49 +22,47 @@
     "AuditQueryData": {
       "additionalProperties": false,
       "properties": {
-        "operation": {
-          "enum": ["list", "export"],
-          "title": "Operation",
-          "type": "string"
-        },
-        "total": {
-          "maxLength": 19,
-          "pattern": "^(?:0|[1-9][0-9]{0,18})$",
-          "title": "Total",
-          "type": "string"
-        },
         "events": {
           "items": {
             "$ref": "#/$defs/AuditQueryEvent"
           },
           "title": "Events",
           "type": "array"
-        }
-      },
-      "required": ["operation", "total", "events"],
-      "title": "AuditQueryData",
-      "type": "object"
-    },
-    "AuditQueryEvent": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "maxLength": 20,
-          "pattern": "^(?:0|-?[1-9][0-9]*)$",
-          "title": "Id",
+        },
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
+        "operation": {
+          "enum": ["list", "export"],
+          "title": "Operation",
           "type": "string"
         },
-        "actor_id": {
+        "total": {
           "anyOf": [
             {
+              "maxLength": 19,
+              "pattern": "^(?:0|[1-9][0-9]{0,18})$",
               "type": "string"
             },
             {
               "type": "null"
             }
           ],
-          "format": "uuid",
-          "title": "Actor Id"
+          "title": "Total"
+        }
+      },
+      "required": ["operation", "total", "has_more", "events"],
+      "title": "AuditQueryData",
+      "type": "object"
+    },
+    "AuditQueryEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "maxLength": 64,
+          "title": "Action",
+          "type": "string"
         },
         "actor_email": {
           "anyOf": [
@@ -78,6 +76,18 @@
           ],
           "title": "Actor Email"
         },
+        "actor_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "format": "uuid",
+          "title": "Actor Id"
+        },
         "actor_role": {
           "anyOf": [
             {
@@ -90,24 +100,21 @@
           ],
           "title": "Actor Role"
         },
-        "action": {
-          "maxLength": 64,
-          "title": "Action",
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
           "type": "string"
         },
-        "target_type": {
-          "anyOf": [
-            {
-              "maxLength": 32,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Target Type"
+        "detail_json": {
+          "$ref": "#/$defs/JSONValue"
         },
-        "target_id": {
+        "id": {
+          "maxLength": 20,
+          "pattern": "^(?:0|-?[1-9][0-9]*)$",
+          "title": "Id",
+          "type": "string"
+        },
+        "ip": {
           "anyOf": [
             {
               "maxLength": 64,
@@ -117,7 +124,7 @@
               "type": "null"
             }
           ],
-          "title": "Target Id"
+          "title": "Ip"
         },
         "method": {
           "anyOf": [
@@ -143,6 +150,18 @@
           ],
           "title": "Path"
         },
+        "request_id": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Request Id"
+        },
         "status_code": {
           "anyOf": [
             {
@@ -156,7 +175,7 @@
           ],
           "title": "Status Code"
         },
-        "ip": {
+        "target_id": {
           "anyOf": [
             {
               "maxLength": 64,
@@ -166,27 +185,19 @@
               "type": "null"
             }
           ],
-          "title": "Ip"
+          "title": "Target Id"
         },
-        "detail_json": {
-          "$ref": "#/$defs/JSONValue"
-        },
-        "request_id": {
+        "target_type": {
           "anyOf": [
             {
-              "maxLength": 36,
+              "maxLength": 32,
               "type": "string"
             },
             {
               "type": "null"
             }
           ],
-          "title": "Request Id"
-        },
-        "created_at": {
-          "format": "date-time",
-          "title": "Created At",
-          "type": "string"
+          "title": "Target Type"
         }
       },
       "required": [
@@ -222,28 +233,6 @@
           ],
           "title": "Action"
         },
-        "target_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Target Type"
-        },
-        "target_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Target Id"
-        },
         "actor_id": {
           "anyOf": [
             {
@@ -254,30 +243,6 @@
             }
           ],
           "title": "Actor Id"
-        },
-        "from": {
-          "anyOf": [
-            {
-              "format": "date-time",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "From"
-        },
-        "to": {
-          "anyOf": [
-            {
-              "format": "date-time",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "To"
         },
         "business_only": {
           "title": "Business Only",
@@ -304,6 +269,52 @@
             }
           ],
           "title": "Detail Value"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "From"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Id"
+        },
+        "target_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Type"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "To"
         }
       },
       "required": [
@@ -323,18 +334,18 @@
     "AuditQueryReply": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-audit-query/v1",
-          "title": "Schema",
-          "type": "string"
+        "data": {
+          "$ref": "#/$defs/AuditQueryData"
         },
         "ok": {
           "const": true,
           "title": "Ok",
           "type": "boolean"
         },
-        "data": {
-          "$ref": "#/$defs/AuditQueryData"
+        "schema": {
+          "const": "aap-audit-query/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "data"],
@@ -344,30 +355,6 @@
     "AuditQueryRequest": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-audit-query/v1",
-          "title": "Schema",
-          "type": "string"
-        },
-        "operation": {
-          "enum": ["list", "export"],
-          "title": "Operation",
-          "type": "string"
-        },
-        "filters": {
-          "$ref": "#/$defs/AuditQueryFilters"
-        },
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "page_size": {
-          "maximum": 50000,
-          "minimum": 1,
-          "title": "Page Size",
-          "type": "integer"
-        },
         "after": {
           "anyOf": [
             {
@@ -377,9 +364,32 @@
               "type": "null"
             }
           ]
+        },
+        "filters": {
+          "$ref": "#/$defs/AuditQueryFilters"
+        },
+        "include_total": {
+          "title": "Include Total",
+          "type": "boolean"
+        },
+        "limit": {
+          "maximum": 50000,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "operation": {
+          "enum": ["list", "export"],
+          "title": "Operation",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-audit-query/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
-      "required": ["schema", "operation", "filters", "page", "page_size", "after"],
+      "required": ["schema", "operation", "filters", "limit", "after", "include_total"],
       "title": "AuditQueryRequest",
       "type": "object"
     },
@@ -415,6 +425,8 @@
       ]
     }
   },
+  "$id": "aap-audit-query/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {
       "$ref": "#/$defs/AuditQueryRequest"
@@ -423,7 +435,5 @@
       "$ref": "#/$defs/AuditQueryReply"
     }
   ],
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "aap-audit-query/v1",
   "title": "AAP audit query protocol"
 }

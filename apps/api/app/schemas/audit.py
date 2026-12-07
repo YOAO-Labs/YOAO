@@ -33,10 +33,9 @@ class AuditLogOut(BaseModel):
 
 class AuditLogList(BaseModel):
     items: list[AuditLogOut]
-    total: int
-    page: int
-    page_size: int
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class AuditSummaryTotals(BaseModel):
@@ -77,8 +76,27 @@ class AuditArchiveOut(BaseModel):
 
 class AuditArchiveRowsOut(BaseModel):
     items: list[dict]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     year: int
     month: int
+
+
+class BatchAuditLogOut(BaseModel):
+    id: int
+    created_at: datetime | None
+    actor_id: UUID | None
+    actor_email: str | None
+    actor_role: str | None
+    action: str
+    target_type: str | None
+    target_id: str | None
+    detail: AuditDetail | None
+
+
+class BatchAuditLogPage(BaseModel):
+    items: list[BatchAuditLogOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

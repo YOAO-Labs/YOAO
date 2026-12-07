@@ -1,10 +1,8 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, matchPath, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
   ChevronsUpDown,
   ClipboardCheck,
   Database,
@@ -21,10 +19,12 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/shadcn/ui/popover";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
-import { useProject, useProjectPage } from "@/hooks/useProjects";
+import { useProject, useProjectsInfinite } from "@/hooks/useProjects";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { cn } from "@/lib/utils";
 import {
   getProjectSettingsNavigation,
@@ -81,15 +81,40 @@ function ContextLink({
 
 function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: string }) {
   const searchInput = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
   const [target, setTarget] = useState<string>();
   const query = useDebouncedValue(search.trim());
-  const projects = useProjectPage({ page, page_size: 10, search: query || undefined });
+  const projects = useProjectsInfinite({ limit: 20, search: query || undefined });
   const access = useProjectAccess(target);
   const checking = Boolean(target) && access.isPending;
-  const ready = query === search.trim() && !projects.isPending && !projects.isError;
-  const items = ready ? projects.data?.items.filter(({ id }) => id !== projectId) : undefined;
+  const hasLoaded = Boolean(projects.data?.pages.length);
+  const initialError = projects.isError && !hasLoaded && !projects.isFetchNextPageError;
+  const ready = query === search.trim() && !projects.isPending && !initialError;
+  const items = useMemo(() => {
+    if (!ready) return undefined;
+    const seen = new Set<string>();
+    const out: ProjectResponse[] = [];
+    for (const page of projects.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (item.id === projectId || seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [projectId, projects.data, ready]);
+  const { sentinelRef } = useVirtualInfiniteList({
+    itemCount: items?.length ?? 0,
+    estimateSize: 44,
+    hasNextPage: Boolean(projects.hasNextPage),
+    isFetchingNextPage: projects.isFetchingNextPage,
+    isFetchNextPageError: projects.isFetchNextPageError,
+    fetchNextPage: () => projects.fetchNextPage(),
+    resetKey: query,
+    scrollElementRef: scrollRef,
+    enabled: ready,
+  });
 
   if (target && access.access) {
     const canManage = access.hasCapability("project.manage");
@@ -111,19 +136,13 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
     ? "正在校验项目权限…"
     : target
       ? "无法进入所选项目，请选择其他项目。"
-      : projects.isError
+      : initialError
         ? "无法加载项目，请重试。"
         : !ready
           ? "正在加载项目…"
-          : !items?.length
-            ? "此页没有其他项目"
+          : !items?.length && !projects.hasNextPage
+            ? "没有其他项目"
             : "";
-  const pages = projects.data?.pages ?? 0;
-  const changePage = (nextPage: number) => {
-    setTarget(undefined);
-    setPage(nextPage);
-    searchInput.current?.focus();
-  };
 
   return (
     <>
@@ -133,7 +152,6 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
         value={search}
         onChange={(event) => {
           setSearch(event.target.value);
-          setPage(1);
           setTarget(undefined);
         }}
         placeholder="搜索项目…"
@@ -142,54 +160,48 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
       <div role="status" className={cn("text-xs text-muted-foreground", message && "py-2")}>
         {message}
       </div>
-      {projects.isError && (
+      {initialError && (
         <Button type="button" size="sm" variant="outline" onClick={() => void projects.refetch()}>
           重试
         </Button>
       )}
-      {items && items.length > 0 && (
-        <ul className="space-y-0.5">
-          {items.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                className={cn(rowClass, "w-full flex-col items-start gap-0 text-start")}
-                onClick={() => setTarget(item.id)}
-              >
-                <span className="max-w-full wrap-anywhere text-foreground">{item.name}</span>
-                <span className="max-w-full wrap-anywhere font-mono text-xs">
-                  {item.display_id}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {pages > 1 && (
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-1">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="上一页项目"
-            disabled={!ready || page <= 1}
-            onClick={() => changePage(page - 1)}
-          >
-            <ChevronLeft aria-hidden="true" />
-          </Button>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {page} / {pages}
-          </span>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="下一页项目"
-            disabled={!ready || page >= pages}
-            onClick={() => changePage(page + 1)}
-          >
-            <ChevronRight aria-hidden="true" />
-          </Button>
+      {ready && ((items && items.length > 0) || projects.hasNextPage) && (
+        <div ref={scrollRef} className="max-h-72 overflow-y-auto overscroll-contain">
+          {items && items.length > 0 && (
+            <ul className="space-y-0.5">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className={cn(rowClass, "w-full flex-col items-start gap-0 text-start")}
+                    onClick={() => setTarget(item.id)}
+                  >
+                    <span className="max-w-full wrap-anywhere text-foreground">{item.name}</span>
+                    <span className="max-w-full wrap-anywhere font-mono text-xs">
+                      {item.display_id}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+          {(projects.hasNextPage ||
+            projects.isFetchingNextPage ||
+            projects.isFetchNextPageError) && (
+            <VirtualListFooter
+              loadedCount={items?.length ?? 0}
+              hasNextPage={Boolean(projects.hasNextPage)}
+              isFetchingNextPage={projects.isFetchingNextPage}
+              isFetchNextPageError={projects.isFetchNextPageError}
+              onRetryNextPage={() => void projects.fetchNextPage()}
+              onLoadMore={() => void projects.fetchNextPage()}
+              loadMoreLabel="加载更多项目"
+              showCount={false}
+              showEndLabel={false}
+              className="px-1 py-1.5"
+            />
+          )}
         </div>
       )}
     </>

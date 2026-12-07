@@ -63,10 +63,9 @@ def test_project_query_and_operations_use_literal_routes_and_typed_payloads(
             200,
             json={
                 "items": [_project(project_id)],
+                "next_cursor": "cur-p2",
+                "has_more": True,
                 "total": 21,
-                "page": 2,
-                "page_size": 10,
-                "pages": 3,
             },
         )
     )
@@ -163,8 +162,8 @@ def test_project_query_and_operations_use_literal_routes_and_typed_payloads(
 
     projects = Projects(client._http)
     page = projects.query(
-        page=2,
-        page_size=10,
+        limit=10,
+        cursor="cur-p1",
         status="active",
         search="object",
         type_key=["object_detection", "segmentation"],
@@ -175,6 +174,7 @@ def test_project_query_and_operations_use_literal_routes_and_typed_payloads(
         created_to="2026-10-17",
     )
     assert page.items[0].display_id == "P-12"
+    assert page.has_more is True and page.next_cursor == "cur-p2"
     assert route_query.calls.last.request.url.params.get_list("type_key") == [
         "object_detection",
         "segmentation",
@@ -183,7 +183,8 @@ def test_project_query_and_operations_use_literal_routes_and_typed_payloads(
         "image",
         "lidar",
     ]
-    assert route_query.calls.last.request.url.params["page_size"] == "10"
+    assert route_query.calls.last.request.url.params["limit"] == "10"
+    assert route_query.calls.last.request.url.params["cursor"] == "cur-p1"
 
     readiness = projects.readiness(project_id)
     assert readiness.task_creation_failed_jobs == 1

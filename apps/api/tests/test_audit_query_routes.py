@@ -10,7 +10,8 @@ from starlette.requests import Request
 
 from yoao_audit.query_contract import decode_query_reply
 from yoao_audit.query_postgres import AuditQueryPostgresData
-from app.api.v1.audit_logs import _encode_cursor, export_audit_logs, list_audit_logs
+from app.api.v1.audit_logs import export_audit_logs, list_audit_logs
+from app.core.cursor import encode_created_cursor
 from app.db.enums import UserRole
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -35,12 +36,17 @@ def _actor():
     )
 
 
-def _reply(events, *, operation="list", total="1"):
+def _reply(events, *, operation="list", total="1", has_more=False):
     return decode_query_reply(
         {
             "schema": "aap-audit-query/v1",
             "ok": True,
-            "data": {"operation": operation, "total": total, "events": events},
+            "data": {
+                "operation": operation,
+                "total": total,
+                "has_more": has_more,
+                "events": events,
+            },
         }
     )
 
@@ -91,14 +97,16 @@ async def test_super_admin_list_uses_owner_filters_cursor_and_stable_page(monkey
 
     async def query(self, request):
         captured.append(request)
-        return _reply([_event("9007199254740993")], total="41")
+        return _reply([_event("9007199254740993")], total="41", has_more=True)
 
     monkeypatch.setattr(AuditQueryPostgresData, "query", query)
-    cursor = _encode_cursor(datetime(2026, 10, 23, 12, 34, 56, tzinfo=timezone.utc), 18)
+    cursor = encode_created_cursor(
+        datetime(2026, 10, 23, 12, 34, 56, tzinfo=timezone.utc), 18
+    )
     result = await list_audit_logs(
-        page=4,
-        page_size=1,
+        limit=1,
         cursor=cursor,
+        include_total=True,
         action="project.create",
         target_type="project",
         target_id="project-1",
@@ -114,12 +122,14 @@ async def test_super_admin_list_uses_owner_filters_cursor_and_stable_page(monkey
 
     request = captured[0]
     assert request.operation == "list"
-    assert request.page == 4 and request.page_size == 1
+    assert request.limit == 1
+    assert request.include_total is True
     assert request.after.id == "18"
     assert request.filters.action == "project.create"
     assert request.filters.actor_id == str(filter_actor_id)
     assert request.filters.business_only is True
     assert result.total == 41
+    assert result.has_more is True
     assert result.items[0].id == 9007199254740993
     assert result.items[0].actor_email == "actor@example.test"
     assert result.next_cursor is not None
@@ -132,9 +142,9 @@ async def test_public_list_preserves_zero_and_minimum_signed_bigint_ids(monkeypa
 
     monkeypatch.setattr(AuditQueryPostgresData, "query", query)
     result = await list_audit_logs(
-        page=1,
-        page_size=2,
+        limit=2,
         cursor=None,
+        include_total=None,
         action=None,
         target_type=None,
         target_id=None,
@@ -160,9 +170,9 @@ async def test_api_normalizes_naive_query_bounds_to_legacy_local_timezone(monkey
     monkeypatch.setattr(AuditQueryPostgresData, "query", query)
     naive = datetime(2026, 10, 20, 12)
     await list_audit_logs(
-        page=1,
-        page_size=20,
+        limit=20,
         cursor=None,
+        include_total=None,
         action=None,
         target_type=None,
         target_id=None,
@@ -179,36 +189,27 @@ async def test_api_normalizes_naive_query_bounds_to_legacy_local_timezone(monkey
     assert captured[0].filters.to == naive.astimezone()
 
 
-async def test_api_normalizes_naive_cursor_timestamp_to_legacy_local_timezone(
-    monkeypatch,
-):
-    captured = []
-
-    async def query(self, request):
-        captured.append(request)
-        return _reply([], total="0")
-
-    monkeypatch.setattr(AuditQueryPostgresData, "query", query)
+async def test_api_rejects_naive_cursor_timestamp_with_422(monkeypatch):
     naive = datetime(2026, 10, 20, 12)
-    cursor = _encode_cursor(naive, 17)
-    await list_audit_logs(
-        page=99,
-        page_size=20,
-        cursor=cursor,
-        action=None,
-        target_type=None,
-        target_id=None,
-        actor_id=None,
-        from_=None,
-        to=None,
-        business_only=False,
-        detail_key=None,
-        detail_value=None,
-        db=_Session(),
-        actor=_actor(),
-    )
-    assert captured[0].after.created_at == naive.astimezone().isoformat()
-    assert captured[0].after.id == "17"
+    cursor = encode_created_cursor(naive, 17)
+    with pytest.raises(HTTPException) as caught:
+        await list_audit_logs(
+            limit=20,
+            cursor=cursor,
+            include_total=None,
+            action=None,
+            target_type=None,
+            target_id=None,
+            actor_id=None,
+            from_=None,
+            to=None,
+            business_only=False,
+            detail_key=None,
+            detail_value=None,
+            db=_Session(),
+            actor=_actor(),
+        )
+    assert caught.value.status_code == 422
 
 
 async def test_export_commits_audit_before_returning_stream_and_keeps_metadata(

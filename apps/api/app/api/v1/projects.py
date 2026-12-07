@@ -24,6 +24,11 @@ from yoao_assets_catalog.associations_contract import (
     ListProjectDatasetsRequest,
     ProjectDatasetSummary,
 )
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+)
 from app.deps import (
     get_db,
     get_current_user,
@@ -311,8 +316,9 @@ async def list_projects(
 
 @router.get("/query", response_model=ProjectPage)
 async def query_projects(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     status: str | None = None,
     search: str | None = None,
     type_key: list[str] | None = Query(None),
@@ -324,7 +330,11 @@ async def query_projects(
     db: AsyncSession = Depends(get_db),
     user: IdentityActorFacts = Depends(get_current_user),
 ):
-    return await execute_project_query(
+    after = None
+    if cursor is not None:
+        cur_ts, cur_id = decode_created_uuid_cursor(cursor)
+        after = {"created_at": cur_ts.isoformat(), "id": str(cur_id)}
+    result = await execute_project_query(
         db,
         operation="query_projects",
         actor=user,
@@ -338,8 +348,25 @@ async def query_projects(
             "created_from": created_from,
             "created_to": created_to,
         },
-        pagination={"page": str(page), "page_size": page_size},
+        pagination={
+            "limit": limit,
+            "after": after,
+            "include_total": should_include_total(cursor, include_total),
+        },
     )
+    items = result["items"]
+    has_more = bool(result["has_more"])
+    next_cursor = (
+        encode_created_cursor(items[-1]["created_at"], items[-1]["id"])
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": result["total"],
+    }
 
 
 @router.get("/stats", response_model=ProjectStats)

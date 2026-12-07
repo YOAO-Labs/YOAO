@@ -8,7 +8,7 @@ const mockUseProjectPage = vi.fn();
 const mockUseProjectStats = vi.fn();
 
 vi.mock("@/hooks/useProjects", () => ({
-  useProjectPage: (...args: unknown[]) => mockUseProjectPage(...args),
+  useProjectsInfinite: (...args: unknown[]) => mockUseProjectPage(...args),
   useProjectStats: () => mockUseProjectStats(),
 }));
 
@@ -33,8 +33,11 @@ vi.mock("./ExportModal", () => ({
   ExportModal: () => null,
 }));
 
-function pageResult(items: unknown[] = [], total = items.length, page = 1, pageSize = 20) {
-  return { items, total, page, page_size: pageSize, pages: Math.ceil(total / pageSize) };
+function pageResult(items: unknown[] = [], total = items.length) {
+  return {
+    pages: [{ items, total, next_cursor: null, has_more: false }],
+    pageParams: [undefined],
+  };
 }
 
 import { AdminProjectsDashboard } from "./AdminProjectsDashboard";
@@ -165,15 +168,14 @@ describe("AdminProjectsDashboard", () => {
           },
         ],
         30,
-        2,
       ),
       isLoading: false,
     });
-    renderUI("/dashboard?q=demo&status=pending_review&page=2");
+    renderUI("/dashboard?q=demo&status=pending_review");
     const entry = screen.getByRole<HTMLAnchorElement>("link", { name: "打开工作台：待审项目" });
     const url = new URL(entry.href);
     expect(url.pathname).toBe("/projects/p1/review");
-    expect(url.searchParams.get("returnTo")).toBe("/dashboard?q=demo&status=pending_review&page=2");
+    expect(url.searchParams.get("returnTo")).toBe("/dashboard?q=demo&status=pending_review");
   });
 
   it("restores status from the URL and tab changes the query", () => {

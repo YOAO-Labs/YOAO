@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   batchesApi,
   type BatchCreatePayload,
@@ -139,15 +139,23 @@ export function useBulkActivateBatches(projectId: string) {
   });
 }
 
-export function useBatchAuditLogs(
+export function useBatchAuditLogsInfinite(
   projectId: string,
   batchId: string | null,
   enabled: boolean,
-  pagination = { limit: 50, offset: 0 },
+  limit = 50,
 ) {
-  return useQuery({
-    queryKey: ["batch-audit-logs", projectId, batchId, pagination],
-    queryFn: () => batchesApi.auditLogs(projectId, batchId!, pagination.limit, pagination.offset),
+  return useInfiniteQuery({
+    queryKey: ["batch-audit-logs", "infinite", projectId, batchId, limit],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      batchesApi.auditLogs(
+        projectId,
+        batchId!,
+        { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+        signal,
+      ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: enabled && !!projectId && !!batchId,
   });
 }

@@ -83,8 +83,11 @@ def list_(
 
 @app.command("query")
 def query(
-    page: int = typer.Option(1, "--page", min=1),
-    page_size: int = typer.Option(50, "--page-size", min=1, max=500),
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     status: InvitationStatusOption = typer.Option(
         InvitationStatusOption.all, "--status"
     ),
@@ -101,12 +104,13 @@ def query(
     ),
     json_output: bool = typer.Option(False, "--json", help="输出分页 JSON 信封"),
 ) -> None:
-    """按状态、范围、项目、角色、邮箱、名称或创建时间分页查询。"""
+    """按状态、范围、项目、角色、邮箱、名称或创建时间游标查询。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.invitations.query(
-                page=page,
-                page_size=page_size,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
                 **_filters(
                     status,
                     scope,

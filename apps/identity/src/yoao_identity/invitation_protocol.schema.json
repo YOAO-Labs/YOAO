@@ -1035,6 +1035,24 @@
       "title": "InvitationCreatedData",
       "type": "object"
     },
+    "InvitationCursorAfter": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": ["created_at", "id"],
+      "title": "InvitationCursorAfter",
+      "type": "object"
+    },
     "InvitationExportData": {
       "additionalProperties": false,
       "properties": {
@@ -1289,6 +1307,10 @@
     "InvitationPageData": {
       "additionalProperties": false,
       "properties": {
+        "has_more": {
+          "title": "Has More",
+          "type": "boolean"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/InvitationRecord"
@@ -1296,31 +1318,22 @@
           "title": "Items",
           "type": "array"
         },
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "page_size": {
-          "maximum": 500,
-          "minimum": 1,
-          "title": "Page Size",
-          "type": "integer"
-        },
-        "pages": {
-          "exclusiveMaximum": 9223372036854775808,
-          "minimum": 0,
-          "title": "Pages",
-          "type": "integer"
-        },
         "total": {
-          "exclusiveMaximum": 9223372036854775808,
-          "minimum": 0,
-          "title": "Total",
-          "type": "integer"
+          "anyOf": [
+            {
+              "exclusiveMaximum": 9223372036854775808,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
         }
       },
-      "required": ["items", "total", "page", "page_size", "pages"],
+      "required": ["items", "has_more"],
       "title": "InvitationPageData",
       "type": "object"
     },
@@ -2077,6 +2090,17 @@
     "QueryInvitationsPayload": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InvitationCursorAfter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "created_from": {
           "anyOf": [
             {
@@ -2116,17 +2140,16 @@
           "default": null,
           "title": "Email"
         },
-        "page": {
-          "default": 1,
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
+        "include_total": {
+          "default": true,
+          "title": "Include Total",
+          "type": "boolean"
         },
-        "page_size": {
+        "limit": {
           "default": 50,
           "maximum": 500,
           "minimum": 1,
-          "title": "Page Size",
+          "title": "Limit",
           "type": "integer"
         },
         "project_id": {

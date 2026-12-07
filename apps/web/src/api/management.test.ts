@@ -69,8 +69,8 @@ it("成员和邀请的列表与统计使用相同筛选，只有列表发送分�
     status: "pending",
     search: "a+b@example.org",
   } as const;
-  const page = { page: 2, page_size: 25 };
-  const pageQuery = { page: "2", page_size: "25" };
+  const page = { limit: 25, cursor: "cursor-2", include_total: false };
+  const pageQuery = { limit: "25", cursor: "cursor-2", include_total: "false" };
   await expectRequest(() => usersApi.page({ ...member, ...page }), "/api/v1/users/query", {
     query: { ...member, ...pageQuery },
   });

@@ -57,20 +57,33 @@ def list_(
 
 @app.command("query")
 def query(
-    page: int = typer.Option(1, min=1, help="页码，从 1 开始"),
-    page_size: int = typer.Option(50, min=1, max=500, help="每页条数"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="每页条数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     search: str | None = typer.Option(None, "--search", help="数据组名称关键字"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """分页查询数据组。"""
+    """游标查询数据组。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.groups.query(page=page, page_size=page_size, search=search)
+            result = client.groups.query(
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+                search=search,
+            )
     if json_output:
         print_json(result.model_dump(mode="json"))
         return
     _text_groups(result.items)
-    console.print(f"第 {result.page}/{result.pages} 页 · 共 {result.total} 个")
+    summary = [f"本页 {len(result.items)} 个"]
+    if result.total is not None:
+        summary.append(f"共 {result.total} 个")
+    if result.next_cursor:
+        summary.append(f"next_cursor={result.next_cursor}")
+    console.print(" · ".join(summary))
 
 
 @app.command("create")

@@ -1,11 +1,13 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPageState } from "@/hooks/useListPageState";
-import { useState } from "react";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
-import { useBatchAuditLogs } from "@/hooks/useBatches";
+import { Button } from "@/components/ui/Button";
+import { useBatchAuditLogsInfinite } from "@/hooks/useBatches";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import type { BatchResponse, BatchAuditLogEntry } from "@/api/batches";
 
 const ACTION_LABEL: Record<string, string> = {
@@ -45,17 +47,43 @@ export function BatchAuditLogDrawer({
   batch: BatchResponse;
   onClose: () => void;
 }) {
-  const pagination = useListPageState(`${projectId}:${batch.id}`);
+  const scrollElementRef = useRef<HTMLDivElement | null>(null);
   const {
-    data: logs = [],
+    data,
     isLoading,
-    isFetching,
     isError,
-  } = useBatchAuditLogs(projectId, batch.id, true, {
-    limit: pagination.pageSize + 1,
-    offset: pagination.page * pagination.pageSize,
+    isFetchNextPageError,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = useBatchAuditLogsInfinite(projectId, batch.id, true, 50);
+
+  const items = useMemo(() => {
+    const seen = new Set<number>();
+    const out: BatchAuditLogEntry[] = [];
+    for (const page of data?.pages ?? []) {
+      for (const entry of page.items) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        out.push(entry);
+      }
+    }
+    return out;
+  }, [data]);
+  const total = data?.pages[0]?.total ?? null;
+  const hasLoaded = Boolean(data?.pages.length);
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(hasNextPage),
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage: () => fetchNextPage(),
+    resetKey: `${projectId}:${batch.id}`,
+    scrollElementRef,
+    enabled: !isLoading,
   });
-  const items = logs.slice(0, pagination.pageSize);
 
   return (
     <Modal
@@ -64,10 +92,13 @@ export function BatchAuditLogDrawer({
       title={`操作历史 · ${batch.display_id} ${batch.name}`}
       width={680}
     >
-      <div className={listStyles.surface}>
-        {isError && (
-          <div role="alert" className={listStyles.empty}>
-            操作记录加载失败，请重新打开后重试。
+      <div className="min-w-0">
+        {isError && !hasLoaded && !isFetchNextPageError && (
+          <div role="alert" className={`${listStyles.empty} flex flex-col items-center gap-2`}>
+            <span>操作记录加载失败，请重试。</span>
+            <Button size="xs" onClick={() => void refetch()}>
+              重新加载
+            </Button>
           </div>
         )}
         {isLoading && (
@@ -75,28 +106,36 @@ export function BatchAuditLogDrawer({
             加载中…
           </div>
         )}
-        {!isLoading && logs.length === 0 && (
+        {!isLoading && !isError && items.length === 0 && (
           <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
             暂无操作记录
           </div>
         )}
-        {!isLoading && logs.length > 0 && (
-          <ScrollArea className="max-h-[60vh] overflow-y-auto pr-1">
-            {items.map((log) => (
-              <Entry key={log.id} log={log} />
-            ))}
-          </ScrollArea>
+        {!isLoading && items.length > 0 && (
+          <VirtualListViewport
+            items={items}
+            getItemKey={(log) => log.id}
+            estimateSize={48}
+            ariaLabel="批次操作历史"
+            className="max-h-[60vh] pr-1"
+            scrollElementRef={scrollElementRef}
+            sentinelRef={sentinelRef}
+            onVisibleRangeChange={handleVisibleRange}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total}
+                hasNextPage={Boolean(hasNextPage)}
+                isFetchingNextPage={isFetchingNextPage}
+                isFetchNextPageError={isFetchNextPageError}
+                onRetryNextPage={() => void fetchNextPage()}
+                onLoadMore={() => void fetchNextPage()}
+              />
+            }
+          >
+            {(log) => <Entry log={log} />}
+          </VirtualListViewport>
         )}
-        <ListPagination
-          label="操作记录"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          count={items.length}
-          hasNext={logs.length > pagination.pageSize}
-          loading={isFetching}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
       </div>
     </Modal>
   );

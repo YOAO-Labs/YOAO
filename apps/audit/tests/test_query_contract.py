@@ -71,13 +71,14 @@ def _event(event_id: str = "9223372036854775807") -> dict:
     }
 
 
-def _reply(*, operation="list", total="1", events=None):
+def _reply(*, operation="list", total="1", has_more=False, events=None):
     return {
         "schema": QUERY_PROTOCOL,
         "ok": True,
         "data": {
             "operation": operation,
             "total": total,
+            "has_more": has_more,
             "events": [_event()] if events is None else events,
         },
     }
@@ -86,22 +87,24 @@ def _reply(*, operation="list", total="1", events=None):
 def test_request_is_closed_and_preserves_filters_cursor_and_export_cap():
     request = AuditQueryRequest.list_page(
         _filters(),
-        page=3,
-        page_size=20,
+        limit=20,
         after=AuditQueryAfter(
             created_at="2026-10-23T12:34:56.123456+00:00", id="9223372036854775807"
         ),
+        include_total=False,
     )
     payload = json.loads(request.model_dump_json(by_alias=True))
     assert payload["schema"] == QUERY_PROTOCOL
     assert payload["filters"]["from"] == "2026-10-01T00:00:00Z"
     assert payload["after"]["id"] == "9223372036854775807"
-    assert AuditQueryRequest.export(_filters()).page_size == EXPORT_MAX_ROWS
+    assert payload["limit"] == 20
+    assert payload["include_total"] is False
+    assert AuditQueryRequest.export(_filters()).limit == EXPORT_MAX_ROWS
 
     with pytest.raises(ValidationError):
         AuditQueryFilters.model_validate({**_filters().model_dump(), "future": True})
     with pytest.raises(ValidationError):
-        AuditQueryRequest.list_page(_filters(), page=1, page_size=201)
+        AuditQueryRequest.list_page(_filters(), limit=201)
     with pytest.raises(ValidationError):
         AuditQueryFilters(
             action=None,
@@ -121,14 +124,14 @@ def test_request_is_closed_and_preserves_filters_cursor_and_export_cap():
             schema=QUERY_PROTOCOL,
             operation="export",
             filters=_filters(),
-            page=1,
-            page_size=EXPORT_MAX_ROWS,
+            limit=EXPORT_MAX_ROWS,
             after=AuditQueryAfter(created_at="2026-10-23T12:00:00Z", id="1"),
+            include_total=True,
         )
 
 
 def test_reply_keeps_bigints_as_strings_and_checks_operation_shape():
-    request = AuditQueryRequest.list_page(_filters(), page=1, page_size=1)
+    request = AuditQueryRequest.list_page(_filters(), limit=1, include_total=True)
     reply = decode_query_reply(_reply())
     assert reply.data.events[0].id == "9223372036854775807"
     assert reply.data.events[0].created_at.endswith("Z")
@@ -138,6 +141,11 @@ def test_reply_keeps_bigints_as_strings_and_checks_operation_shape():
         validate_query_reply(request, decode_query_reply(_reply(operation="export")))
     with pytest.raises(AuditQueryUnavailable):
         validate_query_reply(request, decode_query_reply(_reply(total="0")))
+    with pytest.raises(AuditQueryUnavailable):
+        validate_query_reply(
+            AuditQueryRequest.list_page(_filters(), limit=1, include_total=False),
+            decode_query_reply(_reply(total="1")),
+        )
     with pytest.raises(AuditQueryUnavailable):
         validate_query_reply(
             AuditQueryRequest.export(_filters()),
@@ -155,7 +163,7 @@ def test_reply_keeps_bigints_as_strings_and_checks_operation_shape():
 
 
 def test_reply_preserves_zero_and_signed_postgres_bigint_event_ids():
-    request = AuditQueryRequest.list_page(_filters(), page=1, page_size=2)
+    request = AuditQueryRequest.list_page(_filters(), limit=2, include_total=True)
     reply = decode_query_reply(
         _reply(
             total="2",
@@ -174,7 +182,7 @@ def test_reply_preserves_zero_and_signed_postgres_bigint_event_ids():
 
 
 def test_reply_uses_the_audit_composite_key_for_duplicate_detection():
-    request = AuditQueryRequest.list_page(_filters(), page=1, page_size=2)
+    request = AuditQueryRequest.list_page(_filters(), limit=2, include_total=True)
     first = _event()
     second = {**first, "created_at": "2026-10-23T12:34:56.123457Z"}
     reply = decode_query_reply(_reply(total="2", events=[first, second]))

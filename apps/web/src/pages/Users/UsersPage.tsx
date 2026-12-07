@@ -1,7 +1,8 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
@@ -19,7 +20,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
-import { useUsers, useUserPage, useDeleteUser, useUsersStats } from "@/hooks/useUsers";
+import { useUsers, useUsersInfinite, useDeleteUser, useUsersStats } from "@/hooks/useUsers";
 import { useProjects } from "@/hooks/useProjects";
 import { useGroups } from "@/hooks/useGroups";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -136,7 +137,7 @@ function UsersPageContent() {
     projectId: filters.projectId,
     groupId: filters.groupId,
   });
-  const [pageSize, setPageSize] = useState(20);
+  const membersScrollRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState<UserResponse | null>(null);
   const [deleting, setDeleting] = useState<UserResponse | null>(null);
   const [resettingPwd, setResettingPwd] = useState<UserResponse | null>(null);
@@ -164,7 +165,6 @@ function UsersPageContent() {
   const selectedRole = filters.role || "全部";
   const projectFilter = filters.projectId;
   const groupFilter = filters.groupId;
-  const page = filters.page;
 
   useEffect(() => {
     const previous = lastMemberFilters.current;
@@ -202,7 +202,7 @@ function UsersPageContent() {
     if (nextQuery !== queryDraft.trim()) return;
     if (nextQuery === filters.q) return;
     clearSelection();
-    patch({ q: nextQuery, page: 1 }, { replace: true });
+    patch({ q: nextQuery }, { replace: true });
   }, [clearSelection, debouncedQuery, filters.q, patch, queryDraft]);
 
   const memberParams = useMemo(
@@ -225,30 +225,56 @@ function UsersPageContent() {
   const canViewAudit = hasPermission("audit.view");
 
   const {
-    data: pageData,
+    data: usersPages,
     isLoading,
     isError: usersError,
+    isFetchNextPageError: usersNextPageError,
     error: usersQueryError,
     refetch: refetchUsers,
     isFetching: usersFetching,
     fetchStatus: usersFetchStatus,
-  } = useUserPage({
-    ...memberParams,
-    page,
-    page_size: pageSize,
-  });
+    hasNextPage: hasMoreUsers,
+    isFetchingNextPage: fetchingMoreUsers,
+    fetchNextPage: fetchMoreUsers,
+  } = useUsersInfinite(
+    {
+      ...memberParams,
+      limit: 50,
+    },
+    { enabled: tab === "members" },
+  );
   const { data: groupsData = [] } = useGroups();
   const { data: usersStats } = useUsersStats(memberParams);
   const usersPaused = usersFetchStatus === "paused";
 
-  const allUsers = pageData?.items ?? [];
+  const allUsers = useMemo(() => {
+    const seen = new Set<string>();
+    const out: UserResponse[] = [];
+    for (const page of usersPages?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [usersPages]);
   const filtered = allUsers;
-  const pageMeta = pageData;
-  useEffect(() => {
-    if (!pageData || usersFetching) return;
-    const lastPage = Math.max(1, Math.ceil(pageData.total / pageSize));
-    if (page > lastPage) patch({ page: lastPage }, { replace: true });
-  }, [pageData, usersFetching, pageSize, page, patch]);
+  const totalUsers = usersPages?.pages[0]?.total ?? null;
+  const hasLoadedUsers = Boolean(usersPages?.pages.length);
+  const membersResetKey = useMemo(() => JSON.stringify(memberParams), [memberParams]);
+  const { sentinelRef: membersSentinelRef, handleVisibleRange: handleMembersVisibleRange } =
+    useVirtualInfiniteList({
+      itemCount: filtered.length,
+      estimateSize: 64,
+      hasNextPage: Boolean(hasMoreUsers),
+      isFetchingNextPage: fetchingMoreUsers,
+      isFetchNextPageError: usersNextPageError,
+      fetchNextPage: () => fetchMoreUsers(),
+      resetKey: membersResetKey,
+      scrollElementRef: membersScrollRef,
+      enabled: tab === "members" && !isLoading,
+    });
   const { data: projects = [] } = useProjects();
   const { data: transferUsers = [] } = useUsers(
     { status: "active" },
@@ -379,7 +405,7 @@ function UsersPageContent() {
           <StatCard
             icon="users"
             label="团队成员"
-            value={usersStats?.total ?? pageMeta?.total ?? allUsers.length}
+            value={usersStats?.total ?? totalUsers ?? allUsers.length}
             hint={userStatus === "active" ? "当前筛选" : "同筛选范围"}
           />
           <StatCard icon="shield" label="平台角色" value={roleKeys.length} hint="内置角色" />
@@ -402,7 +428,7 @@ function UsersPageContent() {
               onValueChange={(value) => {
                 clearSelection();
                 patch(
-                  { status: (value ?? "active") as "active" | "inactive" | "all", page: 1 },
+                  { status: (value ?? "active") as "active" | "inactive" | "all" },
                   { replace: false },
                 );
               }}
@@ -442,10 +468,7 @@ function UsersPageContent() {
                       variant="ghost"
                       onClick={() => {
                         clearSelection();
-                        patch(
-                          { projectId: "", role: "", groupId: "", page: 1 },
-                          { replace: false },
-                        );
+                        patch({ projectId: "", role: "", groupId: "" }, { replace: false });
                       }}
                     >
                       清除附加条件
@@ -468,7 +491,7 @@ function UsersPageContent() {
                     emptyValue=""
                     onValueChange={(next) => {
                       clearSelection();
-                      patch({ projectId: next ?? "", page: 1 }, { replace: false });
+                      patch({ projectId: next ?? "" }, { replace: false });
                     }}
                     className="w-full"
                   />
@@ -483,7 +506,7 @@ function UsersPageContent() {
                     emptyValue=""
                     onValueChange={(next) => {
                       clearSelection();
-                      patch({ role: next ?? "", page: 1 }, { replace: false });
+                      patch({ role: next ?? "" }, { replace: false });
                     }}
                     className="w-full"
                   />
@@ -498,7 +521,7 @@ function UsersPageContent() {
                     emptyValue=""
                     onValueChange={(next) => {
                       clearSelection();
-                      patch({ groupId: next ?? "", page: 1 }, { replace: false });
+                      patch({ groupId: next ?? "" }, { replace: false });
                     }}
                     className="w-full"
                   />
@@ -521,7 +544,7 @@ function UsersPageContent() {
                 onClick={() => setFiltersOpen(true)}
                 onRemove={() => {
                   clearSelection();
-                  patch({ projectId: "", page: 1 }, { replace: false });
+                  patch({ projectId: "" }, { replace: false });
                 }}
               />
             )}
@@ -532,7 +555,7 @@ function UsersPageContent() {
                 onClick={() => setFiltersOpen(true)}
                 onRemove={() => {
                   clearSelection();
-                  patch({ role: "", page: 1 }, { replace: false });
+                  patch({ role: "" }, { replace: false });
                 }}
               />
             )}
@@ -543,7 +566,7 @@ function UsersPageContent() {
                 onClick={() => setFiltersOpen(true)}
                 onRemove={() => {
                   clearSelection();
-                  patch({ groupId: "", page: 1 }, { replace: false });
+                  patch({ groupId: "" }, { replace: false });
                 }}
               />
             )}
@@ -553,45 +576,48 @@ function UsersPageContent() {
         {tab === "members" && (
           <section aria-label="成员列表" className={listStyles.pane}>
             <div className={listStyles.selectionHost}>
-              <ScrollArea
+              {usersPaused && filtered.length > 0 && (
+                <div className="border-b border-border px-3 py-2.5 text-center text-xs text-status-caution">
+                  当前离线，正在等待网络恢复；以下为上次加载的数据。
+                </div>
+              )}
+              <VirtualTableViewport
+                items={isLoading || (usersError && !hasLoadedUsers) ? [] : filtered}
+                getItemKey={(user) => user.id}
+                columnCount={9}
+                estimateSize={64}
+                scrollElementRef={membersScrollRef}
+                sentinelRef={isLoading ? undefined : membersSentinelRef}
+                onVisibleRangeChange={handleMembersVisibleRange}
                 className={`${listStyles.viewport} ${listStyles.selectionViewportPadding}`}
-              >
-                <table className={`${listStyles.table} min-w-[1040px]`}>
-                  <thead className={listStyles.stickyHeader}>
-                    <tr>
-                      <th className={TH_CLASS}>
-                        <SelectionCheckbox
-                          aria-label="选择本页成员"
-                          checked={allPageSelected}
-                          indeterminate={somePageSelected && !allPageSelected}
-                          onChange={(event) => {
-                            setSelectedUserIds((current) =>
-                              event.target.checked
-                                ? Array.from(new Set([...current, ...pageUserIds]))
-                                : current.filter((id) => !pageUserIds.includes(id)),
-                            );
-                            setSelectedUsersById((current) => {
-                              const next = { ...current };
-                              if (event.target.checked) {
-                                for (const user of filtered) next[user.id] = user;
-                              } else {
-                                for (const id of pageUserIds) delete next[id];
-                              }
-                              return next;
-                            });
-                          }}
-                        />
-                      </th>
-                      {[
-                        "成员",
-                        "角色",
-                        "数据组",
-                        "状态",
-                        "近期标注量",
-                        "准确率",
-                        "加入时间",
-                        "",
-                      ].map((h, i) => (
+                tableClassName={`${listStyles.table} min-w-[1040px]`}
+                header={
+                  <tr>
+                    <th className={TH_CLASS}>
+                      <SelectionCheckbox
+                        aria-label="选择已加载成员"
+                        checked={allPageSelected}
+                        indeterminate={somePageSelected && !allPageSelected}
+                        onChange={(event) => {
+                          setSelectedUserIds((current) =>
+                            event.target.checked
+                              ? Array.from(new Set([...current, ...pageUserIds]))
+                              : current.filter((id) => !pageUserIds.includes(id)),
+                          );
+                          setSelectedUsersById((current) => {
+                            const next = { ...current };
+                            if (event.target.checked) {
+                              for (const user of filtered) next[user.id] = user;
+                            } else {
+                              for (const id of pageUserIds) delete next[id];
+                            }
+                            return next;
+                          });
+                        }}
+                      />
+                    </th>
+                    {["成员", "角色", "数据组", "状态", "近期标注量", "准确率", "加入时间", ""].map(
+                      (h, i) => (
                         <th
                           key={i}
                           className={`${TH_CLASS} ${i === 0 ? "pl-4" : ""} ${i >= 4 ? listStyles.numericCell : ""}`}
@@ -599,287 +625,281 @@ function UsersPageContent() {
                         >
                           {h}
                         </th>
-                      ))}
+                      ),
+                    )}
+                  </tr>
+                }
+                empty={
+                  usersPaused && !isLoading && !usersError ? (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
+                      >
+                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                          <Icon name="monitor" size={22} className="text-status-caution" />
+                          <span className="font-medium">暂时离线，等待网络恢复</span>
+                          <span className="text-xs text-muted-foreground">
+                            网络恢复后会自动继续加载用户列表。
+                          </span>
+                        </div>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {usersPaused && filtered.length > 0 && (
-                      <tr>
-                        <td
-                          colSpan={9}
-                          className="px-3 py-2.5 text-center text-xs text-status-caution"
-                        >
-                          当前离线，正在等待网络恢复；以下为上次加载的数据。
-                        </td>
-                      </tr>
-                    )}
-                    {usersPaused && filtered.length === 0 && !isLoading && !usersError && (
-                      <tr>
-                        <td
-                          colSpan={9}
-                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
-                        >
-                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                            <Icon name="monitor" size={22} className="text-status-caution" />
-                            <span className="font-medium">暂时离线，等待网络恢复</span>
-                            <span className="text-xs text-muted-foreground">
-                              网络恢复后会自动继续加载用户列表。
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                    {isLoading && (
-                      <tr>
-                        <td
-                          colSpan={9}
-                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground"
-                        >
-                          加载中...
-                        </td>
-                      </tr>
-                    )}
-                    {usersError && !isLoading && !usersPaused && (
-                      <tr>
-                        <td
-                          colSpan={9}
-                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
-                        >
-                          <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
-                            <Icon
-                              name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
-                              size={22}
-                              className={
-                                userQueryStatus === 403
-                                  ? "text-status-caution"
-                                  : "text-status-danger"
-                              }
-                            />
-                            <span className="font-medium">{userQueryTitle}</span>
-                            <span className="text-xs text-muted-foreground">
-                              <CopyableError message={userQueryErrorCopy} />
-                            </span>
-                            <Button
-                              size="sm"
-                              onClick={() => void refetchUsers()}
-                              disabled={usersFetching}
-                            >
-                              <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                    {!isLoading && !usersError && !usersPaused && filtered.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={9}
-                          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
-                        >
-                          {queryDraft || selectedRole !== "全部" || groupFilter
-                            ? "没有匹配的账号。"
-                            : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
-                        </td>
-                      </tr>
-                    )}
-                    {filtered.map((u: UserResponse) => {
-                      const isActive = u.is_active !== false;
-                      const statusLabel = isActive
-                        ? (STATUS_LABEL[u.status] ?? u.status)
-                        : "已停用";
-                      const disabledKindLabel = u.disabled_kind
-                        ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
-                        : null;
-                      const isSelected = selectedUserIds.includes(u.id);
-                      return (
-                        <tr key={u.id} data-selected={isSelected || undefined}>
-                          <td className={TD_CLASS}>
-                            <SelectionCheckbox
-                              aria-label={`选择 ${u.name}`}
-                              checked={isSelected}
-                              onChange={(event) => {
-                                setSelectedUserIds((current) =>
-                                  event.target.checked
-                                    ? Array.from(new Set([...current, u.id]))
-                                    : current.filter((id) => id !== u.id),
-                                );
-                                setSelectedUsersById((current) => {
-                                  const next = { ...current };
-                                  if (event.target.checked) next[u.id] = u;
-                                  else delete next[u.id];
-                                  return next;
-                                });
-                              }}
-                            />
-                          </td>
-                          <td className={`${TD_CLASS} pl-4`}>
-                            <div className="flex items-center gap-2.5">
-                              <UserAvatar user={u} size="md" />
-                              <div className="min-w-0">
-                                <div className="max-w-[240px] truncate text-sm font-medium">
-                                  {u.name}
-                                </div>
-                                <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
-                                  {u.email}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className={TD_CLASS}>
-                            <Badge variant={ROLE_COLORS[u.role] || "outline"}>
-                              {ROLE_LABELS[u.role as UserRole] ?? u.role}
-                            </Badge>
-                          </td>
-                          <td className={`${TD_CLASS} max-w-[160px] truncate`}>
-                            {u.group_name ?? "—"}
-                          </td>
-                          <td className={TD_CLASS}>
-                            <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
-                              {statusLabel}
-                            </Badge>
-                            {!isActive && disabledKindLabel && (
-                              <div className="mt-1 max-w-[180px] text-xs text-muted-foreground">
-                                <div className="truncate">{disabledKindLabel}</div>
-                                <div className="truncate">
-                                  时间：{formatDateTime(u.disabled_at)}
-                                </div>
-                                <div className="truncate" title={u.disabled_reason ?? undefined}>
-                                  原因：{u.disabled_reason || "未填写"}
-                                </div>
-                              </div>
-                            )}
-                          </td>
-                          <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
-                            <span className="text-xs text-muted-foreground">—</span>
-                          </td>
-                          <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
-                            <span className="text-xs text-muted-foreground">—</span>
-                          </td>
-                          <td
-                            className={`${TD_CLASS} ${listStyles.numericCell} text-xs text-muted-foreground`}
+                  ) : isLoading ? (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground"
+                      >
+                        加载中...
+                      </td>
+                    </tr>
+                  ) : usersError && !usersPaused ? (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
+                      >
+                        <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-sm">
+                          <Icon
+                            name={userQueryStatus === 403 ? "shieldAlert" : "warning"}
+                            size={22}
+                            className={
+                              userQueryStatus === 403 ? "text-status-caution" : "text-status-danger"
+                            }
+                          />
+                          <span className="font-medium">{userQueryTitle}</span>
+                          <span className="text-xs text-muted-foreground">
+                            <CopyableError message={userQueryErrorCopy} />
+                          </span>
+                          <Button
+                            size="sm"
+                            onClick={() => void refetchUsers()}
+                            disabled={usersFetching}
                           >
-                            {formatDate(u.created_at)}
-                          </td>
-                          <td className={`${TD_CLASS} whitespace-nowrap text-end`}>
-                            <div className="inline-flex gap-0.5 whitespace-nowrap">
-                              {canViewAudit && (
+                            <Icon name="refresh" size={12} /> {usersFetching ? "重试中…" : "重试"}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+                      >
+                        {queryDraft || selectedRole !== "全部" || groupFilter
+                          ? "没有匹配的账号。"
+                          : `暂无${USER_STATUS_FILTER_LABELS[userStatus]}。`}
+                      </td>
+                    </tr>
+                  )
+                }
+                renderRow={(u: UserResponse) => {
+                  const isActive = u.is_active !== false;
+                  const statusLabel = isActive ? (STATUS_LABEL[u.status] ?? u.status) : "已停用";
+                  const disabledKindLabel = u.disabled_kind
+                    ? (DISABLED_KIND_LABELS[u.disabled_kind] ?? u.disabled_kind)
+                    : null;
+                  const isSelected = selectedUserIds.includes(u.id);
+                  return (
+                    <tr key={u.id} data-selected={isSelected || undefined}>
+                      <td className={TD_CLASS}>
+                        <SelectionCheckbox
+                          aria-label={`选择 ${u.name}`}
+                          checked={isSelected}
+                          onChange={(event) => {
+                            setSelectedUserIds((current) =>
+                              event.target.checked
+                                ? Array.from(new Set([...current, u.id]))
+                                : current.filter((id) => id !== u.id),
+                            );
+                            setSelectedUsersById((current) => {
+                              const next = { ...current };
+                              if (event.target.checked) next[u.id] = u;
+                              else delete next[u.id];
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
+                      <td className={`${TD_CLASS} pl-4`}>
+                        <div className="flex items-center gap-2.5">
+                          <UserAvatar user={u} size="md" />
+                          <div className="min-w-0">
+                            <div className="max-w-[240px] truncate text-sm font-medium">
+                              {u.name}
+                            </div>
+                            <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
+                              {u.email}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className={TD_CLASS}>
+                        <Badge variant={ROLE_COLORS[u.role] || "outline"}>
+                          {ROLE_LABELS[u.role as UserRole] ?? u.role}
+                        </Badge>
+                      </td>
+                      <td className={`${TD_CLASS} max-w-[160px] truncate`}>
+                        {u.group_name ?? "—"}
+                      </td>
+                      <td className={TD_CLASS}>
+                        <Badge variant={STATUS_COLORS[statusLabel] || "outline"} dot>
+                          {statusLabel}
+                        </Badge>
+                        {!isActive && disabledKindLabel && (
+                          <div className="mt-1 max-w-[180px] text-xs text-muted-foreground">
+                            <div className="truncate">{disabledKindLabel}</div>
+                            <div className="truncate">时间：{formatDateTime(u.disabled_at)}</div>
+                            <div className="truncate" title={u.disabled_reason ?? undefined}>
+                              原因：{u.disabled_reason || "未填写"}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                      <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
+                        <span className="text-xs text-muted-foreground">—</span>
+                      </td>
+                      <td className={`${TD_CLASS} ${listStyles.numericCell}`}>
+                        <span className="text-xs text-muted-foreground">—</span>
+                      </td>
+                      <td
+                        className={`${TD_CLASS} ${listStyles.numericCell} text-xs text-muted-foreground`}
+                      >
+                        {formatDate(u.created_at)}
+                      </td>
+                      <td className={`${TD_CLASS} whitespace-nowrap text-end`}>
+                        <div className="inline-flex gap-0.5 whitespace-nowrap">
+                          {canViewAudit && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => navigate(`/audit?actor_id=${u.id}`)}
+                              title={`查看 ${u.name} 的审计追溯`}
+                            >
+                              <Icon name="activity" size={11} />
+                            </Button>
+                          )}
+                          {me?.id !== u.id &&
+                          editableTargets.includes(u.role as UserRole) &&
+                          u.is_managed !== false ? (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setEditing(u)}
+                                title="编辑成员"
+                              >
+                                <Icon name="edit" size={11} />
+                              </Button>
+                              {isActive && (
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => navigate(`/audit?actor_id=${u.id}`)}
-                                  title={`查看 ${u.name} 的审计追溯`}
+                                  onClick={() => setResettingPwd(u)}
+                                  title="重置密码"
                                 >
-                                  <Icon name="activity" size={11} />
+                                  <Icon name="key" size={11} />
                                 </Button>
                               )}
-                              {me?.id !== u.id &&
-                              editableTargets.includes(u.role as UserRole) &&
-                              u.is_managed !== false ? (
-                                <>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setEditing(u)}
-                                    title="编辑成员"
-                                  >
-                                    <Icon name="edit" size={11} />
-                                  </Button>
-                                  {isActive && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => setResettingPwd(u)}
-                                      title="重置密码"
-                                    >
-                                      <Icon name="key" size={11} />
-                                    </Button>
-                                  )}
-                                  {isActive && u.is_lifecycle_managed !== false && (
+                              {isActive && u.is_lifecycle_managed !== false && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setOffboardingUser(u)}
+                                  title="离职处理"
+                                >
+                                  <Icon
+                                    name="shieldAlert"
+                                    size={11}
+                                    className="text-status-caution"
+                                  />
+                                </Button>
+                              )}
+                              {isActive && u.is_lifecycle_managed !== false && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setDeleting(u)}
+                                  title="删除账号"
+                                >
+                                  <Icon name="trash" size={11} className="text-status-danger" />
+                                </Button>
+                              )}
+                              {!isActive &&
+                                u.is_lifecycle_managed !== false &&
+                                REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
+                                  <>
                                     <Button
                                       variant="ghost"
                                       size="sm"
                                       onClick={() => setOffboardingUser(u)}
-                                      title="离职处理"
+                                      title="继续交接"
                                     >
                                       <Icon
-                                        name="shieldAlert"
+                                        name="arrowRight"
                                         size={11}
                                         className="text-status-caution"
                                       />
                                     </Button>
-                                  )}
-                                  {isActive && u.is_lifecycle_managed !== false && (
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      onClick={() => setDeleting(u)}
-                                      title="删除账号"
+                                      onClick={() => setReactivatingUser(u)}
+                                      title="恢复账号"
                                     >
-                                      <Icon name="trash" size={11} className="text-status-danger" />
+                                      <Icon
+                                        name="rotate-ccw"
+                                        size={11}
+                                        className="text-status-positive"
+                                      />
                                     </Button>
-                                  )}
-                                  {!isActive &&
-                                    u.is_lifecycle_managed !== false &&
-                                    REACTIVATABLE_KINDS.has(u.disabled_kind ?? "") && (
-                                      <>
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          onClick={() => setOffboardingUser(u)}
-                                          title="继续交接"
-                                        >
-                                          <Icon
-                                            name="arrowRight"
-                                            size={11}
-                                            className="text-status-caution"
-                                          />
-                                        </Button>
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          onClick={() => setReactivatingUser(u)}
-                                          title="恢复账号"
-                                        >
-                                          <Icon
-                                            name="rotate-ccw"
-                                            size={11}
-                                            className="text-status-positive"
-                                          />
-                                        </Button>
-                                      </>
-                                    )}
-                                </>
-                              ) : (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled
-                                  title={
-                                    me?.id === u.id
-                                      ? "不能修改自己"
-                                      : u.is_managed === false
-                                        ? u.role === "super_admin"
-                                          ? "仅可查看：超级管理员账号"
-                                          : "该用户不在你管理的项目内，仅可查看"
-                                        : "无权修改该用户"
-                                  }
-                                >
-                                  <Icon name="edit" size={11} className="opacity-40" />
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </ScrollArea>
+                                  </>
+                                )}
+                            </>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled
+                              title={
+                                me?.id === u.id
+                                  ? "不能修改自己"
+                                  : u.is_managed === false
+                                    ? u.role === "super_admin"
+                                      ? "仅可查看：超级管理员账号"
+                                      : "该用户不在你管理的项目内，仅可查看"
+                                    : "无权修改该用户"
+                              }
+                            >
+                              <Icon name="edit" size={11} className="opacity-40" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }}
+                footer={
+                  !isLoading && filtered.length > 0 ? (
+                    <VirtualListFooter
+                      loadedCount={filtered.length}
+                      total={totalUsers}
+                      hasNextPage={Boolean(hasMoreUsers)}
+                      isFetchingNextPage={fetchingMoreUsers}
+                      isFetchNextPageError={usersNextPageError}
+                      onRetryNextPage={() => void fetchMoreUsers()}
+                      onLoadMore={() => void fetchMoreUsers()}
+                    />
+                  ) : undefined
+                }
+              />
               <SelectionBar
                 placement="dock"
                 count={selectedUserIds.length}
                 label={`已选择 ${selectedUserIds.length} 名成员`}
-                hint="可跨页累计"
+                hint="已选成员跨滚动保留"
                 ariaLabel="成员批量操作"
                 onClear={clearSelection}
                 clearLabel="清除选择"
@@ -891,18 +911,6 @@ function UsersPageContent() {
                 )}
               </SelectionBar>
             </div>
-            <ListPagination
-              label="成员"
-              page={page - 1}
-              pageSize={pageSize}
-              total={pageMeta?.total ?? 0}
-              loading={isLoading}
-              onPageChange={(next) => patch({ page: next + 1 }, { replace: false })}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                patch({ page: 1 }, { replace: false });
-              }}
-            />
           </section>
         )}
 
@@ -992,7 +1000,7 @@ function UsersPageContent() {
                       variant="ghost"
                       onClick={() => {
                         clearSelection();
-                        patch({ groupId: g.id, page: 1, tab: "members" }, { replace: false });
+                        patch({ groupId: g.id, tab: "members" }, { replace: false });
                       }}
                     >
                       查看成员

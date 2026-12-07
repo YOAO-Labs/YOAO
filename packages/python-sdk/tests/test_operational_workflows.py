@@ -150,18 +150,18 @@ def test_audit_queries_aliases_archive_and_export_atomicity(
             200,
             json={
                 "items": [],
-                "total": 0,
-                "page": 1,
-                "page_size": 2,
                 "next_cursor": None,
+                "has_more": False,
+                "total": 0,
             },
         )
     )
     client.audit_logs.list(
-        AuditLogQuery(from_="2026-10-17T00:00:00Z", cursor="opaque", page_size=2)
+        AuditLogQuery(from_="2026-10-17T00:00:00Z", cursor="opaque", limit=2)
     )
     assert logs.calls.last.request.url.params["from"].startswith("2026-10-17")
     assert logs.calls.last.request.url.params["cursor"] == "opaque"
+    assert logs.calls.last.request.url.params["limit"] == "2"
     assert "from_" not in logs.calls.last.request.url.params
     respx_mock.get(f"{API}/audit-logs/monthly-summary").mock(
         return_value=httpx.Response(
@@ -189,19 +189,21 @@ def test_audit_queries_aliases_archive_and_export_atomicity(
             200,
             json={
                 "items": [{"action": "task.created"}],
+                "next_cursor": "cur-line-2",
+                "has_more": True,
                 "total": 1,
-                "limit": 1,
-                "offset": 2,
                 "year": 2026,
                 "month": 9,
             },
         )
     )
     assert (
-        client.audit_logs.archive(2026, 9, limit=1, offset=2).items[0]["action"]
+        client.audit_logs.archive(2026, 9, limit=1, cursor="cur-line-1").items[0][
+            "action"
+        ]
         == "task.created"
     )
-    assert archive.calls.last.request.url.params["offset"] == "2"
+    assert archive.calls.last.request.url.params["cursor"] == "cur-line-1"
     export = respx_mock.get(f"{API}/audit-logs/export").mock(
         return_value=httpx.Response(200, content=b'{"audit_logs":[]}')
     )

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from yoao.models import PlatformRole, ProjectRole, _SDKModel
+from yoao.models import CursorPage, PlatformRole, ProjectRole, _SDKModel
 
 
 class UserRecord(_SDKModel):
@@ -42,12 +42,8 @@ class UserPageItem(UserRecord):
     is_lifecycle_managed: bool = True
 
 
-class UserPage(_SDKModel):
-    items: list[UserPageItem]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+class UserPage(CursorPage[UserPageItem]):
+    pass
 
 
 class UsersStats(_SDKModel):
@@ -64,12 +60,8 @@ class Group(_SDKModel):
     created_at: datetime
 
 
-class GroupPage(_SDKModel):
-    items: list[Group]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+class GroupPage(CursorPage[Group]):
+    pass
 
 
 class GroupCreate(_SDKModel):

@@ -1024,30 +1024,39 @@ class TestBatchAuditLogs:
             headers=_bearer(owner_token),
         )
         assert resp.status_code == 200, resp.text
-        logs = resp.json()
+        body = resp.json()
+        logs = body["items"]
+        assert body["total"] == len(logs)
+        assert body["has_more"] is False
+        assert body["next_cursor"] is None
         actions = [e["action"] for e in logs]
         assert "batch.status_changed" in actions
         assert "batch.bulk_archive" in actions
 
         paged = []
-        for offset in range(len(logs)):
+        cursor = None
+        while True:
+            params = {"limit": 1, "include_total": "false"}
+            if cursor is not None:
+                params["cursor"] = cursor
             page = await httpx_client.get(
                 f"/api/v1/projects/{p.id}/batches/{batches[0].id}/audit-logs",
-                params={"limit": 1, "offset": offset},
+                params=params,
                 headers=_bearer(owner_token),
             )
             assert page.status_code == 200, page.text
-            paged.extend(page.json())
+            page_body = page.json()
+            assert page_body["total"] is None
+            paged.extend(page_body["items"])
+            if not page_body["has_more"]:
+                assert page_body["next_cursor"] is None
+                break
+            cursor = page_body["next_cursor"]
+            assert cursor
         assert [row["id"] for row in paged] == [row["id"] for row in logs]
-        empty = await httpx_client.get(
-            f"/api/v1/projects/{p.id}/batches/{batches[0].id}/audit-logs",
-            params={"limit": 20, "offset": len(logs)},
-            headers=_bearer(owner_token),
-        )
-        assert empty.json() == []
         invalid = await httpx_client.get(
             f"/api/v1/projects/{p.id}/batches/{batches[0].id}/audit-logs",
-            params={"offset": -1},
+            params={"cursor": "bad-cursor"},
             headers=_bearer(owner_token),
         )
         assert invalid.status_code == 422

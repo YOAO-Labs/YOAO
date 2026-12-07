@@ -111,7 +111,7 @@ def read(kind, client, row, selected):
         return bug_attachment_storage.read_from_client(
             client, row, response_version_id=selected.target_version_id
         )
-    return audit_archive_storage.read_from_client(client, row, limit=1, offset=1)
+    return audit_archive_storage.read_from_client(client, row, limit=1, after_line=0)
 
 
 READ_CASES = [
@@ -283,7 +283,7 @@ def mapped_entry(monkeypatch, kind, version="source-version", *, after_read=None
 
         async def call():
             return await audit_archive_reads.read_archive_rows(
-                db, actor, object(), row.year, row.month, limit=1, offset=1
+                db, actor, object(), row.year, row.month, limit=1
             )
 
     return SimpleNamespace(

@@ -49,14 +49,15 @@ async def test_management_user_query_stats_export_share_scope_and_filters(
     await db_session.flush()
 
     response = await httpx_client.get(
-        "/api/v1/users/query?page=1&page_size=1&status=all&search=Managed",
+        "/api/v1/users/query?limit=1&status=all&search=Managed",
         headers=_headers(project_admin),
     )
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["id"] == str(member.id)
-    assert body["pages"] == 1
+    assert body["has_more"] is False
+    assert body["next_cursor"] is None
 
     stats = await httpx_client.get(
         "/api/v1/users/stats?status=all&search=Managed",
@@ -75,7 +76,7 @@ async def test_management_user_query_stats_export_share_scope_and_filters(
     assert export_body["users"][0]["email"] == member.email
 
     all_users = await httpx_client.get(
-        "/api/v1/users/query?page=1&page_size=100&status=all",
+        "/api/v1/users/query?limit=100&status=all",
         headers=_headers(super_admin),
     )
     assert all_users.status_code == 200
@@ -112,7 +113,7 @@ async def test_management_invitation_query_stats_export_filter_scope(
     await db_session.flush()
 
     page = await httpx_client.get(
-        f"/api/v1/invitations/query?scope=me&project_id={project.id}&page_size=2",
+        f"/api/v1/invitations/query?scope=me&project_id={project.id}&limit=2",
         headers=_headers(project_admin),
     )
     assert page.status_code == 200, page.text

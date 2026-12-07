@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.invitation_models import (
     Invitation,
     InvitationEmailSent,
@@ -72,8 +72,9 @@ class Invitations:
     def query(
         self,
         *,
-        page: int = 1,
-        page_size: int = 50,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         status: InvitationStatus = "all",
         scope: InvitationScope = "me",
         project_id: IdLike | None = None,
@@ -83,20 +84,23 @@ class Invitations:
         created_from: DateLike | None = None,
         created_to: DateLike | None = None,
     ) -> InvitationPage:
-        params = {
-            "page": page,
-            "page_size": page_size,
-            **_filters(
-                status=status,
-                scope=scope,
-                project_id=project_id,
-                role=role,
-                email=email,
-                search=search,
-                created_from=created_from,
-                created_to=created_to,
-            ),
-        }
+        params = _drop_none(
+            {
+                "limit": limit,
+                "cursor": cursor,
+                "include_total": include_total,
+                **_filters(
+                    status=status,
+                    scope=scope,
+                    project_id=project_id,
+                    role=role,
+                    email=email,
+                    search=search,
+                    created_from=created_from,
+                    created_to=created_to,
+                ),
+            }
+        )
         resp = self._http.request("GET", "/invitations/query", params=params)
         return InvitationPage.model_validate(resp.json())
 

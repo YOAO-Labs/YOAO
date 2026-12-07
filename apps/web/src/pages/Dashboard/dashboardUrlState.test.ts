@@ -7,26 +7,22 @@ import {
 } from "./dashboardUrlState";
 
 describe("Dashboard URL filter state", () => {
-  it("restores valid pagination and falls back for invalid values", () => {
-    expect(parseDashboardUrlWithIssues("page=3&page_size=50").state).toMatchObject({
-      page: 3,
-      page_size: 50,
-    });
+  it("silently ignores legacy pagination params and strips them on encode", () => {
     for (const query of [
+      "page=3&page_size=50",
       "page=0&page_size=0",
       "page=-1&page_size=500",
       "page=Infinity&page_size=bad",
     ]) {
       const parsed = parseDashboardUrlWithIssues(query);
-      expect(parsed.state).toMatchObject({ page: 1, page_size: 20 });
-      expect(parsed.issues.map((issue) => issue.key)).toEqual(["page", "page_size"]);
+      expect(parsed.state).toEqual(EMPTY_DASHBOARD_URL_STATE);
+      expect(parsed.issues).toEqual([]);
     }
-    const encoded = dashboardUrlCodec.encode(new URLSearchParams("layout=grid"), {
-      ...EMPTY_DASHBOARD_URL_STATE,
-      page: 3,
-      page_size: 100,
-    });
-    expect(encoded.toString()).toBe("layout=grid&page=3&page_size=100");
+    const encoded = dashboardUrlCodec.encode(
+      new URLSearchParams("layout=grid&page=3&page_size=100"),
+      EMPTY_DASHBOARD_URL_STATE,
+    );
+    expect(encoded.toString()).toBe("layout=grid");
     expect(dashboardUrlCodec.clear!(encoded, EMPTY_DASHBOARD_URL_STATE).toString()).toBe(
       "layout=grid",
     );

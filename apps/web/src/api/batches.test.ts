@@ -148,13 +148,17 @@ describe("batchesApi · endpoint 契约", () => {
     expect(post).toHaveBeenCalledWith("/projects/p1/batches/b1/admin-unlock", {});
   });
 
-  it("auditLogs（默认/自定义 limit）/ unclassifiedCount", () => {
+  it("auditLogs（默认/自定义 limit 与 cursor）/ unclassifiedCount", () => {
     batchesApi.auditLogs("p1", "b1");
-    expect(get).toHaveBeenCalledWith("/projects/p1/batches/b1/audit-logs?limit=50&offset=0");
-    batchesApi.auditLogs("p1", "b1", 10);
-    expect(get).toHaveBeenCalledWith("/projects/p1/batches/b1/audit-logs?limit=10&offset=0");
-    batchesApi.auditLogs("p1", "b1", 21, 40);
-    expect(get).toHaveBeenCalledWith("/projects/p1/batches/b1/audit-logs?limit=21&offset=40");
+    expect(get).toHaveBeenCalledWith("/projects/p1/batches/b1/audit-logs");
+    batchesApi.auditLogs("p1", "b1", { limit: 10 });
+    expect(get).toHaveBeenCalledWith("/projects/p1/batches/b1/audit-logs?limit=10");
+    const signal = new AbortController().signal;
+    batchesApi.auditLogs("p1", "b1", { limit: 21, cursor: "cur-1", include_total: false }, signal);
+    expect(get).toHaveBeenCalledWith(
+      "/projects/p1/batches/b1/audit-logs?limit=21&cursor=cur-1&include_total=false",
+      { signal },
+    );
     batchesApi.unclassifiedCount("p1");
     expect(get).toHaveBeenCalledWith("/projects/p1/batches/unclassified-count");
   });

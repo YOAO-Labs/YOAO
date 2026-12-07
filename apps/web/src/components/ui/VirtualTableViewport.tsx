@@ -26,6 +26,7 @@ export interface VirtualTableViewportProps<T> {
   overscan?: number;
   pinnedKey?: string | number;
   tableAriaLabel?: string;
+  tableAriaBusy?: boolean;
   className?: string;
   tableClassName?: string;
   footer?: ReactNode;
@@ -59,6 +60,7 @@ export function VirtualTableViewport<T>({
   overscan = 6,
   pinnedKey,
   tableAriaLabel,
+  tableAriaBusy,
   className,
   tableClassName,
   footer,
@@ -151,6 +153,7 @@ export function VirtualTableViewport<T>({
     >
       <table
         aria-label={tableAriaLabel}
+        aria-busy={tableAriaBusy}
         className={cn("w-full border-collapse text-sm", tableClassName)}
       >
         <thead className="sticky top-0 z-local-1 bg-card">{header}</thead>

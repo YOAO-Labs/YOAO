@@ -42,10 +42,9 @@ class UserPageItem(UserOut):
 
 class UserPage(BaseModel):
     items: list[UserPageItem]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class UserStats(BaseModel):
@@ -56,18 +55,16 @@ class UserStats(BaseModel):
 
 class GroupPage(BaseModel):
     items: list[GroupOut]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class InvitationPage(BaseModel):
     items: list[InvitationOut]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class InvitationStats(BaseModel):

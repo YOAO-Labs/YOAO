@@ -10,14 +10,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/shadcn/ui/empty";
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { listStyles } from "@/components/ui/listStyles";
 import { TableSkeleton } from "@/components/ui/TableSkeleton";
 import { useElementStyle } from "@/components/ui/useElementStyle";
-import { usePageTableHeader } from "@/hooks/usePageTableHeader";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { cn } from "@/lib/utils";
 import { currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import { ProjectDirectoryRow } from "./ProjectDirectoryItem";
@@ -70,6 +71,12 @@ interface ProjectResultsProps {
   view: "list" | "grid";
   loading: boolean;
   projects: ProjectResponse[];
+  total?: number | null;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  isFetchNextPageError?: boolean;
+  onFetchNextPage?: () => void;
+  resetKey?: string;
   filtered: boolean;
   onClearFilters: () => void;
   createAction: ReactNode;
@@ -81,6 +88,12 @@ export function ProjectResults({
   view,
   loading,
   projects,
+  total,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  isFetchNextPageError = false,
+  onFetchNextPage,
+  resetKey,
   filtered,
   onClearFilters,
   createAction,
@@ -153,6 +166,12 @@ export function ProjectResults({
             canManage={canManage}
             onSettings={onSettings}
             returnTo={returnTo}
+            total={total}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            isFetchNextPageError={isFetchNextPageError}
+            onFetchNextPage={onFetchNextPage}
+            resetKey={resetKey}
           />
         )}
       </div>
@@ -164,19 +183,16 @@ export function ProjectResults({
       <ProjectTable
         busy={loading}
         skeletonRows={lastRowCount.current || 6}
-        rows={
-          loading
-            ? []
-            : projects.map((project) => (
-                <ProjectDirectoryRow
-                  key={project.id}
-                  project={project}
-                  canManage={canManage(project)}
-                  onSettings={onSettings}
-                  returnTo={returnTo}
-                />
-              ))
-        }
+        projects={projects}
+        total={total}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        isFetchNextPageError={isFetchNextPageError}
+        onFetchNextPage={onFetchNextPage}
+        resetKey={resetKey}
+        canManage={canManage}
+        onSettings={onSettings}
+        returnTo={returnTo}
       />
     </div>
   );
@@ -185,14 +201,43 @@ export function ProjectResults({
 function ProjectTable({
   busy,
   skeletonRows,
-  rows,
+  projects,
+  total,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onFetchNextPage,
+  resetKey,
+  canManage,
+  onSettings,
+  returnTo,
 }: {
   busy: boolean;
   skeletonRows: number;
-  rows: ReactNode[];
+  projects: ProjectResponse[];
+  total?: number | null;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onFetchNextPage?: () => void;
+  resetKey?: string;
+  canManage: (project: ProjectResponse) => boolean;
+  onSettings: (project: ProjectResponse) => void;
+  returnTo: string;
 }) {
-  const scrollRef = useRef<HTMLElement>(null);
-  const headerRef = usePageTableHeader<HTMLTableSectionElement>(undefined, scrollRef);
+  const scrollElementRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
+    itemCount: projects.length,
+    estimateSize: 56,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage: () => onFetchNextPage?.(),
+    resetKey,
+    scrollElementRef,
+    enabled: !busy,
+  });
+
   return (
     <div className="@container/project-table min-w-0">
       <p className="hidden pb-2 text-xs text-muted-foreground @max-[896px]/project-table:block">
@@ -203,34 +248,56 @@ function ProjectTable({
           正在加载项目
         </span>
       )}
-      <ScrollArea
-        as="section"
-        ref={scrollRef}
-        aria-label="项目表格"
-        tabIndex={0}
-        className="min-w-0 overflow-x-auto overscroll-x-contain rounded-lg bg-card ring-1 ring-border"
-      >
-        <table
-          aria-busy={busy}
-          className={cn(
-            listStyles.table,
-            "min-w-224 table-fixed text-start [&_tr>:first-child]:ps-4 [&_tr>:last-child]:pe-4 [&_td]:py-2",
-          )}
-        >
-          <thead ref={headerRef} className="relative z-local-1 border-b border-border bg-card">
-            <tr>
-              {PROJECT_COLUMNS.map(({ label, className }) => (
-                <th key={label} scope="col" className={className}>
-                  {label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {busy ? <TableSkeleton rows={skeletonRows} columns={PROJECT_COLUMNS.length} /> : rows}
-          </tbody>
-        </table>
-      </ScrollArea>
+      <VirtualTableViewport
+        items={busy ? [] : projects}
+        getItemKey={(project) => project.id}
+        columnCount={PROJECT_COLUMNS.length}
+        estimateSize={56}
+        tableAriaLabel="项目表格"
+        tableAriaBusy={busy}
+        scrollElementRef={scrollElementRef}
+        sentinelRef={busy ? undefined : sentinelRef}
+        onVisibleRangeChange={handleVisibleRange}
+        className="max-h-[min(68vh,720px)] min-w-0 overscroll-x-contain border-y border-border"
+        tableClassName={cn(
+          listStyles.table,
+          "min-w-224 table-fixed text-start [&_tr>:first-child]:ps-4 [&_tr>:last-child]:pe-4 [&_td]:py-2",
+        )}
+        header={
+          <tr className="border-b border-border">
+            {PROJECT_COLUMNS.map(({ label, className }) => (
+              <th key={label} scope="col" className={className}>
+                {label}
+              </th>
+            ))}
+          </tr>
+        }
+        empty={
+          busy ? <TableSkeleton rows={skeletonRows} columns={PROJECT_COLUMNS.length} /> : undefined
+        }
+        renderRow={(project) => (
+          <ProjectDirectoryRow
+            key={project.id}
+            project={project}
+            canManage={canManage(project)}
+            onSettings={onSettings}
+            returnTo={returnTo}
+          />
+        )}
+        footer={
+          !busy ? (
+            <VirtualListFooter
+              loadedCount={projects.length}
+              total={total}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              isFetchNextPageError={isFetchNextPageError}
+              onRetryNextPage={onFetchNextPage}
+              onLoadMore={onFetchNextPage}
+            />
+          ) : undefined
+        }
+      />
     </div>
   );
 }

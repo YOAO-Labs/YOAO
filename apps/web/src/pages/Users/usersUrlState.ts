@@ -11,7 +11,6 @@ export interface UsersUrlState {
   role: string;
   projectId: string;
   groupId: string;
-  page: number;
 }
 
 export const USERS_URL_DEFAULTS: UsersUrlState = {
@@ -21,33 +20,15 @@ export const USERS_URL_DEFAULTS: UsersUrlState = {
   role: "",
   projectId: "",
   groupId: "",
-  page: 1,
 };
 
-export const USERS_URL_KEYS = [
-  "tab",
-  "q",
-  "status",
-  "role",
-  "project_id",
-  "group_id",
-  "page",
-] as const;
+export const USERS_URL_KEYS = ["tab", "q", "status", "role", "project_id", "group_id"] as const;
 
 const TABS = new Set<UsersTab>(["members", "roles", "groups", "invitations"]);
 const STATUSES = new Set<UserStatusFilter>(["active", "inactive", "all"]);
 
 function issue(issues: UrlStateIssue[], key: string, message: string) {
   issues.push({ key, message });
-}
-
-function parsePage(params: URLSearchParams, issues: UrlStateIssue[], key: string) {
-  const raw = params.get(key);
-  if (raw === null || raw === "") return 1;
-  const value = Number(raw);
-  if (Number.isInteger(value) && value >= 1) return value;
-  issue(issues, key, "页码无效，已使用第 1 页");
-  return 1;
 }
 
 export function parseUsersUrl(search: string | URLSearchParams) {
@@ -74,7 +55,6 @@ export function parseUsersUrl(search: string | URLSearchParams) {
       role: params.get("role")?.trim() ?? "",
       projectId: params.get("project_id")?.trim() ?? "",
       groupId: params.get("group_id")?.trim() ?? "",
-      page: parsePage(params, issues, "page"),
     },
     issues,
   };
@@ -96,8 +76,7 @@ export const usersUrlCodec: UrlStateCodec<UsersUrlState> = {
     else params.delete("project_id");
     if (state.groupId) params.set("group_id", state.groupId.trim());
     else params.delete("group_id");
-    if (state.page === 1) params.delete("page");
-    else params.set("page", String(state.page));
+    params.delete("page");
     return params;
   },
 };
@@ -108,7 +87,6 @@ export interface InvitationUrlState {
   scope: "me" | "all";
   role: string;
   projectId: string;
-  page: number;
 }
 
 export const INVITATION_URL_DEFAULTS: InvitationUrlState = {
@@ -117,7 +95,6 @@ export const INVITATION_URL_DEFAULTS: InvitationUrlState = {
   scope: "me",
   role: "",
   projectId: "",
-  page: 1,
 };
 
 export const INVITATION_URL_KEYS = [
@@ -126,7 +103,6 @@ export const INVITATION_URL_KEYS = [
   "invite_scope",
   "invite_role",
   "invite_project_id",
-  "invite_page",
 ] as const;
 
 const INVITATION_STATUSES = new Set<InvitationStatus | "all">([
@@ -162,7 +138,6 @@ export function parseInvitationUrl(search: string | URLSearchParams) {
       scope,
       role: params.get("invite_role")?.trim() ?? "",
       projectId: params.get("invite_project_id")?.trim() ?? "",
-      page: parsePage(params, issues, "invite_page"),
     },
     issues,
   };
@@ -182,8 +157,7 @@ export const invitationUrlCodec: UrlStateCodec<InvitationUrlState> = {
     else params.delete("invite_role");
     if (state.projectId) params.set("invite_project_id", state.projectId.trim());
     else params.delete("invite_project_id");
-    if (state.page === 1) params.delete("invite_page");
-    else params.set("invite_page", String(state.page));
+    params.delete("invite_page");
     return params;
   },
 };

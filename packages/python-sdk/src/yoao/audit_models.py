@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
-from yoao.models import _SDKModel
+from yoao.models import CursorPage, _SDKModel
 
 
 class AuditLogOut(_SDKModel):
@@ -28,12 +28,8 @@ class AuditLogOut(_SDKModel):
     created_at: datetime
 
 
-class AuditLogList(_SDKModel):
-    items: list[AuditLogOut]
-    total: int
-    page: int
-    page_size: int
-    next_cursor: str | None = None
+class AuditLogList(CursorPage[AuditLogOut]):
+    pass
 
 
 class AuditSummaryTotals(_SDKModel):
@@ -72,11 +68,7 @@ class AuditArchiveOut(_SDKModel):
     archived_at: str | None = None
 
 
-class AuditArchiveRowsOut(_SDKModel):
-    items: list[dict[str, Any]]
-    total: int
-    limit: int
-    offset: int
+class AuditArchiveRowsOut(CursorPage[dict[str, Any]]):
     year: int
     month: int
 
@@ -106,9 +98,9 @@ class AuditLogFilters(_AuditRequest):
 
 
 class AuditLogQuery(AuditLogFilters):
-    page: StrictInt = Field(default=1, ge=1)
-    page_size: StrictInt = Field(default=20, ge=1, le=200)
+    limit: StrictInt = Field(default=20, ge=1, le=200)
     cursor: str | None = None
+    include_total: bool | None = None
 
 
 class AuditExportQuery(AuditLogFilters):
@@ -119,4 +111,5 @@ class AuditArchiveQuery(_AuditRequest):
     year: StrictInt = Field(ge=2000, le=9999)
     month: StrictInt = Field(ge=1, le=12)
     limit: StrictInt = Field(default=100, ge=1, le=1000)
-    offset: StrictInt = Field(default=0, ge=0)
+    cursor: str | None = None
+    include_total: bool | None = None

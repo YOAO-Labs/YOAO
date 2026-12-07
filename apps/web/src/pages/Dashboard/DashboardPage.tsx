@@ -1,5 +1,5 @@
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -7,7 +7,7 @@ import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Can } from "@/components/guards/Can";
-import { useProjectPage, useProjectStats } from "@/hooks/useProjects";
+import { useProjectsInfinite, useProjectStats } from "@/hooks/useProjects";
 import { type ProjectResponse } from "@/api/projects";
 import { CreateProjectWizard } from "@/components/projects/LazyCreateProjectWizard";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
@@ -23,7 +23,6 @@ import {
   EMPTY_DASHBOARD_URL_STATE,
   type DashboardStatus,
 } from "./dashboardUrlState";
-import { ProjectPagination } from "./ProjectPagination";
 import { ProjectResults, ProjectSearch, projectListLayout } from "./ProjectTable";
 import { ProjectDirectorySummary } from "./ProjectDirectorySummary";
 import { Page, PageHeader } from "@/components/layout/Page";
@@ -87,7 +86,6 @@ export function DashboardPage() {
     const next = dashboardUrlCodec.encode(searchParams, {
       ...currentUrl,
       query: query.trim(),
-      page: query.trim() === currentUrl.query ? currentUrl.page : 1,
     });
     if (mode === "grid") next.set("layout", "grid");
     else next.delete("layout");
@@ -116,31 +114,50 @@ export function DashboardPage() {
     writeSearchParams(next, { replace: true });
   };
 
+  const projectQueryParams = useMemo(
+    () => ({
+      limit: 20,
+      status: currentUrl.status,
+      search: currentUrl.query || undefined,
+      data_type: currentUrl.data_type.length > 0 ? currentUrl.data_type : undefined,
+      member_id: currentUrl.member_id,
+      created_from: currentUrl.created_from,
+      created_to: currentUrl.created_to,
+    }),
+    [
+      currentUrl.created_from,
+      currentUrl.created_to,
+      currentUrl.data_type,
+      currentUrl.member_id,
+      currentUrl.query,
+      currentUrl.status,
+    ],
+  );
   const {
-    data: projectPage,
-    isLoading: pageLoading,
+    data: projectPages,
+    isLoading,
     isError,
-    isFetching,
+    isFetchNextPageError,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
     refetch,
-  } = useProjectPage({
-    page: currentUrl.page,
-    page_size: currentUrl.page_size,
-    status: currentUrl.status,
-    search: currentUrl.query || undefined,
-    data_type: currentUrl.data_type.length > 0 ? currentUrl.data_type : undefined,
-    member_id: currentUrl.member_id,
-    created_from: currentUrl.created_from,
-    created_to: currentUrl.created_to,
-  });
-  const projects = projectPage?.items ?? [];
-  const lastPage = Math.max(1, projectPage?.pages ?? 1);
-  const pageOutOfRange = !isError && projectPage !== undefined && currentUrl.page > lastPage;
-  const isLoading = pageLoading || pageOutOfRange;
-  useEffect(() => {
-    if (pageOutOfRange && !isFetching && query.trim() === currentUrl.query) {
-      patchUrl({ page: lastPage });
+  } = useProjectsInfinite(projectQueryParams);
+  const projects = useMemo(() => {
+    const seen = new Set<string>();
+    const out: ProjectResponse[] = [];
+    for (const page of projectPages?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
     }
-  }, [currentUrl.query, isFetching, lastPage, pageOutOfRange, query, patchUrl]);
+    return out;
+  }, [projectPages]);
+  const totalProjects = projectPages?.pages[0]?.total ?? null;
+  const hasLoadedPages = Boolean(projectPages?.pages.length);
+  const resetKey = useMemo(() => JSON.stringify(projectQueryParams), [projectQueryParams]);
 
   const advancedActiveCount = useMemo(() => {
     let n = 0;
@@ -154,7 +171,6 @@ export function DashboardPage() {
     patchUrl(
       {
         query: query.trim(),
-        page: 1,
         status: next.status,
         data_type: next.data_type,
         member_id: next.member_id,
@@ -165,11 +181,11 @@ export function DashboardPage() {
     );
   };
   const updateFilterTab = (next: string) => {
-    patchUrl({ status: FILTER_STATUS_MAP[next], query: query.trim(), page: 1 }, { replace: false });
+    patchUrl({ status: FILTER_STATUS_MAP[next], query: query.trim() }, { replace: false });
   };
 
   const { data: stats } = useProjectStats();
-  const { data: audit } = useAuditLogs({ page: 1, page_size: 8, business_only: true });
+  const { data: audit } = useAuditLogs({ limit: 8, business_only: true });
   const recentActivity = audit?.items ?? [];
   const filtered = Boolean(currentUrl.query || advanced.status || advancedActiveCount);
   const createProject = (
@@ -259,7 +275,7 @@ export function DashboardPage() {
           onChange={applyFilters}
           onEdit={() => setFilterOpen(true)}
         />
-        {isError && projectPage && (
+        {isError && !isFetchNextPageError && hasLoadedPages && (
           <div
             role="alert"
             className="flex flex-wrap items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
@@ -270,7 +286,7 @@ export function DashboardPage() {
             </Button>
           </div>
         )}
-        {isError && !projectPage ? (
+        {isError && !hasLoadedPages ? (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-center gap-3 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
@@ -285,21 +301,17 @@ export function DashboardPage() {
             view={viewMode}
             loading={isLoading}
             projects={projects}
+            total={totalProjects}
+            hasNextPage={Boolean(hasNextPage)}
+            isFetchingNextPage={isFetchingNextPage}
+            isFetchNextPageError={isFetchNextPageError}
+            onFetchNextPage={() => void fetchNextPage()}
+            resetKey={resetKey}
             filtered={filtered}
             onClearFilters={clearFilters}
             createAction={<Can permission="project.create">{createProject}</Can>}
             canManage={canManageProject}
             onSettings={onSettings}
-          />
-        )}
-        {(!isError || projectPage) && (
-          <ProjectPagination
-            page={currentUrl.page}
-            pageSize={currentUrl.page_size}
-            total={projectPage?.total ?? 0}
-            loading={isLoading || query.trim() !== currentUrl.query}
-            onPageChange={(page) => patchUrl({ page }, { replace: false })}
-            onPageSizeChange={(page_size) => patchUrl({ page_size, page: 1 }, { replace: false })}
           />
         )}
       </section>

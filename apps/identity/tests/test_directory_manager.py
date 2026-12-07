@@ -98,12 +98,14 @@ async def test_manager_binds_principal_hmac_and_validates_before_commit():
 
 @pytest.mark.asyncio
 async def test_manager_rolls_back_bad_native_data_before_wire_reply():
-    request = directory_request("query_users", payload={"page": 2, "page_size": 5})
+    request = directory_request(
+        "query_users", payload={"limit": 5, "include_total": True}
+    )
 
     def malformed(command):
         return native_success(
             command,
-            {"items": [], "total": 0, "page": 1, "page_size": 5, "pages": 0},
+            {"items": [], "has_more": True, "total": 0},
         )
 
     data = Data(malformed)

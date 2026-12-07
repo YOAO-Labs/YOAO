@@ -44,14 +44,14 @@ def _request():
         detail_key=None,
         detail_value=None,
     )
-    return AuditQueryRequest.list_page(filters, page=2, page_size=20)
+    return AuditQueryRequest.list_page(filters, limit=20, include_total=True)
 
 
 def _reply():
     return {
         "schema": "aap-audit-query/v1",
         "ok": True,
-        "data": {"operation": "list", "total": "0", "events": []},
+        "data": {"operation": "list", "total": "0", "has_more": False, "events": []},
     }
 
 
@@ -66,7 +66,7 @@ async def test_query_uses_borrowed_session_and_preserves_autoflush(autoflush, ex
     statement, parameters = session.calls[0]
     assert "yoao_audit_v1.query_events" in statement
     assert "pg_catalog.jsonb" in statement
-    assert json.loads(parameters["request"])["page"] == 2
+    assert json.loads(parameters["request"])["limit"] == 20
     assert session.events == expected
     assert session.commits == 0
     assert result.data.total == "0"

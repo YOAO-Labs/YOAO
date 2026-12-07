@@ -3,12 +3,6 @@
     "ConfigurationErrorDetails": {
       "additionalProperties": false,
       "properties": {
-        "status_code": {
-          "maximum": 599,
-          "minimum": 400,
-          "title": "Status Code",
-          "type": "integer"
-        },
         "detail": {
           "$ref": "#/$defs/JsonValue"
         },
@@ -29,6 +23,12 @@
         "rollback": {
           "title": "Rollback",
           "type": "boolean"
+        },
+        "status_code": {
+          "maximum": 599,
+          "minimum": 400,
+          "title": "Status Code",
+          "type": "integer"
         }
       },
       "required": ["status_code", "detail", "headers", "rollback"],
@@ -38,20 +38,13 @@
     "ConfigurationFailure": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
+        "error": {
+          "$ref": "#/$defs/ConfigurationErrorDetails"
         },
         "ok": {
           "const": false,
           "title": "Ok",
           "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
         },
         "operation": {
           "enum": [
@@ -68,22 +61,56 @@
           "title": "Operation",
           "type": "string"
         },
-        "error": {
-          "$ref": "#/$defs/ConfigurationErrorDetails"
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "operation_id", "operation", "error"],
       "title": "ConfigurationFailure",
       "type": "object"
     },
+    "ConfigurationGuideAssetEntry": {
+      "additionalProperties": false,
+      "description": "The exact persisted guide list entry returned for one ready upload.",
+      "properties": {
+        "content_type": {
+          "title": "Content Type",
+          "type": "string"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "original_name": {
+          "title": "Original Name",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 5242880,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "uploaded_at": {
+          "format": "date-time",
+          "title": "Uploaded At",
+          "type": "string"
+        }
+      },
+      "required": ["key", "original_name", "content_type", "size", "uploaded_at"],
+      "title": "ConfigurationGuideAssetEntry",
+      "type": "object"
+    },
     "ConfigurationGuideResult": {
       "additionalProperties": false,
       "properties": {
-        "resource_id": {
-          "format": "uuid",
-          "title": "Resource Id",
-          "type": "string"
-        },
         "data_json": {
           "title": "Data Json",
           "type": "string"
@@ -91,6 +118,11 @@
         "refreshed": {
           "title": "Refreshed",
           "type": "boolean"
+        },
+        "resource_id": {
+          "format": "uuid",
+          "title": "Resource Id",
+          "type": "string"
         }
       },
       "required": ["resource_id", "data_json", "refreshed"],
@@ -100,32 +132,44 @@
     "ConfigurationGuideSuccess": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
-        },
         "ok": {
           "const": true,
           "title": "Ok",
           "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
         },
         "operation": {
           "enum": ["guide_asset_publish", "guide_asset_unlink"],
           "title": "Operation",
           "type": "string"
         },
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
         "result": {
           "$ref": "#/$defs/ConfigurationGuideResult"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "operation_id", "operation", "result"],
       "title": "ConfigurationGuideSuccess",
+      "type": "object"
+    },
+    "ConfigurationGuideUnlinkData": {
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "title": "Deleted",
+          "type": "string"
+        }
+      },
+      "required": ["deleted"],
+      "title": "ConfigurationGuideUnlinkData",
       "type": "object"
     },
     "ConfigurationPolicy": {
@@ -144,11 +188,6 @@
     "ConfigurationRenameResult": {
       "additionalProperties": false,
       "properties": {
-        "resource_id": {
-          "format": "uuid",
-          "title": "Resource Id",
-          "type": "string"
-        },
         "changed": {
           "title": "Changed",
           "type": "boolean"
@@ -165,6 +204,11 @@
               "type": "null"
             }
           ]
+        },
+        "resource_id": {
+          "format": "uuid",
+          "title": "Resource Id",
+          "type": "string"
         }
       },
       "required": ["resource_id", "changed", "evidence", "projection"],
@@ -174,28 +218,28 @@
     "ConfigurationRenameSuccess": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
-        },
         "ok": {
           "const": true,
           "title": "Ok",
           "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
         },
         "operation": {
           "const": "rename_project_class",
           "title": "Operation",
           "type": "string"
         },
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
         "result": {
           "$ref": "#/$defs/ConfigurationRenameResult"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "operation_id", "operation", "result"],
@@ -205,14 +249,9 @@
     "ConfigurationRequest": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
-        },
-        "operation_id": {
+        "actor_id": {
           "format": "uuid",
-          "title": "Operation Id",
+          "title": "Actor Id",
           "type": "string"
         },
         "operation": {
@@ -230,10 +269,22 @@
           "title": "Operation",
           "type": "string"
         },
-        "actor_id": {
+        "operation_id": {
           "format": "uuid",
-          "title": "Actor Id",
+          "title": "Operation Id",
           "type": "string"
+        },
+        "payload_ascii": {
+          "title": "Payload Ascii",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
+        },
+        "selectors": {
+          "$ref": "#/$defs/ConfigurationSelectors"
         },
         "target_id": {
           "anyOf": [
@@ -246,13 +297,6 @@
             }
           ],
           "title": "Target Id"
-        },
-        "selectors": {
-          "$ref": "#/$defs/ConfigurationSelectors"
-        },
-        "payload_ascii": {
-          "title": "Payload Ascii",
-          "type": "string"
         }
       },
       "required": [
@@ -295,6 +339,65 @@
     "ConfigurationSelectors": {
       "additionalProperties": false,
       "properties": {
+        "ml_backend_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ml Backend Id"
+        },
+        "ml_backend_present": {
+          "title": "Ml Backend Present",
+          "type": "boolean"
+        },
+        "ml_backend_source_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ml Backend Source Id"
+        },
+        "organization_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Organization Id"
+        },
+        "organization_present": {
+          "title": "Organization Present",
+          "type": "boolean"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Scope"
+        },
+        "scope_present": {
+          "title": "Scope Present",
+          "type": "boolean"
+        },
         "source_project_id": {
           "anyOf": [
             {
@@ -318,65 +421,6 @@
             }
           ],
           "title": "Template Id"
-        },
-        "ml_backend_source_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Ml Backend Source Id"
-        },
-        "ml_backend_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Ml Backend Id"
-        },
-        "ml_backend_present": {
-          "title": "Ml Backend Present",
-          "type": "boolean"
-        },
-        "scope": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Scope"
-        },
-        "scope_present": {
-          "title": "Scope Present",
-          "type": "boolean"
-        },
-        "organization_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Organization Id"
-        },
-        "organization_present": {
-          "title": "Organization Present",
-          "type": "boolean"
         }
       },
       "required": [
@@ -396,36 +440,6 @@
     "ConfigurationStepFailure": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
-        },
-        "ok": {
-          "const": false,
-          "title": "Ok",
-          "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
-        },
-        "operation": {
-          "enum": [
-            "create_project",
-            "update_project",
-            "create_template",
-            "update_template",
-            "delete_template",
-            "duplicate_template",
-            "rename_project_class",
-            "guide_asset_publish",
-            "guide_asset_unlink"
-          ],
-          "title": "Operation",
-          "type": "string"
-        },
         "action": {
           "enum": [
             "begin",
@@ -461,29 +475,11 @@
         },
         "error": {
           "$ref": "#/$defs/ConfigurationErrorDetails"
-        }
-      },
-      "required": ["schema", "ok", "operation_id", "operation", "action", "error"],
-      "title": "ConfigurationStepFailure",
-      "type": "object"
-    },
-    "ConfigurationStepSuccess": {
-      "additionalProperties": false,
-      "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
         },
         "ok": {
-          "const": true,
+          "const": false,
           "title": "Ok",
           "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
         },
         "operation": {
           "enum": [
@@ -500,6 +496,24 @@
           "title": "Operation",
           "type": "string"
         },
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
+        }
+      },
+      "required": ["schema", "ok", "operation_id", "operation", "action", "error"],
+      "title": "ConfigurationStepFailure",
+      "type": "object"
+    },
+    "ConfigurationStepSuccess": {
+      "additionalProperties": false,
+      "properties": {
         "action": {
           "enum": [
             "begin",
@@ -537,6 +551,36 @@
           "additionalProperties": true,
           "title": "Facts",
           "type": "object"
+        },
+        "ok": {
+          "const": true,
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "operation": {
+          "enum": [
+            "create_project",
+            "update_project",
+            "create_template",
+            "update_template",
+            "delete_template",
+            "duplicate_template",
+            "rename_project_class",
+            "guide_asset_publish",
+            "guide_asset_unlink"
+          ],
+          "title": "Operation",
+          "type": "string"
+        },
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "operation_id", "operation", "action", "facts"],
@@ -546,20 +590,10 @@
     "ConfigurationSuccess": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-configuration/v1",
-          "title": "Schema",
-          "type": "string"
-        },
         "ok": {
           "const": true,
           "title": "Ok",
           "type": "boolean"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
         },
         "operation": {
           "enum": [
@@ -573,8 +607,18 @@
           "title": "Operation",
           "type": "string"
         },
+        "operation_id": {
+          "format": "uuid",
+          "title": "Operation Id",
+          "type": "string"
+        },
         "result": {
           "$ref": "#/$defs/ConfigurationResult"
+        },
+        "schema": {
+          "const": "aap-workspace-configuration/v1",
+          "title": "Schema",
+          "type": "string"
         }
       },
       "required": ["schema", "ok", "operation_id", "operation", "result"],
@@ -585,29 +629,18 @@
     "ProjectClassRenameEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "class_rename",
-          "title": "Source",
-          "type": "string"
-        },
-        "operation_id": {
-          "format": "uuid",
-          "title": "Operation Id",
-          "type": "string"
-        },
-        "source_operation": {
-          "const": "rename_class",
-          "title": "Source Operation",
-          "type": "string"
-        },
         "actor_id": {
           "format": "uuid",
           "title": "Actor Id",
           "type": "string"
         },
-        "project_id": {
+        "is_active": {
+          "title": "Is Active",
+          "type": "boolean"
+        },
+        "operation_id": {
           "format": "uuid",
-          "title": "Project Id",
+          "title": "Operation Id",
           "type": "string"
         },
         "owner_id": {
@@ -619,9 +652,20 @@
           "title": "Platform Role",
           "type": "string"
         },
-        "is_active": {
-          "title": "Is Active",
-          "type": "boolean"
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "source": {
+          "const": "class_rename",
+          "title": "Source",
+          "type": "string"
+        },
+        "source_operation": {
+          "const": "rename_class",
+          "title": "Source Operation",
+          "type": "string"
         }
       },
       "required": [
@@ -640,9 +684,9 @@
     "ProjectConfigurationEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "configuration",
-          "title": "Source",
+        "operation": {
+          "enum": ["create_project", "update_project"],
+          "title": "Operation",
           "type": "string"
         },
         "operation_id": {
@@ -650,9 +694,9 @@
           "title": "Operation Id",
           "type": "string"
         },
-        "operation": {
-          "enum": ["create_project", "update_project"],
-          "title": "Operation",
+        "source": {
+          "const": "configuration",
+          "title": "Source",
           "type": "string"
         }
       },
@@ -663,9 +707,9 @@
     "ProjectOwnerTransferEvidence": {
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "const": "owner_transfer",
-          "title": "Source",
+        "new_owner_id": {
+          "format": "uuid",
+          "title": "New Owner Id",
           "type": "string"
         },
         "operation_id": {
@@ -673,9 +717,9 @@
           "title": "Operation Id",
           "type": "string"
         },
-        "new_owner_id": {
-          "format": "uuid",
-          "title": "New Owner Id",
+        "source": {
+          "const": "owner_transfer",
+          "title": "Source",
           "type": "string"
         }
       },
@@ -700,37 +744,70 @@
       "title": "ProjectQueryActor",
       "type": "object"
     },
+    "ProjectQueryAfter": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": ["created_at", "id"],
+      "title": "ProjectQueryAfter",
+      "type": "object"
+    },
     "ProjectQueryPagination": {
       "additionalProperties": false,
       "properties": {
-        "page": {
-          "pattern": "^[1-9][0-9]*$",
-          "title": "Page",
-          "type": "string"
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectQueryAfter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
-        "page_size": {
+        "include_total": {
+          "default": true,
+          "title": "Include Total",
+          "type": "boolean"
+        },
+        "limit": {
           "maximum": 100,
           "minimum": 1,
-          "title": "Page Size",
+          "title": "Limit",
           "type": "integer"
         }
       },
-      "required": ["page", "page_size"],
+      "required": ["limit"],
       "title": "ProjectQueryPagination",
       "type": "object"
     },
     "ProjectQueryRequest": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
-          "type": "string"
+        "admitted_actor": {
+          "$ref": "#/$defs/ProjectQueryActor"
         },
-        "request_id": {
-          "format": "uuid",
-          "title": "Request Id",
-          "type": "string"
+        "filters_ascii": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Filters Ascii"
         },
         "operation": {
           "enum": [
@@ -747,32 +824,6 @@
           ],
           "title": "Operation",
           "type": "string"
-        },
-        "admitted_actor": {
-          "$ref": "#/$defs/ProjectQueryActor"
-        },
-        "target_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Target Id"
-        },
-        "filters_ascii": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Filters Ascii"
         },
         "pagination": {
           "anyOf": [
@@ -812,6 +863,28 @@
             }
           ],
           "title": "Projection Evidence"
+        },
+        "request_id": {
+          "format": "uuid",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
+          "type": "string"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Id"
         }
       },
       "required": [
@@ -830,9 +903,8 @@
     "ProjectQuerySuccess": {
       "additionalProperties": false,
       "properties": {
-        "schema": {
-          "const": "aap-workspace-project-query/v1",
-          "title": "Schema",
+        "data_json": {
+          "title": "Data Json",
           "type": "string"
         },
         "ok": {
@@ -843,60 +915,19 @@
         "request": {
           "$ref": "#/$defs/ProjectQueryRequest"
         },
-        "data_json": {
-          "title": "Data Json",
+        "schema": {
+          "const": "aap-workspace-project-query/v1",
+          "title": "Schema",
           "type": "string"
         }
       },
       "required": ["schema", "ok", "request", "data_json"],
       "title": "ProjectQuerySuccess",
       "type": "object"
-    },
-    "ConfigurationGuideAssetEntry": {
-      "additionalProperties": false,
-      "description": "The exact persisted guide list entry returned for one ready upload.",
-      "properties": {
-        "key": {
-          "title": "Key",
-          "type": "string"
-        },
-        "original_name": {
-          "title": "Original Name",
-          "type": "string"
-        },
-        "content_type": {
-          "title": "Content Type",
-          "type": "string"
-        },
-        "size": {
-          "maximum": 5242880,
-          "minimum": 1,
-          "title": "Size",
-          "type": "integer"
-        },
-        "uploaded_at": {
-          "format": "date-time",
-          "title": "Uploaded At",
-          "type": "string"
-        }
-      },
-      "required": ["key", "original_name", "content_type", "size", "uploaded_at"],
-      "title": "ConfigurationGuideAssetEntry",
-      "type": "object"
-    },
-    "ConfigurationGuideUnlinkData": {
-      "additionalProperties": false,
-      "properties": {
-        "deleted": {
-          "title": "Deleted",
-          "type": "string"
-        }
-      },
-      "required": ["deleted"],
-      "title": "ConfigurationGuideUnlinkData",
-      "type": "object"
     }
   },
+  "$id": "aap-workspace-configuration/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {
       "$ref": "#/$defs/ConfigurationRequest"
@@ -923,12 +954,11 @@
       "$ref": "#/$defs/ConfigurationStepFailure"
     }
   ],
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "aap-workspace-configuration/v1",
   "x-guide-asset-data-json": {
     "canonical_ascii_json": true,
     "operations": {
       "guide_asset_publish": {
+        "data_schema": "#/$defs/ConfigurationGuideAssetEntry",
         "payload_fields": [
           "upload_id",
           "sha256",
@@ -936,12 +966,11 @@
           "maintenance_revision",
           "storage_ref",
           "entry"
-        ],
-        "data_schema": "#/$defs/ConfigurationGuideAssetEntry"
+        ]
       },
       "guide_asset_unlink": {
-        "payload_fields": ["key"],
-        "data_schema": "#/$defs/ConfigurationGuideUnlinkData"
+        "data_schema": "#/$defs/ConfigurationGuideUnlinkData",
+        "payload_fields": ["key"]
       }
     }
   }

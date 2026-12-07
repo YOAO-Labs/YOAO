@@ -9,6 +9,14 @@ import uuid
 from fastapi import HTTPException
 
 from app.core import token_blacklist
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    parse_cursor_int,
+    should_include_total,
+)
 from app.db.enums import UserRole
 from app.services import audit_archive_storage as storage, bug_attachment_uploads
 from app.services.audit_archive_output_data import list_ready_outputs, lock_ready_output
@@ -184,8 +192,39 @@ async def list_archives(db, actor, request):
         raise http_error(exc) from None
 
 
-async def read_archive_rows(db, actor, request, year, month, *, limit=100, offset=0):
-    """Verify the complete saved archive, then release only the requested page."""
+_ARCHIVE_CURSOR_ORDER = (CursorSortField("line", "asc"),)
+
+
+def _decode_archive_cursor(cursor: str | None) -> int | None:
+    if cursor is None:
+        return None
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_ARCHIVE_CURSOR_ORDER)
+        line_val = parse_cursor_int(decoded.values.get("line"), field_name="line")
+        tie_val = parse_cursor_int(decoded.tie_id, field_name="id")
+        if line_val < 0 or tie_val != line_val:
+            raise InvalidCursorError("archive cursor line out of range")
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return line_val
+
+
+async def read_archive_rows(
+    db,
+    actor,
+    request,
+    year,
+    month,
+    *,
+    limit=100,
+    cursor: str | None = None,
+    include_total: bool | None = None,
+):
+    """Verify the complete saved archive, then release only the requested cursor slice."""
+    after_line = _decode_archive_cursor(cursor)
+    want_total = should_include_total(cursor, include_total)
     try:
         proof = await capture_authority(db, actor, request)
         await reauthorize(db, proof)
@@ -217,7 +256,7 @@ async def read_archive_rows(db, actor, request, year, month, *, limit=100, offse
                 route,
                 read_purpose(receipt.id),
                 lambda client: storage.read_from_client(
-                    client, receipt, limit=limit, offset=offset
+                    client, receipt, limit=limit, after_line=after_line
                 ),
                 on_acquired=acquired,
             )
@@ -229,7 +268,7 @@ async def read_archive_rows(db, actor, request, year, month, *, limit=100, offse
                 storage.read_from_source if source is not None else storage.read,
                 receipt,
                 limit=limit,
-                offset=offset,
+                after_line=after_line,
                 **({"source": source} if source is not None else {}),
                 **({"target": target} if target is not None and source is None else {}),
                 on_acquired=acquired,
@@ -248,11 +287,22 @@ async def read_archive_rows(db, actor, request, year, month, *, limit=100, offse
         await reauthorize(db, proof)
         await db.commit()
         _check_clock(proof)
+        has_more = bool(page["has_more"])
+        last_line = page["last_line"]
+        next_cursor = (
+            encode_cursor(
+                order=_ARCHIVE_CURSOR_ORDER,
+                values={"line": last_line},
+                tie_id=str(last_line),
+            )
+            if has_more and last_line is not None
+            else None
+        )
         return {
             "items": page["items"],
-            "total": page["total"],
-            "limit": limit,
-            "offset": offset,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+            "total": page["total"] if want_total else None,
             "year": year,
             "month": month,
         }

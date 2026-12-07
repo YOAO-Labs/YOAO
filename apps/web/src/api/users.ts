@@ -19,16 +19,16 @@ export interface UserPageParams {
   group_id?: string;
   status?: UserStatusFilter;
   search?: string;
-  page?: number;
-  page_size?: number;
+  limit?: number;
+  cursor?: string;
+  include_total?: boolean;
 }
 
 export interface UserPageResponse {
   items: UserResponse[];
-  total: number;
-  page: number;
-  page_size: number;
-  pages: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface UserStatsParams {

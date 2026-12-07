@@ -87,18 +87,18 @@ class AuditQueryRequest(_ClosedModel):
     protocol: Literal["aap-audit-query/v1"] = Field(alias="schema")
     operation: Literal["list", "export"]
     filters: AuditQueryFilters
-    page: StrictInt = Field(ge=1)
-    page_size: StrictInt = Field(ge=1, le=EXPORT_MAX_ROWS)
+    limit: StrictInt = Field(ge=1, le=EXPORT_MAX_ROWS)
     after: AuditQueryAfter | None
+    include_total: StrictBool
 
     @model_validator(mode="after")
     def operation_bounds(self) -> AuditQueryRequest:
-        if self.operation == "list" and self.page_size > 200:
-            raise ValueError("list page_size exceeds 200")
+        if self.operation == "list" and self.limit > 200:
+            raise ValueError("list limit exceeds 200")
         if self.operation == "export" and (
-            self.page != 1
-            or self.page_size != EXPORT_MAX_ROWS
+            self.limit != EXPORT_MAX_ROWS
             or self.after is not None
+            or not self.include_total
         ):
             raise ValueError("export uses the fixed row cap without pagination")
         return self
@@ -108,17 +108,17 @@ class AuditQueryRequest(_ClosedModel):
         cls,
         filters: AuditQueryFilters,
         *,
-        page: int,
-        page_size: int,
+        limit: int,
         after: AuditQueryAfter | None = None,
+        include_total: bool = True,
     ) -> AuditQueryRequest:
         return cls(
             schema=QUERY_PROTOCOL,
             operation="list",
             filters=filters,
-            page=page,
-            page_size=page_size,
+            limit=limit,
             after=after,
+            include_total=include_total,
         )
 
     @classmethod
@@ -127,9 +127,9 @@ class AuditQueryRequest(_ClosedModel):
             schema=QUERY_PROTOCOL,
             operation="export",
             filters=filters,
-            page=1,
-            page_size=EXPORT_MAX_ROWS,
+            limit=EXPORT_MAX_ROWS,
             after=None,
+            include_total=True,
         )
 
 
@@ -177,13 +177,14 @@ class AuditQueryEvent(_ClosedModel):
 
 class AuditQueryData(_ClosedModel):
     operation: Literal["list", "export"]
-    total: StrictStr = Field(pattern=_COUNT_PATTERN, max_length=19)
+    total: StrictStr | None = Field(pattern=_COUNT_PATTERN, max_length=19)
+    has_more: StrictBool
     events: list[AuditQueryEvent]
 
     @field_validator("total")
     @classmethod
-    def postgres_bigint_total(cls, value: str) -> str:
-        if int(value) > _MAX_POSTGRES_BIGINT:
+    def postgres_bigint_total(cls, value: str | None) -> str | None:
+        if value is not None and int(value) > _MAX_POSTGRES_BIGINT:
             raise ValueError("total exceeds PostgreSQL bigint range")
         return value
 
@@ -216,16 +217,30 @@ def validate_query_reply(
 ) -> AuditQueryReply:
     if reply.data.operation != request.operation:
         raise AuditQueryUnavailable()
-    total = int(reply.data.total)
     events = reply.data.events
+    if request.include_total:
+        if reply.data.total is None:
+            raise AuditQueryUnavailable()
+        total: int | None = int(reply.data.total)
+    else:
+        if reply.data.total is not None:
+            raise AuditQueryUnavailable()
+        total = None
     if request.operation == "list":
-        if len(events) > min(request.page_size, total):
+        if len(events) > request.limit:
             raise AuditQueryUnavailable()
-    elif total > EXPORT_MAX_ROWS:
-        if events:
+        if reply.data.has_more and len(events) != request.limit:
             raise AuditQueryUnavailable()
-    elif len(events) != total:
-        raise AuditQueryUnavailable()
+        if total is not None and len(events) > total:
+            raise AuditQueryUnavailable()
+    else:
+        if reply.data.has_more or total is None:
+            raise AuditQueryUnavailable()
+        if total > EXPORT_MAX_ROWS:
+            if events:
+                raise AuditQueryUnavailable()
+        elif len(events) != total:
+            raise AuditQueryUnavailable()
     keys = {
         (event.id, datetime.fromisoformat(event.created_at.replace("Z", "+00:00")))
         for event in events

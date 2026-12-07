@@ -80,9 +80,7 @@ class TestAuditLogFilters:
         列表端点的分页契约为 `page` / `page_size`（`limit` / `offset` 只属于导出端点），
         因此这里必须传 `page_size`；传 `limit` 会被忽略并回落到默认 20 条。
         """
-        r = await httpx_client.get(
-            "/api/v1/audit-logs?page=1&page_size=5", headers=auth_headers
-        )
+        r = await httpx_client.get("/api/v1/audit-logs?limit=5", headers=auth_headers)
         assert r.status_code == 200
         data = r.json()
         assert len(data["items"]) <= 5
@@ -105,29 +103,51 @@ class TestAuditLogFilters:
             ]
         )
         await db_session.commit()
-        params = {"target_type": target_type, "target_id": target_id, "page_size": 1}
+        params = {"target_type": target_type, "target_id": target_id, "limit": 1}
 
         first = await httpx_client.get(
-            "/api/v1/audit-logs", params={**params, "page": 1}, headers=auth_headers
+            "/api/v1/audit-logs", params=params, headers=auth_headers
         )
         assert first.status_code == 200, first.text
         first_data = first.json()
         assert first_data["total"] == 3
+        assert first_data["has_more"] is True
         assert len(first_data["items"]) == 1
         assert first_data["next_cursor"]
 
         second = await httpx_client.get(
             "/api/v1/audit-logs",
-            params={**params, "page": 9, "cursor": first_data["next_cursor"]},
+            params={
+                **params,
+                "cursor": first_data["next_cursor"],
+                "include_total": "true",
+            },
             headers=auth_headers,
         )
         assert second.status_code == 200, second.text
         second_data = second.json()
         assert second_data["total"] == 3
-        assert second_data["page"] == 9
+        assert second_data["has_more"] is True
         assert len(second_data["items"]) == 1
         assert second_data["items"][0]["id"] < first_data["items"][0]["id"]
         assert second_data["next_cursor"]
+
+        third = await httpx_client.get(
+            "/api/v1/audit-logs",
+            params={
+                **params,
+                "cursor": second_data["next_cursor"],
+                "include_total": "false",
+            },
+            headers=auth_headers,
+        )
+        assert third.status_code == 200, third.text
+        third_data = third.json()
+        assert third_data["total"] is None
+        assert third_data["has_more"] is False
+        assert third_data["next_cursor"] is None
+        assert len(third_data["items"]) == 1
+        assert third_data["items"][0]["id"] < second_data["items"][0]["id"]
 
     async def test_detail_filter_matches_json_string_value(
         self, httpx_client, db_session, auth_headers

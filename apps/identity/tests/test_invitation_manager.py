@@ -172,7 +172,7 @@ def test_query_and_export_native_catalog_rows_project_to_public_items():
     record = invitation_record()
 
     query = invitation_request("query_invitations")
-    query_native = result(invitations=[record], total=1, page=1, page_size=50, pages=1)
+    query_native = result(invitations=[record], total=1, has_more=False)
     query_native.validate_for(query.operation, query.operation_id)
     query_wire = manager._wire_reply(query, query_native, actor)
     query_reply = decode_invitation_reply(query, query_wire, expected_principal=actor)
@@ -205,9 +205,7 @@ def test_query_and_export_native_catalog_rows_project_to_public_items():
             )
         ],
         total=1,
-        page=1,
-        page_size=50,
-        pages=1,
+        has_more=False,
     )
     with pytest.raises(IdentityUnavailable):
         batch_shaped_catalog.validate_for(query.operation, query.operation_id)

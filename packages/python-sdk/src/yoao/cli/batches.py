@@ -444,13 +444,23 @@ def audit_logs(
     project_id: str = typer.Argument(..., help="项目 ID"),
     batch_id: str = typer.Argument(..., help="批次 ID"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="最多返回 200 条"),
-    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON 数组"),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="输出分页 JSON 信封"),
 ) -> None:
     """读取批次操作历史；批次必须属于指定项目。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.batches.audit_logs(project_id, batch_id, limit=limit)
-    _print_batch_model_list(result, json_output)
+            result = client.batches.audit_logs(
+                project_id,
+                batch_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+            )
+    print_learning_result(result, json_output)
 
 
 @app.command("bulk-archive")

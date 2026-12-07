@@ -352,7 +352,7 @@ async def test_paged_count_precedes_rows_and_date_only_end_keeps_full_day():
     value = request(
         "query_projects",
         filters={"created_from": "2026-01-02", "created_to": "2026-01-02"},
-        pagination={"page": "9007199254740993", "page_size": 20},
+        pagination={"limit": 20, "after": None, "include_total": True},
     )
     reply = await ProjectQueryManager(data, object()).execute(value)
     assert data.events[0] == "transaction"
@@ -361,7 +361,9 @@ async def test_paged_count_precedes_rows_and_date_only_end_keeps_full_day():
     assert data.filters[0]["created_to"] == datetime(
         2026, 1, 2, 23, 59, 59, 999999, tzinfo=UTC
     )
-    assert materialize_project_query_data(reply)["page"] == 9007199254740993
+    materialized = materialize_project_query_data(reply)
+    assert materialized["total"] == 0
+    assert materialized["has_more"] is False
 
 
 @pytest.mark.asyncio

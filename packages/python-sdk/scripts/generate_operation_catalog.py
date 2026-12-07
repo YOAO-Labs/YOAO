@@ -833,7 +833,7 @@ for _namespace, _methods, _note in [
     (
         "audit_logs",
         "list",
-        "Project admins see only currently managed-project events, filtered before counts/cursors; superadmins see global events. detail_key/detail_value must be paired; total remains the full filtered count, not remaining rows.",
+        "Project admins see only currently managed-project events, filtered before counts/cursors; superadmins see global events. detail_key/detail_value must be paired; total is computed on the first slice by default unless include_total overrides it.",
     ),
     (
         "audit_logs",
@@ -893,7 +893,7 @@ for _namespace, _methods, _note in [
     (
         "projects",
         "query",
-        "Paged current-user-visible projects, page_size 1..100. Repeated type_key/data_type filters and current project roles are independent of account roles; date validation and authority remain server-owned.",
+        "Cursor-paginated current-user-visible projects, limit 1..100. Repeated type_key/data_type filters and current project roles are independent of account roles; date validation and authority remain server-owned.",
     ),
     (
         "projects",
@@ -938,7 +938,7 @@ for _namespace, _methods, _note in [
     (
         "batches",
         "audit_logs",
-        "limit 1..200. Live batch/project pairing is checked; deleted direct history requires reliable project detail or exact project/batch path. Returns raw array with detail, not the global audit page shape.",
+        "limit 1..200 with cursor pagination. Live batch/project pairing is checked; deleted direct history requires reliable project detail or exact project/batch path. Returns a cursor page of batch audit items with detail.",
     ),
     (
         "batches",

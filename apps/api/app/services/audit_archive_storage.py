@@ -614,8 +614,8 @@ def _gzip_lines(fileobject, row, deadline):
                 break
 
 
-def _semantic(fileobject, row, limit, offset, deadline):
-    """Retain one bounded page while validating every source row and the trailer."""
+def _semantic(fileobject, row, limit, start_index, deadline):
+    """Retain one bounded cursor slice while validating every source row and the trailer."""
     fileobject.seek(0)
     digest, size, count, previous, items = hashlib.sha256(), 0, 0, None, []
     lines = _gzip_lines(fileobject, row, deadline)
@@ -629,7 +629,7 @@ def _semantic(fileobject, row, limit, offset, deadline):
             if count == row.row_count:
                 if line != encode_meta(row) or value != metadata(row):
                     _reject()
-                if offset <= count < offset + limit:
+                if start_index <= count < start_index + limit:
                     items.append(value)
                 if next(lines, None) is not None:
                     _reject()
@@ -652,7 +652,7 @@ def _semantic(fileobject, row, limit, offset, deadline):
             ):
                 _reject()
             digest.update(line)
-            if offset <= count - 1 < offset + limit:
+            if start_index <= count - 1 < start_index + limit:
                 items.append(value)
         if (
             count != row.row_count
@@ -676,7 +676,15 @@ def _semantic(fileobject, row, limit, offset, deadline):
     finally:
         lines.close()
         fileobject.seek(0)
-    return {"items": items, "total": row.row_count + 1}
+    total = row.row_count + 1
+    last_line = start_index + len(items) - 1 if items else None
+    has_more = bool(items) and (start_index + len(items) < total)
+    return {
+        "items": items,
+        "total": total,
+        "has_more": has_more,
+        "last_line": last_line,
+    }
 
 
 def _unavailable(exc):
@@ -704,7 +712,7 @@ def _provider_error(exc):
     return _unavailable(exc)
 
 
-def _download(client, row, owner, limit, offset, deadline, *, observation=None):
+def _download(client, row, owner, limit, start_index, deadline, *, observation=None):
     params = {"Bucket": owner.bucket, "Key": owner.object_key}
     try:
         with storage_access.closing_registered(tempfile.TemporaryFile()) as output:
@@ -749,7 +757,7 @@ def _download(client, row, owner, limit, offset, deadline, *, observation=None):
                 or after["ContentLength"] != row.size_bytes
             ):
                 _reject()
-            result = _semantic(output, row, limit, offset, deadline)
+            result = _semantic(output, row, limit, start_index, deadline)
         if observation is not None and head.get("VersionId") == response.get(
             "VersionId"
         ) == after.get("VersionId"):
@@ -759,23 +767,24 @@ def _download(client, row, owner, limit, offset, deadline, *, observation=None):
         raise _provider_error(exc) from None
 
 
-def read(row, *, limit=100, offset=0, target=None):
-    original = _read_snapshot(row, limit, offset)
+def read(row, *, limit=100, after_line=None, target=None):
+    original, start_index = _read_snapshot(row, limit, after_line)
     with _client_context(original, target) as client:
-        return _read_page(client, original, limit, offset)
+        return _read_page(client, original, limit, start_index)
 
 
-def read_from_client(client, row, *, limit=100, offset=0):
+def read_from_client(client, row, *, limit=100, after_line=None):
     """Verify the complete saved archive through an admitted read transport."""
-    return _read_page(client, _read_snapshot(row, limit, offset), limit, offset)
+    original, start_index = _read_snapshot(row, limit, after_line)
+    return _read_page(client, original, limit, start_index)
 
 
-def read_from_source(row, *, source, limit=100, offset=0):
-    original = _read_snapshot(row, limit, offset)
+def read_from_source(row, *, source, limit=100, after_line=None):
+    original, start_index = _read_snapshot(row, limit, after_line)
     deadline = time.monotonic() + VERIFY_SECONDS
     with storage_access.closing_registered(tempfile.TemporaryFile()) as output:
         source.download_to(output)
-        return _semantic(output, original, limit, offset, deadline)
+        return _semantic(output, original, limit, start_index, deadline)
 
 
 def write_from_source(row, fileobject, *, source, accounting=None):
@@ -789,24 +798,24 @@ def write_from_source(row, fileobject, *, source, accounting=None):
         fileobject.seek(0)
 
 
-def _read_snapshot(row, limit, offset):
+def _read_snapshot(row, limit, after_line):
     if (
         type(limit) is not int
         or not 1 <= limit <= 1000
-        or type(offset) is not int
-        or offset < 0
+        or (after_line is not None and (type(after_line) is not int or after_line < 0))
     ):
         _reject("audit_archive_storage_invalid_receipt")
-    return snapshot(row)
+    start_index = 0 if after_line is None else after_line + 1
+    return snapshot(row), start_index
 
 
-def _read_page(client, original, limit, offset):
+def _read_page(client, original, limit, start_index):
     return _download(
         client,
         original,
         resolve(original),
         limit,
-        offset,
+        start_index,
         time.monotonic() + VERIFY_SECONDS,
     )
 

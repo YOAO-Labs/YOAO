@@ -21,14 +21,20 @@ import { projectsApi } from "./projects";
 beforeEach(() => get.mockClear());
 
 describe("projectsApi.list", () => {
-  it("requests a server page with filters and cancellation", () => {
+  it("requests a server cursor page with filters and cancellation", () => {
     const signal = new AbortController().signal;
     projectsApi.page(
-      { page: 3, page_size: 20, data_type: ["image", "video"], search: "car" },
+      {
+        limit: 20,
+        cursor: "cur-2",
+        include_total: false,
+        data_type: ["image", "video"],
+        search: "car",
+      },
       { signal },
     );
     expect(get).toHaveBeenCalledWith(
-      "/projects/query?page=3&page_size=20&data_type=image&data_type=video&search=car",
+      "/projects/query?limit=20&cursor=cur-2&include_total=false&data_type=image&data_type=video&search=car",
       { signal },
     );
   });

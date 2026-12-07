@@ -162,19 +162,19 @@ def test_users_query_keeps_page_visibility_flags_and_bulk_invite_partial_results
             200,
             json={
                 "items": [_user(user_id, is_managed=False, is_lifecycle_managed=False)],
+                "next_cursor": "cur-u2",
+                "has_more": True,
                 "total": 101,
-                "page": 2,
-                "page_size": 50,
-                "pages": 3,
             },
         )
     )
     users = Users(client._http)
-    page = users.query(page=2, page_size=50, group_id=str(uuid4()), status="all")
+    page = users.query(limit=50, cursor="cur-u1", group_id=str(uuid4()), status="all")
     assert page.items[0].is_managed is False
     assert page.items[0].is_lifecycle_managed is False
-    assert page.total == 101 and page.pages == 3
-    assert query_route.calls.last.request.url.params["page"] == "2"
+    assert page.total == 101 and page.has_more is True and page.next_cursor == "cur-u2"
+    assert query_route.calls.last.request.url.params["limit"] == "50"
+    assert query_route.calls.last.request.url.params["cursor"] == "cur-u1"
     assert query_route.calls.last.request.url.params["status"] == "all"
 
     invite_route = respx_mock.post(f"{API}/users/bulk-invite").mock(
@@ -307,10 +307,9 @@ def test_groups_keep_legacy_array_and_paged_query_contracts(client, respx_mock):
             200,
             json={
                 "items": [_group()],
+                "next_cursor": None,
+                "has_more": False,
                 "total": 1,
-                "page": 1,
-                "page_size": 50,
-                "pages": 1,
             },
         )
     )

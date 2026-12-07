@@ -5,6 +5,14 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    decode_created_int_cursor,
+    encode_created_cursor,
+    keyset_after,
+    should_include_total,
+    slice_cursor_page,
+)
+from app.schemas.audit import BatchAuditLogOut, BatchAuditLogPage
 from app.services.quality_job_dispatch import QualityJobDispatcher
 from app.deps import (
     get_quality_job_dispatcher,
@@ -1024,12 +1032,13 @@ async def bulk_reject_batches(
     return summary
 
 
-@router.get("/{batch_id}/audit-logs")
+@router.get("/{batch_id}/audit-logs", response_model=BatchAuditLogPage)
 async def list_batch_audit_logs(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     project: Project = Depends(require_project_visible),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1038,7 +1047,7 @@ async def list_batch_audit_logs(
     - 直接 target=batch 的事件（创建/状态迁移/驳回/删除）
     - bulk 类操作中提及到该批次的项目级事件（detail_json.batch_ids 包含此 id）
     """
-    from sqlalchemy import or_
+    from sqlalchemy import func as sa_func, or_
 
     batch = await BatchService(db).get(batch_id)
     if batch is not None and batch.project_id != project_id:
@@ -1066,34 +1075,67 @@ async def list_batch_audit_logs(
         & (audit_event.action.in_(bulk_actions))
         & (audit_event.detail_json.contains({"batch_ids": [str(batch_id)]}))
     )
+    predicate = or_(direct, bulk_match)
+    want_total = should_include_total(cursor, include_total)
+    total = (
+        (
+            await db.execute(
+                sa_select(sa_func.count()).select_from(audit_event).where(predicate)
+            )
+        ).scalar_one()
+        if want_total
+        else None
+    )
+
+    query = sa_select(audit_event).where(predicate)
+    if cursor is not None:
+        cur_ts, cur_id = decode_created_int_cursor(cursor)
+        query = query.where(
+            keyset_after(
+                [(audit_event.created_at, cur_ts, "desc", False)],
+                audit_event.id,
+                cur_id,
+                tie_direction="desc",
+            )
+        )
+
     rows = (
         (
             await db.execute(
-                sa_select(audit_event)
-                .where(or_(direct, bulk_match))
-                .order_by(audit_event.created_at.desc(), audit_event.id.desc())
-                .offset(offset)
-                .limit(limit)
+                query.order_by(
+                    audit_event.created_at.desc(), audit_event.id.desc()
+                ).limit(limit + 1)
             )
         )
         .scalars()
         .all()
     )
 
-    return [
-        {
-            "id": r.id,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "actor_id": str(r.actor_id) if r.actor_id else None,
-            "actor_email": r.actor_email,
-            "actor_role": r.actor_role,
-            "action": r.action,
-            "target_type": r.target_type,
-            "target_id": r.target_id,
-            "detail": r.detail_json,
-        }
+    out_items = [
+        BatchAuditLogOut(
+            id=r.id,
+            created_at=r.created_at,
+            actor_id=r.actor_id,
+            actor_email=r.actor_email,
+            actor_role=r.actor_role,
+            action=r.action,
+            target_type=r.target_type,
+            target_id=r.target_id,
+            detail=r.detail_json,
+        )
         for r in rows
     ]
+    sliced = slice_cursor_page(
+        out_items,
+        limit,
+        lambda item: encode_created_cursor(item.created_at, item.id),
+    )
+    return BatchAuditLogPage(
+        items=sliced.items,
+        next_cursor=sliced.next_cursor,
+        has_more=sliced.has_more,
+        total=total,
+    )
 
 
 @router.post(

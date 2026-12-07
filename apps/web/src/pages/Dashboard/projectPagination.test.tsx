@@ -1,14 +1,15 @@
 import { useState, type ComponentType, type ReactNode } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPageParams, ProjectResponse } from "@/api/projects";
 
-const mockPage = vi.fn();
+const mockInfinite = vi.fn();
 const retry = vi.fn();
+const fetchNextPage = vi.fn();
 
 vi.mock("@/hooks/useProjects", () => ({
-  useProjectPage: (params: ProjectPageParams) => mockPage(params),
+  useProjectsInfinite: (params: Omit<ProjectPageParams, "cursor">) => mockInfinite(params),
   useProjectStats: () => ({ data: undefined }),
 }));
 vi.mock("@/hooks/useAudit", () => ({ useAuditLogs: () => ({ data: { items: [] } }) }));
@@ -32,7 +33,7 @@ vi.mock("./ProjectFilterControl", () => ({
 import { AdminProjectsDashboard } from "./AdminProjectsDashboard";
 import { DashboardPage } from "./DashboardPage";
 
-const projects = Array.from({ length: 41 }, (_, index) => ({
+const projects = Array.from({ length: 12 }, (_, index) => ({
   id: `p${index + 1}`,
   display_id: `P-${index + 1}`,
   name: `Project ${String(index + 1).padStart(2, "0")}`,
@@ -48,20 +49,30 @@ const projects = Array.from({ length: 41 }, (_, index) => ({
   ai_enabled: false,
 })) as ProjectResponse[];
 
-function result(params: ProjectPageParams, total = projects.length) {
+function result(params: Omit<ProjectPageParams, "cursor">, loadedCount = 6, total = 12) {
   const matching = projects.filter((p) => !params.search || p.name.includes(params.search));
+  const items = matching.slice(0, loadedCount);
   const count = params.search ? matching.length : total;
+  const hasMore = items.length < count;
   return {
     data: {
-      items: matching.slice((params.page - 1) * params.page_size, params.page * params.page_size),
-      total: count,
-      page: params.page,
-      page_size: params.page_size,
-      pages: Math.ceil(count / params.page_size),
+      pages: [
+        {
+          items,
+          next_cursor: hasMore ? "cur-2" : null,
+          has_more: hasMore,
+          total: count,
+        },
+      ],
+      pageParams: [undefined],
     },
     isLoading: false,
     isFetching: false,
     isError: false,
+    isFetchNextPageError: false,
+    hasNextPage: hasMore,
+    isFetchingNextPage: false,
+    fetchNextPage,
     refetch: retry,
   };
 }
@@ -74,14 +85,16 @@ function Harness({ Page }: { Page: ComponentType }) {
     <>
       <output data-testid="url">{location.search}</output>
       <button onClick={() => navigate(-1)}>测试后退</button>
-      <button onClick={() => navigate("/dashboard?q=Project&page=3")}>测试外部导航</button>
+      <button onClick={() => navigate("/dashboard?q=Project&status=completed")}>
+        测试外部导航
+      </button>
       <button onClick={() => rerender((value) => value + 1)}>测试刷新结果</button>
       <Page />
     </>
   );
 }
 
-function renderPage(Page: ComponentType, path = "/dashboard?page=2") {
+function renderPage(Page: ComponentType, path = "/dashboard") {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Harness Page={Page} />
@@ -92,60 +105,53 @@ function renderPage(Page: ComponentType, path = "/dashboard?page=2") {
 describe.each([
   ["super admin", AdminProjectsDashboard],
   ["project admin", DashboardPage],
-] as const)("%s project pagination", (_role, Page) => {
+] as const)("%s project virtual infinite list", (_role, Page) => {
   beforeEach(() => {
-    mockPage.mockReset().mockImplementation((params: ProjectPageParams) => result(params));
+    mockInfinite
+      .mockReset()
+      .mockImplementation((params: Omit<ProjectPageParams, "cursor">) => result(params));
     retry.mockClear();
+    fetchNextPage.mockClear();
   });
   afterEach(() => vi.useRealTimers());
 
-  it("shares page state between list/grid and restores history; size changes reset the page", async () => {
-    renderPage(Page, "/dashboard?page=2&from=p1&keep=1");
-    expect(screen.getByText("共 41 条 · 第 2 / 3 页")).toBeInTheDocument();
-    expect(screen.getByText("Project 21")).toBeInTheDocument();
-    expect(screen.queryByText("Project 01")).not.toBeInTheDocument();
+  it("loads next cursor page and preserves unrelated params across list/grid toggle", () => {
+    renderPage(Page, "/dashboard?from=p1&keep=1");
+    expect(screen.getByText("已加载 6 / 共 12 条")).toBeInTheDocument();
+    expect(screen.getByText("Project 01")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(fetchNextPage).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByTitle("切换到网格视图"));
-    expect(screen.getByTestId("url")).toHaveTextContent("page=2");
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("Project 41")).toBeInTheDocument();
-    expect(screen.queryByText("Project 21")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "测试后退" }));
-    await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent("page=2"));
     expect(screen.getByTestId("url")).toHaveTextContent("layout=grid");
-    fireEvent.change(screen.getByLabelText("每页项目数"), { target: { value: "50" } });
-    expect(mockPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, page_size: 50 }));
-    expect(screen.getByTestId("url")).toHaveTextContent("page_size=50");
     expect(screen.getByTestId("url")).toHaveTextContent("from=p1");
     expect(screen.getByTestId("url")).toHaveTextContent("keep=1");
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+    expect(screen.getByText("Project 01")).toBeInTheDocument();
   });
 
-  it("applies search and first page atomically, then resets pagination for advanced filters", async () => {
+  it("applies search after debounce and updates advanced filters", async () => {
     vi.useFakeTimers();
     renderPage(Page);
     fireEvent.change(screen.getByPlaceholderText("搜索项目..."), {
       target: { value: "Project 01" },
     });
-    expect(mockPage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2, search: undefined }),
+    expect(mockInfinite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 20, search: undefined }),
     );
     await act(async () => {
       vi.advanceTimersByTime(250);
     });
-    expect(mockPage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1, search: "Project 01" }),
+    expect(mockInfinite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 20, search: "Project 01" }),
     );
-    expect(mockPage.mock.calls.some(([params]) => params.page === 1 && !params.search)).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "测试视频筛选" }));
-    expect(mockPage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1, data_type: ["video"] }),
+    expect(mockInfinite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 20, data_type: ["video"] }),
     );
   });
 
-  it("discards pending search when external navigation restores the same q with another page", async () => {
+  it("discards pending search draft on external navigation", async () => {
     vi.useFakeTimers();
-    renderPage(Page, "/dashboard?q=Project&page=2");
+    renderPage(Page, "/dashboard?q=Project");
     fireEvent.change(screen.getByPlaceholderText("搜索项目..."), {
       target: { value: "obsolete draft" },
     });
@@ -154,44 +160,32 @@ describe.each([
       vi.advanceTimersByTime(500);
     });
     expect(screen.getByPlaceholderText("搜索项目...")).toHaveValue("Project");
-    expect(mockPage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 3, search: "Project" }),
+    expect(mockInfinite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ search: "Project", status: "completed" }),
     );
-    expect(screen.getByTestId("url")).toHaveTextContent("page=3");
     expect(screen.getByTestId("url")).not.toHaveTextContent("obsolete");
   });
 
-  it("waits for refetch before correcting an out-of-range cached page", async () => {
-    let fetching = true;
-    let total = 20;
-    mockPage.mockImplementation((params: ProjectPageParams) => ({
-      ...result(params, total),
-      isFetching: fetching,
-    }));
-    renderPage(Page);
-    expect(screen.getByTestId("url")).toHaveTextContent("page=2");
-    total = 41;
-    fetching = false;
-    fireEvent.click(screen.getByRole("button", { name: "测试刷新结果" }));
-    expect(screen.getByTestId("url")).toHaveTextContent("page=2");
-    expect(screen.getByText("共 41 条 · 第 2 / 3 页")).toBeInTheDocument();
-    total = 20;
-    fireEvent.click(screen.getByRole("button", { name: "测试刷新结果" }));
-    await waitFor(() =>
-      expect(mockPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 })),
-    );
-    expect(screen.getByText("共 20 条 · 第 1 / 1 页")).toBeInTheDocument();
-  });
-
-  it("keeps pagination usable and exposes retry when cached data fails to refresh", () => {
-    mockPage.mockImplementation((params: ProjectPageParams) => ({
+  it("preserves loaded projects and exposes retry on next-page failure", () => {
+    mockInfinite.mockImplementation((params: Omit<ProjectPageParams, "cursor">) => ({
       ...result(params),
       isError: true,
+      isFetchNextPageError: true,
+    }));
+    renderPage(Page);
+    expect(screen.getByText("Project 01")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    expect(fetchNextPage).toHaveBeenCalledOnce();
+  });
+
+  it("exposes reload banner when cached data fails to refresh", () => {
+    mockInfinite.mockImplementation((params: Omit<ProjectPageParams, "cursor">) => ({
+      ...result(params),
+      isError: true,
+      isFetchNextPageError: false,
     }));
     renderPage(Page);
     expect(screen.getByRole("alert")).toHaveTextContent("刷新失败");
-    expect(screen.queryByText("正在加载项目…")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
     fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "重新加载" }));
     expect(retry).toHaveBeenCalledOnce();
   });

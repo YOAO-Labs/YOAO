@@ -13,8 +13,8 @@ describe("Users URL state", () => {
     expect(parseUsersUrl("?tab=members&status=active").issues).toEqual([]);
   });
 
-  it("round-trips member filters while preserving unrelated links", () => {
-    const current = new URLSearchParams("focus=u1&invite_q=kept");
+  it("round-trips member filters while preserving unrelated links and stripping legacy page", () => {
+    const current = new URLSearchParams("focus=u1&invite_q=kept&page=2");
     const encoded = usersUrlCodec.encode(current, {
       ...USERS_URL_DEFAULTS,
       tab: "members",
@@ -23,10 +23,10 @@ describe("Users URL state", () => {
       role: "employee",
       projectId: "p1",
       groupId: "g1",
-      page: 2,
     });
     expect(encoded.get("focus")).toBe("u1");
     expect(encoded.get("invite_q")).toBe("kept");
+    expect(encoded.get("page")).toBeNull();
     expect(encoded.get("q")).toBe("Alice");
     expect(parseUsersUrl(encoded).state).toMatchObject({
       q: "Alice",
@@ -34,14 +34,13 @@ describe("Users URL state", () => {
       role: "employee",
       projectId: "p1",
       groupId: "g1",
-      page: 2,
     });
   });
 
-  it("uses safe defaults for invalid status, tab, and page", () => {
+  it("uses safe defaults for invalid status and tab while ignoring legacy page", () => {
     const parsed = parseUsersUrl("?tab=broken&status=broken&page=0");
     expect(parsed.state).toEqual(USERS_URL_DEFAULTS);
-    expect(parsed.issues.map((item) => item.key)).toEqual(["tab", "status", "page"]);
+    expect(parsed.issues.map((item) => item.key)).toEqual(["tab", "status"]);
   });
 });
 
@@ -50,9 +49,9 @@ describe("Invitation URL state", () => {
     expect(parseInvitationUrl("?invite_status=all&invite_scope=me").issues).toEqual([]);
   });
 
-  it("omits all/me defaults and uses an independent namespace", () => {
+  it("omits all/me defaults, ignores legacy invite_page, and uses an independent namespace", () => {
     const encoded = invitationUrlCodec.encode(
-      new URLSearchParams("q=member&status=active&focus=u1"),
+      new URLSearchParams("q=member&status=active&focus=u1&invite_page=2"),
       INVITATION_URL_DEFAULTS,
     );
     expect(encoded.toString()).toBe("q=member&status=active&focus=u1");
@@ -64,7 +63,6 @@ describe("Invitation URL state", () => {
       scope: "all",
       role: "",
       projectId: "",
-      page: 2,
     });
   });
 });

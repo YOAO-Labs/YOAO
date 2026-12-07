@@ -14,17 +14,13 @@ from yoao.export_models import (
     LidarExportPreflightResult,
 )
 
-from yoao.models import Project, _SDKModel
+from yoao.models import CursorPage, Project, _SDKModel
 
 LidarExportPreflight = LidarExportPreflightResult
 
 
-class ProjectPage(_SDKModel):
-    items: list[Project]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+class ProjectPage(CursorPage[Project]):
+    pass
 
 
 class ProjectReadiness(_SDKModel):

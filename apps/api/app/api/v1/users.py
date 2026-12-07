@@ -9,6 +9,11 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+)
 from app.core.ratelimit import limiter
 from app.deps import bearer_scheme
 from app.schemas.user import (
@@ -103,8 +108,9 @@ async def users_stats(
 @router.get("/query", response_model=UserPage)
 async def query_users(
     request: Request,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=500),
+    limit: int = Query(50, ge=1, le=500),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     status_filter: Literal["active", "inactive", "all"] = Query(
         "active", alias="status"
     ),
@@ -115,17 +121,35 @@ async def query_users(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     commands: DirectoryCommandsPort = Depends(get_directory_commands),
 ):
-    return await execute_directory(
+    after = None
+    if cursor is not None:
+        cur_ts, cur_id = decode_created_uuid_cursor(cursor)
+        after = {"created_at": cur_ts.isoformat(), "id": str(cur_id)}
+    result = await execute_directory(
         request,
         credentials,
         commands,
         "query_users",
         {
             **_directory_filters(status_filter, project_id, group_id, role, search),
-            "page": page,
-            "page_size": page_size,
+            "limit": limit,
+            "after": after,
+            "include_total": should_include_total(cursor, include_total),
         },
     )
+    items = result["items"]
+    has_more = bool(result["has_more"])
+    next_cursor = (
+        encode_created_cursor(items[-1]["created_at"], items[-1]["id"])
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": result["total"],
+    }
 
 
 @router.get("", response_model=list[UserOut])

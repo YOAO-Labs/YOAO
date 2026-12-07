@@ -65,22 +65,24 @@ class Users:
     def query(
         self,
         *,
-        page: int = 1,
-        page_size: int = 50,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         status: UserStatus = "active",
         project_id: IdLike | None = None,
         group_id: IdLike | None = None,
         role: str | None = None,
         search: str | None = None,
     ) -> UserPage:
-        """Read a page using the API's project, group, status, role, and text filters."""
+        """Read a cursor slice using the API's project, group, status, role, and text filters."""
         response = self._http.request(
             "GET",
             "/users/query",
             params=_drop_none(
                 {
-                    "page": page,
-                    "page_size": page_size,
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "status": status,
                     "project_id": str(project_id) if project_id is not None else None,
                     "group_id": str(group_id) if group_id is not None else None,

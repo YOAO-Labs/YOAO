@@ -68,10 +68,23 @@ class EmptyPayload(ClosedModel):
     pass
 
 
+class GroupCursorAfter(ClosedModel):
+    name: str = Field(min_length=1, max_length=100, strict=True)
+    id: uuid.UUID
+
+
 class QueryGroupsPayload(ClosedModel):
-    page: int = Field(ge=1, strict=True)
-    page_size: int = Field(ge=1, le=500, strict=True)
+    limit: int = Field(ge=1, le=500, strict=True)
+    after: GroupCursorAfter | None = None
+    include_total: bool = True
     search: str | None = Field(strict=True)
+
+    @field_validator("include_total", mode="before")
+    @classmethod
+    def strict_include_total(cls, value):
+        if type(value) is not bool:
+            raise ValueError("include_total must be a boolean")
+        return value
 
 
 class CreateGroupPayload(ClosedModel):
@@ -221,16 +234,21 @@ class ListGroupsData(ClosedModel):
 
 class QueryGroupsData(ClosedModel):
     items: list[GroupRecord]
-    total: int = Field(ge=0, strict=True)
-    page: int = Field(ge=1, strict=True)
-    page_size: int = Field(ge=1, le=500, strict=True)
-    pages: int = Field(ge=0, strict=True)
+    has_more: bool
+    total: int | None = Field(ge=0, strict=True)
 
-    @field_validator("pages", mode="before")
+    @field_validator("has_more", mode="before")
     @classmethod
-    def strict_pages(cls, value):
-        if type(value) is not int:
-            raise ValueError("pages must be an integer")
+    def strict_has_more(cls, value):
+        if type(value) is not bool:
+            raise ValueError("has_more must be a boolean")
+        return value
+
+    @field_validator("total", mode="before")
+    @classmethod
+    def strict_total(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("total must be an integer or null")
         return value
 
 
@@ -697,12 +715,11 @@ def _validate_data_binding(command, data) -> None:
     operation = command.operation
     payload = command.payload
     if operation == "query_groups":
-        expected_pages = (data.total + payload.page_size - 1) // payload.page_size
         if (
-            data.page != payload.page
-            or data.page_size != payload.page_size
-            or data.pages != expected_pages
-            or len(data.items) > payload.page_size
+            (data.total is not None) != payload.include_total
+            or len(data.items) > payload.limit
+            or (data.has_more and len(data.items) != payload.limit)
+            or (data.total is not None and len(data.items) > data.total)
         ):
             raise IdentityUnavailable()
     elif operation == "create_group":

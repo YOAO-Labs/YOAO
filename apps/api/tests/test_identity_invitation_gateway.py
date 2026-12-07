@@ -103,10 +103,8 @@ def _reply(command, actor, *, mail_status="sent"):
     elif operation == "query_invitations":
         data = {
             "items": [record],
-            "total": 1,
-            "page": command.payload.page,
-            "page_size": command.payload.page_size,
-            "pages": 1,
+            "has_more": False,
+            "total": 1 if command.payload.include_total else None,
         }
     elif operation == "invitation_stats":
         data = {"total": 1, "pending": 1, "accepted": 0, "expired": 0, "revoked": 0}

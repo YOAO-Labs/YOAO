@@ -96,12 +96,19 @@ async def test_batch_audit_rejects_foreign_parent_and_preserves_deleted_history(
         assert refused.status_code == 404, refused.text
     response = await httpx_client.get(path + "/audit-logs", headers=_headers(owner))
     assert response.status_code == 200, response.text
-    assert {row["id"] for row in response.json()} == {row.id for row in visible}
+    assert {row["id"] for row in response.json()["items"]} == {
+        row.id for row in visible
+    }
     unknown = await httpx_client.get(
         f"/api/v1/projects/{project.id}/batches/{uuid.uuid4()}/audit-logs",
         headers=_headers(owner),
     )
-    assert unknown.status_code == 200 and unknown.json() == []
+    assert unknown.status_code == 200 and unknown.json() == {
+        "items": [],
+        "next_cursor": None,
+        "has_more": False,
+        "total": 0,
+    }
 
 
 async def test_people_project_scope_covers_counts_export_and_timeline_before_limit(

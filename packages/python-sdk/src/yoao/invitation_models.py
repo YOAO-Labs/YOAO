@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from yoao.models import _SDKModel
+from yoao.models import CursorPage, _SDKModel
 
 InvitationStatus = Literal["pending", "accepted", "expired", "revoked", "all"]
 InvitationScope = Literal["me", "all"]
@@ -31,12 +31,8 @@ class Invitation(_SDKModel):
     created_at: datetime
 
 
-class InvitationPage(_SDKModel):
-    items: list[Invitation]
-    total: int
-    page: int
-    page_size: int
-    pages: int
+class InvitationPage(CursorPage[Invitation]):
+    pass
 
 
 class InvitationStats(_SDKModel):

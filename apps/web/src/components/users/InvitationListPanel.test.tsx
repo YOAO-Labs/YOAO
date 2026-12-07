@@ -22,11 +22,23 @@ beforeEach(() => {
     created_at: "2026-09-09",
   });
   api.page.mockImplementation(async (params) => ({
-    items: [],
-    total: 1000,
-    pages: 40,
-    page: params.page,
-    page_size: 20,
+    items: [
+      {
+        id: params.cursor ? "inv-2" : "inv-1",
+        email: params.cursor ? "second@test.local" : "first@test.local",
+        role: "employee",
+        group_name: null,
+        project_id: "p1",
+        project_name: "Project",
+        status: "pending",
+        invited_by_name: "Admin",
+        expires_at: "2026-12-31T00:00:00Z",
+        created_at: "2026-09-09T00:00:00Z",
+      },
+    ],
+    next_cursor: params.cursor ? null : "cur-2",
+    has_more: !params.cursor,
+    total: params.cursor ? null : 1000,
   }));
   api.stats.mockResolvedValue({ total: 1000, pending: 1000, accepted: 0, revoked: 0, expired: 0 });
 });
@@ -86,7 +98,7 @@ it("resumes invitation search during navigation debounce and preserves member ke
         search: "fresh@example.test",
         status: "accepted",
         scope: "all",
-        page: 1,
+        limit: 50,
       }),
       expect.any(AbortSignal),
     );
@@ -106,7 +118,7 @@ it("resumes invitation search during navigation debounce and preserves member ke
   }
 });
 
-it("paginates 1000 invitations and shares selected filters with stats and export", async () => {
+it("loads cursor pages and shares selected filters with stats and export", async () => {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -116,12 +128,11 @@ it("paginates 1000 invitations and shares selected filters with stats and export
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const nextPage = await screen.findByRole("button", { name: "下一页" });
-  await waitFor(() => expect(nextPage).toBeEnabled());
-  fireEvent.click(nextPage);
-  await screen.findByText("共 1000 条 · 第 2 / 50 页");
+  const loadMore = await screen.findByRole("button", { name: "加载更多" });
+  fireEvent.click(loadMore);
+  await screen.findByText("second@test.local");
   expect(api.page).toHaveBeenLastCalledWith(
-    expect.objectContaining({ page: 2, page_size: 20 }),
+    expect.objectContaining({ limit: 50, cursor: "cur-2" }),
     expect.any(AbortSignal),
   );
   const user = userEvent.setup();
@@ -140,10 +151,7 @@ it("paginates 1000 invitations and shares selected filters with stats and export
     search: "test",
   };
   await waitFor(() =>
-    expect(api.page).toHaveBeenLastCalledWith(
-      { ...filters, page: 1, page_size: 20 },
-      expect.any(AbortSignal),
-    ),
+    expect(api.page).toHaveBeenLastCalledWith({ ...filters, limit: 50 }, expect.any(AbortSignal)),
   );
   expect(api.stats).toHaveBeenLastCalledWith(filters, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole("button", { name: "导出筛选结果" }));

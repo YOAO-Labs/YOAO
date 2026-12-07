@@ -43,7 +43,12 @@ def test_wire_request_is_closed_and_keeps_legacy_search_unbounded():
     long_search = "组" * 100_000
     request = group_request(
         "query_groups",
-        payload={"page": 1, "page_size": 500, "search": long_search},
+        payload={
+            "limit": 500,
+            "after": None,
+            "include_total": True,
+            "search": long_search,
+        },
     )
     assert request.payload.search == long_search
 
@@ -352,29 +357,27 @@ def test_policy_errors_are_operation_bound_and_cannot_echo_bearer():
 
 def test_query_pages_and_group_timestamps_are_strict():
     request = group_request(
-        "query_groups", payload={"page": 2, "page_size": 2, "search": None}
+        "query_groups",
+        payload={"limit": 2, "after": None, "include_total": True, "search": None},
     )
     item = group_record().model_dump(mode="json")
     data = {
         "items": [item],
-        "total": 3,
-        "page": 2,
-        "page_size": 2,
-        "pages": 2,
+        "has_more": False,
+        "total": 1,
     }
-    assert decode_group_reply(request, group_success(request, data)).data.pages == 2
-    data["pages"] = 3
+    assert decode_group_reply(request, group_success(request, data)).data.total == 1
     with pytest.raises(IdentityUnavailable):
-        decode_group_reply(request, group_success(request, data))
+        decode_group_reply(request, group_success(request, {**data, "has_more": True}))
 
     item["member_count"] = True
     with pytest.raises(IdentityUnavailable):
-        decode_group_reply(request, group_success(request, {**data, "pages": 2}))
+        decode_group_reply(request, group_success(request, data))
 
     item["member_count"] = 0
     item["created_at"] = datetime.now().isoformat()
     with pytest.raises(IdentityUnavailable):
-        decode_group_reply(request, group_success(request, {**data, "pages": 2}))
+        decode_group_reply(request, group_success(request, data))
 
 
 def test_native_failure_requires_exact_closed_fields_and_known_operation():

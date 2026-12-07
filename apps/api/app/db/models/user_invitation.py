@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, desc, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,7 @@ class UserInvitation(Base):
             "NOT (accepted_at IS NOT NULL AND revoked_at IS NOT NULL)",
             name="ck_user_invitations_outcome_exclusive",
         ),
+        Index("ix_user_invitations_created_id_desc", desc("created_at"), desc("id")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

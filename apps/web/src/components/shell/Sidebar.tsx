@@ -57,7 +57,7 @@ function ProjectShortcut({ project }: { project: ProjectResponse }) {
 }
 
 function WorkspaceProjects() {
-  const { data, isPending, isError, refetch } = useProjectPage({ page: 1, page_size: 3 });
+  const { data, isPending, isError, refetch } = useProjectPage({ limit: 3, include_total: false });
   return (
     <section className="mt-6 px-2.5">
       <h3 className="mb-1 px-2.5 text-xs font-medium text-muted-foreground">项目快捷入口</h3>

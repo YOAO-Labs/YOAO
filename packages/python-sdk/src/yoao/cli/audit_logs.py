@@ -21,7 +21,12 @@ app = typer.Typer(
 @app.command("list")
 def list_(
     query_path: Path | None = typer.Option(
-        None, "--query", help="过滤／分页 JSON；- 从 stdin 读取"
+        None, "--query", help="过滤／游标 JSON；- 从 stdin 读取"
+    ),
+    limit: int | None = typer.Option(None, "--limit", min=1, max=200),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
     ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -31,6 +36,15 @@ def list_(
             if query_path is not None
             else AuditLogQuery()
         )
+        updates: dict[str, object] = {}
+        if limit is not None:
+            updates["limit"] = limit
+        if cursor is not None:
+            updates["cursor"] = cursor
+        if include_total is not None:
+            updates["include_total"] = include_total
+        if updates:
+            query = query.model_copy(update=updates)
         with get_client(json_output) as client:
             result = client.audit_logs.list(query)
     print_learning_result(result, json_output)
@@ -63,12 +77,21 @@ def archive(
     year: int = typer.Argument(..., min=2000, max=9999),
     month: int = typer.Argument(..., min=1, max=12),
     limit: int = typer.Option(100, "--limit", min=1, max=1000),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor", help="下一页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.audit_logs.archive(year, month, limit=limit, offset=offset)
+            result = client.audit_logs.archive(
+                year,
+                month,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+            )
     print_learning_result(result, json_output)
 
 
