@@ -147,7 +147,7 @@ def _assert_iam_absent(scope):
 
 def _verify_policy(scope, policy):
     from fixture_store import _canonical_native_output_policy
-    from verify_module_data_boundary import _media_storage_policy
+    from storage_policy_helpers import _media_storage_policy
 
     expected = _canonical_native_output_policy(
         _media_storage_policy(scope, worker=False)
@@ -272,7 +272,7 @@ def _backend(environment, resources):
 
 
 def _scopes(backend, private_dir):
-    from verify_module_data_boundary import _cleanup_storage_scope
+    from storage_policy_helpers import _cleanup_storage_scope
 
     resources = backend.resources
     for field in (
@@ -426,7 +426,7 @@ def _raster_scopes(path, resources):
 
 
 def _create_account(scope):
-    from verify_module_data_boundary import _media_storage_policy
+    from storage_policy_helpers import _media_storage_policy
 
     _mc_output(
         scope,

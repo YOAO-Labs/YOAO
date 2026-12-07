@@ -345,7 +345,7 @@ class RasterProviderTests(unittest.TestCase):
         self.assertFalse(any(call[1] == "kill" for call in self.calls))
 
     def test_postgres_port_or_birth_change_is_refused(self):
-        from verify_module_data_boundary import POSTGRES_IMAGE
+        from storage_policy_helpers import POSTGRES_IMAGE
 
         container_id = "e" * 64
         volume_id = "postgres-volume"

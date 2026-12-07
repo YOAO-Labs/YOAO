@@ -65,7 +65,7 @@ def _items(owner, resources):
 def verified_postgres(owner, resources, *, port):
     """Verify the original private server, not merely a matching loopback URL."""
     from fixture_store import _private_bytes
-    from verify_module_data_boundary import POSTGRES_IMAGE
+    from storage_policy_helpers import POSTGRES_IMAGE
 
     items = _items(owner, resources)
     require("postgres_container" in items, "raster_postgres_birth_missing")

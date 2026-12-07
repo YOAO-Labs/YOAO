@@ -648,7 +648,7 @@ def provision(resources, owner):
             ],
             env=mc_env,
         )
-        from verify_module_data_boundary import _image_worker_storage_policy
+        from storage_policy_helpers import _image_worker_storage_policy
 
         buckets = resources["buckets"]
         image_policy = _image_worker_storage_policy(
@@ -723,7 +723,7 @@ def provision(resources, owner):
 def provision_postgres(resources, owner):
     """Create this run's PostgreSQL under the existing durable Docker owner."""
     from sqlalchemy.engine import URL
-    from verify_module_data_boundary import POSTGRES_IMAGE
+    from storage_policy_helpers import POSTGRES_IMAGE
 
     password = secrets.token_urlsafe(32)
     env_file = owner.private / "postgres.env"
