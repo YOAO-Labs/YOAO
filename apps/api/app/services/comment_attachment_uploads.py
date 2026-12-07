@@ -121,14 +121,6 @@ def _identifier(key):
         reject("comment_attachment_storage_unpinned")
 
 
-async def _for_key(db, key):
-    annotation_id, identifier = _identifier(key)
-    row = await _locked(db, identifier)
-    if row is None or row.annotation_id != annotation_id or object_key(row) != key:
-        reject("comment_attachment_storage_unpinned")
-    return row
-
-
 async def capture_upload(db, actor, request, annotation_id):
     actor, proof = await lock_authority(db, actor, request)
     ctx = await context(db, actor, annotation_id, active=True)

@@ -20,12 +20,6 @@ export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
   viewer: "观察者",
 };
 
-export const PROJECT_ROLE_DESC: Record<ProjectRole, string> = {
-  annotator: "执行标注任务，提交质检",
-  reviewer: "质检复核，判定通过 / 驳回，导出样本",
-  viewer: "只读浏览本项目数据与标注结果",
-};
-
 export const PROJECT_ROLES: ProjectRole[] = ["annotator", "reviewer", "viewer"];
 
 /** @deprecated Historical display helper for pre-migration records. */

@@ -74,17 +74,6 @@ def _valid_membership_conditions(project_role_column):
     )
 
 
-def valid_membership_conditions(project_role_column):
-    """Public alias for the shared valid-membership SQL contract.
-
-    Other aggregate/delivery owners (for example notification delivery) reuse
-    this so the active / known-platform-role / known-project-role / viewer
-    pairing contract is defined once.
-    """
-
-    return _valid_membership_conditions(project_role_column)
-
-
 def membership_project_ids(
     user: AccountProfile | IdentityActorFacts | IdentityActorStatus,
     *project_roles: str,
@@ -204,11 +193,3 @@ def task_project_scope(
     """``project_scope_clause`` bound to ``Task.project_id``."""
 
     return project_scope_clause(user, Task.project_id, project_roles=project_roles)
-
-
-def is_platform_manager(
-    user: AccountProfile | IdentityActorFacts | IdentityActorStatus,
-) -> bool:
-    """True for an administrative *platform* role (ownership still required)."""
-
-    return platform_role_is_manager(user.role)

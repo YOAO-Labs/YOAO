@@ -20,14 +20,6 @@ export function useProjectTemplates(params?: ProjectTemplateListParams) {
   });
 }
 
-export function useProjectTemplate(id: string | undefined) {
-  return useQuery({
-    queryKey: [KEY, "detail", id],
-    queryFn: () => projectTemplatesApi.get(id!),
-    enabled: !!id,
-  });
-}
-
 export function useCreateProjectTemplate() {
   const qc = useQueryClient();
   return useMutation({

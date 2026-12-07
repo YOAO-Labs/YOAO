@@ -1,9 +1,0 @@
-.preview {
-  position: absolute;
-  left: var(--drawing-left);
-  top: var(--drawing-top);
-  width: var(--drawing-width);
-  height: var(--drawing-height);
-  border: 1.5px dashed var(--drawing-color);
-  background: color-mix(in oklab, var(--drawing-color) 12%, transparent);
-}

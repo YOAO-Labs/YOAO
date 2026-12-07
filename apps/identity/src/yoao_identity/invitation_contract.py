@@ -2347,10 +2347,6 @@ class NativeRegisterInvitationArgs(ClosedModel):
     name: str = Field(min_length=1, max_length=100, strict=True)
 
 
-class InvitationNativeArgs(ClosedModel):
-    pass
-
-
 class NativeInvitationPrepareBase(ClosedModel):
     protocol: Literal["aap-identity-invitations-native/v1"] = Field(alias="schema")
     operation_id: uuid.UUID

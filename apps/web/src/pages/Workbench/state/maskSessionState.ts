@@ -226,10 +226,6 @@ export function maskSessionReducer(
   }
 }
 
-export function maskSessionPhaseOf(state: MaskSessionState): MaskEditorPhase {
-  return state.kind;
-}
-
 export type MaskPrimaryOwnerState =
   | { readonly kind: "idle" }
   | { readonly kind: "running" }

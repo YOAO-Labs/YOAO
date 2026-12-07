@@ -22,7 +22,6 @@ from yoao_workspace_contract.access import (
     ProjectWritePolicyFailure,
     ProjectWritePolicyRequest,
     ProjectWritePolicyResolver,
-    membership_role_compatible as _membership_role_compatible,
     platform_role_is_manager as _platform_role_is_manager,
 )
 from yoao_workspace_contract.member_values import (
@@ -374,18 +373,6 @@ async def lock_creation_project_manager(
     return result
 
 
-def assert_membership_role_compatible(platform_role: str, project_role: str) -> None:
-    if _membership_role_compatible(platform_role, project_role):
-        return
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=(
-            "账号平台角色与项目职责不兼容：员工可持有标注员/质检员/观察者，"
-            "平台观察者仅可持有观察者，管理员通过项目负责人身份管理项目"
-        ),
-    )
-
-
 def _invalid_account() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -655,21 +642,6 @@ async def resolve_project_access_by_id(
         db, actor_id=actor_id, project=project, lock_membership=lock_membership
     )
     return project, access
-
-
-def assert_context_matches_project(
-    access: _ProjectAccess, project_id: uuid.UUID
-) -> None:
-    """Reject a context/resource project mismatch before any read or write."""
-
-    if access.project_id != project_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "reason": "access_context_mismatch",
-                "detail": "访问上下文与资源项目不一致",
-            },
-        )
 
 
 def assert_capability(access: _ProjectAccess, *capabilities: str) -> None:

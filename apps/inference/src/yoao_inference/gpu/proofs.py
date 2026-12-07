@@ -2969,31 +2969,6 @@ async def commit_gpu_cold_terminal_from_health(
         )
 
 
-def _validate_stable_legacy_residency(residency: _GPUProofResidency) -> None:
-    idle = (
-        residency.active_requests == 0
-        and residency.builders == 0
-        and residency.borrowers == 0
-        and not residency.draining
-    )
-    pools_complete = all(item is not None for item in residency.pool_residencies)
-    if (
-        residency.lifecycle_gate != "legacy"
-        or residency.generation is not None
-        or residency.evictable
-        or not idle
-        or residency.state not in {"unloaded", "resident"}
-        or residency.gpu_loaded is None
-        or not pools_complete
-    ):
-        raise _GPUProofInvalid("legacy_residency_not_stably_idle")
-    if residency.gpu_loaded is True and (
-        residency.state != "resident"
-        or not any(item is True for item in residency.pool_residencies)
-    ):
-        raise _GPUProofInvalid("legacy_residency_loaded_inconsistent")
-
-
 def _optional_datetime_document(value: datetime | None) -> Any:
     if value is None:
         return None

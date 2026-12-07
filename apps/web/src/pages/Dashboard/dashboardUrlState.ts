@@ -151,7 +151,3 @@ export const dashboardUrlCodec: UrlStateCodec<DashboardUrlState> = {
   encode: updateDashboardUrl,
   clear: (current, defaults) => updateDashboardUrl(current, defaults),
 };
-
-export function parseDashboardUrl(search: string | URLSearchParams): DashboardUrlState {
-  return parseDashboardUrlWithIssues(search).state;
-}

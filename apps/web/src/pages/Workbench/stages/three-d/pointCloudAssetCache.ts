@@ -269,9 +269,6 @@ function bufferRequest(
 export function loadPointCloudBuffer(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   return bufferRequest(stateForOwner(), url, signal).promise;
 }
-export async function prefetchPointCloudBuffer(url: string): Promise<void> {
-  await loadPointCloudBuffer(url);
-}
 function frameRequest(
   state: OwnerCache,
   url: string,

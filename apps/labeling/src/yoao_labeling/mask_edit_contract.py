@@ -389,11 +389,3 @@ def decode_mask_edit_reply(request: MaskEditCommand, value: object):
     if not isinstance(reply.data, expected_data):
         raise MaskEditUnavailable()
     return reply.data
-
-
-def mask_edit_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = MASK_EDIT_PROTOCOL
-    schema["x-postgresql-functions"] = [MASK_EDIT_FUNCTION]
-    return schema

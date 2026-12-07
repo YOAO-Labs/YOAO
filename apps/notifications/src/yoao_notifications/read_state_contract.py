@@ -145,11 +145,3 @@ def decode_read_state_reply(value: Any) -> ReadStateReply:
         return _REPLY_ADAPTER.validate_python(raw)
     except (ValidationError, ValueError, TypeError):
         raise NotificationReadStateUnavailable() from None
-
-
-def read_state_json_schema() -> dict[str, Any]:
-    schema = _MESSAGE_ADAPTER.json_schema(by_alias=True)
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = READ_STATE_PROTOCOL
-    schema["title"] = "AAP notification read-state protocol"
-    return schema

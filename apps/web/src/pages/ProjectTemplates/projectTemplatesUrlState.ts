@@ -59,12 +59,6 @@ export const projectTemplatesUrlCodec: UrlStateCodec<ProjectTemplatesUrlState> =
   clear: (current, defaults) => updateProjectTemplatesUrl(current, defaults),
 };
 
-export function parseProjectTemplatesUrl(
-  search: string | URLSearchParams,
-): ProjectTemplatesUrlState {
-  return parseProjectTemplatesUrlWithIssues(search).state;
-}
-
 export function templateScopeForApi(scope: ProjectTemplateScope): TemplateScope | undefined {
   return scope === "all" ? undefined : scope;
 }

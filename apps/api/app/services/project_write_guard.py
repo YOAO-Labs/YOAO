@@ -57,14 +57,6 @@ def _busy_lock_error(exc: BaseException) -> bool:
     return sqlstate in _BUSY_SQLSTATES
 
 
-async def lock_actor_account(
-    db: AsyncSession, actor_id, *, nowait: bool = True
-) -> None:
-    """Account-first bounded FOR SHARE lock on the acting account."""
-
-    await lock_actor_account_facts(db, actor_id, nowait=nowait)
-
-
 async def lock_actor_account_facts(
     db: AsyncSession, actor_id, *, nowait: bool = True
 ) -> IdentityActorFacts | None:

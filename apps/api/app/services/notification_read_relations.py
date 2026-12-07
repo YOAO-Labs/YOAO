@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from sqlalchemy import DateTime, String, column, table
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import aliased
-
-from app.db.models.notification import Notification
 
 
 def notification_facts():
@@ -22,7 +19,3 @@ def notification_facts():
         column("created_at", DateTime(timezone=True)),
         schema="yoao_notifications_v1",
     ).alias("notifications_notification_facts")
-
-
-def notification_rows():
-    return aliased(Notification, notification_facts(), adapt_on_names=True)

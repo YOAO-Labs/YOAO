@@ -22,14 +22,6 @@ export function useUsers(
   });
 }
 
-export function useUserPage(params: UserPageParams) {
-  const ownerId = useAuthStore((state) => state.user?.id);
-  return useQuery({
-    queryKey: ["users", "page", ownerId, params],
-    queryFn: ({ signal }) => usersApi.page(params, signal),
-  });
-}
-
 export function useUsersInfinite(
   params?: Omit<UserPageParams, "cursor">,
   options?: { enabled?: boolean },
@@ -168,14 +160,6 @@ export function useChangeUserRole() {
   return useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: string }) =>
       usersApi.changeRole(userId, role),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
-  });
-}
-
-export function useDeactivateUser() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (userId: string) => usersApi.deactivate(userId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
 }

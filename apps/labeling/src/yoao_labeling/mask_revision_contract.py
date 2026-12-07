@@ -115,11 +115,3 @@ def decode_mask_revision_reply(request: MaskRevisionCommand, value: object):
     elif reply.data.geometries:
         raise MaskRevisionUnavailable()
     return reply.data
-
-
-def mask_revision_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = MASK_REVISION_PROTOCOL
-    schema["x-postgresql-functions"] = [MASK_REVISION_FUNCTION]
-    return schema

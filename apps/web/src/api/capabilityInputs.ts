@@ -12,8 +12,6 @@ function expectInputId(value: string): InputId {
 export const INPUT_FULL_IMAGE_ID = expectInputId("full_image");
 export const INPUT_CROP_ID = expectInputId("crop");
 export const INPUT_BBOX_PROMPT_ID = expectInputId("bbox_prompt");
-export const INPUT_POINT_PROMPT_ID = expectInputId("point_prompt");
-export const INPUT_VIDEO_ID = expectInputId("video");
 
 export function isInputId(value: string): value is InputId {
   return INPUT_ID_SET.has(value);

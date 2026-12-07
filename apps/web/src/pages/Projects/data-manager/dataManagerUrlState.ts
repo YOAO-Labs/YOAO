@@ -256,10 +256,3 @@ export function updateDataManagerUrl(
   }
   return params;
 }
-
-export function clearFilterUrlState(
-  current: string | URLSearchParams,
-  defaults: DataManagerUrlState,
-) {
-  return updateDataManagerUrl(current, defaults);
-}

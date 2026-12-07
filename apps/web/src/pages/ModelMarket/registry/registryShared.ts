@@ -66,20 +66,6 @@ export function registryStateToHealthAxis(
   return "unknown";
 }
 
-export function buildRegistryToPoolMap(
-  pools: PoolViewModel[] | TopologyPoolEntry[],
-): Map<string, { poolId: string; poolName: string }> {
-  const out = new Map<string, { poolId: string; poolName: string }>();
-  for (const p of pools) {
-    const members: MemberViewModel[] | TopologyMemberInstance[] =
-      (p as PoolViewModel).members ?? (p as TopologyPoolEntry).members ?? [];
-    for (const m of members) {
-      out.set(m.registry_id, { poolId: p.id, poolName: p.name });
-    }
-  }
-  return out;
-}
-
 export function gpuClaimOf(
   backend: GlobalBackendItem,
 ): { gpu_resource_id: string; vram_budget_mb: number } | null {
@@ -91,4 +77,3 @@ export function gpuClaimOf(
 
 export const NO_METRICS = "暂无路由指标";
 export const NO_LIMIT = "未声明";
-export const UNKNOWN_POLICY = "未知";

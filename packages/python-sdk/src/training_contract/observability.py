@@ -217,10 +217,6 @@ class NativeConfigurationMismatch(ValueError):
     pass
 
 
-class NativeRuntimeMismatch(NativeConfigurationMismatch):
-    pass
-
-
 def failure_receipt(
     code,
     stage,

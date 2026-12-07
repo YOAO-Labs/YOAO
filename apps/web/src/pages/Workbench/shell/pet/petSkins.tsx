@@ -19,6 +19,4 @@ const PIXEL_HUMAN_SKIN: PetSkin = {
   label: "像素标注员",
   renderSprite: ({ mood }) => <PixelHumanSprite mood={mood} />,
 };
-
-export const PET_SKINS = [PIXEL_HUMAN_SKIN] as const;
 export const DEFAULT_PET_SKIN = PIXEL_HUMAN_SKIN;

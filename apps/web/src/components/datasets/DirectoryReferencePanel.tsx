@@ -57,20 +57,6 @@ export function ReferenceImagePreview({ itemId, sha256 }: { itemId: string; sha2
   );
 }
 
-export function ReferenceItemPreview({ filePath }: { filePath: string }) {
-  const [open, setOpen] = useState(false);
-  const identity = parseReference(filePath);
-  if (!identity) return null;
-  return (
-    <>
-      <Button size="sm" onClick={() => setOpen((v) => !v)}>
-        {open ? "关闭原图" : "核验预览"}
-      </Button>
-      {open && <ReferenceImagePreview itemId={identity.itemId} sha256={identity.sha256} />}
-    </>
-  );
-}
-
 export interface DirectorySourceFocus {
   persistUrl?: boolean;
   archived?: boolean;

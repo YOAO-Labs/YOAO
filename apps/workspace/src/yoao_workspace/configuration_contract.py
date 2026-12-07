@@ -21,7 +21,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic.json_schema import models_json_schema
 
 from .guide_asset_policy import MAX_GUIDE_ASSET_SIZE_BYTES
 from yoao_workspace_contract.access import (
@@ -903,46 +902,3 @@ def decode_configuration_step_reply(
     ):
         raise ConfigurationUnavailable()
     return reply
-
-
-def configuration_schema() -> dict[str, Any]:
-    """Return the complete closed request, reply and fixed-step JSON Schema."""
-    schema = TypeAdapter(
-        ConfigurationRequest
-        | ConfigurationPolicy
-        | ConfigurationReply
-        | ConfigurationStepReply
-    ).json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = CONFIGURATION_PROTOCOL
-    _, guide_schema = models_json_schema(
-        [
-            (model, "validation")
-            for model in (
-                ConfigurationGuideAssetEntry,
-                ConfigurationGuideUnlinkData,
-            )
-        ]
-    )
-    schema["$defs"].update(guide_schema["$defs"])
-    schema["x-guide-asset-data-json"] = {
-        "canonical_ascii_json": True,
-        "operations": {
-            "guide_asset_publish": {
-                "payload_fields": [
-                    "upload_id",
-                    "sha256",
-                    "size_bytes",
-                    "maintenance_revision",
-                    "storage_ref",
-                    "entry",
-                ],
-                "data_schema": "#/$defs/ConfigurationGuideAssetEntry",
-            },
-            "guide_asset_unlink": {
-                "payload_fields": ["key"],
-                "data_schema": "#/$defs/ConfigurationGuideUnlinkData",
-            },
-        },
-    }
-    return schema

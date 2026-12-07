@@ -60,7 +60,6 @@ from yoao_notifications.inbox_query_postgres import NotificationInboxQueryPostgr
 from yoao_notifications.delivery_read import (
     PRIVATE_MIGRATION_JOB_KINDS,
     NotificationDeliveryReadPolicy,
-    notification_project_id,
 )
 from yoao_notifications.delivery_read_postgres import (
     NotificationDeliveryReadPostgresData,
@@ -85,10 +84,6 @@ class NotificationInboxPage:
     has_more: bool
     total: int | None
     unread: int
-
-
-def _notification_project_id(row: Notification) -> uuid.UUID | None:
-    return notification_project_id(row)
 
 
 def _extract_payload_uuid(payload: dict | None, key: str) -> uuid.UUID | None:
@@ -402,9 +397,6 @@ class NotificationService:
         scopes: list[tuple[bool, uuid.UUID | None, bool]],
     ) -> set[int]:
         return await self._delivery_policy().allowed_indices(rows, scopes)
-
-    async def _publication_authorizations(self, rows, scopes):
-        return await self._delivery_policy().authorization_facts(rows, scopes)
 
     def _publication_manager(self) -> NotificationPublicationManager:
         policy = self._delivery_policy()

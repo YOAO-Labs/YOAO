@@ -314,9 +314,3 @@ class TaskLockService:
         result = await self._execute(action, task_id=task_id)
         self._expire_cached_ids(result["deleted_ids"])
         return result
-
-    async def _cleanup_expired(self, task_id: uuid.UUID | None = None) -> int:
-        await self._flush_for_orm_query()
-        result = await self._execute("cleanup_expired", task_id=task_id)
-        self._expire_cached_ids(result["deleted_ids"])
-        return result["deleted_count"]

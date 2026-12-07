@@ -144,13 +144,6 @@ def load_manifest(cache_dir: Path | str) -> list[AssetReference]:
     return read_manifest(path) if path.exists() else []
 
 
-def resolve_prepared_asset(cache_dir: Path | str, filename: str) -> Path | None:
-    for reference in load_manifest(cache_dir):
-        if reference.filename == filename:
-            return resolve_asset(cache_dir, reference)
-    return None
-
-
 def available_asset_digests(cache_dir: Path | str) -> list[str]:
     """Snapshot prepared identities at startup, never infer another node's state."""
     available = set()

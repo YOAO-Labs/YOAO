@@ -12,7 +12,6 @@ from sqlalchemy import select, text
 from app.observability.metrics import (
     VIDEO_FRAME_ASSET_BYTES,
 )
-from app.schemas.task import VideoMetadata
 from app.workers.celery_app import celery_app
 from app.services.media_probe import (
     FFPROBE_TIMEOUT_SECONDS as FFPROBE_TIMEOUT_SECONDS,
@@ -567,31 +566,6 @@ def _transcode_fallback_reason(
     if not keyframe_aligned:
         return "start_frame_not_keyframe"
     return None
-
-
-def _extract_chunk_samples(
-    chunk_path: Path,
-    start_frame: int,
-    metadata: VideoMetadata,
-    output_codec: str | None,
-) -> dict[str, Any]:
-    """扫 chunk mp4 的 packet, 提取 sample manifest (WebCodecs demux 用)。失败返回 {}。"""
-    try:
-        samples = probe_chunk_samples(chunk_path, start_frame)
-        if not samples:
-            return {}
-        codec_string, description = _extract_decoder_config(chunk_path)
-        result: dict[str, Any] = {
-            "codec_string": codec_string or _webcodecs_codec_string(output_codec),
-            "width": metadata.width or 0,
-            "height": metadata.height or 0,
-            "samples": samples,
-        }
-        if description:
-            result["description"] = description
-        return result
-    except Exception:
-        return {}
 
 
 async def _ensure_video_chunks(

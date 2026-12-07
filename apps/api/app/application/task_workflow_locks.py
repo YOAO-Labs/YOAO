@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -34,34 +33,6 @@ _SET_LOCK_TIMEOUT = text("SELECT set_config('lock_timeout', :timeout, true)")
 def _identity_actor_facts(user: IdentityActorFacts) -> IdentityActorFacts:
     """Keep the Identity value obtained under the current account lock."""
     return user
-
-
-async def lock_row_nowait(db: AsyncSession, statement: Any, *, reason: str):
-    """Execute one bounded row-lock query and map lock contention consistently."""
-    try:
-        with db.no_autoflush:
-            result = await db.execute(statement)
-    except DBAPIError as exc:
-        orig = exc.orig
-        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        if sqlstate in _LOCK_FAILURE_SQLSTATES:
-            raise TaskWorkflowError(409, {"reason": reason}) from exc
-        raise
-    return result.scalar_one_or_none()
-
-
-async def lock_rows_nowait(db: AsyncSession, statement: Any, *, reason: str):
-    """Execute a bounded multi-row lock query with the same public error mapping."""
-    try:
-        with db.no_autoflush:
-            result = await db.execute(statement)
-    except DBAPIError as exc:
-        orig = exc.orig
-        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        if sqlstate in _LOCK_FAILURE_SQLSTATES:
-            raise TaskWorkflowError(409, {"reason": reason}) from exc
-        raise
-    return result.scalars().all()
 
 
 async def lock_core_nowait(db: AsyncSession, operation, *, reason: str):

@@ -31,17 +31,6 @@ export function useCreateProjectPipeline() {
   });
 }
 
-export function useUpdateProjectPipeline() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: ProjectPipelineUpdatePayload }) =>
-      projectPipelinesApi.update(id, payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["project-pipelines"] });
-    },
-  });
-}
-
 export function useDeleteProjectPipeline() {
   const qc = useQueryClient();
   return useMutation({

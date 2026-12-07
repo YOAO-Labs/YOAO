@@ -138,11 +138,3 @@ def decode_annotation_prediction_reply(
     ):
         raise AnnotationPredictionUnavailable()
     return reply.data
-
-
-def annotation_prediction_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = ANNOTATION_PREDICTION_PROTOCOL
-    schema["x-postgresql-functions"] = [ANNOTATION_PREDICTION_FUNCTION]
-    return schema

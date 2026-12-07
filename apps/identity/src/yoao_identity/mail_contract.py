@@ -278,10 +278,6 @@ def decode_mail_claim_request(payload: dict | bytes | str) -> MailClaimRequest:
     return _decode(_CLAIM_REQUEST, payload)
 
 
-def decode_mail_renew_request(payload: dict | bytes | str) -> MailRenewRequest:
-    return _decode(_RENEW_REQUEST, payload)
-
-
 def decode_mail_finish_request(payload: dict | bytes | str) -> MailFinishRequest:
     return _decode(_FINISH_REQUEST, payload)
 

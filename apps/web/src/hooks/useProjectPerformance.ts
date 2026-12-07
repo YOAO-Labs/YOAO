@@ -78,28 +78,6 @@ export function useProjectMemberPerformance(
   });
 }
 
-export function useProjectMemberPerformanceEvents(
-  projectId: string | undefined,
-  userId: string | null,
-  query: ProjectPerformanceQuery,
-  enabled = true,
-) {
-  const ownerId = useAuthStore((state) => state.user?.id);
-  return useQuery<ProjectMemberPerformanceEventsResponse>({
-    queryKey: [
-      "project-performance",
-      "member-events",
-      ownerId,
-      projectId,
-      userId,
-      performanceKey(query),
-    ],
-    queryFn: ({ signal }) =>
-      projectPerformanceApi.getMemberEvents(projectId!, userId!, query, signal),
-    enabled: Boolean(projectId && userId && ownerId && enabled),
-  });
-}
-
 export function useProjectMemberPerformanceEventsInfinite(
   projectId: string | undefined,
   userId: string | null,

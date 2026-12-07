@@ -8,7 +8,6 @@ controlled outcomes only — never URL, lease id, or user input (cardinality gua
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -45,55 +44,3 @@ ROUTER_MODE = Gauge(
     "Effective router mode (0=off, 1=observe, 2=enforce)",
     [],
 )
-
-
-def record_selection(pool_id: str, instance_id: str, outcome: str) -> None:
-    try:
-        ROUTER_SELECTIONS.labels(
-            pool_id=pool_id, instance_id=instance_id, outcome=outcome
-        ).inc()
-    except Exception:  # noqa: BLE001 — metrics must never break dispatch
-        logger.debug("failed to record selection metric", exc_info=True)
-
-
-def record_rejection(pool_id: str, reason: str) -> None:
-    try:
-        ROUTER_REJECTIONS.labels(pool_id=pool_id, reason=reason).inc()
-    except Exception:  # noqa: BLE001
-        logger.debug("failed to record rejection metric", exc_info=True)
-
-
-def record_ejection(pool_id: str, instance_id: str, reason: str) -> None:
-    try:
-        ROUTER_EJECTIONS.labels(
-            pool_id=pool_id, instance_id=instance_id, reason=reason
-        ).inc()
-    except Exception:  # noqa: BLE001
-        logger.debug("failed to record ejection metric", exc_info=True)
-
-
-def record_duration(
-    pool_id: str, instance_id: str, outcome: str, seconds: float
-) -> None:
-    try:
-        ROUTED_REQUEST_DURATION.labels(
-            pool_id=pool_id, instance_id=instance_id, outcome=outcome
-        ).observe(seconds)
-    except Exception:  # noqa: BLE001
-        logger.debug("failed to record duration metric", exc_info=True)
-
-
-def set_inflight(snapshots: list[dict[str, Any]]) -> None:
-    """Set the inflight gauge from a Redis snapshot list.
-
-    Each snapshot entry: {pool_id, instance_id, inflight}. Called by the periodic
-    metrics publisher (or the runtime-snapshot endpoint).
-    """
-    try:
-        ROUTER_INFLIGHT.clear()
-        for s in snapshots:
-            ROUTER_INFLIGHT.labels(
-                pool_id=str(s["pool_id"]), instance_id=str(s["instance_id"])
-            ).set(int(s.get("inflight", 0)))
-    except Exception:  # noqa: BLE001
-        logger.debug("failed to set inflight gauge", exc_info=True)

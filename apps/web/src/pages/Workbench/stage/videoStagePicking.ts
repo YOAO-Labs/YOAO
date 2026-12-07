@@ -9,8 +9,6 @@ import type { Keypoint, VideoRotatedBboxGeometry } from "@/types";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
 import { pickTopRasterMaskAt } from "./shared/rasterMaskRender";
 
-export type PickableVideoEntry = VideoFrameEntry | VideoTrackGhost;
-
 type PickOptions = {
   padding?: number;
   size?: VideoPixelSize;

@@ -7,7 +7,6 @@ from typing import BinaryIO, Literal
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
@@ -267,34 +266,6 @@ class DatasetIngestWorkflow:
                     )
                 )
         return outcomes
-
-
-async def enqueue_media_for_items(db: AsyncSession, item_ids: list[uuid.UUID]) -> None:
-    from app.services.reference_access import reject_reference_scope
-
-    await reject_reference_scope(db, item_ids=item_ids)
-    unique_item_ids = list(dict.fromkeys(item_ids))
-    if not unique_item_ids:
-        return
-    from app.services.assets_spatial_views import labeling_dataset_item_facts
-
-    item = labeling_dataset_item_facts
-    rows = await db.execute(
-        select(item.id, item.file_type).where(item.id.in_(unique_item_ids))
-    )
-    for item_id, file_type in rows.all():
-        if file_type == "image":
-            from app.workers.media import generate_thumbnail
-
-            generate_thumbnail.delay(str(item_id))
-        elif file_type == "video":
-            from app.workers.media import generate_video_metadata
-
-            from app.services import video_derivative_originals as originals
-
-            source = await originals.pin(db, "dataset_item", item_id)
-            delegation = originals.system_authorization("dataset_item", item_id, source)
-            generate_video_metadata.delay(str(item_id), delegation=delegation)
 
 
 _IMAGE_EXTS = {"jpg", "jpeg", "png", "bmp", "webp", "tiff", "tif", "gif", "svg"}

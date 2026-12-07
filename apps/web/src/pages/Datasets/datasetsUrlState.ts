@@ -16,20 +16,6 @@ export interface DatasetsUrlState {
   page: number;
   pageSize: number;
 }
-export const EMPTY_DATASETS_URL_STATE: DatasetsUrlState = {
-  query: "",
-  state: "active",
-  page: 0,
-  pageSize: 20,
-};
-export const DATASET_FILTER_KEYS = [
-  "q",
-  "state",
-  "data_type",
-  "location_id",
-  "page",
-  "page_size",
-] as const;
 export const availabilityLabels: Record<DatasetAvailabilityState, string> = {
   verified: "已核验（读取时复核）",
   missing: "文件缺失",

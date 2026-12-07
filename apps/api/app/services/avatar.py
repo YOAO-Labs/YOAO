@@ -75,10 +75,6 @@ def is_upload_token(token: str) -> bool:
     return bool(_UPLOAD_TOKEN_RE.fullmatch(token))
 
 
-def upload_object_key(token: str) -> str:
-    return avatar_storage.object_key_for(token)
-
-
 def validate_client_ref(ref: str | None) -> str | None:
     """校验用户可自助写入的引用：``preset:<slug>`` 或 None(清空)。
 

@@ -111,11 +111,3 @@ def decode_terminal_append_reply(value: Any) -> TerminalNotificationReply:
         return TerminalNotificationReply.model_validate(raw)
     except (ValidationError, ValueError, TypeError):
         raise NotificationTerminalAppendUnavailable() from None
-
-
-def terminal_append_json_schema() -> dict[str, Any]:
-    schema = _MESSAGE_ADAPTER.json_schema(by_alias=True)
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = TERMINAL_APPEND_PROTOCOL
-    schema["title"] = "AAP async-job terminal notification append protocol"
-    return schema

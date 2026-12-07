@@ -20,19 +20,6 @@ export interface InteractiveRequest {
   context: Record<string, unknown>;
 }
 
-export interface InteractiveNativeMaskCandidate {
-  type: "mask";
-  value: {
-    rle: CocoRle;
-    masklabels: [string];
-    preview?: {
-      points: [number, number][];
-    };
-  };
-  score: number | null;
-  candidate_id: string;
-}
-
 export interface InteractiveRoutingLineage {
   requested_backend_id: string;
   backend_pool_id: string | null;

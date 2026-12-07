@@ -173,41 +173,6 @@ async def load_camera_context(
     return context
 
 
-async def load_linked_camera_item(
-    db: AsyncSession, *, task: Task, camera_role: str
-) -> SpatialItem:
-    if not camera_role.startswith("camera_"):
-        raise MulticameraAnnotationError(
-            "camera_role_not_linked", "camera role is not linked to this task"
-        )
-    try:
-        data = await annotation_transfer_command(
-            db,
-            ReadCameraLinks(
-                schema=ANNOTATION_TRANSFER_PROTOCOL,
-                operation="read_camera_links",
-                task_id=task.id,
-                roles=[camera_role],
-            ),
-        )
-    except AnnotationTransferRejected as exc:
-        raise MulticameraAnnotationError(exc.reason, str(exc)) from exc
-    if not data.camera_links:
-        raise MulticameraAnnotationError(
-            "camera_role_not_linked", "camera role is not linked to this task"
-        )
-    item_id = data.camera_links[0].dataset_item_id
-    page = await AssetsSpatialGateway(db).read_items(
-        ReadItemsRequest(item_ids=[item_id])
-    )
-    item = next((item for item in page.items if item.id == item_id), None)
-    if item is None:
-        raise MulticameraAnnotationError(
-            "camera_role_not_linked", "camera role is not linked to this task"
-        )
-    return item
-
-
 async def load_camera_contexts(
     db: AsyncSession, *, task: Task, camera_roles: set[str]
 ) -> dict[str, CameraContext]:

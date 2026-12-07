@@ -652,10 +652,6 @@ class ImageSummaries(Value):
     items: Annotated[list[ImageSummaryItem], Field(max_length=BATCH_SIZE)]
 
 
-class ImageSourceRequest(ActorImageSourceRequest):
-    pass
-
-
 class ImageAcceptanceRequest(ActorImageSourceRequest):
     operation_id: UUID
     purpose: Purpose
@@ -881,11 +877,6 @@ class AcceptedImageWork(Value):
     spec: ImageWorkSpec
 
 
-class ImageWorkStatusRequest(Value):
-    job_id: UUID
-    actor_id: UUID | None = None
-
-
 class ImageWorkStatus(Value):
     work: ImageWorkReference
     spec: ImageWorkSpec
@@ -939,11 +930,6 @@ class ResolveInternalImageSourceRequest(Value):
     @property
     def owner(self) -> ImageOwner:
         return ImageOwner(kind=self.owner_kind, id=self.owner_id)
-
-
-class ImageCursor(Value):
-    owner_kind: OwnerKind
-    owner_id: UUID
 
 
 class ScanImageBackfillRequest(Value):

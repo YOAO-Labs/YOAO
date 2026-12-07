@@ -3,13 +3,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from .lifecycle_contract import (
-    ASYNC_JOB_FUNCTION_ROW_TYPES,
-    ASYNC_JOB_ROW_COLUMNS,
-    AsyncJobLifecycleRow,
-)
 
 JOBS_DOMAIN_QUERY_PROTOCOL = "aap-jobs-domain-queries/v1"
 JOBS_DOMAIN_QUERY_FUNCTIONS = {
@@ -62,87 +57,3 @@ class FrozenDeploymentUsageRequest(_ClosedModel):
 class FrozenDeploymentUsage(_ClosedModel):
     active_jobs: StrictInt = Field(ge=0, le=2**63 - 1)
     retryable_failures: StrictInt = Field(ge=0, le=2**63 - 1)
-
-
-def jobs_domain_query_schema():
-    row_return = (
-        "TABLE("
-        + ", ".join(
-            f"{name} {ASYNC_JOB_FUNCTION_ROW_TYPES[name]}"
-            for name in ASYNC_JOB_ROW_COLUMNS
-        )
-        + ")"
-    )
-    functions = {
-        "lock_cross_frame_singleflight": ("uuid, text", "void", "volatile"),
-        "active_cross_frame_job": ("uuid, text", row_return, "stable"),
-        "cross_frame_page": ("uuid, text, integer", row_return, "stable"),
-        "cross_frame_count": ("uuid, text", "bigint", "stable"),
-        "latest_batch_prediction_times": (
-            "uuid[]",
-            "TABLE(project_id uuid, latest_created_at timestamp with time zone)",
-            "stable",
-        ),
-        "frozen_deployment_usage": (
-            "uuid, uuid, uuid",
-            "TABLE(active_jobs bigint, retryable_failures bigint)",
-            "stable",
-        ),
-    }
-    models = (
-        CrossFrameKeyRequest,
-        CrossFrameSceneRequest,
-        CrossFramePageRequest,
-        LatestPredictionTimesRequest,
-        LatestPredictionTime,
-        JobCount,
-        FrozenDeploymentUsageRequest,
-        FrozenDeploymentUsage,
-        AsyncJobLifecycleRow,
-    )
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": JOBS_DOMAIN_QUERY_PROTOCOL,
-        "$defs": {model.__name__: TypeAdapter(model).json_schema() for model in models},
-        "x-postgresql-functions": {
-            JOBS_DOMAIN_QUERY_FUNCTIONS[name]: {
-                "arguments": arguments,
-                "returns": returns,
-                "volatility": volatility,
-            }
-            for name, (arguments, returns, volatility) in functions.items()
-        },
-        "x-row-columns": list(ASYNC_JOB_ROW_COLUMNS),
-        "x-row-types": dict(ASYNC_JOB_FUNCTION_ROW_TYPES),
-        "x-query-semantics": {
-            "cross_frame_kind": "point_cloud_cross_frame",
-            "active_statuses": ["pending", "running"],
-            "json_filters": "native JSONB ->> text comparison; no UUID or JSON normalization",
-            "order": "created_at DESC; no added tie breaker",
-            "page_and_count": "separate statements; count ignores the page limit",
-            "latest_prediction": "batch_predict; current project_id only; max(created_at)",
-            "authorization": "caller retains current actor/task/project visibility checks",
-            "frozen_deployment_usage": "active jobs and undismissed retries; all snapshot stages and legacy exact-instance references; caller holds registry and deployment locks",
-            "singleflight": "lock before the active lookup; original advisory namespace and transaction lifetime",
-        },
-        "x-transactions": {
-            "commit": False,
-            "rollback": False,
-            "lock_autoflush": False,
-            "read_autoflush": "original caller setting",
-            "hydration": "original ORM identity and default loaded-field cache behavior",
-        },
-        "x-security": "fixed Jobs definer functions; pg_catalog,pg_temp; PUBLIC revoked",
-    }
-
-
-def jobs_domain_query_sql():
-    from ._sql_loader import read_jobs_sql
-
-    return read_jobs_sql("0329_jobs_domain_queries.sql")
-
-
-def jobs_frozen_deployment_usage_sql():
-    from ._sql_loader import read_jobs_sql
-
-    return read_jobs_sql("0389_learning_deployment_retirement.sql")

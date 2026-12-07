@@ -23,18 +23,6 @@ export function firstVisibleTrackFrame(track: VideoTrackAnnotation["geometry"]):
   return Math.min(...frames);
 }
 
-export function exactFrameLabel(
-  selectedTrack: VideoTrackAnnotation | null,
-  frameIndex: number,
-  outside: boolean,
-): string {
-  if (!selectedTrack) return `F${frameIndex}`;
-  if (outside) return `F${frameIndex} · 消失`;
-  const exact = selectedTrack.geometry.keyframes.find((kf) => kf.frame_index === frameIndex);
-  if (exact?.occluded) return `F${frameIndex} · 遮挡`;
-  return `F${frameIndex} · ${exact ? "关键帧" : "非关键帧"}`;
-}
-
 export function statusChipText(kf: VideoTrackKeyframe | undefined, outside = false): string {
   if (outside) return "当前消失";
   if (kf?.occluded) return "当前遮挡";

@@ -2,7 +2,6 @@
 
 from sqlalchemy import Uuid, and_, case, column, literal, select, table
 
-from app.db.models.dataset_asset import StorageLocation
 
 status_row = table(
     "agent_location_status",
@@ -17,10 +16,6 @@ status_row = table(
     column("agent_measured_at"),
     schema="yoao_assets_storage_v1",
 )
-
-
-def join_status(query, location_id=StorageLocation.id):
-    return query.outerjoin(status_row, status_row.c.location_id == location_id)
 
 
 def reason():

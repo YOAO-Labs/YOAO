@@ -14,13 +14,6 @@ export const SEED_FALLBACK_RANGE_M = 12;
 export const CAMERA_AUTO_COLLAPSE_WIDTH = 1366;
 export const CAMERA_STACK_VISIBLE = 2;
 
-export type BoxSelectRectVars = CSSProperties & {
-  "--rect-l": string;
-  "--rect-t": string;
-  "--rect-w": string;
-  "--rect-h": string;
-};
-
 export function sortedIndices(indices: Iterable<number>): number[] {
   return [...indices].sort((a, b) => a - b);
 }

@@ -436,5 +436,3 @@ function collectAffectedInstances(
   }
   return out;
 }
-
-export const _gpuQueueLabel = fmtQueue;

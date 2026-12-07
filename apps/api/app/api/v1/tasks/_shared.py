@@ -25,7 +25,6 @@ from yoao_assets_images.contract import (
 
 from app.config import settings
 from app.db.enums import UserRole
-from app.db.models.user import User
 from app.db.models.task import Task
 from app.schemas.task import (
     TaskOut,
@@ -38,7 +37,6 @@ from yoao_workspace_contract.access import (
     ProjectAccess,
     ProjectCapability,
 )
-from app.services.project_access import resolve_project_access
 from app.services.reference_keys import is_reference, parse_reference
 from app.services.storage import storage_service
 from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
@@ -112,14 +110,6 @@ async def _load_task_or_404(db: AsyncSession, task_id: uuid.UUID) -> Task:
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
-
-
-async def _assert_current_project_member(db: AsyncSession, project, user: User) -> None:
-    """Assert the account has any valid access (manager or member)."""
-
-    await resolve_project_access(
-        db, actor_id=user.id, project=project, lock_membership=True
-    )
 
 
 async def require_task_annotation_write(

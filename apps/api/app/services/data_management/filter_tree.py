@@ -93,13 +93,3 @@ def iter_filter_rules(filter_json: Any) -> Iterator[dict[str, Any]]:
     for node in iter_filter_nodes(filter_json):
         if "rules" not in node:
             yield node
-
-
-def collect_filter_fields(filter_json: Any) -> list[str]:
-    """Return leaf field names in source order, preserving duplicates."""
-
-    return [
-        field
-        for rule in iter_filter_rules(filter_json)
-        if isinstance((field := rule.get("field")), str)
-    ]

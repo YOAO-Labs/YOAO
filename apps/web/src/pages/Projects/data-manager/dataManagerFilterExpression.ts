@@ -92,28 +92,6 @@ function makeRule(field: FilterFieldDefinition): TaskFilterRule {
   return { field: field.key, op: field.operators[0] ?? "eq" };
 }
 
-export function ruleToDraft(
-  rule: TaskFilterRule,
-  field?: FilterFieldDefinition,
-): EditableDataManagerRule {
-  return {
-    field: rule.field,
-    op: rule.op,
-    value: formatFilterDraft(rule.value, field, rule.op),
-  };
-}
-
-export function draftToRule(
-  draft: EditableDataManagerRule,
-  fields: FilterFieldDefinition[],
-): TaskFilterRule | null {
-  const field = fields.find((item) => item.key === draft.field);
-  if (!field || !draft.field || !draft.op) return null;
-  const parsed = parseFilterValue(field, draft.op, draft.value);
-  if (!parsed.ok) return null;
-  return { field: draft.field, op: draft.op, value: parsed.value };
-}
-
 export function splitKeyword(expression: DataManagerFilterExpression): {
   query: string;
   filter: DataManagerFilterExpression;
@@ -297,11 +275,6 @@ export function collapseEmptyGroups(
 
 export function hasNestedGroups(expression: DataManagerFilterExpression) {
   return isFilterGroup(expression) && expression.rules.some((node) => isFilterGroup(node));
-}
-
-export function expressionSignature(expression: DataManagerFilterExpression) {
-  if (validateFilterStructure(expression)) return "";
-  return JSON.stringify(expression);
 }
 
 function isStoredScalarValid(field: FilterFieldDefinition, value: unknown): boolean {

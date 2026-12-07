@@ -1,4 +1,3 @@
-export const BOX_LABEL_FONT_PX = 12;
 export const BOX_LABEL_PAD_PX = 4;
 export const BOX_LABEL_GAP_PX = 4;
 export const BOX_HANDLE_SCREEN_PX = 8;

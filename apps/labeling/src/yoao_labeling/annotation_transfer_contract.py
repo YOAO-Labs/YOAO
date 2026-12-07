@@ -579,10 +579,6 @@ class ImportSceneTrackResult(_ClosedModel):
     scene_track_id: uuid.UUID | None
 
 
-class ConversionSources(_ClosedModel):
-    annotations: list[CrossFrameAnnotationSnapshot]
-
-
 class ConversionVideoSegment(_ClosedModel):
     id: uuid.UUID
     dataset_item_id: uuid.UUID

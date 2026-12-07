@@ -38,5 +38,3 @@ export interface RegistrySectionProps {
   patchUrl: RegistryUrlPatch;
   urlIssues: UrlStateIssue[];
 }
-
-export type RegistrySectionComponent = ComponentType<RegistrySectionProps>;

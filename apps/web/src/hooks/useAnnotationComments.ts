@@ -69,20 +69,6 @@ export function useAnnotationCommentsInfinite(annotationId: string | null | unde
   });
 }
 
-export function useTaskCommentsInfinite(taskId: string | null | undefined, enabled = true) {
-  return useInfiniteQuery({
-    queryKey: ["task-comments-page", taskId],
-    queryFn: ({ pageParam }) =>
-      commentsApi.listByTaskKeyset(taskId!, {
-        limit: COMMENTS_PAGE_LIMIT,
-        cursor: pageParam ?? undefined,
-      }),
-    enabled: enabled && !!taskId,
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
-  });
-}
-
 export function useCreateComment(annotationId: string | null | undefined, taskId?: string | null) {
   const qc = useQueryClient();
   const pushToast = useToastStore((s) => s.push);

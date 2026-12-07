@@ -105,35 +105,6 @@ export interface GuideAssetEntry {
   size: number;
   uploaded_at: string;
 }
-
-export interface GuideAssetUploadInitResponse {
-  key: string;
-  upload_url: string;
-  expires_in: number;
-}
-
-export interface GuideAssetSignedUrlResponse {
-  url: string;
-  expires_in: number;
-}
-
-export type ExportFormat =
-  | "coco"
-  | "voc"
-  | "yolo"
-  | "native_json"
-  | "video_json"
-  | "mot"
-  | "kitti"
-  | "coco-multicamera"
-  | "nuscenes"
-  | "pointmask"
-  | "yolo-frames-det"
-  | "yolo-frames-seg"
-  | "coco-frames-seg"
-  | "davis"
-  | "youtube-vos"
-  | "mots";
 export type ExportTarget =
   | "coco"
   | "yolo-det"

@@ -192,23 +192,6 @@ async def abandon_unstarted_fixture_auxiliary(db, *, run_id, admission_id, creat
     )
 
 
-def _original_configuration(configuration):
-    """Project old and current snapshots onto this writer's actual dependencies."""
-    return {
-        **configuration,
-        "buckets": {
-            purpose: bucket
-            for purpose, bucket in configuration.get("buckets", {}).items()
-            if purpose in ORIGINAL_STORAGE_PURPOSES
-        },
-        "bindings": [
-            binding
-            for binding in configuration.get("bindings", [])
-            if binding.get("purpose") in ORIGINAL_STORAGE_PURPOSES
-        ],
-    }
-
-
 def original_ref(row):
     configuration = row["configuration"]
     return (

@@ -89,11 +89,6 @@ export interface SubNavItem {
   replace?: boolean;
 }
 
-export interface DedicatedSubNav {
-  label: string;
-  items: SubNavItem[];
-}
-
 export type SystemHealthTabKey = "services" | "performance";
 
 export interface SystemHealthTabMeta {

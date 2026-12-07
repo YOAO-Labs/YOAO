@@ -167,12 +167,6 @@ def dataset_asset_versions(dataset_id: UUID, *, workbench: bool = False):
     ).table_valued(*_associated_versions())
 
 
-def dataset_location_versions(location_id: UUID):
-    return func.yoao_learning_v1.training_dataset_location_versions(
-        location_id
-    ).table_valued(*_associated_versions())
-
-
 async def _version(db: AsyncSession, source) -> DatasetVersion | None:
     if db.autoflush:
         await db.flush()

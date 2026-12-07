@@ -151,17 +151,6 @@ function nodeFromTree(tree: Tree): WorkspaceNode {
     ? { type: "leaf", data: structuredClone(tree.group), size: tree.size, ...visibility }
     : { type: "branch", data: tree.children.map(nodeFromTree), size: tree.size, ...visibility };
 }
-export function getCanvasPlacement(snapshot: WorkspaceSnapshot): CanvasPlacement {
-  const tree = treeFromNode(snapshot.layout.grid.root, snapshot.layout.grid.orientation, true);
-  if (!tree || "group" in tree) return "center";
-  const first = tree.children[0];
-  const last = tree.children[tree.children.length - 1];
-  if ("group" in first && first.group.id === "canvas")
-    return tree.axis === "HORIZONTAL" ? "left" : "above";
-  if ("group" in last && last.group.id === "canvas")
-    return tree.axis === "HORIZONTAL" ? "right" : "below";
-  return "center";
-}
 function placeCanvas(
   input: WorkspaceSnapshot,
   placement: Exclude<CanvasPlacement, "center">,

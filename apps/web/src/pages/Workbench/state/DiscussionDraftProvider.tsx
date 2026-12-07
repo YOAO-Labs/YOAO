@@ -117,8 +117,6 @@ export function useDiscussionDraftStore(): DiscussionDraftStore | null {
   return useContext(DiscussionDraftContext);
 }
 
-export const useDiscussionDraftSession = useDiscussionDraftStore;
-
 export function useDiscussionDraft(
   target: DiscussionTarget | null | undefined,
 ): DiscussionDraft | undefined {

@@ -8,33 +8,3 @@ export function useFailedPredictions(params: FailedPredictionListParams = {}, en
     enabled,
   });
 }
-
-export function useRetryFailedPrediction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (failedId: string) => failedPredictionsApi.retry(failedId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["admin", "failed-predictions"] });
-    },
-  });
-}
-
-export function useDismissFailedPrediction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (failedId: string) => failedPredictionsApi.dismiss(failedId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["admin", "failed-predictions"] });
-    },
-  });
-}
-
-export function useRestoreFailedPrediction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (failedId: string) => failedPredictionsApi.restore(failedId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["admin", "failed-predictions"] });
-    },
-  });
-}

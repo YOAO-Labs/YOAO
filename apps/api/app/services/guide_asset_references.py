@@ -69,37 +69,6 @@ def entry(row):
         reject(exc.code, exc.status_code)
 
 
-def indexed_assets(assets):
-    if not isinstance(assets, list):
-        reject("guide_asset_receipt_mismatch")
-    result = {}
-    for entry in assets:
-        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
-            reject("guide_asset_receipt_mismatch")
-        key = entry["key"]
-        if key in result:
-            reject("guide_asset_duplicate_key")
-        _json(entry)
-        result[key] = entry
-    return result
-
-
-def grouped_existing_assets(assets):
-    """Historical JSON can contain duplicate keys or dictionaries without keys.
-
-    Preserve those source facts without treating any metadata as a reference.
-    New explicit lists still pass the stricter indexed_assets validator.
-    """
-    if not isinstance(assets, list):
-        reject("guide_asset_receipt_mismatch")
-    _json(assets)
-    result = {}
-    for value in assets:
-        if isinstance(value, dict) and isinstance(value.get("key"), str):
-            result.setdefault(value["key"], []).append(value)
-    return result
-
-
 def forget_cached_references(db, project_ids):
     """Native owner writes bypass this assembly's ORM identity map.
 

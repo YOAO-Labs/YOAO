@@ -155,13 +155,3 @@ export function getTrackColor(
   if (override) return override;
   return defaultTrackColor(trackId, className);
 }
-
-export function sortClassesByConfig(classes: string[], config?: ClassesConfig): string[] {
-  if (!config) return classes;
-  return classes.slice().sort((a, b) => {
-    const oa = config[a]?.order ?? Number.POSITIVE_INFINITY;
-    const ob = config[b]?.order ?? Number.POSITIVE_INFINITY;
-    if (oa !== ob) return oa - ob;
-    return classes.indexOf(a) - classes.indexOf(b);
-  });
-}

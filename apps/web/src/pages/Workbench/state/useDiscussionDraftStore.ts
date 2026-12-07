@@ -712,5 +712,3 @@ export function createDiscussionDraftStore({
 export function createDiscussionSessionId(): string {
   return `session-${createId()}`;
 }
-
-export type DiscussionDraftStoreLike = DiscussionDraftStore;

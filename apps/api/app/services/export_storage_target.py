@@ -29,13 +29,6 @@ async def target_origin_for(
     )
 
 
-async def bound_bucket(db, location):
-    target = await target_origin_for(
-        db, location, require_enabled=False, historical_export=True
-    )
-    return target.bucket
-
-
 def probe_target(target):
     """Qualify the existing media cleanup's exact-prefix listing permissions."""
     result = shared.probe_target(target)

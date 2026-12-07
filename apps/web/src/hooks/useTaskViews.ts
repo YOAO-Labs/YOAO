@@ -191,14 +191,3 @@ export function useDeleteTaskView(projectId: string) {
     },
   });
 }
-
-export function useCopyTaskView(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ viewId, name }: { viewId: string; name?: string }) =>
-      taskViewsApi.copy(projectId, viewId, { name }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["task-views", projectId] });
-    },
-  });
-}

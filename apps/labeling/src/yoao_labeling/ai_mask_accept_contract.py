@@ -170,11 +170,3 @@ def decode_ai_mask_accept_reply(request: AiMaskAcceptCommand, value: object):
     ):
         raise AiMaskAcceptUnavailable()
     return reply.data
-
-
-def ai_mask_accept_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = AI_MASK_ACCEPT_PROTOCOL
-    schema["x-postgresql-functions"] = [AI_MASK_ACCEPT_FUNCTION]
-    return schema

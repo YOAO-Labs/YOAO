@@ -38,17 +38,6 @@ def atomic_json(path: Path, value: dict) -> None:
     sync_directory(path.parent)
 
 
-def atomic_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    with temporary.open("wb") as target:
-        target.write(data)
-        target.flush()
-        os.fsync(target.fileno())
-    os.replace(temporary, path)
-    sync_directory(path.parent)
-
-
 def extract_dataset_archive(
     archive: Path, destination: Path, *, require_data_yaml: bool = True
 ) -> Path:
@@ -88,10 +77,6 @@ def extract_dataset_archive(
             raise ValueError("Dataset is missing data.yaml")
         return yaml_path.resolve()
     return destination.resolve()
-
-
-def extract_dataset(archive: Path, destination: Path) -> Path:
-    return extract_dataset_archive(archive, destination, require_data_yaml=True)
 
 
 def immutable_copy(source: Path, destination: Path) -> dict:

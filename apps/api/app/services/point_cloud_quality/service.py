@@ -58,10 +58,6 @@ MAX_QUALITY_TASKS = 5_000
 MAX_QUALITY_ANNOTATIONS = 20_000
 
 
-def _box_geometry(geometry: dict) -> bool:
-    return geometry.get("type") == "box_3d"
-
-
 async def build_source_snapshot(
     db: AsyncSession,
     *,

@@ -75,7 +75,6 @@ from app.services.raster_mask_validation import (
     preflight_mask_payload_for_write,
 )
 from app.services.scene_track_domain import (
-    SceneTrackIntegrityError,
     touch_annotation_scene_track,
 )
 from app.services.labeling_annotation_maintenance import (
@@ -121,13 +120,6 @@ def annotation_create_request_digest(payload: dict) -> str:
         default=str,
     ).encode()
     return hashlib.sha256(raw).hexdigest()
-
-
-def _raise_scene_track_conflict(exc: SceneTrackIntegrityError) -> None:
-    raise HTTPException(
-        status_code=409,
-        detail={"reason": exc.code, "message": str(exc)},
-    ) from exc
 
 
 def validate_geometry_type_transition(

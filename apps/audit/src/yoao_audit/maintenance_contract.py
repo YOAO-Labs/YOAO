@@ -16,7 +16,6 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
-    TypeAdapter,
     ValidationError,
     field_validator,
     model_validator,
@@ -244,58 +243,3 @@ def decode_maintenance_reply(value: Any) -> _MaintenanceReply:
         return _MaintenanceReply.model_validate(raw)
     except (json.JSONDecodeError, UnicodeError, ValidationError, ValueError, TypeError):
         raise AuditMaintenanceUnavailable() from None
-
-
-def audit_maintenance_schema() -> dict[str, Any]:
-    """Return the exact closed JSON request/reply and owner capability schema."""
-    request_schema = TypeAdapter(_MaintenanceRequest).json_schema()
-    reply_schema = TypeAdapter(_MaintenanceReply).json_schema()
-    definitions = dict(request_schema.pop("$defs", {}))
-    definitions.update(reply_schema.pop("$defs", {}))
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": MAINTENANCE_PROTOCOL,
-        "title": "Audit maintenance commands",
-        "$comment": (
-            "Partition names encode their first-day UTC month and next-month upper "
-            "bound. Ensure accepts only first-day dates; archive keys must match "
-            "the partition month. Commands remain in the caller transaction. "
-            "Snapshot locks the identified partition ACCESS EXCLUSIVE; drop "
-            "requires that lock in the same transaction. The archive object is "
-            "written before drop. Fixture cleanup uses exact run-owned audit "
-            "receipts in isolated _test/_e2e databases."
-        ),
-        "$defs": definitions,
-        "oneOf": request_schema["oneOf"],
-        "x-aap-replies": reply_schema,
-        "x-postgresql-functions": {
-            f"{MAINTENANCE_FUNCTION}(jsonb)": {
-                "argument_types": ["jsonb"],
-                "returns": "jsonb",
-                "owner": "audit",
-                "security_definer": True,
-                "fixed_targets": [
-                    "public.audit_logs monthly partitions",
-                    "public.mv_audit_bi_daily",
-                ],
-                "caller_transaction_required": True,
-                "snapshot_lock": "ACCESS EXCLUSIVE",
-                "drop_requires_same_transaction_lock": True,
-                "operation_constraints": {
-                    "cleanup_fixture_events": {
-                        "fixed_targets": ["public.audit_logs run-owned fixture rows"],
-                        "fixed_predicates": [
-                            "receipt.run_id=request.run_id",
-                            "audit identity=(receipt.audit_id,receipt.audit_created_at)",
-                            "path=/api/v1/__test/seed/filtering",
-                            "detail_json.namespace=run.scope_key",
-                        ],
-                        "run_requirement": "owned leaf in sealing or retired state, with no unsettled admissions",
-                        "caller_requirement": "SESSION_USER has USAGE membership in fixture_runs table owner",
-                        "test_database_suffixes": ["_e2e", "_test"],
-                        "required_transaction_setting": "app.allow_audit_update=true",
-                    }
-                },
-            }
-        },
-    }

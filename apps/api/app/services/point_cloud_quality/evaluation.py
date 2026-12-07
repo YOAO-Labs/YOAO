@@ -433,14 +433,3 @@ def prepare_evaluation_promotion(
     return PointCloudQualityConfig.model_validate(
         evaluation.candidate_config_snapshot
     ).model_copy(update={"config_revision": current.config_revision + 1})
-
-
-def record_evaluation_promotion(
-    evaluation: PointCloudQualityEvaluation,
-    *,
-    actor_id: uuid.UUID,
-    config_revision: int,
-) -> None:
-    evaluation.promoted_by_id = actor_id
-    evaluation.promoted_at = datetime.now(timezone.utc)
-    evaluation.promoted_config_revision = config_revision

@@ -228,11 +228,3 @@ def decode_patch_preference_reply(
 
 def decode_is_in_app_muted_reply(value: Any) -> IsInAppMutedReply:
     return _decode(value, IsInAppMutedReply)
-
-
-def preferences_json_schema() -> dict[str, Any]:
-    schema = _MESSAGE_ADAPTER.json_schema(by_alias=True)
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = PREFERENCES_PROTOCOL
-    schema["title"] = "YOAO notification preferences protocol"
-    return schema

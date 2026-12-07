@@ -116,19 +116,3 @@ class JobsDispatchRejected(RuntimeError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(f"Jobs dispatch operation refused: {code}")
-
-
-def jobs_dispatch_schema() -> dict[str, Any]:
-    """Load the frozen language-neutral schema for the Native ABI."""
-    import json
-    from importlib.resources import files
-
-    return json.loads(
-        files("yoao_jobs").joinpath("dispatch.schema.json").read_text(encoding="utf-8")
-    )
-
-
-def jobs_dispatch_sql() -> str:
-    from ._sql_loader import read_jobs_sql
-
-    return read_jobs_sql("0368_jobs_dispatch_ledger.sql")

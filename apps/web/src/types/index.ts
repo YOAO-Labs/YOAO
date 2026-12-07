@@ -50,14 +50,6 @@ export type ProjectTypeKey =
   | "video-track"
   | "mm";
 
-export interface TaskImage {
-  id: string;
-  name: string;
-  tags: string[];
-  assignee: string;
-  aiBoxes: AIBox[];
-}
-
 export interface UserBrief {
   id: string;
   name: string;
@@ -605,13 +597,6 @@ export interface User {
   accuracy: number | null;
   joined: string;
   initial: string;
-}
-
-export interface Role {
-  key: string;
-  desc: string;
-  count: number;
-  perms: string[];
 }
 
 export type PageKey =

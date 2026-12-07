@@ -37,12 +37,6 @@ export type FilterFieldDefinition = Pick<
 > &
   Partial<Pick<DataManagerFilterField, "expensive" | "tool_unit_id" | "attribute_key">>;
 
-export interface FilterDraftRule {
-  field: string;
-  op: TaskFilterOp;
-  value: string;
-}
-
 export interface FilterChip {
   id: string;
   label: string;

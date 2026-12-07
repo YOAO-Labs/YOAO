@@ -13,12 +13,6 @@ import type {
 
 export type VideoStageGeom = { x: number; y: number; w: number; h: number };
 export type VideoPoint = { x: number; y: number };
-export type VideoStageGeometry =
-  | VideoBboxGeometry
-  | VideoRotatedBboxGeometry
-  | VideoKeypointGeometry
-  | VideoTrackGeometry;
-export type VideoBboxAnnotation = AnnotationResponse & { geometry: VideoBboxGeometry };
 export type VideoTrackAnnotation = AnnotationResponse & { geometry: VideoTrackGeometry };
 export type VideoManagedTrackAnnotation = AnnotationResponse & {
   geometry: VideoTrackGeometry | VideoTrackMaskGeometry;
@@ -40,15 +34,6 @@ export type VideoTrackGhost = VideoFrameEntry & {
   source: "manual";
   trackId: string;
   originFrame: number;
-};
-
-export type VideoTrackPreview = {
-  id: string;
-  trackId: string;
-  className: string;
-  keyframes: VideoTrackKeyframe[];
-  outside?: VideoTrackOutsideRange[];
-  selected: boolean;
 };
 
 export type VideoDragState =
@@ -148,5 +133,3 @@ export type VideoTrackCompositionOptions = {
   deleteSources?: boolean;
   gapMode?: "interpolate" | "outside";
 };
-
-export type VideoTrackKeyframePatch = Partial<VideoTrackKeyframe>;

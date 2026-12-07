@@ -98,18 +98,6 @@ def known_annotation_contributor_ids(task: ReviewEvidenceTask) -> set[str] | Non
     return canonical_actor_set(task.annotation_contributor_ids)
 
 
-def record_annotation_actor_policy(task: ReviewEvidenceTask, actor_id: object) -> bool:
-    """Apply the pure sticky-unknown accumulator rule to an in-memory value."""
-    actor = canonical_actor_id(actor_id)
-    if actor is None or getattr(task, "status", None) == "review":
-        return False
-    current = known_annotation_contributor_ids(task)
-    if current is None or actor in current:
-        return False
-    task.annotation_contributor_ids = sorted(current | {actor})
-    return True
-
-
 def freeze_review_contributor_evidence(
     task: ReviewEvidenceTask,
     *,

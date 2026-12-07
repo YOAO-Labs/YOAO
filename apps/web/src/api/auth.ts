@@ -160,8 +160,6 @@ export interface FloatingPanelState {
   h: number | null;
 }
 
-export type FloatingInspectorState = FloatingPanelState;
-
 export interface FloatingSelectionState {
   collapsed: boolean;
   x: number | null;

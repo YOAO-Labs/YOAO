@@ -8,9 +8,8 @@ import re
 from typing import Any, Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from .realtime_event_contract import notification_realtime_json_schema
 
 IMMEDIATE_PUBLICATION_PROTOCOL = "aap-notifications-immediate-publication/v1"
 _UUID_PATTERN = re.compile(
@@ -227,70 +226,3 @@ def decode_publication_reply(value: Any) -> ImmediatePublicationReply:
         )
     except Exception:
         raise ImmediatePublicationUnavailable() from None
-
-
-def notification_publication_json_schema() -> dict[str, Any]:
-    request_schema = TypeAdapter(ImmediatePublicationRequest).json_schema(by_alias=True)
-    reply_schema = TypeAdapter(ImmediatePublicationReply).json_schema(by_alias=True)
-    event_schema = notification_realtime_json_schema()
-    definitions: dict[str, Any] = {}
-    for schema in (request_schema, reply_schema, event_schema):
-        definitions.update(schema.get("$defs", {}))
-
-    request_schema = {
-        key: value for key, value in request_schema.items() if key != "$defs"
-    }
-    request_schema["properties"]["message"] = {"anyOf": event_schema["anyOf"]}
-    request_schema["allOf"] = [
-        {
-            "if": {
-                "properties": {"authorization": {"type": "null"}},
-                "required": ["authorization"],
-            },
-            "then": {
-                "properties": {"message": {"$ref": "#/$defs/NotificationSyncEvent"}}
-            },
-            "else": {"properties": {"message": {"$ref": "#/$defs/NotificationEvent"}}},
-        }
-    ]
-    reply_schema = {key: value for key, value in reply_schema.items() if key != "$defs"}
-    definitions["ImmediatePublicationRequest"] = request_schema
-    definitions["ImmediatePublicationReply"] = reply_schema
-
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": IMMEDIATE_PUBLICATION_PROTOCOL,
-        "title": "AAP Notifications immediate publication protocol",
-        "oneOf": [
-            {"$ref": "#/$defs/ImmediatePublicationRequest"},
-            {"$ref": "#/$defs/ImmediatePublicationReply"},
-        ],
-        "$defs": definitions,
-        "x-http": {
-            "method": "POST",
-            "path": "/v1/notifications/publish",
-            "authorization": "constant-time service bearer before body read",
-            "channel": "notify:<canonical user UUID>",
-            "redirects": False,
-            "retries": False,
-        },
-        "x-policy": {
-            "sync": (
-                "Null authorization selects the notifications.sync control shape; "
-                "open event type strings may also equal notifications.sync when "
-                "authorization is present"
-            ),
-            "restricted": "member or owner or super_admin",
-            "export": "reviewer or owner or super_admin",
-            "restricted_without_project": "active super_admin only for private migration jobs",
-            "authorization": "trusted service caller snapshot, no owner DB reread",
-            "message": "existing event/sync object preserved; native JSON payload values",
-            "zero_subscribers": "Redis PUBLISH acceptance is success",
-        },
-        "x-security": {
-            "incoming_service_bearer": True,
-            "arbitrary_channel_input": False,
-            "request_database_or_session": False,
-            "errors": "sanitized; do not echo request payload or secrets",
-        },
-    }

@@ -61,7 +61,6 @@ from app.utils.raster_mask_gzip import (
     MAX_COMPRESSED_BYTES,
     MAX_EXPANSION_RATIO,
     compress_mask_gzip,
-    decompress_mask_gzip,
 )
 from app.utils.raster_mask_rle import (
     MAX_IMAGE_MASK_DIMENSION,
@@ -873,14 +872,6 @@ async def _run_content_io(call, *args, **kwargs):
         raise
 
 
-def store_coco_rle_sync(
-    rle: dict[str, Any], *, storage: StorageService = storage_service
-) -> dict[str, Any]:
-    """Owned synchronous entry for worker threads without an active loop."""
-    _require_sync_thread()
-    return asyncio.run(store_coco_rle(rle, storage=storage))
-
-
 def _require_sync_thread():
     try:
         asyncio.get_running_loop()
@@ -942,14 +933,6 @@ async def store_coco_rle(
     )
 
 
-def store_coco_rle_gzip_sync(
-    rle: dict[str, Any], *, storage: StorageService = storage_service
-) -> dict[str, Any]:
-    """Owned gzip entry for worker threads without an active loop."""
-    _require_sync_thread()
-    return asyncio.run(store_coco_rle_gzip(rle, storage=storage))
-
-
 async def store_coco_rle_gzip(
     rle: dict[str, Any], *, storage: StorageService = storage_service, db=None
 ) -> dict[str, Any]:
@@ -966,53 +949,6 @@ def load_coco_rle_sync(
     """Owned read for training/evaluation threads; never guess a current bucket."""
     _require_sync_thread()
     return asyncio.run(load_coco_rle(reference, storage=storage))
-
-
-def decode_rle_bytes(reference: dict[str, Any], raw: bytes) -> dict[str, Any]:
-    """Validate portable canonical content independently of its physical locator."""
-    key = str(reference["object_key"])
-    storage_encoding = reference.get("storage_encoding")
-    gzip_key = key.endswith(".json.gz")
-    if storage_encoding not in (None, RLE_STORAGE_IDENTITY, RLE_STORAGE_GZIP):
-        raise ValueError("unsupported mask reference storage_encoding")
-    if storage_encoding == RLE_STORAGE_GZIP and not gzip_key:
-        raise ValueError("gzip mask reference must use .json.gz")
-    if storage_encoding == RLE_STORAGE_IDENTITY and gzip_key:
-        raise ValueError("identity mask reference must use .json")
-    if reference.get("encoding") not in (
-        COCO_RLE_REF_ENCODING,
-        COCO_RLE_GZIP_ENCODING,
-    ):
-        raise ValueError("unsupported mask reference encoding")
-    if gzip_key:
-        data = decompress_mask_gzip(
-            raw,
-            max_compressed=MAX_COMPRESSED_BYTES,
-            max_uncompressed=MAX_RLE_OBJECT_BYTES,
-        )
-    else:
-        if len(raw) > MAX_RLE_OBJECT_BYTES:
-            raise ValueError("stored mask RLE exceeds 4 MiB")
-        data = raw
-    if len(data) > MAX_RLE_OBJECT_BYTES:
-        raise ValueError("stored mask RLE exceeds 4 MiB")
-    digest = hashlib.sha256(data).hexdigest()
-    expected_key = (
-        rle_gzip_object_key(digest)
-        if key.endswith(".json.gz")
-        else rle_object_key(digest)
-    )
-    if digest != reference.get("sha256") or key != expected_key:
-        raise ValueError("stored mask RLE digest mismatch")
-    if len(data) != reference.get("bytes"):
-        raise ValueError("stored mask RLE byte count mismatch")
-    payload = json.loads(data)
-    height, width, counts = validate_coco_rle(payload)
-    if [height, width] != list(reference.get("size") or []):
-        raise ValueError("stored mask RLE size mismatch")
-    if len(counts) != reference.get("runs"):
-        raise ValueError("stored mask RLE run count mismatch")
-    return payload
 
 
 async def load_coco_rle(

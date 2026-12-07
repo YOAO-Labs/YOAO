@@ -479,39 +479,6 @@ async def maintain_video_media():
         return None if executor is None else await executor.maintenance_once()
 
 
-async def probe_video_timetable(source: c.MediaSource, *, sparse_stride: int = 1):
-    """Trusted CLI dry-run uses the portable decoder, without publication."""
-    if settings.assets_media_url:
-        raise c.MediaFailure("storage_unavailable")
-
-    from yoao_assets_media_runtime.original_read import admitted_original
-    from yoao_assets_media_runtime.processing import probe_source_timetable
-    from app.services.media_probe import configured_probe_client
-
-    async with media_gateway() as gateway:
-        source_storage = media_storage()
-        try:
-            async with admitted_original(
-                gateway.provider,
-                source_storage,
-                "begin_media_original_system",
-                c.SystemOriginalReadRequest(
-                    dataset_item_id=source.dataset_item_id,
-                    source_snapshot=source.source_snapshot,
-                    object_key=source.file_path,
-                ),
-                "finish_media_original_system",
-            ) as storage:
-                return await probe_source_timetable(
-                    source,
-                    storage,
-                    sparse_stride=sparse_stride,
-                    probe_client=configured_probe_client(),
-                )
-        finally:
-            source_storage.close_additional_original()
-
-
 def media_http_error(exc: c.MediaFailure) -> HTTPException:
     from yoao_assets_media_runtime.api import error_status
 

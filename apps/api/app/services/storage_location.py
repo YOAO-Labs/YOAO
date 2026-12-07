@@ -88,15 +88,6 @@ async def get_visible(db, location_id, actor, *, lock=False):
     return location
 
 
-def require_filesystem(location):
-    if location.kind != "filesystem":
-        raise HTTPException(
-            409, "Filesystem capability is not available for this location"
-        )
-    if not location.enabled:
-        raise HTTPException(409, "Storage location disabled")
-
-
 def require_reference_backend(location):
     if location.kind not in {"filesystem", "s3", "sftp", "agent"} or (
         location.kind in {"s3", "sftp"} and location.connection_id is None

@@ -10,15 +10,6 @@ import type { WorkbenchState } from "./useWorkbenchState";
 import type { SavedVideoMaskKeyframe } from "../stages/video/useVideoAnnotationActions";
 import { executeVideoMaskCorrectionFlow } from "./videoMaskCorrectionFlow";
 
-export type VideoMaskCorrectionContext = {
-  annotationId: string;
-  frameIndex: number;
-  sessionId: string;
-  segmentId?: string;
-  segmentStart: number;
-  segmentEnd: number;
-};
-
 export interface UseVideoMaskCorrectionParams {
   taskId: string | undefined;
   mode: "annotate" | "review";

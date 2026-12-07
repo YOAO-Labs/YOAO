@@ -412,11 +412,6 @@ export const catalogUrlCodec: UrlStateCodec<CatalogUrlState> = {
   clear: clearCatalogUrl,
 };
 
-export const CATALOG_URL_ISSUE_KEYS: readonly string[] = [
-  MARKET_URL_KEYS.catalogView,
-  MARKET_URL_KEYS.catalogGroup,
-];
-
 export function focusPatchFor(
   kind: "instance" | "gpu" | "pool",
   id: string,

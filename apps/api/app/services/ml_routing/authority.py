@@ -220,11 +220,6 @@ async def control_binding(authority, control):
         _CONTROL.reset(token)
 
 
-def current_control_binding() -> ControlBinding | None:
-    """Return the active lifecycle control for owner-local transport composition."""
-    return _CONTROL.get()
-
-
 @asynccontextmanager
 async def lifecycle_control(db, registry_id, kind, *, expected_topology=None):
     from dataclasses import asdict

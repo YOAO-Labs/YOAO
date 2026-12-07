@@ -104,21 +104,6 @@ async def is_fixture(kind, identifier):
         await engine.dispose()
 
 
-async def is_fixture_owner(kind, identifier):
-    engine = create_async_engine(settings.database_url, poolclass=NullPool)
-    try:
-        async with engine.connect() as connection:
-            result = await connection.scalar(
-                text("SELECT yoao_assets_v1.fixture_media_owner_exists(:kind,:id)"),
-                {"kind": kind, "id": identifier},
-            )
-            if type(result) is not bool:
-                raise ContentError("fixture_media_scope_unavailable", 503)
-            return result
-    finally:
-        await engine.dispose()
-
-
 class Execution:
     def __init__(self, connection, kind, identifier, token):
         self.connection = connection

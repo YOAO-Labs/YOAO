@@ -116,11 +116,3 @@ def decode_delete_reply(value: Any) -> DeleteReply:
         return _REPLY_ADAPTER.validate_python(raw)
     except (ValidationError, ValueError, TypeError):
         raise NotificationDeleteUnavailable() from None
-
-
-def delete_json_schema() -> dict[str, Any]:
-    schema = _MESSAGE_ADAPTER.json_schema(by_alias=True)
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = DELETE_PROTOCOL
-    schema["title"] = "AAP notification deletion protocol"
-    return schema

@@ -5,14 +5,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { useSessionRevision } from "./useSessionGuard";
 import { getAuthSessionRevision } from "@/stores/authSession";
 
-export function useStorageHealth() {
-  return useQuery({
-    queryKey: ["storage-health"],
-    queryFn: storageApi.health,
-    retry: false,
-  });
-}
-
 export function useStorageBuckets(enabled = true) {
   const owner = useAuthStore((s) => `${s.user?.id}/${s.sessionId}/${s.user?.role}`);
   const revision = useSessionRevision();

@@ -200,14 +200,6 @@ def decode_annotation_write_reply(
     return reply.data
 
 
-def annotation_write_schema() -> dict[str, object]:
-    schema = _REPLY_ADAPTER.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = ANNOTATION_WRITE_PROTOCOL
-    schema["x-postgresql-functions"] = [ANNOTATION_WRITE_FUNCTION]
-    return schema
-
-
 def annotation_write_command_json(command: AnnotationWriteCommand) -> str:
     validated = decode_annotation_write_command(
         command.model_dump_json(by_alias=True, exclude_unset=True)

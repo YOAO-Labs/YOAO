@@ -18,7 +18,6 @@ from .contract import (
     MembershipPreview,
     MembershipPrepareFacts,
     MembershipReceiverFacts,
-    MembershipRemovedData,
     MembershipRequest,
     MembershipSuccess,
     membership_snapshot_token,
@@ -557,10 +556,3 @@ def remove_member_error(
             },
         )
     return None
-
-
-def removal_result(request: MembershipRequest, facts: MembershipPrepareFacts):
-    return membership_success_reply(
-        request,
-        MembershipRemovedData(member_id=facts.member.id, removed=True),
-    )

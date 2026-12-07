@@ -16,29 +16,10 @@ export function useBatches(projectId: string, status?: string) {
   });
 }
 
-export function useBatch(projectId: string, batchId: string) {
-  return useQuery({
-    queryKey: ["batch", projectId, batchId],
-    queryFn: () => batchesApi.get(projectId, batchId),
-    enabled: !!projectId && !!batchId,
-  });
-}
-
 export function useCreateBatch(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: BatchCreatePayload) => batchesApi.create(projectId, payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["batches", projectId] });
-    },
-  });
-}
-
-export function useUpdateBatch(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ batchId, payload }: { batchId: string; payload: BatchUpdatePayload }) =>
-      batchesApi.update(projectId, batchId, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["batches", projectId] });
     },
@@ -175,34 +156,6 @@ export function useSplitBatches(projectId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["batches", projectId] });
       qc.invalidateQueries({ queryKey: ["unclassified-count", projectId] });
-    },
-  });
-}
-
-export function useDistributeBatches(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      annotatorIds,
-      reviewerIds,
-      onlyUnassigned = true,
-      previewVersion,
-    }: {
-      annotatorIds: string[];
-      reviewerIds: string[];
-      onlyUnassigned?: boolean;
-      previewVersion?: string;
-    }) =>
-      batchesApi.distributeBatches(projectId, {
-        annotator_ids: annotatorIds,
-        reviewer_ids: reviewerIds,
-        only_unassigned: onlyUnassigned,
-        ...(previewVersion ? { preview_version: previewVersion } : {}),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["batches", projectId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
   });
 }

@@ -397,26 +397,3 @@ def decode_task_event_reply(request: TaskEventCommand, value: object) -> _TaskEv
         ):
             raise LabelingTaskEventsUnavailable()
     return reply.data
-
-
-def discussion_schema() -> dict[str, object]:
-    schema = _DISCUSSION_REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = DISCUSSION_PROTOCOL
-    schema["x-postgresql-functions"] = [DISCUSSION_FUNCTION]
-    schema["x-postgresql-relations"] = [
-        "yoao_labeling_v1.annotation_comment_facts",
-        "yoao_labeling_v1.annotation_feedback_facts",
-        "yoao_labeling_v1.task_event_facts",
-        "public.v_annotation_feedback_unified",
-    ]
-    return schema
-
-
-def task_event_schema() -> dict[str, object]:
-    schema = _TASK_EVENT_REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = TASK_EVENT_PROTOCOL
-    schema["x-postgresql-functions"] = [TASK_EVENT_FUNCTION]
-    schema["x-postgresql-relations"] = ["yoao_labeling_v1.task_event_facts"]
-    return schema

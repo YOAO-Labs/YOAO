@@ -118,17 +118,6 @@ async def _attach_scene_track(
     return await db.merge(detached, load=False)
 
 
-def _sync_camera_member_cache(db: AsyncSession, members) -> None:
-    for member in members:
-        instance = db.sync_session.identity_map.get(
-            identity_key(Annotation, ident=member.id)
-        )
-        if instance is not None:
-            attributes.set_committed_value(instance, "class_name", member.class_name)
-            attributes.set_committed_value(instance, "version", member.version)
-            attributes.set_committed_value(instance, "updated_at", member.updated_at)
-
-
 async def ensure_scene_track(
     db: AsyncSession,
     *,
@@ -225,36 +214,6 @@ async def touch_annotation_scene_track(
         )
     if make_keyframe:
         annotation.temporal_role = "keyframe"
-
-
-async def reclassify_single_member_scene_track(
-    db: AsyncSession,
-    *,
-    annotation: Annotation,
-    class_name: str,
-) -> bool:
-    """Change Track class only when the selected member is its sole active member."""
-    if annotation.scene_track_id is None or annotation.class_name == class_name:
-        return False
-    result = await _scene_track_command(
-        db,
-        "reclassify",
-        annotation_id=annotation.id,
-        scene_track_id=annotation.scene_track_id,
-        track_id=annotation.track_id,
-        expected_class_name=annotation.class_name,
-        class_name=class_name,
-    )
-    if result.track is not None:
-        await _attach_scene_track(
-            db,
-            result.track,
-            changed_fields=("class_name", "revision", "updated_at")
-            if result.changed
-            else (),
-        )
-    _sync_camera_member_cache(db, result.camera_members)
-    return result.changed
 
 
 async def diagnose_scene_tracks(

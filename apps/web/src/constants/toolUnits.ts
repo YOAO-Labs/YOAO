@@ -9,16 +9,6 @@ export type ToolUnitId =
   | "point_mask_3d"
   | "rotated_bbox";
 
-export const TOOL_UNIT_IDS: ReadonlyArray<ToolUnitId> = [
-  "bbox",
-  "polyline",
-  "keypoint",
-  "region",
-  "lidar_box_3d",
-  "point_mask_3d",
-  "rotated_bbox",
-];
-
 export interface ToolUnitGroupSpec {
   id: ToolUnitId;
   label: string;

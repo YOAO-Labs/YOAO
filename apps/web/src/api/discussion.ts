@@ -66,8 +66,6 @@ export const discussionApi = {
     ),
 };
 
-export const taskDiscussionApi = discussionApi;
-
 export function discussionItemKey(item: Pick<TaskDiscussionItem, "source" | "data">): string {
   return `${item.source}:${item.data.id}`;
 }

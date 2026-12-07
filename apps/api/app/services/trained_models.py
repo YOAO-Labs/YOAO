@@ -229,17 +229,6 @@ def validate_bindings(project, classes, bindings, task="detect"):
         assert_raster_mask_write_enabled(project)
 
 
-def validate_project_class_bindings(allowed, classes, bindings):
-    if (
-        not classes
-        or len(bindings) != len(classes)
-        or any(b not in allowed for b in bindings)
-    ):
-        raise HTTPException(
-            status_code=422, detail="须为每个原生类别绑定当前项目的矩形框类别"
-        )
-
-
 async def register(db, project, user, body):
     if db.autoflush:
         await db.flush()

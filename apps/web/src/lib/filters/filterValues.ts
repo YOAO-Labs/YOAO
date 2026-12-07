@@ -130,21 +130,3 @@ export function parseFilterValue(
   }
   return { ok: true, value: trimmed };
 }
-
-export function filterValueError(
-  field: FilterFieldDefinition,
-  operator: TaskFilterOp,
-  draft: string,
-) {
-  return parseFilterValue(field, operator, draft).error;
-}
-
-export function normalizeFilterValue(
-  field: FilterFieldDefinition,
-  operator: TaskFilterOp,
-  value: unknown,
-) {
-  if (operator === "exists" || operator === "missing") return true;
-  const parsed = parseFilterValue(field, operator, formatFilterDraft(value, field, operator));
-  return parsed.ok ? parsed.value : value;
-}

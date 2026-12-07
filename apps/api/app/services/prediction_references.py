@@ -30,7 +30,7 @@ from app.services.reference_bindings import (
     reference_binding,
     task_binding,
 )
-from app.services.reference_keys import is_reference, PREFIX
+from app.services.reference_keys import is_reference
 from app.services.reference_prediction_receipt import (
     issue_receipt as issue_reference_receipt,
     validate_receipt as validate_receipt,
@@ -50,15 +50,6 @@ def selection_query(project_id, *, task_ids=None, batch_id=None, scope="bulk"):
     if scope != "workbench":
         query = query.where(task_row.status == "pending")
     return query.order_by(task_row.id).execution_options(populate_existing=True)
-
-
-async def contains_references(db, project_id, *, skip_predicted=False, **scope):
-    query = selection_query(project_id, **scope).where(
-        task_row.file_path.startswith(PREFIX, autoescape=True)
-    )
-    if skip_predicted:
-        query = query.where(task_row.total_predictions == 0)
-    return await db.scalar(query.limit(1)) is not None
 
 
 def frozen_reference_task(payload, task_id) -> bool:

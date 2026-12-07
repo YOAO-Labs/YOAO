@@ -1056,15 +1056,6 @@ async def dispatch_repair_batch(
         ) from exc
 
 
-def translate_http_exception(exc: HTTPException) -> MaskRepairError:
-    detail = exc.detail if isinstance(exc.detail, dict) else {}
-    return MaskRepairError(
-        status_code=exc.status_code,
-        reason=str(detail.get("reason") or "candidate_dispatch_failed"),
-        message=str(detail.get("message") or exc.detail),
-    )
-
-
 def _committed_repair_units(batch: MaskRepairBatch) -> int:
     return sum(
         1

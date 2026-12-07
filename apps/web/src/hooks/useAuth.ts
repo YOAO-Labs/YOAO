@@ -259,7 +259,3 @@ export function useLogoutAll() {
     },
   });
 }
-
-export function useCurrentUser() {
-  return useAuthStore((s) => s.user);
-}

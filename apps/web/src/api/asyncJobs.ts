@@ -79,8 +79,6 @@ export interface AsyncJob {
   updated_at: string;
 }
 
-export type AsyncJobOut = AsyncJob;
-
 export interface AsyncJobListResponse {
   items: AsyncJob[];
   next_cursor?: string | null;

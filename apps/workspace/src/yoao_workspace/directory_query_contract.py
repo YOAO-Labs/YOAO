@@ -19,10 +19,6 @@ from yoao_workspace_contract.project_query_contract import (
     ProjectQueryActorFacts,
     ProjectQueryMemberFacts,
 )
-from yoao_workspace_contract.member_values import (
-    PROJECT_MEMBER_COLUMNS,
-    PROJECT_MEMBER_MENTION_COLUMNS,
-)
 
 DIRECTORY_QUERY_PROTOCOL = "aap-workspace-directory-query/v1"
 DIRECTORY_MEMBER_RESPONSE_COLUMNS = (
@@ -325,62 +321,3 @@ def directory_query_request(
         )
     except (TypeError, ValueError, UnicodeError):
         raise DirectoryQueryInvalidRequest() from None
-
-
-def directory_query_schema() -> dict:
-    schema = TypeAdapter(
-        DirectoryQueryRequest
-        | DirectoryQueryPolicy
-        | DirectoryQueryReply
-        | DirectoryQueryStep
-    ).json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = DIRECTORY_QUERY_PROTOCOL
-    conditions = []
-    for action, (parameter_type, fact_type) in DIRECTORY_QUERY_STEPS.items():
-        parameters = (
-            {"type": "null"}
-            if parameter_type is type(None)
-            else {"$ref": f"#/$defs/{parameter_type.__name__}"}
-        )
-        conditions.append(
-            {
-                "if": {
-                    "properties": {"action": {"const": action}},
-                    "required": ["action"],
-                },
-                "then": {
-                    "properties": {
-                        "parameters": parameters,
-                        "facts": {"$ref": f"#/$defs/{fact_type.__name__}"},
-                    }
-                },
-            }
-        )
-    for operation, actions in DIRECTORY_QUERY_OPERATION_ACTIONS.items():
-        conditions.append(
-            {
-                "if": {
-                    "properties": {
-                        "request": {
-                            "properties": {"operation": {"const": operation}},
-                            "required": ["operation"],
-                        }
-                    },
-                    "required": ["request"],
-                },
-                "then": {"properties": {"action": {"enum": sorted(actions)}}},
-            }
-        )
-    schema["$defs"]["DirectoryQueryStep"]["allOf"] = conditions
-    schema["x-project-member-columns"] = list(PROJECT_MEMBER_COLUMNS)
-    schema["x-project-member-response-columns"] = list(
-        DIRECTORY_MEMBER_RESPONSE_COLUMNS
-    )
-    schema["x-project-member-mention-columns"] = list(PROJECT_MEMBER_MENTION_COLUMNS)
-    schema["x-mention-response-columns"] = list(DIRECTORY_MENTION_RESPONSE_COLUMNS)
-    schema["x-directory-query-codecs"] = {
-        "timestamp": "aap-workspace-project-query UTC timestamp text codec",
-        "rows_json": "fixed-column JSON text; duplicate keys rejected",
-    }
-    return schema

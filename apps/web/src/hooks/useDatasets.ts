@@ -170,22 +170,6 @@ export function useUpdateDataset() {
   });
 }
 
-export function useDeleteDataset() {
-  const qc = useQueryClient();
-  const owner = useDatasetOwner();
-  return useMutation({
-    onMutate: () => {
-      owner.assert();
-      return owner.capture();
-    },
-    mutationFn: (id: string) => ownedMutation(owner, () => datasetsApi.delete(id)),
-    onSuccess: (_value, _variables, current) => {
-      if (!current?.()) return;
-      qc.invalidateQueries({ queryKey: ["datasets"] });
-    },
-  });
-}
-
 export function useDatasetItems(
   datasetId: string | undefined,
   params?: DatasetItemListParams,
@@ -382,20 +366,6 @@ export function useUnlinkProject() {
       qc.invalidateQueries({ queryKey: ["project-datasets", projectId] });
       qc.invalidateQueries({ queryKey: ["unclassified-count", projectId] });
     },
-  });
-}
-
-export function useDatasetProjects(datasetId: string | undefined) {
-  const owner = useDatasetOwner();
-  return useQuery({
-    queryKey: ["dataset-projects", datasetId, ...owner.key],
-    queryFn: async ({ signal }) => {
-      owner.assert(signal);
-      const value = await datasetsApi.getLinkedProjects(datasetId!, { signal });
-      owner.assert(signal);
-      return value;
-    },
-    enabled: !!datasetId && owner.enabled,
   });
 }
 export function useProjectDatasets(projectId: string) {

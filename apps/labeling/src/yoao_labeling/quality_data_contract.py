@@ -633,15 +633,3 @@ def decode_quality_data_reply(request: QualityDataCommand, value: object) -> obj
     if not reply.ok or reply.request != request:
         raise QualityDataUnavailable()
     return reply.data
-
-
-def quality_data_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = QUALITY_DATA_PROTOCOL
-    schema["x-postgresql-functions"] = list(QUALITY_DATA_FUNCTIONS)
-    schema["x-postgresql-dependencies"] = [
-        "yoao_identity_v1.lock_active_actor(uuid)",
-        "yoao_labeling_v1.video_tracker_input_referenced(uuid)",
-    ]
-    return schema

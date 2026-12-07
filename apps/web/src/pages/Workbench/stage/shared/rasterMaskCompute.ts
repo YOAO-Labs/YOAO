@@ -90,11 +90,6 @@ async function withWorkerPool<T>(
   }
 }
 
-export function disposeDefaultRasterMaskWorkerPool(): void {
-  defaultPool?.dispose();
-  defaultPool = null;
-}
-
 export function analyzeRasterMaskRleAsync(
   rle: CocoRle,
   options: RasterMaskComputeOptions = {},

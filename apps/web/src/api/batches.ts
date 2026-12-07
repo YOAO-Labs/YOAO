@@ -155,10 +155,6 @@ export interface BatchAuditLogsParams {
   include_total?: boolean;
 }
 
-export interface BatchReject {
-  feedback: string;
-}
-
 export interface BatchSubmitResult {
   batch_id: string;
   status: string;

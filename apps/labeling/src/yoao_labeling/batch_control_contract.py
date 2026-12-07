@@ -502,14 +502,6 @@ def decode_batch_control_reply(
     return reply.data
 
 
-def batch_control_schema() -> dict[str, object]:
-    schema = _REPLY_ADAPTER.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = BATCH_CONTROL_PROTOCOL
-    schema["x-postgresql-functions"] = [BATCH_CONTROL_FUNCTION]
-    return schema
-
-
 def batch_control_command_json(request: BatchControlCommand) -> str:
     validated = decode_batch_control_command(
         request.model_dump_json(by_alias=True, exclude_none=False)

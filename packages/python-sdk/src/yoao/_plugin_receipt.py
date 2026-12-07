@@ -103,11 +103,6 @@ def normalize_receipt(value: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def parse_receipt_state(value: dict[str, Any]) -> ReceiptState:
-    """Validate and return the typed discriminated-union receipt state."""
-    return _RECEIPT_STATE_ADAPTER.validate_python(normalize_receipt(value))
-
-
 def _check_private(path: Path, *, directory: bool) -> None:
     st = path.lstat()
     expected = stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)

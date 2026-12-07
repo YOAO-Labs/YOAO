@@ -108,7 +108,3 @@ export function useOnboardingProjectState(projectId: string, guideVersion: strin
 
   return { ...state, isSaving, saveError, dismiss, reopen, markGuideRead, retry };
 }
-
-export function onboardingProjects(prefs: UserPreferences | undefined) {
-  return prefs?.onboarding?.projects ?? {};
-}

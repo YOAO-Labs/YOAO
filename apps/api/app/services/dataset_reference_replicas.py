@@ -3,21 +3,12 @@
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import Boolean, Uuid, cast, func, text
+from sqlalchemy import text
 
 from app.services import content_snapshot as snapshots
 from app.services import dataset_reference_binding as bindings
 from app.services import site_agents
 from app.services.storage_registry_data import get_location
-
-
-def active_replica_exists(primary_asset_id, *, actor=None):
-    """SQL attempt eligibility only; never a physical read or authority receipt."""
-    return func.yoao_assets_v1.directory_reference_replica_available(
-        cast(primary_asset_id, Uuid),
-        cast(actor.id if actor is not None else None, Uuid),
-        type_=Boolean,
-    )
 
 
 async def _primary(db, item_id, actor):

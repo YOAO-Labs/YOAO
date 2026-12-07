@@ -258,11 +258,3 @@ def decode_annotation_maintenance_reply(
         ):
             raise AnnotationMaintenanceUnavailable()
     return data
-
-
-def annotation_maintenance_schema() -> dict[str, object]:
-    schema = _REPLY.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = ANNOTATION_MAINTENANCE_PROTOCOL
-    schema["x-postgresql-functions"] = [ANNOTATION_MAINTENANCE_FUNCTION]
-    return schema

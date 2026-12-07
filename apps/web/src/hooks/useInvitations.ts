@@ -17,14 +17,6 @@ export function useInvitations(params?: {
   });
 }
 
-export function useInvitationPage(params: InvitationPageParams) {
-  const ownerId = useAuthStore((state) => state.user?.id);
-  return useQuery({
-    queryKey: ["invitations", "page", ownerId, params],
-    queryFn: ({ signal }) => invitationsApi.page(params, signal),
-  });
-}
-
 export function useInvitationsInfinite(
   params?: Omit<InvitationPageParams, "cursor">,
   options?: { enabled?: boolean },

@@ -1075,23 +1075,3 @@ def model_operation_result_bytes(result: ModelOperationResult) -> bytes:
 
 def model_execution_failure_bytes(failure: ExecutionFailure) -> bytes:
     return _json_bytes(failure.to_wire())
-
-
-def decode_model_execution_failure(
-    value: bytes | str | Mapping[str, Any],
-) -> ExecutionFailure:
-    try:
-        if type(value) is bytes:
-            value = json.loads(value)
-        elif type(value) is str:
-            value = json.loads(value)
-        return ExecutionFailure.from_wire(value)
-    except (
-        ValueError,
-        TypeError,
-        KeyError,
-        UnicodeError,
-        RecursionError,
-        json.JSONDecodeError,
-    ):
-        raise ValueError("Invalid model execution failure") from None

@@ -253,15 +253,6 @@ def decode_task_workflow_reply(
     return reply.data
 
 
-def task_workflow_schema() -> dict[str, object]:
-    """Return the closed command and reply schema."""
-    schema = _REPLY_ADAPTER.json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = TASK_WORKFLOW_PROTOCOL
-    schema["x-postgresql-functions"] = ["yoao_labeling_v1.task_workflow_command(jsonb)"]
-    return schema
-
-
 def task_workflow_command_json(request: TaskWorkflowCommand) -> str:
     """Serialize one already-validated operation with explicit JSON nulls."""
     validated = decode_task_workflow_command(

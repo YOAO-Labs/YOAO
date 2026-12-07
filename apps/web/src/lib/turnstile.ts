@@ -76,10 +76,6 @@ export async function renderTurnstile(
   });
 }
 
-export function resetTurnstile(widgetId: string | null) {
-  if (window.turnstile && widgetId) window.turnstile.reset(widgetId);
-}
-
 export function removeTurnstile(widgetId: string | null) {
   if (window.turnstile && widgetId) window.turnstile.remove(widgetId);
 }

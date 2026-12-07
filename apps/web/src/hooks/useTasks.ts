@@ -62,15 +62,6 @@ export function flattenTaskPages(
   return tasks;
 }
 
-export function useNextTask(projectId: string | undefined, batchId?: string) {
-  return useMutation({
-    mutationFn: () => {
-      if (!projectId) throw new Error("No project selected");
-      return tasksApi.getNext(projectId, batchId || undefined);
-    },
-  });
-}
-
 export function useTask(id: string) {
   return useQuery(taskOptions(id));
 }
