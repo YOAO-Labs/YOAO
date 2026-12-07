@@ -19,15 +19,30 @@ vi.mock("@/hooks/useDatasets", () => ({
 vi.mock("@/hooks/useDatasetQuality", () => ({
   qualityActive: (r?: { status: string }) => !!r && ["pending", "running"].includes(r.status),
   useQualityRuns: () => ({
-    data: { items: mocks.list, total: mocks.list.length },
+    data: {
+      pages: [{ items: mocks.list, next_cursor: null, has_more: false, total: mocks.list.length }],
+      pageParams: [undefined],
+    },
     isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
   }),
   useQualityRun: (_: string, selected: string) => {
     mocks.selected(selected);
     return { data: mocks.run, refetch: vi.fn() };
   },
   useQualityResults: () => ({
-    data: { items: mocks.rows, total: mocks.rows.length },
+    data: {
+      pages: [{ items: mocks.rows, next_cursor: null, has_more: false, total: mocks.rows.length }],
+      pageParams: [undefined],
+    },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
     refetch: vi.fn(),
   }),
 }));
@@ -171,12 +186,10 @@ describe("dataset quality review", () => {
     expect(screen.getByTestId("url").textContent).toContain("quality_run=run-a");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  it("shrinking filtered results recovers an out-of-range page", async () => {
+  it("preserves review filter while ignoring legacy quality_page query parameter", async () => {
     mount("/datasets/dataset-a?tab=quality&quality_run=run-a&quality_review=open&quality_page=2");
-    await waitFor(() =>
-      expect(screen.getByTestId("url").textContent).not.toContain("quality_page"),
-    );
     expect(screen.getByTestId("url").textContent).toContain("quality_review=open");
+    expect(screen.getByText("damaged.png")).toBeInTheDocument();
   });
   it("keeps an explicit missing run instead of falling back to another history entry", () => {
     mount("/datasets/dataset-a?tab=quality&quality_run=missing-run");
@@ -203,7 +216,7 @@ it("opens a paged exact duplicate group while keeping the selected run", () => {
 it("tracks partial page selection with indeterminate header checkbox and data-selected rows", () => {
   mocks.rows = [row, { ...row, id: "result-b", item_id: "item-b", file_name: "small.png" }];
   mount();
-  const headerCheck = screen.getByRole("checkbox", { name: "勾选本页可复核结果" });
+  const headerCheck = screen.getByRole("checkbox", { name: "勾选已加载可复核结果" });
   if (!(headerCheck instanceof HTMLInputElement)) {
     throw new Error("expected header checkbox input");
   }

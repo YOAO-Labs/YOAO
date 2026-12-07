@@ -15,12 +15,17 @@ async def list_items(
     offset: int = 0,
     item_ids: list[uuid.UUID] | None = None,
     actor_id: uuid.UUID | None = None,
-) -> tuple[list[dict], int]:
+    include_total: bool = True,
+) -> tuple[list[dict], int | None]:
     if db.autoflush:
         await db.flush()
-    total = await db.scalar(
-        text("SELECT yoao_assets_v1.dataset_item_count(CAST(:id AS uuid))"),
-        {"id": dataset_id},
+    total = (
+        await db.scalar(
+            text("SELECT yoao_assets_v1.dataset_item_count(CAST(:id AS uuid))"),
+            {"id": dataset_id},
+        )
+        if include_total
+        else None
     )
     items = (
         await db.execute(

@@ -32,7 +32,7 @@ async def candidate(db, world, color="blue"):
     (world[0] / "图片 空格.png").write_bytes(picture(color))
     world = await rescan(db, world)
     run = await preflight(db, world)
-    page = await changes.page(db, run, "changed", 20, 0)
+    page = await changes.page(db, run, "changed", 20)
     change = page["items"][0]
     return (
         world,
@@ -114,7 +114,7 @@ async def test_new_revision_keeps_old_labels_tasks_and_history(
         impact["item_count"] == impact["task_count"] == 2
         and impact["annotation_count"] == 1
     )
-    page = await changes.page(db, run, "changed", 20, 0)
+    page = await changes.page(db, run, "changed", 20)
     assert page["counts"]["changed"] == 1
     assert (
         page["items"][0]["accepted_item_id"] == new_task.dataset_item_id
@@ -142,7 +142,7 @@ async def test_new_revision_keeps_old_labels_tasks_and_history(
     assert history.status_code == 200 and history.json()["total"] == 2
     world = await rescan(db, world)
     next_run = await preflight(db, world)
-    assert (await changes.page(db, next_run, None, 20, 0))["counts"]["unchanged"] == 1
+    assert (await changes.page(db, next_run, None, 20))["counts"]["unchanged"] == 1
 
 
 async def test_explicit_selection_stale_generation_and_file_race(
@@ -183,7 +183,7 @@ async def test_older_comparison_cannot_advance_changed_predecessor(
     world, run1, change1, payload1 = await candidate(db, world)
     world = await rescan(db, world)
     run2 = await preflight(db, world)
-    c2 = (await changes.page(db, run2, "changed", 20, 0))["items"][0]
+    c2 = (await changes.page(db, run2, "changed", 20))["items"][0]
     payload2 = SourceRevisionAccept(
         expected_generation=run2.generation,
         before_revision_id=c2["before_revision_id"],
@@ -384,7 +384,7 @@ async def test_s3_new_revision_preserves_pinned_old_version(
     fence = await registration.claim(db, run.id, job.celery_task_id, "content@test")
     await db.commit()
     await drain(db, run, job.celery_task_id, fence)
-    change = (await changes.page(db, run, "changed", 20, 0))["items"][0]
+    change = (await changes.page(db, run, "changed", 20))["items"][0]
     payload = SourceRevisionAccept(
         expected_generation=run.generation,
         before_revision_id=change["before_revision_id"],
@@ -478,7 +478,7 @@ async def test_two_changed_paths_accept_only_one_and_add_blank_tasks_in_two_proj
         )
     (world[0] / "second.png").write_bytes(picture("yellow"))
     world, run, change, payload = await candidate(db, world)
-    assert (await changes.page(db, run, "changed", 20, 0))["total"] == 2
+    assert (await changes.page(db, run, "changed", 20))["total"] == 2
     result = await accept_revision(db, run.id, change["path_digest"], payload, world[2])
     assert await db.scalar(select(func.count()).select_from(DatasetItem)) == 3
     new_tasks = list(
@@ -486,7 +486,7 @@ async def test_two_changed_paths_accept_only_one_and_add_blank_tasks_in_two_proj
     )
     assert {t.project_id for t in new_tasks} == {p.id for p in projects}
     assert all(t.status == "pending" and t.assignee_id is None for t in new_tasks)
-    page = await changes.page(db, run, "changed", 20, 0)
+    page = await changes.page(db, run, "changed", 20)
     assert sum(row["can_accept_revision"] for row in page["items"]) == 1
     assert sum(row["accepted_revision_id"] is not None for row in page["items"]) == 1
     for path, original in old.items():

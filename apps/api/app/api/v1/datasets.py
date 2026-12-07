@@ -312,7 +312,8 @@ async def list_datasets(
     has_scenes: bool | None = None,
     location_id: uuid.UUID | None = None,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=9_223_372_036_854_775_807),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(get_current_user),
 ):
@@ -323,17 +324,18 @@ async def list_datasets(
         actor = await require_manager(db, actor.id)
         await get_visible(db, location_id, actor)
     svc = DatasetService(db)
-    items, total = await svc.list(
+    page = await svc.list(
         search=search,
         state=state,
         data_type=data_type,
         has_scenes=has_scenes,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
         location_id=location_id,
         actor=actor,
     )
-    return DatasetListResponse(items=items, total=total, limit=limit, offset=offset)
+    return DatasetListResponse(**page)
 
 
 @router.post(
@@ -516,7 +518,8 @@ async def delete_dataset(
 async def dataset_scene_options(
     dataset_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     search: str | None = Query(None, max_length=200),
     selected_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
@@ -528,7 +531,8 @@ async def dataset_scene_options(
         db,
         dataset_id,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
         search=search,
         selected_id=selected_id,
     )
@@ -547,20 +551,19 @@ async def list_dataset_items(
 ):
     from app.services.dataset_workbench import item_page
 
-    items, total = await item_page(
+    page = await item_page(
         db,
         dataset_id,
         actor,
         limit=query.limit,
-        offset=query.offset,
+        cursor=query.cursor,
+        include_total=query.include_total,
         source_id=query.source_id,
         state=query.availability,
         search=query.search,
         filters=query,
     )
-    return DatasetItemListResponse(
-        items=items, total=total, limit=query.limit, offset=query.offset
-    )
+    return DatasetItemListResponse(**page)
 
 
 @router.get(
@@ -576,9 +579,10 @@ async def get_dataset_item(
 ):
     from app.services.dataset_workbench import item_page
 
-    items, _ = await item_page(
-        db, dataset_id, actor, limit=1, offset=0, item_id=item_id
+    page = await item_page(
+        db, dataset_id, actor, limit=1, include_total=False, item_id=item_id
     )
+    items = page["items"]
     if not items:
         raise HTTPException(404, "Dataset item not found")
     return items[0]
@@ -643,13 +647,21 @@ async def get_dataset_workbench(
 async def get_dataset_training_versions(
     dataset_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(get_current_user),
 ):
     from app.services.dataset_workbench import training_versions
 
-    return await training_versions(db, dataset_id, actor, limit=limit, offset=offset)
+    return await training_versions(
+        db,
+        dataset_id,
+        actor,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+    )
 
 
 @router.post(

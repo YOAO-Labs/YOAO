@@ -37,7 +37,7 @@ describe("Datasets URL state", () => {
     ).toBeNaN();
   });
 
-  it("restores filters, server pagination and location while preserving unrelated links", () => {
+  it("restores filters and location while ignoring legacy pagination params and preserving unrelated links", () => {
     const parsed = parseDatasetsUrlWithIssues(
       "q= lidar &data_type=point_cloud&page=3&page_size=50&location_id=loc",
     );
@@ -45,22 +45,22 @@ describe("Datasets URL state", () => {
       query: "lidar",
       state: "active",
       data_type: "point_cloud",
-      page: 2,
-      pageSize: 50,
       location_id: "loc",
     });
-    const encoded = datasetsUrlCodec.encode(new URLSearchParams("keep=1&dataset=ds"), parsed.state);
-    expect(encoded.get("page")).toBe("3");
+    const encoded = datasetsUrlCodec.encode(
+      new URLSearchParams("keep=1&dataset=ds&page=3&page_size=50"),
+      parsed.state,
+    );
+    expect(encoded.get("page")).toBeNull();
+    expect(encoded.get("page_size")).toBeNull();
     expect(encoded.get("keep")).toBe("1");
     expect(encoded.get("dataset")).toBe("ds");
   });
-  it("bounds invalid paging and reports invalid types", () => {
+  it("silently ignores legacy paging and reports invalid types", () => {
     expect(parseDatasetsUrlWithIssues("page=-2&page_size=999&data_type=unknown")).toEqual({
       state: {
         query: "",
         state: "active",
-        page: 0,
-        pageSize: 20,
         data_type: undefined,
         location_id: undefined,
       },
@@ -78,7 +78,7 @@ describe("Datasets URL state", () => {
     expect(query.get("scan")).toBe("run");
     expect(query.get("tab")).toBe("sources");
   });
-  it("restores detail filter, grid, inspector and page independently", () => {
+  it("restores detail filter, grid and inspector independently while ignoring legacy page params", () => {
     expect(
       parseDatasetDetailUrl(
         new URLSearchParams(
@@ -87,8 +87,6 @@ describe("Datasets URL state", () => {
       ),
     ).toMatchObject({
       tab: "data",
-      page: 1,
-      pageSize: 10,
       view: "grid",
       itemId: "outside",
       sourceId: "src",
@@ -131,7 +129,6 @@ it("recognizes the quality tab without consuming item filter context", () => {
   expect(state.tab).toBe("quality");
   expect(state.itemId).toBe("item");
   expect(state.query).toBe("car");
-  expect(state.page).toBe(2);
 });
 
 it("round-trips Scene identity and keeps invalid Scene URL conditions for server validation", () => {
@@ -145,12 +142,12 @@ it("round-trips Scene identity and keeps invalid Scene URL conditions for server
   );
 });
 
-it("preserves archive filters through pagination, legacy links and return navigation", () => {
+it("preserves archive filters through legacy links and return navigation", () => {
   const parsed = parseDatasetsUrlWithIssues("state=archived&page=3&q=car");
   expect(parsed.state.state).toBe("archived");
   const encoded = datasetsUrlCodec.encode(new URLSearchParams("keep=1"), parsed.state);
   expect(encoded.get("state")).toBe("archived");
-  expect(encoded.get("page")).toBe("3");
+  expect(encoded.get("page")).toBeNull();
   expect(datasetDetailPath("ds", `?${encoded}`)).toContain("state%3Darchived");
   expect(legacyDatasetDetailPath(new URLSearchParams("dataset=ds&state=archived"))).toContain(
     "state%3Darchived",

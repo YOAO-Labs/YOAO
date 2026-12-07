@@ -1,12 +1,14 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { listStyles } from "@/components/ui/listStyles";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { DirectorySourceChanges } from "./DirectorySourceChanges";
 
@@ -61,9 +63,7 @@ export function DirectoryRegistrationProgress({
   const [error, setError] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
-  const [offset, setOffset] = useState(0);
   const [changeKind, setChangeKind] = useState("");
-  const [changeOffset, setChangeOffset] = useState(0);
   const registration = useQuery({
     queryKey: ["directory-registration", owner, scanId],
     queryFn: ({ signal }) => api.registration(scanId, signal),
@@ -74,13 +74,38 @@ export function DirectoryRegistrationProgress({
   const revisionMismatch = !!run && run.source_revision !== sourceRevision;
   const stale = readOnly || revisionMismatch;
   const active = !!run && ["pending", "running"].includes(run.status);
-  const entries = useQuery({
-    queryKey: ["directory-registration-entries", owner, run?.id, offset, errorsOnly],
-    queryFn: ({ signal }) => api.registrationEntries(run!.id, offset, errorsOnly, signal),
+  const entries = useInfiniteQuery({
+    queryKey: ["directory-registration-entries", owner, run?.id, errorsOnly],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.registrationEntries(run!.id, pageParam, errorsOnly, signal),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!run,
     refetchInterval: active ? 2000 : false,
   });
-  const changes = useQuery({
+  const entryItems = useMemo(
+    () => entries.data?.pages.flatMap((page) => page.items) ?? [],
+    [entries.data?.pages],
+  );
+  const entryTotal = entries.data?.pages[0]?.total ?? null;
+  const entriesScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: entriesSentinelRef,
+    handleVisibleRange: handleEntriesVisibleRange,
+    triggerNextPage: triggerEntriesNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: entryItems.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(entries.hasNextPage),
+    isFetchingNextPage: entries.isFetchingNextPage,
+    isFetchNextPageError: entries.isFetchNextPageError,
+    fetchNextPage: () => entries.fetchNextPage(),
+    resetKey: `${run?.id ?? ""}|${errorsOnly}`,
+    scrollElementRef: entriesScrollRef,
+    enabled: Boolean(run && !entries.isLoading),
+  });
+  const changes = useInfiniteQuery({
     queryKey: [
       "directory-source-changes",
       owner,
@@ -88,12 +113,19 @@ export function DirectoryRegistrationProgress({
       run?.generation,
       run?.comparison_complete,
       changeKind,
-      changeOffset,
     ],
-    queryFn: ({ signal }) => api.changes(run!.id, changeKind, changeOffset, signal),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.changes(run!.id, changeKind, pageParam, signal),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!run?.comparison_complete,
     refetchInterval: active ? 2000 : false,
   });
+  const changeItems = useMemo(
+    () => changes.data?.pages.flatMap((page) => page.items) ?? [],
+    [changes.data?.pages],
+  );
+  const changesMeta = changes.data?.pages[0];
   const registeredCount = (run?.counts.registered_count ?? 0) + (run?.counts.unchanged_count ?? 0);
   useEffect(() => {
     if (!run?.id) return;
@@ -322,19 +354,20 @@ export function DirectoryRegistrationProgress({
                   : undefined
               }
               complete={run.comparison_complete}
-              data={changes.data}
+              items={changeItems}
+              counts={changesMeta?.counts}
+              total={changesMeta?.total ?? null}
+              hasNextPage={Boolean(changes.hasNextPage)}
+              isFetchingNextPage={changes.isFetchingNextPage}
+              isFetchNextPageError={changes.isFetchNextPageError}
+              onFetchNextPage={() => void changes.fetchNextPage()}
               pending={changes.isFetching}
               error={changes.error}
               kind={changeKind}
-              offset={changeOffset}
-              onKind={(value) => {
-                setChangeKind(value);
-                setChangeOffset(0);
-              }}
-              onOffset={setChangeOffset}
+              onKind={setChangeKind}
             />
           )}
-          {run.comparison_complete && !!changes.data?.counts.changed && (
+          {run.comparison_complete && !!changesMeta?.counts.changed && (
             <p className="mt-2 text-status-caution">
               接纳新内容或重新核验需在预检阶段逐项确认；如还需登记新增，请先处理变化项。开始仅新增登记后，未处理的变化需重新扫描和预检。
             </p>
@@ -342,7 +375,7 @@ export function DirectoryRegistrationProgress({
           {run.phase === "preflight" &&
             run.status === "completed" &&
             run.comparison_complete &&
-            changes.data?.remaining_added_count === 0 && (
+            changesMeta?.remaining_added_count === 0 && (
               <p className="mt-2 text-muted-foreground">
                 没有待登记的新增路径；已用于重定位的目标保留原样本。
               </p>
@@ -366,7 +399,7 @@ export function DirectoryRegistrationProgress({
                   !reviewed ||
                   busy ||
                   stale ||
-                  (run.comparison_complete && !changes.data?.remaining_added_count)
+                  (run.comparison_complete && !changesMeta?.remaining_added_count)
                 }
                 onClick={() =>
                   void act(() =>
@@ -402,81 +435,73 @@ export function DirectoryRegistrationProgress({
                 <input
                   type="checkbox"
                   checked={errorsOnly}
-                  onChange={(e) => {
-                    setErrorsOnly(e.target.checked);
-                    setOffset(0);
-                  }}
+                  onChange={(e) => setErrorsOnly(e.target.checked)}
                 />
                 只看异常
               </label>
-              <span>{entries.isPending ? "正在加载结果…" : `${entries.data?.total ?? 0} 条`}</span>
+              <span>
+                {entries.isPending ? "正在加载结果…" : `${entryTotal ?? entryItems.length} 条`}
+              </span>
             </div>
-            <ScrollArea className="mt-2 overflow-x-auto">
-              <table className={listStyles.table}>
-                <thead>
-                  <tr className="text-muted-foreground">
-                    <th className="p-2">相对路径</th>
-                    <th>结果</th>
-                    <th>错误与处理</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.data?.items.map((entry) => (
-                    <tr key={entry.path_digest} className="border-t border-border">
-                      <td className="p-2">{entry.relative_path}</td>
-                      <td>{statusLabels[entry.state] ?? entry.state}</td>
-                      <td>
-                        {entry.error_code && (
-                          <>
-                            <span className="text-status-danger">
-                              {errorLabels[entry.error_code] ?? entry.error_code}
-                            </span>{" "}
-                            <Button
-                              size="sm"
-                              disabled={
-                                busy ||
-                                active ||
-                                stale ||
-                                entry.error_code === "reference_content_changed"
-                              }
-                              onClick={() =>
-                                void act(() =>
-                                  api.retryRegistrationEntry(run.id, entry.path_digest),
-                                )
-                              }
-                            >
-                              修复后重试此项
-                            </Button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
-            <div className="mt-2 flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={entries.isPending || !offset}
-                onClick={() => setOffset((n) => Math.max(0, n - 20))}
-              >
-                上一页登记结果
-              </Button>
-              {!entries.isPending && (
-                <span>
-                  {Math.min(offset + 1, entries.data?.total ?? 0)}–
-                  {Math.min(offset + 20, entries.data?.total ?? 0)} / {entries.data?.total ?? 0}
-                </span>
+            <VirtualTableViewport
+              items={entryItems}
+              getItemKey={(entry) => entry.path_digest}
+              columnCount={3}
+              estimateSize={48}
+              className="mt-2 max-h-96 overflow-x-auto"
+              tableClassName={listStyles.table}
+              scrollElementRef={entriesScrollRef}
+              sentinelRef={entriesSentinelRef}
+              onVisibleRangeChange={handleEntriesVisibleRange}
+              header={
+                <tr className="text-muted-foreground">
+                  <th className="p-2">相对路径</th>
+                  <th>结果</th>
+                  <th>错误与处理</th>
+                </tr>
+              }
+              renderRow={(entry) => (
+                <tr key={entry.path_digest} className="border-t border-border">
+                  <td className="p-2">{entry.relative_path}</td>
+                  <td>{statusLabels[entry.state] ?? entry.state}</td>
+                  <td>
+                    {entry.error_code && (
+                      <>
+                        <span className="text-status-danger">
+                          {errorLabels[entry.error_code] ?? entry.error_code}
+                        </span>{" "}
+                        <Button
+                          size="sm"
+                          disabled={
+                            busy ||
+                            active ||
+                            stale ||
+                            entry.error_code === "reference_content_changed"
+                          }
+                          onClick={() =>
+                            void act(() => api.retryRegistrationEntry(run.id, entry.path_digest))
+                          }
+                        >
+                          修复后重试此项
+                        </Button>
+                      </>
+                    )}
+                  </td>
+                </tr>
               )}
-              <Button
-                size="sm"
-                disabled={entries.isPending || offset + 20 >= (entries.data?.total ?? 0)}
-                onClick={() => setOffset((n) => n + 20)}
-              >
-                下一页登记结果
-              </Button>
-            </div>
+              footer={
+                <VirtualListFooter
+                  loadedCount={entryItems.length}
+                  total={entryTotal}
+                  hasNextPage={Boolean(entries.hasNextPage)}
+                  isFetchingNextPage={entries.isFetchingNextPage}
+                  isFetchNextPageError={entries.isFetchNextPageError}
+                  onRetryNextPage={() => void entries.fetchNextPage()}
+                  onLoadMore={triggerEntriesNextPage}
+                  loadMoreLabel="加载更多登记结果"
+                />
+              }
+            />
           </details>
         </>
       )}

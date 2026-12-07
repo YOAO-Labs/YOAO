@@ -51,9 +51,13 @@ class ReferenceReplicaOut(BaseModel):
 
 class ReferenceReplicaList(BaseModel):
     items: list[ReferenceReplicaOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class ReferenceReplicaCandidateList(BaseModel):
     items: list[ReferenceReplicaCandidate]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

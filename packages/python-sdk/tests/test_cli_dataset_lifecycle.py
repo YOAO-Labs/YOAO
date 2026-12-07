@@ -229,7 +229,13 @@ def test_lifecycle_preview_denial_never_applies(respx_mock, status):
 def test_datasets_list_state_pagination_and_json(respx_mock, state):
     route = respx_mock.get(f"{API}/datasets").mock(
         return_value=httpx.Response(
-            200, json={"items": [], "total": 0, "limit": 10, "offset": 20}
+            200,
+            json={
+                "items": [],
+                "next_cursor": None,
+                "has_more": False,
+                "total": None,
+            },
         )
     )
     args = [
@@ -241,8 +247,9 @@ def test_datasets_list_state_pagination_and_json(respx_mock, state):
         "image",
         "--limit",
         "10",
-        "--offset",
-        "20",
+        "--cursor",
+        "cur-1",
+        "--no-include-total",
         "--json",
     ]
     if state is not None:
@@ -251,15 +258,16 @@ def test_datasets_list_state_pagination_and_json(respx_mock, state):
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {
         "items": [],
-        "total": 0,
-        "limit": 10,
-        "offset": 20,
+        "next_cursor": None,
+        "has_more": False,
+        "total": None,
     }
     assert dict(route.calls.last.request.url.params) == {
         "search": "image",
         "data_type": "image",
         "limit": "10",
-        "offset": "20",
+        "cursor": "cur-1",
+        "include_total": "false",
         "state": state or "active",
     }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { DatasetSourceChangeList, DatasetSourceChangeOut } from "@/api/generated/types.gen";
+import type { DatasetSourceChangeOut } from "@/api/generated/types.gen";
 import { DirectorySourceChanges } from "./DirectorySourceChanges";
 
 const image = vi.hoisted(() => ({
@@ -30,23 +30,18 @@ const entry: DatasetSourceChangeOut = {
   registration_state: "error",
   error_code: "reference_content_changed",
 };
-const data: DatasetSourceChangeList = {
-  complete: true,
-  remaining_added_count: 0,
-  observed_at: "2026-10-23T00:00:00Z",
-  total: 1,
-  counts: { changed: 1 },
-  items: [entry],
-};
 const props = {
   complete: true,
-  data,
+  items: [entry],
+  counts: { changed: 1 },
+  total: 1,
+  hasNextPage: false,
+  isFetchingNextPage: false,
+  onFetchNextPage: vi.fn(),
   pending: false,
   error: null,
   kind: "",
-  offset: 0,
   onKind: vi.fn(),
-  onOffset: vi.fn(),
   scanId: "scan",
 };
 
@@ -65,7 +60,7 @@ describe("逐项内容修订确认", () => {
     rerender(
       <DirectorySourceChanges
         {...props}
-        data={{ ...data, items: [{ ...entry, candidate_sha256: "d".repeat(64) }] }}
+        items={[{ ...entry, candidate_sha256: "d".repeat(64) }]}
         onAccept={accept}
         actionError="当前修订已变化"
       />,
@@ -90,24 +85,21 @@ describe("逐项内容修订确认", () => {
     render(
       <DirectorySourceChanges
         {...props}
-        data={{
-          ...data,
-          total: 2,
-          items: [
-            {
-              ...entry,
-              accepted_revision_id: "new-revision",
-              accepted_item_id: "new-item",
-              can_accept_revision: false,
-            },
-            {
-              ...entry,
-              path_digest: "e".repeat(64),
-              reason: "observation_changed",
-              can_accept_revision: false,
-            },
-          ],
-        }}
+        total={2}
+        items={[
+          {
+            ...entry,
+            accepted_revision_id: "new-revision",
+            accepted_item_id: "new-item",
+            can_accept_revision: false,
+          },
+          {
+            ...entry,
+            path_digest: "e".repeat(64),
+            reason: "observation_changed",
+            can_accept_revision: false,
+          },
+        ]}
         onAccept={vi.fn()}
       />,
     );
@@ -127,13 +119,7 @@ describe("同内容重新核验", () => {
   };
   it("明确保留业务身份，核对后才确认", async () => {
     const accept = vi.fn().mockResolvedValue(true);
-    render(
-      <DirectorySourceChanges
-        {...props}
-        data={{ ...data, items: [observation] }}
-        onAccept={accept}
-      />,
-    );
+    render(<DirectorySourceChanges {...props} items={[observation]} onAccept={accept} />);
     fireEvent.click(screen.getByRole("button", { name: "重新核验并保留样本" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("继续使用原样本、任务和标注");
     const confirm = screen.getByRole("button", { name: "确认重新核验此项" });
@@ -146,17 +132,14 @@ describe("同内容重新核验", () => {
     render(
       <DirectorySourceChanges
         {...props}
-        data={{
-          ...data,
-          items: [
-            {
-              ...observation,
-              can_revalidate: false,
-              accepted_revision_id: "r2",
-              accepted_item_id: entry.before_item_id,
-            },
-          ],
-        }}
+        items={[
+          {
+            ...observation,
+            can_revalidate: false,
+            accepted_revision_id: "r2",
+            accepted_item_id: entry.before_item_id,
+          },
+        ]}
         onAccept={vi.fn()}
       />,
     );

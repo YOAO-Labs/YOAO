@@ -37,16 +37,18 @@ beforeEach(() => {
   auth.session = "one";
   api.sceneOptions.mockImplementation((_id, params) =>
     Promise.resolve({
-      items: params.offset
+      items: params.cursor
         ? [{ id: "last", display_id: "S-21", name: "最后街道" }]
         : [{ id: "first", display_id: "S-01", name: "首条街道" }],
-      total: 21,
+      next_cursor: params.cursor ? null : "cur-2",
+      has_more: !params.cursor,
+      total: params.cursor ? null : 21,
       selected: params.selected_id ? selected : null,
     }),
   );
 });
 
-it("keeps off-page Scene selection while browsing bounded option pages", async () => {
+it("keeps off-page Scene selection while loading more cursor options", async () => {
   const user = userEvent.setup();
   const view = mount("outside");
   await waitFor(() =>
@@ -54,11 +56,11 @@ it("keeps off-page Scene selection while browsing bounded option pages", async (
   );
   await user.click(screen.getByRole("button", { name: "展开Scene 筛选" }));
   expect(await screen.findByRole("option", { name: "已选街道" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "下一页 Scene" }));
+  await user.click(screen.getByRole("button", { name: "加载更多 Scene" }));
   expect(await screen.findByRole("option", { name: "最后街道" })).toBeInTheDocument();
   expect(api.sceneOptions).toHaveBeenLastCalledWith(
     "dataset",
-    { limit: 20, offset: 20, search: undefined, selected_id: "outside" },
+    { limit: 20, cursor: "cur-2", search: undefined, selected_id: "outside" },
     { signal: expect.any(AbortSignal) },
   );
   expect(view.change).not.toHaveBeenCalled();
@@ -75,7 +77,7 @@ it("searches choices without changing the sample scope and applies only explicit
     () =>
       expect(api.sceneOptions).toHaveBeenLastCalledWith(
         "dataset",
-        expect.objectContaining({ search: "首条", offset: 0, selected_id: "outside" }),
+        expect.objectContaining({ search: "首条", cursor: undefined, selected_id: "outside" }),
         { signal: expect.any(AbortSignal) },
       ),
     { timeout: 1000 },
@@ -125,10 +127,18 @@ it("retires late option responses when the authenticated session changes", async
   const view = mount("outside");
   auth.revision++;
   auth.session = "two";
-  api.sceneOptions.mockResolvedValue({ items: [], total: 0, selected: null });
+  api.sceneOptions.mockResolvedValue({
+    items: [],
+    next_cursor: null,
+    has_more: false,
+    total: 0,
+    selected: null,
+  });
   view.refresh();
   await screen.findByText("暂无 Scene 选项。");
-  await act(async () => resolve({ items: [selected], total: 1, selected }));
+  await act(async () =>
+    resolve({ items: [selected], next_cursor: null, has_more: false, total: 1, selected }),
+  );
   expect(screen.queryByRole("option", { name: "已选街道" })).not.toBeInTheDocument();
   expect(view.change).not.toHaveBeenCalled();
 });

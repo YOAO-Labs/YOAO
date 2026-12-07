@@ -58,7 +58,10 @@ def list_(
         None, "--has-scenes/--no-scenes", help="是否包含场景"
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="每页条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="分页偏移"),
+    cursor: str | None = typer.Option(None, "--cursor", help="游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出数据集，默认只显示未归档的数据集。"""
@@ -69,7 +72,8 @@ def list_(
                 data_type=data_type,
                 has_scenes=has_scenes,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 state=state.value,
             )
     if json_output:
@@ -87,7 +91,12 @@ def list_(
             "archived" if dataset.archived_at else "active",
         )
     console.print(table)
-    console.print(f"共 {page.total} 条 · offset={page.offset} · limit={page.limit}")
+    parts = [f"本页 {len(page.items)} 条"]
+    if page.total is not None:
+        parts.append(f"共 {page.total} 条")
+    if page.has_more and page.next_cursor:
+        parts.append(f"next_cursor={page.next_cursor}")
+    console.print(" · ".join(parts))
 
 
 def _print_lifecycle_preview(
@@ -277,13 +286,21 @@ def update(
 def items(
     dataset_id: str = typer.Argument(..., help="数据集 ID"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="返回条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="起始偏移"),
+    cursor: str | None = typer.Option(None, "--cursor", help="游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出数据集文件。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            page = client.datasets.list_items(dataset_id, limit=limit, offset=offset)
+            page = client.datasets.list_items(
+                dataset_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+            )
     if json_output:
         print_json(page.model_dump(mode="json"))
         return
@@ -297,6 +314,12 @@ def items(
             str(item.id), item.file_name, item.file_type, str(item.file_size or 0)
         )
     console.print(table)
+    parts = [f"本页 {len(page.items)} 条"]
+    if page.total is not None:
+        parts.append(f"共 {page.total} 条")
+    if page.has_more and page.next_cursor:
+        parts.append(f"next_cursor={page.next_cursor}")
+    console.print(" · ".join(parts))
 
 
 @app.command("delete-item")

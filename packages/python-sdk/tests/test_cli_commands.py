@@ -158,7 +158,8 @@ def test_projects_list_filters_reach_api(respx_mock):
 def test_datasets_list_exposes_boolean_filter(respx_mock):
     route = respx_mock.get(f"{API}/datasets").mock(
         return_value=httpx.Response(
-            200, json={"items": [], "total": 0, "limit": 50, "offset": 0}
+            200,
+            json={"items": [], "next_cursor": None, "has_more": False, "total": 0},
         )
     )
     result = runner.invoke(app, ["datasets", "list", "--no-scenes", "--json"], env=ENV)

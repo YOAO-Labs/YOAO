@@ -1,5 +1,4 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,6 +9,7 @@ import {
 import type { QualityRun } from "@/api/datasetQuality";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { useDatasetOwner } from "@/hooks/useDatasets";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import {
   reviewBatchActive,
   useReviewBatch,
@@ -19,7 +19,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SelectionBar } from "@/components/ui/SelectionBar";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
@@ -99,27 +100,78 @@ export function DatasetQualityBulkReview({
   const client = useQueryClient();
   const [url, setUrl] = useSearchParams();
   const batchId = url.get("quality_batch");
-  const [historyPage, setHistoryPage] = useState(0);
-  const [historySize, setHistorySize] = useState(10);
-  const history = useReviewBatches(datasetId, run.id, historyPage, historySize);
+  const history = useReviewBatches(datasetId, run.id, 10);
+  const historyItems = useMemo(
+    () => history.data?.pages.flatMap((p) => p.items) ?? [],
+    [history.data?.pages],
+  );
+  const historyTotal = history.data?.pages[0]?.total ?? null;
   const detail = useReviewBatch(datasetId, run.id, batchId);
-  const [memberPage, setMemberPage] = useState(0);
-  const [memberSize, setMemberSize] = useState(20);
-  const members = useReviewMembers(datasetId, run.id, detail.data, memberPage, memberSize);
+  const members = useReviewMembers(datasetId, run.id, detail.data, 20);
+  const memberItems = useMemo(
+    () => members.data?.pages.flatMap((p) => p.items) ?? [],
+    [members.data?.pages],
+  );
+  const memberTotal = members.data?.pages[0]?.total ?? null;
   const [form, setForm] = useState<{ ids: string[]; query: ReviewPreview["query"] } | null>(null);
   const [scope, setScope] = useState<"selected" | "filtered">("filtered");
   const [decision, setDecision] = useState<"open" | "confirmed" | "dismissed">("confirmed");
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<ReviewBatch | null>(null);
-  const [previewPage, setPreviewPage] = useState(0);
-  const [previewSize, setPreviewSize] = useState(20);
-  const previewMembers = useReviewMembers(
-    datasetId,
-    run.id,
-    preview ?? undefined,
-    previewPage,
-    previewSize,
+  const previewMembers = useReviewMembers(datasetId, run.id, preview ?? undefined, 20);
+  const previewMemberItems = useMemo(
+    () => previewMembers.data?.pages.flatMap((p) => p.items) ?? [],
+    [previewMembers.data?.pages],
   );
+  const previewMemberTotal = previewMembers.data?.pages[0]?.total ?? null;
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: historySentinelRef,
+    handleVisibleRange: handleHistoryVisibleRange,
+    triggerNextPage: triggerHistoryNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: historyItems.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(history.hasNextPage),
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    resetKey: `${datasetId}|${run.id}|bulk-history`,
+    scrollElementRef: historyScrollRef,
+    enabled: !history.isLoading,
+  });
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: previewSentinelRef,
+    handleVisibleRange: handlePreviewVisibleRange,
+    triggerNextPage: triggerPreviewNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: previewMemberItems.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(previewMembers.hasNextPage),
+    isFetchingNextPage: previewMembers.isFetchingNextPage,
+    isFetchNextPageError: previewMembers.isFetchNextPageError,
+    fetchNextPage: () => previewMembers.fetchNextPage(),
+    resetKey: `${preview?.id ?? ""}|preview`,
+    scrollElementRef: previewScrollRef,
+    enabled: Boolean(preview && !previewMembers.isLoading),
+  });
+  const membersScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: membersSentinelRef,
+    handleVisibleRange: handleMembersVisibleRange,
+    triggerNextPage: triggerMembersNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: memberItems.length,
+    estimateSize: 56,
+    hasNextPage: Boolean(members.hasNextPage),
+    isFetchingNextPage: members.isFetchingNextPage,
+    isFetchNextPageError: members.isFetchNextPageError,
+    fetchNextPage: () => members.fetchNextPage(),
+    resetKey: `${detail.data?.id ?? ""}|members`,
+    scrollElementRef: membersScrollRef,
+    enabled: Boolean(detail.data && !members.isLoading),
+  });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [job, setJob] = useState<string | null>(null);
@@ -145,19 +197,10 @@ export function DatasetQualityBulkReview({
   }, [context]);
   useEffect(() => {
     operation.current++;
-    setMemberPage(0);
     setError(null);
     setPending(false);
     setJob(null);
   }, [batchId]);
-  useEffect(() => {
-    setPreviewPage(0);
-  }, [preview?.id]);
-  useEffect(() => {
-    if (!history.data || history.isFetching || history.error) return;
-    const last = Math.max(0, Math.ceil(history.data.total / historySize) - 1);
-    if (historyPage > last) setHistoryPage(last);
-  }, [history.data, history.isFetching, history.error, historyPage, historySize]);
   useEffect(() => {
     if (!preview) return;
     const timer = setInterval(() => setClock(Date.now()), 1000);
@@ -259,58 +302,63 @@ export function DatasetQualityBulkReview({
       </SelectionBar>
       {!!history.error && <Failure error={history.error} />}
       {!!(error && !form && !batchId) && <Failure error={error} />}
-      {!!history.data?.total && (
+      {!!historyItems.length && (
         <details className={listStyles.surface}>
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-            批量复核历史 · {history.data.total} 条
+            批量复核历史 · {historyTotal ?? historyItems.length} 条
           </summary>
-          <ScrollArea className={listStyles.scroll}>
-            <table className={listStyles.table}>
-              <thead>
-                <tr>
-                  <th>创建时间</th>
-                  <th>决定</th>
-                  <th>固定成员</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.data.items.map((row) => (
-                  <tr key={row.id}>
-                    <td className="whitespace-nowrap">{date(row.created_at)}</td>
-                    <td>{decisions[row.decision]}</td>
-                    <td>{row.total}</td>
-                    <td>{statuses[row.status] ?? row.status}</td>
-                    <td>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={(e) => {
-                          trigger.current = e.currentTarget;
-                          setError(null);
-                          patchBatch(row.id);
-                        }}
-                      >
-                        查看记录
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          <ListPagination
-            label="批量复核历史"
-            page={historyPage}
-            pageSize={historySize}
-            total={history.data.total}
-            loading={history.isFetching}
-            onPageChange={setHistoryPage}
-            onPageSizeChange={(size) => {
-              setHistorySize(size);
-              setHistoryPage(0);
-            }}
+          <VirtualTableViewport
+            items={historyItems}
+            getItemKey={(row) => row.id}
+            columnCount={5}
+            estimateSize={48}
+            className="max-h-72 overflow-x-auto"
+            tableClassName={listStyles.table}
+            scrollElementRef={historyScrollRef}
+            sentinelRef={historySentinelRef}
+            onVisibleRangeChange={handleHistoryVisibleRange}
+            header={
+              <tr>
+                <th>创建时间</th>
+                <th>决定</th>
+                <th>固定成员</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            }
+            renderRow={(row) => (
+              <tr key={row.id}>
+                <td className="whitespace-nowrap">{date(row.created_at)}</td>
+                <td>{decisions[row.decision]}</td>
+                <td>{row.total}</td>
+                <td>{statuses[row.status] ?? row.status}</td>
+                <td>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={(e) => {
+                      trigger.current = e.currentTarget;
+                      setError(null);
+                      patchBatch(row.id);
+                    }}
+                  >
+                    查看记录
+                  </Button>
+                </td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={historyItems.length}
+                total={historyTotal}
+                hasNextPage={Boolean(history.hasNextPage)}
+                isFetchingNextPage={history.isFetchingNextPage}
+                isFetchNextPageError={history.isFetchNextPageError}
+                onRetryNextPage={() => void history.fetchNextPage()}
+                onLoadMore={triggerHistoryNextPage}
+                loadMoreLabel="加载更多复核历史"
+              />
+            }
           />
         </details>
       )}
@@ -464,41 +512,46 @@ export function DatasetQualityBulkReview({
                     正在加载固定成员…
                   </p>
                 )}
-                <ScrollArea className={listStyles.scroll}>
-                  <table className={listStyles.table}>
-                    <thead>
-                      <tr>
-                        <th>固定样本</th>
-                        <th>预期复核修订</th>
-                        <th>可处理性</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {previewMembers.data?.items.map((member) => (
-                        <tr key={member.id}>
-                          <td className="max-w-64 break-all">
-                            {String(member.snapshot.file_name ?? "历史样本")}
-                          </td>
-                          <td>{String(member.snapshot.review_revision ?? 0)}</td>
-                          <td>
-                            {member.state === "blocked" ? "检测未完成，将跳过" : "按固定证据检查"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </ScrollArea>
-                <ListPagination
-                  label="预览固定成员"
-                  page={previewPage}
-                  pageSize={previewSize}
-                  total={previewMembers.data?.total}
-                  loading={previewMembers.isFetching}
-                  onPageChange={setPreviewPage}
-                  onPageSizeChange={(size) => {
-                    setPreviewSize(size);
-                    setPreviewPage(0);
-                  }}
+                <VirtualTableViewport
+                  items={previewMemberItems}
+                  getItemKey={(member) => member.id}
+                  columnCount={3}
+                  estimateSize={44}
+                  className="max-h-60 overflow-x-auto"
+                  tableClassName={listStyles.table}
+                  scrollElementRef={previewScrollRef}
+                  sentinelRef={previewSentinelRef}
+                  onVisibleRangeChange={handlePreviewVisibleRange}
+                  header={
+                    <tr>
+                      <th>固定样本</th>
+                      <th>预期复核修订</th>
+                      <th>可处理性</th>
+                    </tr>
+                  }
+                  renderRow={(member) => (
+                    <tr key={member.id}>
+                      <td className="max-w-64 break-all">
+                        {String(member.snapshot.file_name ?? "历史样本")}
+                      </td>
+                      <td>{String(member.snapshot.review_revision ?? 0)}</td>
+                      <td>
+                        {member.state === "blocked" ? "检测未完成，将跳过" : "按固定证据检查"}
+                      </td>
+                    </tr>
+                  )}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={previewMemberItems.length}
+                      total={previewMemberTotal}
+                      hasNextPage={Boolean(previewMembers.hasNextPage)}
+                      isFetchingNextPage={previewMembers.isFetchingNextPage}
+                      isFetchNextPageError={previewMembers.isFetchNextPageError}
+                      onRetryNextPage={() => void previewMembers.fetchNextPage()}
+                      onLoadMore={triggerPreviewNextPage}
+                      loadMoreLabel="加载更多预览成员"
+                    />
+                  }
                 />
               </details>
               <Button size="sm" variant="ghost" disabled={pending} onClick={() => setPreview(null)}>
@@ -596,47 +649,52 @@ export function DatasetQualityBulkReview({
                 </p>
               )}
               <div className={listStyles.surface}>
-                <ScrollArea className={listStyles.scroll}>
-                  <table className={`${listStyles.table} min-w-xl`}>
-                    <thead>
-                      <tr>
-                        <th>固定样本</th>
-                        <th>处理结果</th>
-                        <th>复核修订</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {members.data?.items.map((member) => (
-                        <tr key={member.id}>
-                          <td>
-                            <p className="max-w-64 break-all">
-                              {String(member.snapshot.file_name ?? "历史样本")}
-                            </p>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {member.snapshot.historical === true ? "历史证据" : "预览固定证据"}
-                            </p>
-                          </td>
-                          <td>{outcomes[member.state] ?? member.state}</td>
-                          <td className="tabular-nums">
-                            {String(member.snapshot.review_revision ?? 0)} →{" "}
-                            {member.applied_revision ?? "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </ScrollArea>
-                <ListPagination
-                  label="固定复核成员"
-                  page={memberPage}
-                  pageSize={memberSize}
-                  total={members.data?.total}
-                  loading={members.isFetching}
-                  onPageChange={setMemberPage}
-                  onPageSizeChange={(size) => {
-                    setMemberSize(size);
-                    setMemberPage(0);
-                  }}
+                <VirtualTableViewport
+                  items={memberItems}
+                  getItemKey={(member) => member.id}
+                  columnCount={3}
+                  estimateSize={56}
+                  className="max-h-80 overflow-x-auto"
+                  tableClassName={`${listStyles.table} min-w-xl`}
+                  scrollElementRef={membersScrollRef}
+                  sentinelRef={membersSentinelRef}
+                  onVisibleRangeChange={handleMembersVisibleRange}
+                  header={
+                    <tr>
+                      <th>固定样本</th>
+                      <th>处理结果</th>
+                      <th>复核修订</th>
+                    </tr>
+                  }
+                  renderRow={(member) => (
+                    <tr key={member.id}>
+                      <td>
+                        <p className="max-w-64 break-all">
+                          {String(member.snapshot.file_name ?? "历史样本")}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {member.snapshot.historical === true ? "历史证据" : "预览固定证据"}
+                        </p>
+                      </td>
+                      <td>{outcomes[member.state] ?? member.state}</td>
+                      <td className="tabular-nums">
+                        {String(member.snapshot.review_revision ?? 0)} →{" "}
+                        {member.applied_revision ?? "—"}
+                      </td>
+                    </tr>
+                  )}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={memberItems.length}
+                      total={memberTotal}
+                      hasNextPage={Boolean(members.hasNextPage)}
+                      isFetchingNextPage={members.isFetchingNextPage}
+                      isFetchNextPageError={members.isFetchNextPageError}
+                      onRetryNextPage={() => void members.fetchNextPage()}
+                      onLoadMore={triggerMembersNextPage}
+                      loadMoreLabel="加载更多固定成员"
+                    />
+                  }
                 />
               </div>
             </>

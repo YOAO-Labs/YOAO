@@ -275,9 +275,9 @@ def test_datasets_update_items_projects_and_preview(respx_mock):
                         "file_type": "image/jpeg",
                     }
                 ],
+                "next_cursor": None,
+                "has_more": False,
                 "total": 1,
-                "limit": 5,
-                "offset": 0,
             },
         )
     )

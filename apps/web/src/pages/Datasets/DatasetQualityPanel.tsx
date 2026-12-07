@@ -1,10 +1,10 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { datasetQualityApi, type QualityConfig, type QualityResult } from "@/api/datasetQuality";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { useDatasetOwner } from "@/hooks/useDatasets";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import {
   qualityActive,
   useQualityRun,
@@ -18,13 +18,13 @@ import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Modal } from "@/components/ui/Modal";
 import { SelectionCheckbox } from "@/components/ui/SelectionBar";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";
 import { DatasetQualityBulkReview } from "./DatasetQualityBulkReview";
-import { clampDatasetPage, pageNumber } from "./datasetsUrlState";
 
 const input =
   "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
@@ -105,14 +105,15 @@ export function DatasetQualityPanel({
       alive.current = false;
     };
   }, []);
-  const historyPage = pageNumber(url.get("quality_history_page"));
-  const historySize = listPageSize(url.get("quality_history_page_size"), 10);
-  const history = useQualityRuns(datasetId, historyPage, historySize, canManage);
-  const selected = url.get("quality_run") || history.data?.items[0]?.id;
+  const history = useQualityRuns(datasetId, 10, canManage);
+  const historyItems = useMemo(
+    () => history.data?.pages.flatMap((p) => p.items) ?? [],
+    [history.data?.pages],
+  );
+  const historyTotal = history.data?.pages[0]?.total ?? null;
+  const selected = url.get("quality_run") || historyItems[0]?.id;
   const run = useQualityRun(datasetId, selected, canManage);
-  const page = pageNumber(url.get("quality_page"));
-  const size = listPageSize(url.get("quality_page_size"));
-  const params = new URLSearchParams({ limit: String(size), offset: String(page * size) });
+  const params = new URLSearchParams({ limit: "20" });
   const finding = url.get("quality_finding") || "";
   const review = url.get("quality_review") || "";
   const sha = url.get("quality_sha") || "";
@@ -120,6 +121,43 @@ export function DatasetQualityPanel({
   if (review) params.set("review", review);
   if (sha) params.set("sha256", sha);
   const results = useQualityResults(datasetId, run.data, params);
+  const resultItems = useMemo(
+    () => results.data?.pages.flatMap((p) => p.items) ?? [],
+    [results.data?.pages],
+  );
+  const resultTotal = results.data?.pages[0]?.total ?? null;
+  const resultsScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: resultsSentinelRef,
+    handleVisibleRange: handleResultsVisibleRange,
+    triggerNextPage: triggerResultsNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: resultItems.length,
+    estimateSize: 64,
+    hasNextPage: Boolean(results.hasNextPage),
+    isFetchingNextPage: results.isFetchingNextPage,
+    isFetchNextPageError: results.isFetchNextPageError,
+    fetchNextPage: () => results.fetchNextPage(),
+    resetKey: `${datasetId}|${selected ?? ""}|${finding}|${review}|${sha}`,
+    scrollElementRef: resultsScrollRef,
+    enabled: Boolean(run.data && !results.isLoading),
+  });
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: historySentinelRef,
+    handleVisibleRange: handleHistoryVisibleRange,
+    triggerNextPage: triggerHistoryNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: historyItems.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(history.hasNextPage),
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    resetKey: `${datasetId}|quality-history`,
+    scrollElementRef: historyScrollRef,
+    enabled: canManage && !history.isLoading,
+  });
   const [form, setForm] = useState<
     { kind: "start" } | { kind: "review"; run: string; result: QualityResult } | null
   >(null);
@@ -130,8 +168,8 @@ export function DatasetQualityPanel({
   const [pending, setPending] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
-  const context = `${datasetId}/${selected}/${finding}/${review}/${sha}/${page}/${size}/${owner.revision}`;
-  const selectionContext = `${datasetId}/${selected}/${finding}/${review}/${sha}/${owner.revision}`;
+  const context = `${datasetId}/${selected}/${finding}/${review}/${sha}/${owner.revision}`;
+  const selectionContext = context;
   const [selection, setSelection] = useState<{ context: string; ids: string[] }>({
     context: selectionContext,
     ids: [],
@@ -147,8 +185,7 @@ export function DatasetQualityPanel({
       return { context: selectionContext, ids: [...values] };
     });
   }
-  const pageIds =
-    results.data?.items.filter((row) => row.state !== "pending").map((row) => row.id) ?? [];
+  const pageIds = resultItems.filter((row) => row.state !== "pending").map((row) => row.id);
   const allPageSelected = !!pageIds.length && pageIds.every((id) => selectedIds.includes(id));
   const somePageSelected = pageIds.some((id) => selectedIds.includes(id));
   const operation = useRef(0);
@@ -160,20 +197,6 @@ export function DatasetQualityPanel({
     setError(null);
     setPending(false);
   }, [context]);
-  useEffect(() => {
-    if (!results.data || results.isFetching || results.error) return;
-    const clamped = clampDatasetPage(page, size, results.data.total);
-    if (clamped !== page)
-      setUrl(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          if (clamped) next.set("quality_page", String(clamped + 1));
-          else next.delete("quality_page");
-          return next;
-        },
-        { replace: true },
-      );
-  }, [results.data, results.isFetching, results.error, page, size, setUrl]);
   function closeForm() {
     operation.current++;
     setForm(null);
@@ -238,9 +261,7 @@ export function DatasetQualityPanel({
         </div>
         <Button
           size="sm"
-          disabled={
-            pending || history.isLoading || active || history.data?.items.some(qualityActive)
-          }
+          disabled={pending || history.isLoading || active || historyItems.some(qualityActive)}
           onClick={(e) => {
             trigger.current = e.currentTarget;
             setConfig({ ...defaults });
@@ -416,183 +437,200 @@ export function DatasetQualityPanel({
               : "复核决定只作用于本轮证据，不删除样本。"}
           </p>
           <div className={listStyles.surface}>
-            <ScrollArea className={listStyles.scroll}>
-              <table className={`${listStyles.table} min-w-3xl`}>
-                <thead>
-                  <tr>
-                    <th>
+            <VirtualTableViewport
+              items={resultItems}
+              getItemKey={(row) => row.id}
+              columnCount={6}
+              estimateSize={64}
+              className="max-h-[min(60dvh,36rem)] overflow-x-auto"
+              tableClassName={`${listStyles.table} min-w-3xl`}
+              scrollElementRef={resultsScrollRef}
+              sentinelRef={resultsSentinelRef}
+              onVisibleRangeChange={handleResultsVisibleRange}
+              header={
+                <tr>
+                  <th>
+                    <SelectionCheckbox
+                      aria-label="勾选已加载可复核结果"
+                      disabled={active || !pageIds.length}
+                      checked={allPageSelected}
+                      indeterminate={somePageSelected && !allPageSelected}
+                      onChange={(e) => toggleRows(pageIds, e.target.checked)}
+                    />
+                  </th>
+                  <th>样本</th>
+                  <th>检测结果</th>
+                  <th>检测尺寸</th>
+                  <th>复核</th>
+                  <th>操作</th>
+                </tr>
+              }
+              renderRow={(row) => {
+                const isSelected = selectedIds.includes(row.id);
+                return (
+                  <tr key={row.id} data-selected={isSelected || undefined}>
+                    <td>
                       <SelectionCheckbox
-                        aria-label="勾选本页可复核结果"
-                        disabled={active || !pageIds.length}
-                        checked={allPageSelected}
-                        indeterminate={somePageSelected && !allPageSelected}
-                        onChange={(e) => toggleRows(pageIds, e.target.checked)}
+                        aria-label={`勾选 ${row.file_name}`}
+                        checked={isSelected}
+                        disabled={
+                          active ||
+                          row.state === "pending" ||
+                          (selectedIds.length >= 200 && !isSelected)
+                        }
+                        onChange={(e) => toggleRows([row.id], e.target.checked)}
                       />
-                    </th>
-                    <th>样本</th>
-                    <th>检测结果</th>
-                    <th>检测尺寸</th>
-                    <th>复核</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {results.data?.items.map((row) => {
-                    const isSelected = selectedIds.includes(row.id);
-                    return (
-                      <tr key={row.id} data-selected={isSelected || undefined}>
-                        <td>
-                          <SelectionCheckbox
-                            aria-label={`勾选 ${row.file_name}`}
-                            checked={isSelected}
-                            disabled={
-                              active ||
-                              row.state === "pending" ||
-                              (selectedIds.length >= 200 && !isSelected)
-                            }
-                            onChange={(e) => toggleRows([row.id], e.target.checked)}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            className="max-w-64 break-all text-left text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                            onClick={() => patch({ item: row.item_id })}
-                          >
-                            {row.file_name}
-                          </button>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {row.stale ? "历史证据 · 当前绑定已变化或删除" : date(row.observed_at)}
+                    </td>
+                    <td>
+                      <button
+                        className="max-w-64 break-all text-left text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                        onClick={() => patch({ item: row.item_id })}
+                      >
+                        {row.file_name}
+                      </button>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {row.stale ? "历史证据 · 当前绑定已变化或删除" : date(row.observed_at)}
+                      </p>
+                    </td>
+                    <td>
+                      <div className="space-y-1">
+                        {row.state === "pending" ? (
+                          "等待检测"
+                        ) : row.state === "skipped" ? (
+                          <span className="text-muted-foreground">
+                            未检测 · {reasons[row.reason_code ?? ""] ?? row.reason_code}
+                          </span>
+                        ) : row.findings.length ? (
+                          row.findings.map((code) => (
+                            <p key={code} className="text-status-caution">
+                              {findings[code] ?? code}
+                            </p>
+                          ))
+                        ) : (
+                          "解码与尺寸正常"
+                        )}
+                        {row.duplicate_count > 1 && (
+                          <p>
+                            <button
+                              className="text-sm text-status-caution underline"
+                              onClick={() =>
+                                patch({
+                                  quality_sha: row.sha256 ?? undefined,
+                                  quality_page: undefined,
+                                })
+                              }
+                            >
+                              精确重复 · {row.duplicate_count} 个成员
+                            </button>
                           </p>
-                        </td>
-                        <td>
-                          <div className="space-y-1">
-                            {row.state === "pending" ? (
-                              "等待检测"
-                            ) : row.state === "skipped" ? (
-                              <span className="text-muted-foreground">
-                                未检测 · {reasons[row.reason_code ?? ""] ?? row.reason_code}
-                              </span>
-                            ) : row.findings.length ? (
-                              row.findings.map((code) => (
-                                <p key={code} className="text-status-caution">
-                                  {findings[code] ?? code}
-                                </p>
-                              ))
-                            ) : (
-                              "解码与尺寸正常"
-                            )}
-                            {row.duplicate_count > 1 && (
-                              <p>
-                                <button
-                                  className="text-sm text-status-caution underline"
-                                  onClick={() =>
-                                    patch({
-                                      quality_sha: row.sha256 ?? undefined,
-                                      quality_page: undefined,
-                                    })
-                                  }
-                                >
-                                  精确重复 · {row.duplicate_count} 个成员
-                                </button>
-                              </p>
-                            )}
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap tabular-nums">
-                          {row.width && row.height ? `${row.width} × ${row.height}` : "—"}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          {reviews[row.review_state] ?? row.review_state}
-                        </td>
-                        <td>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={pending || row.state === "pending"}
-                            onClick={(e) => openReview(row, e.currentTarget)}
-                          >
-                            复核详情
-                          </Button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {!results.isLoading && !results.data?.items.length && (
-                    <tr>
-                      <td colSpan={6} className={listStyles.empty}>
-                        没有符合条件的质量结果
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </ScrollArea>
-            <ListPagination
-              label="质量结果"
-              page={page}
-              pageSize={size}
-              total={results.data?.total}
-              loading={results.isFetching}
-              onPageChange={(p) => patch({ quality_page: p ? String(p + 1) : undefined })}
-              onPageSizeChange={(s) =>
-                patch({ quality_page_size: String(s), quality_page: undefined })
+                        )}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap tabular-nums">
+                      {row.width && row.height ? `${row.width} × ${row.height}` : "—"}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {reviews[row.review_state] ?? row.review_state}
+                    </td>
+                    <td>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending || row.state === "pending"}
+                        onClick={(e) => openReview(row, e.currentTarget)}
+                      >
+                        复核详情
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              }}
+              empty={
+                !results.isLoading ? (
+                  <tr>
+                    <td colSpan={6} className={listStyles.empty}>
+                      没有符合条件的质量结果
+                    </td>
+                  </tr>
+                ) : null
+              }
+              footer={
+                <VirtualListFooter
+                  loadedCount={resultItems.length}
+                  total={resultTotal}
+                  hasNextPage={Boolean(results.hasNextPage)}
+                  isFetchingNextPage={results.isFetchingNextPage}
+                  isFetchNextPageError={results.isFetchNextPageError}
+                  errorMessage={message(results.error)}
+                  onRetryNextPage={() => void results.fetchNextPage()}
+                  onLoadMore={triggerResultsNextPage}
+                  loadMoreLabel="加载更多质量结果"
+                />
               }
             />
           </div>
         </>
       )}
-      {!!history.data?.total && (
+      {!!historyItems.length && (
         <details className={listStyles.surface}>
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-            检测历史 · {history.data.total} 轮
+            检测历史 · {historyTotal ?? historyItems.length} 轮
           </summary>
-          <ScrollArea className={listStyles.scroll}>
-            <table className={listStyles.table}>
-              <thead>
-                <tr>
-                  <th>提交时间</th>
-                  <th>状态</th>
-                  <th>固定成员</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.data.items.map((row) => (
-                  <tr key={row.id}>
-                    <td>{date(row.created_at)}</td>
-                    <td>
-                      {JOB_STATUS_LABEL[row.status as keyof typeof JOB_STATUS_LABEL] ?? row.status}
-                    </td>
-                    <td>{row.total}</td>
-                    <td>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-current={selected === row.id ? "true" : undefined}
-                        onClick={() =>
-                          patch({
-                            quality_run: row.id,
-                            quality_page: undefined,
-                            quality_sha: undefined,
-                          })
-                        }
-                      >
-                        查看结果
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          <ListPagination
-            label="检测历史"
-            page={historyPage}
-            pageSize={historySize}
-            total={history.data.total}
-            onPageChange={(p) => patch({ quality_history_page: p ? String(p + 1) : undefined })}
-            onPageSizeChange={(s) =>
-              patch({ quality_history_page_size: String(s), quality_history_page: undefined })
+          <VirtualTableViewport
+            items={historyItems}
+            getItemKey={(row) => row.id}
+            columnCount={4}
+            estimateSize={48}
+            className="max-h-72 overflow-x-auto"
+            tableClassName={listStyles.table}
+            scrollElementRef={historyScrollRef}
+            sentinelRef={historySentinelRef}
+            onVisibleRangeChange={handleHistoryVisibleRange}
+            header={
+              <tr>
+                <th>提交时间</th>
+                <th>状态</th>
+                <th>固定成员</th>
+                <th>操作</th>
+              </tr>
+            }
+            renderRow={(row) => (
+              <tr key={row.id}>
+                <td>{date(row.created_at)}</td>
+                <td>
+                  {JOB_STATUS_LABEL[row.status as keyof typeof JOB_STATUS_LABEL] ?? row.status}
+                </td>
+                <td>{row.total}</td>
+                <td>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-current={selected === row.id ? "true" : undefined}
+                    onClick={() =>
+                      patch({
+                        quality_run: row.id,
+                        quality_page: undefined,
+                        quality_sha: undefined,
+                      })
+                    }
+                  >
+                    查看结果
+                  </Button>
+                </td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={historyItems.length}
+                total={historyTotal}
+                hasNextPage={Boolean(history.hasNextPage)}
+                isFetchingNextPage={history.isFetchingNextPage}
+                isFetchNextPageError={history.isFetchNextPageError}
+                errorMessage={message(history.error)}
+                onRetryNextPage={() => void history.fetchNextPage()}
+                onLoadMore={triggerHistoryNextPage}
+                loadMoreLabel="加载更多检测历史"
+              />
             }
           />
         </details>

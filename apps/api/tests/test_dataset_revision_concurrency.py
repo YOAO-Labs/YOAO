@@ -89,7 +89,6 @@ async def test_concurrent_confirmations_share_or_compete_for_one_revision(
                 run,
                 "added" if mode == "relocate_two_targets" else "not_seen",
                 20,
-                0,
             )
             if mode == "relocate_two_targets":
                 other_digest = next(

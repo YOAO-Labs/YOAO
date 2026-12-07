@@ -128,10 +128,19 @@ async def test_fixed_members_full_sha_duplicates_corrupt_and_unverified(world):
         "duplicate_group_count": 1,
         "duplicate_member_count": 2,
     }
+    first = await svc.result_page(db, run, actor, limit=1, finding="exact_duplicate")
+    assert first["total"] == 2 and first["has_more"] is True and first["next_cursor"]
     page = await svc.result_page(
-        db, run, actor, limit=1, offset=1, finding="exact_duplicate"
+        db,
+        run,
+        actor,
+        limit=1,
+        cursor=first["next_cursor"],
+        include_total=True,
+        finding="exact_duplicate",
     )
     assert page["total"] == 2 and len(page["items"]) == 1
+    assert page["items"][0].id != first["items"][0].id
     assert page["items"][0].duplicate_count == 2
     rows = list(await db.scalars(select(Result).where(Result.run_id == run.id)))
     bad = next(r for r in rows if r.file_name == "bad.png")
@@ -154,7 +163,7 @@ async def test_unavailable_and_changed_are_not_corrupt_and_deleted_identity_stay
     await db.execute(delete(DatasetItem).where(DatasetItem.id == items[4].id))
     await db.commit()
     run = await run_all(db, run)
-    page = await svc.result_page(db, run, actor, limit=20, offset=0)
+    page = await svc.result_page(db, run, actor, limit=20)
     rows = {r.file_name: r for r in page["items"]}
     assert rows["a.png"].reason_code == "content_source_unavailable"
     assert rows["b.png"].reason_code in {"source_changed", "content_mismatch"}

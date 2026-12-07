@@ -91,7 +91,9 @@ class DatasetSourceOut(BaseModel):
 
 class DatasetSourceList(BaseModel):
     items: list[DatasetSourceOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetScanOut(BaseModel):
@@ -112,7 +114,9 @@ class DatasetScanOut(BaseModel):
 
 class DatasetScanList(BaseModel):
     items: list[DatasetScanOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetScanEntryOut(BaseModel):
@@ -138,7 +142,9 @@ class VerifiedScanContent(BaseModel):
 
 class DatasetScanEntryList(BaseModel):
     items: list[DatasetScanEntryOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class RegisteredReferenceOut(BaseModel):
@@ -199,8 +205,10 @@ class SourceMoveCandidate(BaseModel):
 
 
 class SourceMoveCandidateList(BaseModel):
-    total: int
     items: list[SourceMoveCandidate]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class SourceRevisionAccept(BaseModel):
@@ -234,8 +242,10 @@ class SourceRevisionOut(SourceRevisionResult):
 
 
 class SourceRevisionList(BaseModel):
-    total: int
     items: list[SourceRevisionOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetSourceChangeList(BaseModel):
@@ -243,8 +253,10 @@ class DatasetSourceChangeList(BaseModel):
     complete: bool
     observed_at: datetime
     counts: dict[str, int]
-    total: int
     items: list[DatasetSourceChangeOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetRegistrationEntryOut(BaseModel):
@@ -283,7 +295,9 @@ class SourceLifecycleChange(BaseModel):
 
 class DatasetRegistrationEntryList(BaseModel):
     items: list[DatasetRegistrationEntryOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class SourceSyncScheduleUpdate(BaseModel):
@@ -362,6 +376,8 @@ class SourceRulesImpact(BaseModel):
     expected_revision: int
     proof: str
     counts: dict[str, int]
-    total: int
     items: list[SourceRulesImpactItem]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     active_attempt_count: int

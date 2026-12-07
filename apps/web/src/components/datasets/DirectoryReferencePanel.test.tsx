@@ -99,6 +99,8 @@ it("refreshes a paused schedule revision after saving source rules before re-ena
   }));
   api.previewRules.mockResolvedValue({
     proof: "proof",
+    next_cursor: null,
+    has_more: false,
     total: 0,
     counts: {},
     active_attempt_count: 0,

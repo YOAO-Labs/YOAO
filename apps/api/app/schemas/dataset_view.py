@@ -49,7 +49,8 @@ class DatasetItemFilters(BaseModel):
 class DatasetItemQuery(DatasetItemFilters):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
     limit: int = Field(50, ge=1, le=200)
-    offset: int = Field(0, ge=0)
+    cursor: str | None = None
+    include_total: bool | None = None
 
 
 class DatasetSavedViewWrite(BaseModel):

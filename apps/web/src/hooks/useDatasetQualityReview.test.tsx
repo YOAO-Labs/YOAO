@@ -28,15 +28,15 @@ it("fetches final member outcomes even when the processed count stays unchanged"
     processed: 4,
   } as ReviewBatch;
   vi.mocked(api.members)
-    .mockResolvedValueOnce({ items: [], total: 4 })
-    .mockResolvedValueOnce({ items: [], total: 5 });
-  const hook = renderHook(({ current }) => useReviewMembers("dataset", "run", current, 0, 20), {
+    .mockResolvedValueOnce({ items: [], next_cursor: null, has_more: false, total: 4 })
+    .mockResolvedValueOnce({ items: [], next_cursor: null, has_more: false, total: 5 });
+  const hook = renderHook(({ current }) => useReviewMembers("dataset", "run", current, 20), {
     wrapper: wrapper(),
     initialProps: { current: batch },
   });
-  await waitFor(() => expect(hook.result.current.data?.total).toBe(4));
+  await waitFor(() => expect(hook.result.current.data?.pages[0]?.total).toBe(4));
   hook.rerender({ current: { ...batch, status: "partial" } });
-  await waitFor(() => expect(hook.result.current.data?.total).toBe(5));
+  await waitFor(() => expect(hook.result.current.data?.pages[0]?.total).toBe(5));
   expect(api.members).toHaveBeenCalledTimes(2);
 });
 it("rejects a batch response belonging to a different quality run", async () => {

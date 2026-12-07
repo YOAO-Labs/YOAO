@@ -32,7 +32,8 @@ def test_projects_list_filters_and_uuid_date_serialization(client, respx_mock):
 def test_dataset_has_scenes_omits_default_and_keeps_false(client, respx_mock):
     route = respx_mock.get(f"{API}/datasets").mock(
         return_value=httpx.Response(
-            200, json={"items": [], "total": 0, "limit": 50, "offset": 0}
+            200,
+            json={"items": [], "next_cursor": None, "has_more": False, "total": 0},
         )
     )
     client.datasets.list()

@@ -1,11 +1,22 @@
 """Administrator inventories, verified content and explicit reference registration."""
 
+from types import SimpleNamespace
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+)
 
 from app.application.dataset_reference_registration import (
     accept_revision,
@@ -51,7 +62,6 @@ from app.services import dataset_registration_data as registration_data
 from app.services import dataset_scan_data
 from app.services import dataset_source_access as access
 from app.services import agent_availability
-from app.services.assets_dataset_data import visible_sources
 from app.services.audit import AuditAction, AuditService
 from app.services.filesystem_storage import FilesystemStorageError
 from app.services.content_snapshot import (
@@ -106,42 +116,93 @@ async def create_source(
     return await svc.source_out(db, source)
 
 
+_SOURCES_ORDER = (CursorSortField("created_at", "desc"),)
+_DIGEST_ORDER = (CursorSortField("path_digest", "asc"),)
+
+
 @router.get("/dataset-sources", response_model=DatasetSourceList)
 async def list_sources(
     dataset_id: uuid.UUID | None = None,
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     actor = await access.require_manager(db, actor.id)
-    sources = visible_sources(actor.id, dataset_id=dataset_id)
-    total = await db.scalar(select(func.count()).select_from(sources))
-    rows = (
-        await db.execute(
-            select(sources)
-            .order_by(sources.c.created_at.desc(), sources.c.id)
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    location_map = {
-        location.id: location
-        for location in (
-            await db.execute(
-                text(
-                    "SELECT * FROM yoao_assets_v1.directory_source_display_locations("
-                    "CAST(:actor_id AS uuid), CAST(:location_ids AS uuid[]))"
-                ),
-                {
-                    "actor_id": actor.id,
-                    "location_ids": list({row.location_id for row in rows}),
-                },
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_SOURCES_ORDER)
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
             )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await db.scalar(
+        text(
+            "SELECT yoao_assets_v1.visible_dataset_sources_cursor("
+            "CAST(:actor_id AS uuid), CAST(:dataset_id AS uuid), :limit, "
+            "CAST(:after_created_at AS timestamptz), CAST(:after_id AS uuid), "
+            ":include_total)"
+        ),
+        {
+            "actor_id": actor.id,
+            "dataset_id": dataset_id,
+            "limit": limit,
+            "after_created_at": after_created_at,
+            "after_id": after_id,
+            "include_total": should_include_total(cursor, include_total),
+        },
+    )
+    raw_items = page["items"]
+    rows = [
+        SimpleNamespace(
+            **{
+                **item,
+                "id": uuid.UUID(item["id"]),
+                "dataset_id": uuid.UUID(item["dataset_id"])
+                if item.get("dataset_id")
+                else None,
+                "location_id": uuid.UUID(item["location_id"]),
+            }
         )
-    }
+        for item in raw_items
+    ]
+    location_ids = list({row.location_id for row in rows})
+    location_map = (
+        {
+            location.id: location
+            for location in (
+                await db.execute(
+                    text(
+                        "SELECT * FROM yoao_assets_v1.directory_source_display_locations("
+                        "CAST(:actor_id AS uuid), CAST(:location_ids AS uuid[]))"
+                    ),
+                    {
+                        "actor_id": actor.id,
+                        "location_ids": location_ids,
+                    },
+                )
+            )
+        }
+        if location_ids
+        else {}
+    )
     agent_statuses = await agent_availability.for_locations(
         db, [key for key, location in location_map.items() if location.kind == "agent"]
+    )
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_SOURCES_ORDER,
+            values={"created_at": raw_items[-1]["created_at"]},
+            tie_id=raw_items[-1]["id"],
+        )
+        if has_more and raw_items
+        else None
     )
     return {
         "items": [
@@ -153,7 +214,9 @@ async def list_sources(
             )
             for row in rows
         ],
-        "total": total,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
     }
 
 
@@ -303,7 +366,8 @@ async def start_scan(
 async def list_scans(
     source_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     complete: bool | None = None,
     active_only: bool = False,
     db: AsyncSession = Depends(get_db),
@@ -315,7 +379,8 @@ async def list_scans(
         source_id,
         actor_id=actor.id,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
         complete=complete,
         active_only=active_only,
     )
@@ -348,18 +413,53 @@ async def active_registration(
 async def list_entries(
     run_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     await access.require_run(db, DatasetScanRun, run_id, actor)
-    return await db.scalar(
+    after_digest = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_DIGEST_ORDER)
+            raw_digest = decoded.values.get("path_digest")
+            if not isinstance(raw_digest, str) or not raw_digest:
+                raise InvalidCursorError("cursor missing path_digest")
+            after_digest = raw_digest
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await db.scalar(
         text(
-            "SELECT yoao_assets_v1.directory_scan_entry_page("
-            "CAST(:actor_id AS uuid), CAST(:run_id AS uuid), :limit, CAST(:offset AS bigint))"
+            "SELECT yoao_assets_v1.directory_scan_entry_page_cursor("
+            "CAST(:actor_id AS uuid), CAST(:run_id AS uuid), :limit, "
+            ":after_digest, :include_total)"
         ),
-        {"actor_id": actor.id, "run_id": run_id, "limit": limit, "offset": offset},
+        {
+            "actor_id": actor.id,
+            "run_id": run_id,
+            "limit": limit,
+            "after_digest": after_digest,
+            "include_total": should_include_total(cursor, include_total),
+        },
     )
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_DIGEST_ORDER,
+            values={"path_digest": items[-1]["path_digest"]},
+            tie_id=items[-1]["path_digest"],
+        )
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
 @router.post(
@@ -672,12 +772,47 @@ async def registration_entries(
     state: Literal["pending", "ready", "registered", "unchanged", "error"]
     | None = None,
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     run = await access.require_run(db, DatasetRegistrationRun, registration_id, actor)
-    return await registration_data.entries_page(db, run.id, state, limit, offset)
+    after_digest = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_DIGEST_ORDER)
+            raw_digest = decoded.values.get("path_digest")
+            if not isinstance(raw_digest, str) or not raw_digest:
+                raise InvalidCursorError("cursor missing path_digest")
+            after_digest = raw_digest
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await registration_data.entries_page(
+        db,
+        run.id,
+        state,
+        limit,
+        after_digest=after_digest,
+        include_total=should_include_total(cursor, include_total),
+    )
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_DIGEST_ORDER,
+            values={"path_digest": items[-1]["path_digest"]},
+            tie_id=items[-1]["path_digest"],
+        )
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
 @router.get(
@@ -690,14 +825,17 @@ async def registration_changes(
     kind: Literal["added", "unchanged", "changed", "not_seen", "excluded", "unreadable"]
     | None = None,
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     from app.services import dataset_source_changes as changes
 
     run = await access.require_run(db, DatasetRegistrationRun, registration_id, actor)
-    return await changes.page(db, run, kind, limit, offset)
+    return await changes.page(
+        db, run, kind, limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.get(
@@ -856,14 +994,17 @@ async def list_move_candidates(
     registration_id: uuid.UUID,
     path_digest: str,
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     from app.services import dataset_source_revisions as revisions
 
     run = await access.require_run(db, DatasetRegistrationRun, registration_id, actor)
-    return await revisions.move_candidates(db, run, path_digest, limit, offset)
+    return await revisions.move_candidates(
+        db, run, path_digest, limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.get("/dataset-sources/{source_id}/revisions", response_model=SourceRevisionList)
@@ -871,14 +1012,17 @@ async def source_revision_history(
     source_id: uuid.UUID,
     path_digest: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
     from app.services import dataset_source_revisions as revisions
 
     await access.require_source(db, source_id, actor)
-    return await revisions.history(db, source_id, path_digest, limit, offset)
+    return await revisions.history(
+        db, source_id, path_digest, limit, cursor=cursor, include_total=include_total
+    )
 
 
 @router.post(
@@ -889,7 +1033,8 @@ async def preview_source_rules(
     payload: SourceRulesPreview,
     request: Request,
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(manager),
 ):
@@ -901,7 +1046,8 @@ async def preview_source_rules(
         payload,
         actor,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
         api_key_id=getattr(request.state, "api_key_id", None),
     )
 

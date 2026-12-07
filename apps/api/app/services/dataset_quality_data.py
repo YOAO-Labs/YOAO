@@ -76,12 +76,14 @@ def _statement(function: str, *, rows: bool = False, **types: str):
 _RUN_GET = _statement(
     "dataset_quality_run", dataset="uuid", run="uuid", actor="uuid", lock="bool"
 )
-_RUN_PAGE = _statement(
-    "dataset_quality_run_page",
+_RUN_PAGE_CURSOR = _statement(
+    "dataset_quality_run_page_cursor",
     dataset="uuid",
     actor="uuid",
     limit="int4",
-    offset="int4",
+    after_created_at="timestamptz",
+    after_id="uuid",
+    include_total="bool",
 )
 _RUN_BEGIN = _statement(
     "dataset_quality_begin",
@@ -156,15 +158,17 @@ _RESULT_RECORD = _statement(
     height="int4",
     lease_until="timestamptz",
 )
-_RESULT_PAGE = _statement(
-    "dataset_quality_result_page",
+_RESULT_PAGE_CURSOR = _statement(
+    "dataset_quality_result_page_cursor",
     run="uuid",
     actor="uuid",
     limit="int4",
-    offset="int4",
     finding="text",
     review="text",
     sha="text",
+    after_file_name="text",
+    after_id="uuid",
+    include_total="bool",
 )
 _RESULT_LOCK = _statement("dataset_quality_lock_result", run="uuid", result="uuid")
 _RESULT_REVIEW = _statement(
@@ -180,20 +184,23 @@ _RESULT_REVIEW = _statement(
 _BATCH_GET = _statement(
     "dataset_quality_review_batch", run="uuid", batch="uuid", actor="uuid", lock="bool"
 )
-_BATCH_PAGE = _statement(
-    "dataset_quality_review_batch_page",
+_BATCH_PAGE_CURSOR = _statement(
+    "dataset_quality_review_batch_page_cursor",
     run="uuid",
     actor="uuid",
     limit="int4",
-    offset="int4",
+    after_created_at="timestamptz",
+    after_id="uuid",
+    include_total="bool",
 )
-_MEMBER_PAGE = _statement(
-    "dataset_quality_review_member_page",
+_MEMBER_PAGE_CURSOR = _statement(
+    "dataset_quality_review_member_page_cursor",
     run="uuid",
     batch="uuid",
     actor="uuid",
     limit="int4",
-    offset="int4",
+    after_id="uuid",
+    include_total="bool",
 )
 _PREVIEW_PREPARE = _statement(
     "dataset_quality_review_prepare_preview",
@@ -297,9 +304,24 @@ class QualityData:
         )
         return _RUN.validate_python(raw) if raw is not None else None
 
-    async def run_page(self, dataset_id, actor_id, *, limit, offset) -> dict:
+    async def run_page(
+        self,
+        dataset_id,
+        actor_id,
+        *,
+        limit,
+        after_created_at=None,
+        after_id=None,
+        include_total=None,
+    ) -> dict:
         return await self._scalar(
-            _RUN_PAGE, dataset=dataset_id, actor=actor_id, limit=limit, offset=offset
+            _RUN_PAGE_CURSOR,
+            dataset=dataset_id,
+            actor=actor_id,
+            limit=limit,
+            after_created_at=after_created_at,
+            after_id=after_id,
+            include_total=include_total,
         )
 
     async def begin_run(self, dataset_id, actor_id, config, lifecycle) -> Run | str:
@@ -424,17 +446,29 @@ class QualityData:
         )
 
     async def result_page(
-        self, run_id, actor_id, *, limit, offset, finding, review, sha
+        self,
+        run_id,
+        actor_id,
+        *,
+        limit,
+        finding,
+        review,
+        sha,
+        after_file_name=None,
+        after_id=None,
+        include_total=None,
     ) -> dict:
         return await self._scalar(
-            _RESULT_PAGE,
+            _RESULT_PAGE_CURSOR,
             run=run_id,
             actor=actor_id,
             limit=limit,
-            offset=offset,
             finding=finding,
             review=review,
             sha=sha,
+            after_file_name=after_file_name,
+            after_id=after_id,
+            include_total=include_total,
         )
 
     async def lock_result(self, run_id, result_id) -> dict[str, Any] | None:
@@ -460,21 +494,43 @@ class QualityData:
         )
         return _BATCH.validate_python(raw) if raw is not None else None
 
-    async def batch_page(self, run_id, actor_id, *, limit, offset) -> dict:
+    async def batch_page(
+        self,
+        run_id,
+        actor_id,
+        *,
+        limit,
+        after_created_at=None,
+        after_id=None,
+        include_total=None,
+    ) -> dict:
         return await self._scalar(
-            _BATCH_PAGE, run=run_id, actor=actor_id, limit=limit, offset=offset
+            _BATCH_PAGE_CURSOR,
+            run=run_id,
+            actor=actor_id,
+            limit=limit,
+            after_created_at=after_created_at,
+            after_id=after_id,
+            include_total=include_total,
         )
 
     async def member_page(
-        self, batch: Batch, actor_id, *, limit, offset
+        self,
+        batch: Batch,
+        actor_id,
+        *,
+        limit,
+        after_id=None,
+        include_total=None,
     ) -> dict | None:
         return await self._scalar(
-            _MEMBER_PAGE,
+            _MEMBER_PAGE_CURSOR,
             run=batch.quality_run_id,
             batch=batch.id,
             actor=actor_id,
             limit=limit,
-            offset=offset,
+            after_id=after_id,
+            include_total=include_total,
         )
 
     async def prepare_preview(self, run_id, actor_id, now) -> bool:

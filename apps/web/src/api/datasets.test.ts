@@ -58,11 +58,11 @@ describe("datasetsApi · endpoint 契约", () => {
     );
     datasetsApi.sceneOptions(
       "ds",
-      { limit: 20, offset: 20, search: "街道 A", selected_id: "scene-a" },
+      { limit: 20, cursor: "cur-20", search: "街道 A", selected_id: "scene-a" },
       { signal },
     );
     expect(get).toHaveBeenCalledWith(
-      "/datasets/ds/scene-options?limit=20&offset=20&search=%E8%A1%97%E9%81%93+A&selected_id=scene-a",
+      "/datasets/ds/scene-options?limit=20&cursor=cur-20&search=%E8%A1%97%E9%81%93+A&selected_id=scene-a",
       { signal },
     );
   });
@@ -81,23 +81,23 @@ describe("datasetsApi · endpoint 契约", () => {
   });
   it("sends workbench filters and item ownership paths with cancellation", () => {
     const signal = new AbortController().signal;
-    datasetsApi.list({ location_id: "loc", offset: 20 });
-    expect(get).toHaveBeenCalledWith("/datasets?location_id=loc&offset=20");
+    datasetsApi.list({ location_id: "loc", cursor: "cur-loc" });
+    expect(get).toHaveBeenCalledWith("/datasets?location_id=loc&cursor=cur-loc");
     datasetsApi.listItems(
       "ds",
-      { limit: 20, offset: 40, search: "a b", source_id: "src", availability: "changed" },
+      { limit: 20, cursor: "cur-40", search: "a b", source_id: "src", availability: "changed" },
       { signal },
     );
     expect(get).toHaveBeenCalledWith(
-      "/datasets/ds/items?limit=20&offset=40&search=a+b&source_id=src&availability=changed",
+      "/datasets/ds/items?limit=20&cursor=cur-40&search=a+b&source_id=src&availability=changed",
       { signal },
     );
     datasetsApi.item("ds", "outside", { signal });
     expect(get).toHaveBeenCalledWith("/datasets/ds/items/outside", { signal });
     datasetsApi.workbench("ds", { signal });
     expect(get).toHaveBeenCalledWith("/datasets/ds/workbench", { signal });
-    datasetsApi.trainingVersions("ds", { limit: 10, offset: 20 }, { signal });
-    expect(get).toHaveBeenCalledWith("/datasets/ds/training-versions?limit=10&offset=20", {
+    datasetsApi.trainingVersions("ds", { limit: 10, cursor: "cur-ver" }, { signal });
+    expect(get).toHaveBeenCalledWith("/datasets/ds/training-versions?limit=10&cursor=cur-ver", {
       signal,
     });
   });
@@ -107,10 +107,10 @@ describe("datasetsApi · endpoint 契约", () => {
       data_type: "lidar",
       has_scenes: true,
       limit: 10,
-      offset: 20,
+      cursor: "cur-1",
     });
     expect(get).toHaveBeenCalledWith(
-      "/datasets?search=a+b&data_type=lidar&has_scenes=true&limit=10&offset=20",
+      "/datasets?search=a+b&data_type=lidar&has_scenes=true&limit=10&cursor=cur-1",
     );
   });
 
@@ -185,8 +185,8 @@ describe("datasetsApi · endpoint 契约", () => {
     });
     datasetsApi.listItems("d1");
     expect(get).toHaveBeenCalledWith("/datasets/d1/items");
-    datasetsApi.listItems("d1", { limit: 5, offset: 10 });
-    expect(get).toHaveBeenCalledWith("/datasets/d1/items?limit=5&offset=10");
+    datasetsApi.listItems("d1", { limit: 5, cursor: "cur-5" });
+    expect(get).toHaveBeenCalledWith("/datasets/d1/items?limit=5&cursor=cur-5");
   });
 
   it("source deletes generate UUID Idempotency-Key headers when omitted", () => {

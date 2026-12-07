@@ -223,7 +223,7 @@ async def test_managed_source_changes_preserve_ready_training_version(
         (world[0] / "other.png").unlink()
         world = await rescan(db, world)
         registration = await preflight(db, world)
-        page = await changes.page(db, registration, None, 20, 0)
+        page = await changes.page(db, registration, None, 20)
         assert page["counts"]["changed"] == page["counts"]["not_seen"] == 1
         change = next(c for c in page["items"] if c["kind"] == "changed")
         payload = SourceRevisionAccept(

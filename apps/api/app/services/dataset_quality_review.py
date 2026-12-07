@@ -6,6 +6,16 @@ import json
 import uuid
 
 from fastapi import HTTPException
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.schemas.dataset_quality import DatasetQualityReview
 from app.services import jobs_lifecycle_data as jobs, dataset_quality as quality
 from app.services import dataset_source_access as access
@@ -33,6 +43,8 @@ EVIDENCE_FIELDS = (
     "observed_at",
     "review_revision",
 )
+_BATCH_ORDER = (CursorSortField("created_at", "desc"),)
+_MEMBER_ORDER = (CursorSortField("id", "asc"),)
 
 
 def evidence(row):
@@ -43,20 +55,82 @@ def evidence(row):
     return value
 
 
-async def list_batches(db, dataset_id, run_id, actor, *, limit, offset):
+async def list_batches(
+    db, dataset_id, run_id, actor, *, limit, cursor=None, include_total=None
+):
     await quality.require_run(db, dataset_id, run_id, actor)
-    return await QualityData(db).batch_page(
-        run_id, actor.id, limit=limit, offset=offset
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_BATCH_ORDER)
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await QualityData(db).batch_page(
+        run_id,
+        actor.id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
     )
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_BATCH_ORDER,
+            values={"created_at": items[-1]["created_at"]},
+            tie_id=items[-1]["id"],
+        )
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
-async def member_page(db, batch, actor, *, limit, offset):
+async def member_page(db, batch, actor, *, limit, cursor=None, include_total=None):
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_MEMBER_ORDER)
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
     page = await QualityData(db).member_page(
-        batch, actor.id, limit=limit, offset=offset
+        batch,
+        actor.id,
+        limit=limit,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
     )
     if page is None:
         raise HTTPException(404, "Review batch not found")
-    return page
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_MEMBER_ORDER,
+            values={"id": items[-1]["id"]},
+            tie_id=items[-1]["id"],
+        )
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
 async def require_batch(db, dataset_id, run_id, batch_id, actor, *, lock=False):

@@ -21,7 +21,13 @@ vi.mock("@/api/taskViews", () => ({ taskViewsApi: { summary: vi.fn() } }));
 vi.mock("@/api/datasets", () => ({
   datasetsApi: {
     get: vi.fn(),
-    sceneOptions: vi.fn().mockResolvedValue({ items: [], total: 0, selected: null }),
+    sceneOptions: vi.fn().mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+      selected: null,
+    }),
     savedViews: vi.fn().mockResolvedValue({ items: [] }),
     saveView: vi.fn(),
     deleteView: vi.fn(),
@@ -202,7 +208,12 @@ beforeEach(() => {
   }));
   vi.mocked(datasetsApi.listItems).mockImplementation(
     async (id) =>
-      ({ items: [{ ...item, dataset_id: id }], total: 60, limit: 20, offset: 0 }) as never,
+      ({
+        items: [{ ...item, dataset_id: id }],
+        next_cursor: null,
+        has_more: false,
+        total: 60,
+      }) as never,
   );
   vi.mocked(datasetsApi.item).mockImplementation(
     async (id, itemId) => ({ ...item, id: itemId, dataset_id: id }) as never,
@@ -218,9 +229,9 @@ beforeEach(() => {
         created_at: dataset.created_at,
       },
     ],
+    next_cursor: null,
+    has_more: false,
     total: 25,
-    limit: 20,
-    offset: 0,
   });
   vi.mocked(datasetsApi.previewUnlink).mockResolvedValue({
     will_delete_tasks: 3,
@@ -367,7 +378,7 @@ describe("Dataset detail workbench", () => {
           media_type: "image",
           extension: "jpeg",
           min_width: 640,
-          offset: 0,
+          cursor: undefined,
         }),
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
@@ -442,7 +453,7 @@ describe("Dataset detail workbench", () => {
         expect.objectContaining({
           extension: "png",
           min_width: 640,
-          offset: 0,
+          cursor: undefined,
         }),
         expect.anything(),
       ),
@@ -493,24 +504,20 @@ describe("Dataset detail workbench", () => {
     expect(screen.getByTestId("location")).not.toHaveTextContent("saved_view=late");
   });
 
-  it("bounds sample and version pages after their totals shrink", async () => {
+  it("loads training versions via cursor and ignores legacy page parameters while keeping source focus", async () => {
     mount("/datasets/dataset-one?tab=versions&page=99&version_page=99&source=src&scan=run");
-    await waitFor(() => {
-      const params = new URLSearchParams(screen.getByTestId("location").textContent!.split("?")[1]);
-      expect(params.get("page")).toBe("3");
-      expect(params.get("version_page")).toBe("2");
-      expect(params.get("source")).toBe("src");
-      expect(params.get("scan")).toBe("run");
-    });
     await waitFor(() =>
       expect(datasetsApi.trainingVersions).toHaveBeenLastCalledWith(
         "dataset-one",
-        { limit: 20, offset: 20 },
+        { limit: 20, cursor: undefined },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
+    const params = new URLSearchParams(screen.getByTestId("location").textContent!.split("?")[1]);
+    expect(params.get("source")).toBe("src");
+    expect(params.get("scan")).toBe("run");
   });
-  it("restores server filters, grid and paging and preserves them when switching views", async () => {
+  it("restores server filters and grid view and preserves them when switching views", async () => {
     const user = userEvent.setup();
     mount(
       "/datasets/dataset-one?view=grid&page=3&page_size=10&source_id=src&availability=preview_only&q=car&return=%2Fdatasets%3Fpage%3D4",
@@ -523,13 +530,18 @@ describe("Dataset detail workbench", () => {
     await waitFor(() =>
       expect(datasetsApi.listItems).toHaveBeenCalledWith(
         "dataset-one",
-        { limit: 10, offset: 20, source_id: "src", availability: "preview_only", search: "car" },
+        {
+          limit: 50,
+          cursor: undefined,
+          source_id: "src",
+          availability: "preview_only",
+          search: "car",
+        },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
     expect(screen.getByRole("radio", { name: "网格视图" })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: "表格视图" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("page=3");
     expect(screen.getByTestId("location")).not.toHaveTextContent("view=grid");
     expect(screen.getByText("含 Scene", { exact: false })).toBeVisible();
   });
@@ -668,15 +680,49 @@ describe("Dataset detail workbench", () => {
     expect(screen.queryByRole("region", { name: "项目标签统计" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "车辆检测" })).not.toBeInTheDocument();
   });
-  it("paginates associated versions and links to the existing training detail", async () => {
-    mount("/datasets/dataset-one?tab=versions&version_page=2");
+  it("loads associated versions via cursor and links to the existing training detail", async () => {
+    const user = userEvent.setup();
+    vi.mocked(datasetsApi.trainingVersions)
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "version-one",
+            project_id: "p-one",
+            project_name: "车辆检测",
+            name: "冻结首轮",
+            status: "ready",
+            created_at: dataset.created_at,
+          },
+        ],
+        next_cursor: "cur-v2",
+        has_more: true,
+        total: 25,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "version-two",
+            project_id: "p-one",
+            project_name: "车辆检测",
+            name: "冻结次轮",
+            status: "ready",
+            created_at: dataset.created_at,
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        total: null,
+      });
+    mount("/datasets/dataset-one?tab=versions");
     expect(await screen.findByRole("link", { name: "冻结首轮" })).toHaveAttribute(
       "href",
       "/projects/p-one/learning/data/version-one",
     );
-    expect(datasetsApi.trainingVersions).toHaveBeenCalledWith(
+    await user.click(screen.getByRole("button", { name: "加载更多关联版本" }));
+    expect(await screen.findByRole("link", { name: "冻结次轮" })).toBeVisible();
+    expect(datasetsApi.trainingVersions).toHaveBeenLastCalledWith(
       "dataset-one",
-      { limit: 20, offset: 20 },
+      { limit: 20, cursor: "cur-v2" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
@@ -780,6 +826,8 @@ it("keeps Scene identity through advanced-filter clearing", async () => {
   const user = userEvent.setup();
   vi.mocked(datasetsApi.sceneOptions).mockResolvedValue({
     items: [{ id: "scene-a", display_id: "S1", name: "街道 A" }],
+    next_cursor: null,
+    has_more: false,
     total: 1,
     selected: { id: "scene-a", display_id: "S1", name: "街道 A" },
   });

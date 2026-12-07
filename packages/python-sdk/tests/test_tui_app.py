@@ -391,9 +391,9 @@ async def test_dataset_detail_loads_items_and_linked_projects(client, respx_mock
         200,
         json={
             "items": [dataset.model_dump(mode="json")],
+            "next_cursor": None,
+            "has_more": False,
             "total": 1,
-            "limit": 50,
-            "offset": 0,
         },
     )
     respx_mock.get(f"{root}/items").respond(
@@ -410,9 +410,9 @@ async def test_dataset_detail_loads_items_and_linked_projects(client, respx_mock
                     "height": 7,
                 }
             ],
+            "next_cursor": None,
+            "has_more": False,
             "total": 1,
-            "limit": 50,
-            "offset": 0,
         },
     )
     respx_mock.get(f"{root}/projects").respond(200, json=[project])

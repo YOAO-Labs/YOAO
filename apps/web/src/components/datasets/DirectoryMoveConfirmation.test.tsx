@@ -55,7 +55,12 @@ function mount(confirm = vi.fn()) {
 }
 beforeEach(() => {
   image.url = "blob:target";
-  api.moveCandidates.mockResolvedValue({ total: 2, items: [first, second] });
+  api.moveCandidates.mockResolvedValue({
+    next_cursor: null,
+    has_more: false,
+    total: 2,
+    items: [first, second],
+  });
 });
 describe("显式移动目标确认", () => {
   it("不自动选择相同SHA，选择与勾选后才提交固定目标", async () => {
@@ -78,16 +83,26 @@ describe("显式移动目标确认", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     expect(screen.getByRole("button", { name: "确认移动此样本" })).toBeDisabled();
   });
-  it("按页加载候选，分页不自动改写选中目标", async () => {
+  it("按游标加载更多候选，加载不自动改写选中目标", async () => {
     api.moveCandidates
-      .mockResolvedValueOnce({ total: 21, items: [first] })
-      .mockResolvedValueOnce({ total: 21, items: [second] });
+      .mockResolvedValueOnce({
+        next_cursor: "cur-move-2",
+        has_more: true,
+        total: 21,
+        items: [first],
+      })
+      .mockResolvedValueOnce({ next_cursor: null, has_more: false, total: null, items: [second] });
     mount();
     fireEvent.click(await screen.findByLabelText("target/a.png"));
-    fireEvent.click(screen.getByRole("button", { name: "下一页候选" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多候选" }));
     await screen.findByLabelText("target/b.png");
     await waitFor(() =>
-      expect(api.moveCandidates).toHaveBeenCalledWith("reg", "a", 20, expect.any(AbortSignal)),
+      expect(api.moveCandidates).toHaveBeenCalledWith(
+        "reg",
+        "a",
+        "cur-move-2",
+        expect.any(AbortSignal),
+      ),
     );
     expect(screen.getByText("移动到：target/a.png")).toBeInTheDocument();
   });

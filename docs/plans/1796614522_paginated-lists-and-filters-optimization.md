@@ -300,16 +300,17 @@ flowchart LR
 
 ### PR-08：数据集、目录来源、副本与质量域纯游标化及 SDK 同步（交互评审门禁）
 
-- [ ] **依赖**：`PR-07B`。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-07B`。
+- [x] **允许修改文件**：
   - 后端（破坏性移除 `offset`）：`apps/api/app/api/v1/datasets.py`、`dataset_sources.py`、`dataset_reference_replicas.py`、`dataset_quality.py`、`dataset_quality_review.py`、`apps/api/app/services/dataset_workbench.py`、`dataset_source_rules.py`、`apps/api/alembic/sql/0496_*.sql`、新增复合索引 Alembic 迁移（`datasets`、`dataset_items`、`dataset_sources`、`dataset_scan_runs`、`dataset_scan_entries`、`dataset_quality_runs`、`dataset_quality_review_batches`，并优化 `dataset_quality_results` 排序与索引策略）。
   - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/client.py`（`datasets.list`、`datasets.list_items`）、`models.py`、`cli/datasets.py`、`tui/app.py`、OpenAPI 快照、`_operation_catalog.generated.json` 与前端生成类型。
   - 前端：`DatasetsPage.tsx`、`DatasetDetailPage.tsx`（文件与训练版本页签）、`DatasetSceneFilter.tsx`（`AsyncPaginatedCombobox` 迁至游标无限滚）、`DatasetQualityPanel.tsx`、`DatasetQualityBulkReview.tsx`、`DirectoryReferencePanel.tsx`（扫描历史与扫描条目）、`DirectoryRegistrationProgress.tsx`、`DirectorySourceChanges.tsx`、`DirectoryMoveConfirmation.tsx`、`DirectorySourceRules.tsx`、`ReferenceReplicas.tsx` 及关联 hooks/tests。
-- [ ] **本 PR 构建的单一变更**：将数据集域 20 个列表接口彻底升级为纯游标分页并补齐索引，同步迁移 SDK/CLI/TUI 与 17 处前端表/画廊/弹窗列表至虚拟无限滚动。
-- [ ] **可见结果**：数据集目录、文件表格/缩略图网格、Scene 筛选器、目录扫描与登记差异、移动候选确认、引用副本、质量检测结果与批量复核弹窗全部无分页连续浏览。
-- [ ] **单元测试**：后端数据集/来源/质量域 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `datasets` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser`）**：在隔离环境实测 `/datasets` 与 `/datasets/:id`（文件表/网格切换、Scene 筛选器滚动加载、目录扫描条目浏览、质量结果筛选与批量复核弹窗滚动加载），确认筛选/轮询期间滚动位置稳定且无重复行。
-- [ ] **性能指标**：在 50,000 条 `dataset_items` 测试集上对比主干 `OFFSET 40000` 基线与新游标查询，`EXPLAIN (ANALYZE, BUFFERS)` 命中 `(dataset_id, created_at DESC, id DESC)` 复合索引且耗时 `<= 15ms`；前端网格滚动常驻 DOM 节点 `<= 60` 个。
+- [x] **本 PR 构建的单一变更**：将数据集域 20 个列表接口彻底升级为纯游标分页并补齐索引，同步迁移 SDK/CLI/TUI 与 17 处前端表/画廊/弹窗列表至虚拟无限滚动。
+- [x] **可见结果**：数据集目录、文件表格/缩略图网格、Scene 筛选器、目录扫描与登记差异、移动候选确认、引用副本、质量检测结果与批量复核弹窗全部无分页连续浏览。
+- [x] **单元测试**：后端数据集/来源/质量域 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `datasets` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
+- [x] **实机验证（`agent-browser`）**：在隔离环境实测 `/datasets` 与 `/datasets/:id`（文件表/网格切换、Scene 筛选器滚动加载、目录扫描条目浏览、质量结果筛选与批量复核弹窗滚动加载），确认筛选/轮询期间滚动位置稳定且无重复行。
+- [x] **性能指标**：在 50,000 条 `dataset_items` 测试集上对比主干 `OFFSET 40000` 基线与新游标查询，`EXPLAIN (ANALYZE, BUFFERS)` 命中 `(dataset_id, created_at DESC, id DESC)` 复合索引且耗时 `<= 15ms`；前端网格滚动常驻 DOM 节点 `<= 60` 个。
+- **验证台账**：[pr08-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr08-evidence.md)
 
 ### PR-09：存储位置、绑定、迁移、原图回收与站点代理域纯游标化及 SDK 同步（交互评审门禁）
 

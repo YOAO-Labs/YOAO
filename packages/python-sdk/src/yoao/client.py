@@ -136,11 +136,12 @@ from yoao.models import (
     BulkBatchActionResult,
     DashboardStats,
     Dataset,
-    DatasetItem,
+    DatasetItemPage,
     DatasetLifecycleOperation,
     DatasetLifecyclePreview,
     DatasetLifecycleResult,
     DatasetListState,
+    DatasetPage,
     DatasetUnlinkPreview,
     DatasetUnlinkResult,
     FeedbackAnchorPosition,
@@ -161,7 +162,6 @@ from yoao.models import (
     MLBackendHealth,
     MLBackendUnloadResult,
     MyPerformance,
-    Page,
     PersonStat,
     Project,
     ProjectAccess,
@@ -415,11 +415,12 @@ class Datasets:
         search: str | None = None,
         data_type: str | None = None,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
         *,
+        include_total: bool | None = None,
         has_scenes: bool | None = None,
         state: DatasetListState = "active",
-    ) -> Page[Dataset]:
+    ) -> DatasetPage:
         resp = self._http.request(
             "GET",
             "/datasets",
@@ -428,13 +429,14 @@ class Datasets:
                     "search": search,
                     "data_type": data_type,
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "has_scenes": has_scenes,
                     "state": state,
                 }
             ),
         )
-        return Page[Dataset].model_validate(resp.json())
+        return DatasetPage.model_validate(resp.json())
 
     def create(
         self,
@@ -616,14 +618,25 @@ class Datasets:
         return DatasetLifecycleResult.model_validate(resp.json())
 
     def list_items(
-        self, dataset_id: IdLike, limit: int = 50, offset: int = 0
-    ) -> Page[DatasetItem]:
+        self,
+        dataset_id: IdLike,
+        limit: int = 50,
+        cursor: str | None = None,
+        *,
+        include_total: bool | None = None,
+    ) -> DatasetItemPage:
         resp = self._http.request(
             "GET",
             f"/datasets/{dataset_id}/items",
-            params={"limit": limit, "offset": offset},
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                }
+            ),
         )
-        return Page[DatasetItem].model_validate(resp.json())
+        return DatasetItemPage.model_validate(resp.json())
 
     def delete_item(
         self,

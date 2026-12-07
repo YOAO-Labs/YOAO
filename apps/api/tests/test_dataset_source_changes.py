@@ -86,7 +86,7 @@ async def test_three_unchanged_scans_and_only_added_selection(
     for _ in range(3):
         world = await rescan(db, world)
         run = await preflight(db, world)
-        page = await changes.page(db, run, None, 20, 0)
+        page = await changes.page(db, run, None, 20)
         assert page["complete"] and page["counts"]["unchanged"] == 1
         assert page["counts"]["added"] == 0
         with pytest.raises(HTTPException, match="409"):
@@ -95,7 +95,7 @@ async def test_three_unchanged_scans_and_only_added_selection(
     (world[0] / "new.png").write_bytes(picture("blue"))
     world = await rescan(db, world)
     run = await preflight(db, world)
-    assert (await changes.page(db, run, None, 20, 0))["counts"]["added"] == 1
+    assert (await changes.page(db, run, None, 20))["counts"]["added"] == 1
     run, created = await registration.confirm(
         db, run.id, world[2], scope="additions_only"
     )
@@ -119,7 +119,7 @@ async def test_three_unchanged_scans_and_only_added_selection(
         DatasetSourceItem, (world[5].id, scans.path_digest("图片 空格.png"))
     )
     assert baseline.dataset_item_id == old_id
-    page = await changes.page(db, run, "added", 1, 0)
+    page = await changes.page(db, run, "added", 1)
     assert page["total"] == 1 and page["items"][0]["before_item_id"] is None
     assert page["items"][0]["registration_state"] == "registered"
 
@@ -141,10 +141,10 @@ async def test_frozen_baseline_changed_unseen_excluded_and_errors(
     (root / "fresh.png").write_bytes(picture("blue"))
     world = await rescan(db, world)
     run, task, fence = await start(db, world)
-    hidden = await changes.page(db, run, None, 20, 0)
+    hidden = await changes.page(db, run, None, 20)
     assert not hidden["complete"] and hidden["items"] == [] and hidden["counts"] == {}
     await drain(db, run, task, fence)
-    page = await changes.page(db, run, None, 20, 0)
+    page = await changes.page(db, run, None, 20)
     assert page["counts"] == dict(
         added=1, unchanged=1, changed=1, not_seen=1, excluded=1, unreadable=1
     )
@@ -171,7 +171,7 @@ async def test_frozen_baseline_changed_unseen_excluded_and_errors(
         node_id="worker:content@test",
     )
     assert fresh["created"]
-    assert (await changes.page(db, run, "added", 20, 0))["items"][0][
+    assert (await changes.page(db, run, "added", 20))["items"][0][
         "before_item_id"
     ] is None
     await registration.confirm(db, run.id, world[2], scope="additions_only")
@@ -182,12 +182,12 @@ async def test_frozen_baseline_changed_unseen_excluded_and_errors(
     await drain(db, run, job.celery_task_id, fence)
     assert await db.scalar(select(func.count()).select_from(DatasetItem)) == 5
     assert run.counts["registered_count"] == 0 and run.counts["unchanged_count"] == 2
-    assert (await changes.page(db, run, "changed", 20, 0))["items"][0][
+    assert (await changes.page(db, run, "changed", 20))["items"][0][
         "before_item_id"
     ] == original["图片 空格.png"]["item_id"]
     await db.delete(job)
     await db.commit()
-    assert (await changes.page(db, run, None, 20, 0))["total"] == 6
+    assert (await changes.page(db, run, None, 20))["total"] == 6
     for name in ["图片 空格.png", "broken.png"]:
         with pytest.raises(HTTPException):
             await registration.resume(
@@ -205,7 +205,7 @@ async def test_same_bytes_changed_observation_does_not_rebind(
     os.utime(file, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
     world = await rescan(db_session, world)
     run = await preflight(db_session, world)
-    page = await changes.page(db_session, run, "changed", 20, 0)
+    page = await changes.page(db_session, run, "changed", 20)
     entry = page["items"][0]
     assert entry["reason"] == "observation_changed"
     assert entry["before_sha256"] == entry["candidate_sha256"]
@@ -234,7 +234,7 @@ async def test_same_size_and_mtime_different_bytes_are_classified_by_full_hash(
     )
     world = await rescan(db, world)
     run = await preflight(db, world)
-    row = (await changes.page(db, run, "changed", 20, 0))["items"][0]
+    row = (await changes.page(db, run, "changed", 20))["items"][0]
     assert row["reason"] == "content_changed"
     assert row["before_sha256"] != row["candidate_sha256"]
 
@@ -270,7 +270,7 @@ async def test_cancelled_preflight_hides_unseen_and_rejects_old_fence(
     run, task, fence = await start(db, world)
     await registration.cancel_job(db, run.async_job_id, world[2])
     await db.commit()
-    assert not (await changes.page(db, run, None, 20, 0))["complete"]
+    assert not (await changes.page(db, run, None, 20))["complete"]
     await registration.resume(db, run.id, world[2])
     await db.commit()
     with pytest.raises(registration.LostRegistrationLease):
@@ -283,7 +283,7 @@ async def test_cancelled_preflight_hides_unseen_and_rejects_old_fence(
     )
     await db.commit()
     await drain(db, run, new_job.celery_task_id, new_fence)
-    assert (await changes.page(db, run, None, 20, 0))["counts"]["not_seen"] == 1
+    assert (await changes.page(db, run, None, 20))["counts"]["not_seen"] == 1
 
 
 async def test_repaired_error_republishes_only_after_preflight_completes(
@@ -294,18 +294,18 @@ async def test_repaired_error_republishes_only_after_preflight_completes(
     bad.write_bytes(b"broken")
     world = await rescan(db, world)
     run = await preflight(db, world)
-    assert (await changes.page(db, run, None, 20, 0))["counts"]["unreadable"] == 1
+    assert (await changes.page(db, run, None, 20))["counts"]["unreadable"] == 1
     bad.write_bytes(world[1])
     await registration.resume(
         db, run.id, world[2], path_digest=scans.path_digest(bad.name)
     )
     await db.commit()
-    assert not (await changes.page(db, run, None, 20, 0))["complete"]
+    assert not (await changes.page(db, run, None, 20))["complete"]
     job = await db.get(AsyncJob, run.async_job_id)
     fence = await registration.claim(db, run.id, job.celery_task_id, "content@test")
     await db.commit()
     await drain(db, run, job.celery_task_id, fence)
-    page = await changes.page(db, run, None, 20, 0)
+    page = await changes.page(db, run, None, 20)
     assert page["complete"] and page["counts"]["added"] == 2
     assert page["counts"]["unreadable"] == 0
 
@@ -324,7 +324,7 @@ async def test_added_content_replaced_after_confirmation_is_not_registered(
     await drain(db, run, job.celery_task_id, fence)
     assert run.counts["error_count"] == 1 and run.counts["registered_count"] == 0
     assert await db.scalar(select(func.count()).select_from(DatasetItem)) == 0
-    page = await changes.page(db, run, "added", 20, 0)
+    page = await changes.page(db, run, "added", 20)
     assert page["items"][0]["registration_state"] == "error"
     assert page["items"][0]["candidate_sha256"] is not None
 
@@ -351,7 +351,7 @@ async def test_incremental_acceptance_keeps_tasks_and_existing_annotation(
     for _ in range(3):
         world = await rescan(db, world)
         run = await preflight(db, world)
-        assert (await changes.page(db, run, None, 20, 0))["counts"]["unchanged"] == 1
+        assert (await changes.page(db, run, None, 20))["counts"]["unchanged"] == 1
         assert await db.scalar(select(func.count()).select_from(Task)) == 1
     (world[0] / "new.png").write_bytes(picture("blue"))
     (world[0] / "图片 空格.png").write_bytes(picture("green"))

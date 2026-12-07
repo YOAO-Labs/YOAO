@@ -51,6 +51,12 @@ class DatasetQualityRun(Base):
             unique=True,
             postgresql_where=text("status IN ('pending', 'running')"),
         ),
+        Index(
+            "ix_dataset_quality_runs_dataset_created_id_desc",
+            "dataset_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
 
@@ -85,4 +91,24 @@ class DatasetQualityResult(Base):
     __table_args__ = (
         UniqueConstraint("run_id", "item_id", name="uq_dataset_quality_member"),
         Index("ix_dataset_quality_result_state", "run_id", "state", "id"),
+        Index(
+            "ix_dataset_quality_results_run_filename_id",
+            "run_id",
+            "file_name",
+            "id",
+        ),
+        Index(
+            "ix_dataset_quality_results_run_review_filename_id",
+            "run_id",
+            "review_state",
+            "file_name",
+            "id",
+        ),
+        Index(
+            "ix_dataset_quality_results_run_verified_sha_size",
+            "run_id",
+            "sha256",
+            "size_bytes",
+            postgresql_where=text("bytes_verified = true"),
+        ),
     )

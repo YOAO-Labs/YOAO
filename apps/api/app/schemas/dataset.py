@@ -63,7 +63,9 @@ class DatasetSceneOption(BaseModel):
 
 class DatasetSceneOptions(BaseModel):
     items: list[DatasetSceneOption]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
     selected: DatasetSceneOption | None
 
 
@@ -108,16 +110,16 @@ class DatasetItemOut(BaseModel):
 
 class DatasetListResponse(BaseModel):
     items: list[DatasetOut]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetItemListResponse(BaseModel):
     items: list[DatasetItemOut]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetWorkbenchSource(BaseModel):
@@ -158,9 +160,9 @@ class DatasetTrainingVersion(BaseModel):
 
 class DatasetTrainingVersionList(BaseModel):
     items: list[DatasetTrainingVersion]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetLinkRequest(BaseModel):

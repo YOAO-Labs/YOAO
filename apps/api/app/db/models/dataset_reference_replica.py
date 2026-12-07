@@ -52,4 +52,11 @@ class DatasetReferenceReplica(Base):
             unique=True,
             postgresql_where=text("revoked_at IS NULL"),
         ),
+        Index(
+            "ix_dataset_reference_replicas_primary_active_priority_id",
+            "primary_asset_id",
+            "priority",
+            "id",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
     )

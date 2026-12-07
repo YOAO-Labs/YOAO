@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { storageLocationLink } from "./storageNavigation";
@@ -10,6 +9,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { Button } from "@/components/ui/Button";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import {
@@ -119,7 +119,6 @@ function DirectoryReferencePanelOwner({
   const client = useQueryClient();
   const [sourceId, setSourceId] = useState(initialSourceId ?? "");
   const [selectedScanId, setSelectedScanId] = useState(initialScanId ?? "");
-  const [historyOffset, setHistoryOffset] = useState(0);
   const [incompleteLink, setIncompleteLink] = useState(!!initialScanId && !initialSourceId);
   const [jobId, setJobId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState("");
@@ -130,7 +129,6 @@ function DirectoryReferencePanelOwner({
   const [recursive, setRecursive] = useState(true);
   const [include, setInclude] = useState("*.png,*.jpg,*.jpeg,*.webp,*.PNG,*.JPG,*.JPEG,*.WEBP");
   const [exclude, setExclude] = useState("");
-  const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
@@ -170,19 +168,40 @@ function DirectoryReferencePanelOwner({
       ? base + (base && !base.endsWith("/") ? "/" : "") + path
       : [base, path].filter(Boolean).join("/");
   };
-  const scans = useQuery({
-    queryKey: ["dataset-scans", owner, source?.id, historyOffset],
-    queryFn: ({ signal }) => api.scans(source!.id, signal, { offset: historyOffset }),
+  const scans = useInfiniteQuery({
+    queryKey: ["dataset-scans", owner, source?.id, "history"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.scans(source!.id, signal, { cursor: pageParam }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!source,
     refetchInterval: (q) =>
-      q.state.data?.items.some((r) => ["pending", "running"].includes(r.status)) ? 2000 : false,
+      q.state.data?.pages.some((p) =>
+        p.items.some((r) => ["pending", "running"].includes(r.status)),
+      )
+        ? 2000
+        : false,
   });
-  const latest = useQuery({
-    queryKey: ["dataset-scans", owner, source?.id, 0],
-    queryFn: ({ signal }) => api.scans(source!.id, signal, { offset: 0 }),
-    enabled: !!source,
-    refetchInterval: (q) =>
-      q.state.data?.items.some((r) => ["pending", "running"].includes(r.status)) ? 2000 : false,
+  const scanItems = useMemo(
+    () => scans.data?.pages.flatMap((page) => page.items) ?? [],
+    [scans.data?.pages],
+  );
+  const scanTotal = scans.data?.pages[0]?.total ?? null;
+  const scansScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: scansSentinelRef,
+    handleVisibleRange: handleScansVisibleRange,
+    triggerNextPage: triggerScansNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: scanItems.length,
+    estimateSize: 40,
+    hasNextPage: Boolean(scans.hasNextPage),
+    isFetchingNextPage: scans.isFetchingNextPage,
+    isFetchNextPageError: scans.isFetchNextPageError,
+    fetchNextPage: () => scans.fetchNextPage(),
+    resetKey: `${source?.id ?? ""}|scans`,
+    scrollElementRef: scansScrollRef,
+    enabled: Boolean(source && !scans.isLoading),
   });
   const complete = useQuery({
     queryKey: ["dataset-scans", owner, source?.id, "complete"],
@@ -202,7 +221,7 @@ function DirectoryReferencePanelOwner({
     refetchInterval: (q) =>
       q.state.data && ["pending", "running"].includes(q.state.data.status) ? 2000 : false,
   });
-  const latestRun = latest.data?.items[0];
+  const latestRun = scanItems[0];
   useEffect(() => {
     if (latestRun?.status === "completed")
       void client.invalidateQueries({ queryKey: ["dataset-scans", owner, source?.id, "complete"] });
@@ -226,7 +245,7 @@ function DirectoryReferencePanelOwner({
           query.queryKey[0] === "dataset-scans" &&
           query.queryKey[1] === owner &&
           query.queryKey[2] === source.id &&
-          typeof query.queryKey[3] === "number",
+          query.queryKey[3] === "history",
       });
     }
     previousActive.current = { sourceId: source.id, runId: current };
@@ -256,12 +275,35 @@ function DirectoryReferencePanelOwner({
   const selectRun = (id: string) => {
     setSelectedScanId(id);
     if (source) syncFocus(source.id, id);
-    setOffset(0);
   };
-  const entries = useQuery({
-    queryKey: ["dataset-scan-entries", owner, run?.id, offset],
-    queryFn: ({ signal }) => api.entries(run!.id, offset, signal),
+  const entries = useInfiniteQuery({
+    queryKey: ["dataset-scan-entries", owner, run?.id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.entries(run!.id, pageParam, signal),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!run?.complete,
+  });
+  const entryItems = useMemo(
+    () => entries.data?.pages.flatMap((page) => page.items) ?? [],
+    [entries.data?.pages],
+  );
+  const entryTotal = entries.data?.pages[0]?.total ?? null;
+  const entriesScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: entriesSentinelRef,
+    handleVisibleRange: handleEntriesVisibleRange,
+    triggerNextPage: triggerEntriesNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: entryItems.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(entries.hasNextPage),
+    isFetchingNextPage: entries.isFetchingNextPage,
+    isFetchNextPageError: entries.isFetchNextPageError,
+    fetchNextPage: () => entries.fetchNextPage(),
+    resetKey: `${run?.id ?? ""}|entries`,
+    scrollElementRef: entriesScrollRef,
+    enabled: Boolean(run?.complete && !entries.isLoading),
   });
   const dirs = useInfiniteQuery({
     queryKey: ["reference-directories", owner, locationId, browsePath],
@@ -356,8 +398,6 @@ function DirectoryReferencePanelOwner({
               syncFocus(e.target.value);
               setIncompleteLink(false);
               setSelectedScanId("");
-              setHistoryOffset(0);
-              setOffset(0);
             }}
           >
             <option value="" disabled hidden />
@@ -388,9 +428,7 @@ function DirectoryReferencePanelOwner({
                 if (!probe.ok) throw new Error(`扫描节点不可用：${probe.code}`);
                 await api.start(source!.id);
                 if (current()) {
-                  setOffset(0);
                   setSelectedScanId("");
-                  setHistoryOffset(0);
                 }
               })
             }
@@ -640,8 +678,6 @@ function DirectoryReferencePanelOwner({
                       setSourceId(created.id);
                       syncFocus(created.id);
                       setSelectedScanId("");
-                      setHistoryOffset(0);
-                      setOffset(0);
                       setMessage("来源已配置，请运行只读预扫描");
                     }
                   })
@@ -742,7 +778,6 @@ function DirectoryReferencePanelOwner({
         scans.error ||
         complete.error ||
         active.error ||
-        latest.error ||
         selected.error ||
         registration.error ||
         entries.error) && (
@@ -755,7 +790,6 @@ function DirectoryReferencePanelOwner({
                 scans.error ||
                 complete.error ||
                 active.error ||
-                latest.error ||
                 selected.error ||
                 registration.error ||
                 entries.error,
@@ -803,9 +837,31 @@ function DirectoryReferencePanelOwner({
                 查看最新扫描
               </Button>
             </div>
-            <ul className="grid gap-1">
-              {scans.data?.items.map((item) => (
-                <li key={item.id} className="flex flex-wrap items-center gap-2">
+            <VirtualListViewport
+              items={scanItems}
+              getItemKey={(item) => item.id}
+              estimateSize={40}
+              ariaLabel="扫描历史列表"
+              className="max-h-72"
+              listClassName="grid gap-1"
+              scrollElementRef={scansScrollRef}
+              sentinelRef={scansSentinelRef}
+              onVisibleRangeChange={handleScansVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={scanItems.length}
+                  total={scanTotal}
+                  hasNextPage={Boolean(scans.hasNextPage)}
+                  isFetchingNextPage={scans.isFetchingNextPage}
+                  isFetchNextPageError={scans.isFetchNextPageError}
+                  onRetryNextPage={() => void scans.fetchNextPage()}
+                  onLoadMore={triggerScansNextPage}
+                  loadMoreLabel="加载更多扫描"
+                />
+              }
+            >
+              {(item) => (
+                <div className="flex flex-wrap items-center gap-2 py-0.5">
                   <Button
                     size="sm"
                     aria-pressed={run?.id === item.id}
@@ -819,28 +875,9 @@ function DirectoryReferencePanelOwner({
                       查看扫描任务
                     </Button>
                   )}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={!historyOffset || scans.isFetching}
-                onClick={() => setHistoryOffset((n) => Math.max(0, n - 20))}
-              >
-                上一页扫描
-              </Button>
-              <span>
-                第 {historyOffset / 20 + 1} 页 · 共 {scans.data?.total ?? 0} 次
-              </span>
-              <Button
-                size="sm"
-                disabled={scans.isFetching || historyOffset + 20 >= (scans.data?.total ?? 0)}
-                onClick={() => setHistoryOffset((n) => n + 20)}
-              >
-                下一页扫描
-              </Button>
-            </div>
+                </div>
+              )}
+            </VirtualListViewport>
             {run && (
               <p className="mt-2 break-all">
                 当前查看扫描：{run.id}
@@ -862,108 +899,104 @@ function DirectoryReferencePanelOwner({
           <summary className={disclosure}>
             扫描条目{" "}
             <span className="ml-2 text-xs font-normal text-muted-foreground">
-              {entries.data?.total ?? 0} 项 · 逐条登记与缓存预览
+              {entryTotal ?? entryItems.length} 项 · 逐条登记与缓存预览
             </span>
           </summary>
-          <ScrollArea className="mt-4 overflow-x-auto">
-            <table className={listStyles.table}>
-              <thead>
-                <tr className="text-muted-foreground">
-                  <th className="p-2">相对路径</th>
-                  <th>观测字节</th>
-                  <th>登记</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.data?.items.map((entry) => (
-                  <tr key={entry.path_digest} className="border-t border-border">
-                    <td className="p-2">{entry.relative_path}</td>
-                    <td>{entry.size_bytes ?? "—"}</td>
-                    <td>
-                      {entry.registered_item_id ? (
-                        <span>
-                          已登记 ·{" "}
-                          {source?.ownership_mode === "managed_copy" ? "托管复制" : "原地引用"}
-                        </span>
-                      ) : entry.kind === "file" && entry.state === "observed" ? (
-                        <Button
-                          size="sm"
-                          disabled={busy || readOnly || !!activeRun || !!activeRegistration}
-                          onClick={() =>
-                            void act(async (current) => {
-                              const sample = samplePath(entry.relative_path);
-                              const probe = await api.probe(source!.location_id, "api", sample);
-                              if (!current()) return;
-                              if (!probe.ok) throw new Error(`API 原图不可读：${probe.code}`);
-                              await api.register(run.id, entry.path_digest);
-                              if (current())
-                                setMessage("已重新核验并登记，可在文件列表预览、关联项目后标注");
-                            })
-                          }
-                        >
-                          核验并登记
-                        </Button>
-                      ) : (
-                        entry.state
-                      )}
-                      {entry.preview_state === "ready" &&
-                        source?.enabled &&
-                        !source.unregistered_at &&
-                        (source.effective_cache_policy ?? source.cache_policy) !== "none" && (
-                          <DirectoryCachedPreview
-                            key={`${source.id}/${source.config_revision}/${entry.path_digest}`}
-                            sourceId={source.id}
-                            digest={entry.path_digest}
-                          />
-                        )}
-                      {entry.preview_state === "failed" && (
-                        <span className="text-status-caution">预览生成失败；原图登记已保留</span>
-                      )}
-                      {entry.preview_state === "failed" &&
-                        source?.enabled &&
-                        !source.unregistered_at && (
-                          <Button
-                            size="sm"
-                            disabled={busy || readOnly || !!activeRun || !!activeRegistration}
-                            onClick={() =>
-                              void act(async (current) => {
-                                const sample = samplePath(entry.relative_path);
-                                const probe = await api.probe(source.location_id, "api", sample);
-                                if (!current()) return;
-                                if (!probe.ok) throw new Error(`API 原图不可读：${probe.code}`);
-                                await api.register(run.id, entry.path_digest);
-                              })
-                            }
-                          >
-                            重新核验并生成预览
-                          </Button>
-                        )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="mt-2 flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={!offset}
-                onClick={() => setOffset((n) => Math.max(0, n - 20))}
-              >
-                上一页条目
-              </Button>
-              <span>
-                {Math.min(offset + 1, entries.data?.total ?? 0)}–
-                {Math.min(offset + 20, entries.data?.total ?? 0)} / {entries.data?.total ?? 0}
-              </span>
-              <Button
-                size="sm"
-                disabled={offset + 20 >= (entries.data?.total ?? 0)}
-                onClick={() => setOffset((n) => n + 20)}
-              >
-                下一页条目
-              </Button>
-            </div>
-          </ScrollArea>
+          <VirtualTableViewport
+            items={entryItems}
+            getItemKey={(entry) => entry.path_digest}
+            columnCount={3}
+            estimateSize={48}
+            className="mt-4 max-h-96 overflow-x-auto"
+            tableClassName={listStyles.table}
+            scrollElementRef={entriesScrollRef}
+            sentinelRef={entriesSentinelRef}
+            onVisibleRangeChange={handleEntriesVisibleRange}
+            header={
+              <tr className="text-muted-foreground">
+                <th className="p-2">相对路径</th>
+                <th>观测字节</th>
+                <th>登记</th>
+              </tr>
+            }
+            renderRow={(entry) => (
+              <tr key={entry.path_digest} className="border-t border-border">
+                <td className="p-2">{entry.relative_path}</td>
+                <td>{entry.size_bytes ?? "—"}</td>
+                <td>
+                  {entry.registered_item_id ? (
+                    <span>
+                      已登记 · {source?.ownership_mode === "managed_copy" ? "托管复制" : "原地引用"}
+                    </span>
+                  ) : entry.kind === "file" && entry.state === "observed" ? (
+                    <Button
+                      size="sm"
+                      disabled={busy || readOnly || !!activeRun || !!activeRegistration}
+                      onClick={() =>
+                        void act(async (current) => {
+                          const sample = samplePath(entry.relative_path);
+                          const probe = await api.probe(source!.location_id, "api", sample);
+                          if (!current()) return;
+                          if (!probe.ok) throw new Error(`API 原图不可读：${probe.code}`);
+                          await api.register(run.id, entry.path_digest);
+                          if (current())
+                            setMessage("已重新核验并登记，可在文件列表预览、关联项目后标注");
+                        })
+                      }
+                    >
+                      核验并登记
+                    </Button>
+                  ) : (
+                    entry.state
+                  )}
+                  {entry.preview_state === "ready" &&
+                    source?.enabled &&
+                    !source.unregistered_at &&
+                    (source.effective_cache_policy ?? source.cache_policy) !== "none" && (
+                      <DirectoryCachedPreview
+                        key={`${source.id}/${source.config_revision}/${entry.path_digest}`}
+                        sourceId={source.id}
+                        digest={entry.path_digest}
+                      />
+                    )}
+                  {entry.preview_state === "failed" && (
+                    <span className="text-status-caution">预览生成失败；原图登记已保留</span>
+                  )}
+                  {entry.preview_state === "failed" &&
+                    source?.enabled &&
+                    !source.unregistered_at && (
+                      <Button
+                        size="sm"
+                        disabled={busy || readOnly || !!activeRun || !!activeRegistration}
+                        onClick={() =>
+                          void act(async (current) => {
+                            const sample = samplePath(entry.relative_path);
+                            const probe = await api.probe(source.location_id, "api", sample);
+                            if (!current()) return;
+                            if (!probe.ok) throw new Error(`API 原图不可读：${probe.code}`);
+                            await api.register(run.id, entry.path_digest);
+                          })
+                        }
+                      >
+                        重新核验并生成预览
+                      </Button>
+                    )}
+                </td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={entryItems.length}
+                total={entryTotal}
+                hasNextPage={Boolean(entries.hasNextPage)}
+                isFetchingNextPage={entries.isFetchingNextPage}
+                isFetchNextPageError={entries.isFetchNextPageError}
+                onRetryNextPage={() => void entries.fetchNextPage()}
+                onLoadMore={triggerEntriesNextPage}
+                loadMoreLabel="加载更多扫描条目"
+              />
+            }
+          />
         </details>
       )}
       {source && (

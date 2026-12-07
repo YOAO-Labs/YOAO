@@ -39,7 +39,9 @@ class DatasetQualityRunOut(BaseModel):
 
 class DatasetQualityRunList(BaseModel):
     items: list[DatasetQualityRunOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetQualityResultOut(BaseModel):
@@ -69,7 +71,9 @@ class DatasetQualityResultOut(BaseModel):
 
 class DatasetQualityResultList(BaseModel):
     items: list[DatasetQualityResultOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DatasetQualityReview(BaseModel):

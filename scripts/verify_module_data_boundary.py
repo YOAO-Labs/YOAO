@@ -1447,6 +1447,27 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_diagnostics_v1.list_bug_reports_cursor(uuid,boolean,text,text,text,integer,timestamptz,uuid,boolean)",
         )
     },
+    **{
+        signature: "0538_datasets_sources_replicas_quality_cursor_pagination.sql"
+        for signature in (
+            "yoao_assets_v1.filtered_dataset_catalog_cursor(uuid,text,text[],boolean,text,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_workbench_item_matches_cursor(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,integer,integer,uuid,integer,timestamptz,uuid)",
+            "yoao_assets_v1.dataset_scene_choices_cursor(uuid,text,integer,text,uuid,boolean)",
+            "yoao_assets_v1.visible_dataset_sources_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.list_dataset_scans_cursor(uuid,uuid,boolean,boolean,integer,timestamptz,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.directory_scan_entry_page_cursor(uuid,uuid,integer,text,boolean)",
+            "yoao_assets_v1.directory_registration_entries_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_registration_changes_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_relocation_candidates_cursor(uuid,text,integer,text,boolean)",
+            "yoao_assets_v1.directory_source_revision_history_cursor(uuid,text,integer,text,integer,boolean)",
+            "yoao_assets_v1.directory_reference_replica_list_cursor(uuid,uuid,integer,uuid,integer,uuid,boolean)",
+            "yoao_assets_v1.directory_reference_replica_candidates_cursor(uuid,uuid,integer,text,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_run_page_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_result_page_cursor(uuid,uuid,integer,text,text,text,text,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_review_batch_page_cursor(uuid,uuid,integer,timestamptz,uuid,boolean)",
+            "yoao_assets_v1.dataset_quality_review_member_page_cursor(uuid,uuid,uuid,integer,uuid,boolean)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2135,6 +2156,7 @@ CURRENT_NAMESPACE_SQL = (
     "0535_notifications_jobs_cursor_pagination.sql",
     "0536_identity_workspace_audit_cursor_pagination.sql",
     "0537_tasks_dm_bugs_perf_cursor_pagination.sql",
+    "0538_datasets_sources_replicas_quality_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

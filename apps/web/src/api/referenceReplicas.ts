@@ -7,23 +7,24 @@ import type {
 
 export type { ReferenceReplicaCandidate, ReferenceReplicaOut } from "./generated/types.gen";
 
-type Page = { limit: number; offset: number };
+type CursorParams = { limit: number; cursor?: string; include_total?: boolean };
 const base = (itemId: string) => `/dataset-items/${encodeURIComponent(itemId)}`;
-const pageQuery = ({ limit, offset }: Page) =>
-  new URLSearchParams({
-    limit: String(limit),
-    offset: String(offset),
-  });
+const cursorQuery = ({ limit, cursor, include_total }: CursorParams) => {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
+  if (include_total !== undefined) query.set("include_total", String(include_total));
+  return query;
+};
 
 export const referenceReplicasApi = {
-  list: (itemId: string, page: Page, signal?: AbortSignal) =>
+  list: (itemId: string, page: CursorParams, signal?: AbortSignal) =>
     apiClient.silentGet<ReferenceReplicaList>(
-      `${base(itemId)}/reference-replicas?${pageQuery(page)}`,
+      `${base(itemId)}/reference-replicas?${cursorQuery(page)}`,
       { signal },
     ),
-  candidates: (itemId: string, page: Page, signal?: AbortSignal) =>
+  candidates: (itemId: string, page: CursorParams, signal?: AbortSignal) =>
     apiClient.silentGet<ReferenceReplicaCandidateList>(
-      `${base(itemId)}/reference-replica-candidates?${pageQuery(page)}`,
+      `${base(itemId)}/reference-replica-candidates?${cursorQuery(page)}`,
       { signal },
     ),
   add: (itemId: string, replicaItemId: string, priority: number, signal?: AbortSignal) =>

@@ -146,7 +146,12 @@ async def test_same_sha_is_not_authority_and_publication_preserves_both_identiti
     assert created.json()["replica_item_id"] == str(w.replica_item_id)
     assert "relative_path" not in created.text and str(w.other[0]) not in created.text
     reverse = await replicas.list_replicas(db_session, w.replica_item_id, w.actor)
-    assert reverse == {"items": [], "total": 0}
+    assert reverse == {
+        "items": [],
+        "next_cursor": None,
+        "has_more": False,
+        "total": 0,
+    }
     assert before == {
         item.id: item.file_path
         for item in await db_session.scalars(select(DatasetItem))
@@ -212,8 +217,20 @@ async def test_candidates_and_links_have_current_scope_and_total_before_paginati
         db_session, w.other[4], scope="restricted", use_user_ids=[]
     )
     await db_session.commit()
-    page = await replicas.candidates(db_session, w.item_id, w.actor, limit=1, offset=1)
+    first_candidates = await replicas.candidates(
+        db_session, w.item_id, w.actor, limit=1
+    )
+    assert first_candidates["total"] == 2 and first_candidates["has_more"] is True
+    page = await replicas.candidates(
+        db_session,
+        w.item_id,
+        w.actor,
+        limit=1,
+        cursor=first_candidates["next_cursor"],
+        include_total=True,
+    )
     assert page["total"] == 2 and len(page["items"]) == 1
+    assert page["items"][0]["item_id"] != first_candidates["items"][0]["item_id"]
     scoped = await replicas.candidates(db_session, w.item_id, project_admin[0])
     assert (
         scoped["total"] == 1 and scoped["items"][0]["item_id"] == registered["item_id"]
@@ -227,10 +244,8 @@ async def test_candidates_and_links_have_current_scope_and_total_before_paginati
         )
     assert denied.value.status_code == 404
     await publish(db_session, w)
-    remaining = await replicas.candidates(
-        db_session, w.item_id, w.actor, limit=1, offset=1
-    )
-    assert remaining == {"items": [], "total": 1}
+    remaining = await replicas.candidates(db_session, w.item_id, w.actor, limit=1)
+    assert remaining["total"] == 1 and remaining["has_more"] is False
     await replicas.create(
         db_session,
         w.item_id,
@@ -238,10 +253,18 @@ async def test_candidates_and_links_have_current_scope_and_total_before_paginati
         w.actor,
     )
     await db_session.commit()
+    first_links = await replicas.list_replicas(db_session, w.item_id, w.actor, limit=1)
+    assert first_links["total"] == 2 and first_links["has_more"] is True
     page = await replicas.list_replicas(
-        db_session, w.item_id, w.actor, limit=1, offset=1
+        db_session,
+        w.item_id,
+        w.actor,
+        limit=1,
+        cursor=first_links["next_cursor"],
+        include_total=True,
     )
     assert page["total"] == 2 and len(page["items"]) == 1
+    assert page["items"][0]["id"] != first_links["items"][0]["id"]
     expression = replicas.active_replica_exists(DatasetAsset.id, actor=project_admin[0])
     assert await db_session.scalar(
         select(expression).where(DatasetAsset.dataset_item_id == w.item_id)

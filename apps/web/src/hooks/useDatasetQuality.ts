@@ -1,20 +1,24 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { datasetQualityApi, type QualityRun } from "@/api/datasetQuality";
 import { useDatasetOwner } from "./useDatasets";
 export const qualityActive = (run?: QualityRun) =>
   !!run && ["pending", "running"].includes(run.status);
-export function useQualityRuns(id: string, page: number, size: number, enabled: boolean) {
+export function useQualityRuns(id: string, limit: number, enabled: boolean) {
   const owner = useDatasetOwner();
-  return useQuery({
-    queryKey: ["dataset-quality", id, "runs", page, size, ...owner.key],
-    queryFn: async ({ signal }) => {
+  return useInfiniteQuery({
+    queryKey: ["dataset-quality", id, "runs", limit, ...owner.key],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const value = await datasetQualityApi.list(id, page, size, signal);
+      const value = await datasetQualityApi.list(id, { limit, cursor: pageParam }, signal);
       owner.assert(signal);
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: enabled && owner.enabled,
-    refetchInterval: (q) => (q.state.data?.items.some(qualityActive) ? 2500 : false),
+    refetchInterval: (q) =>
+      q.state.data?.pages.some((page) => page.items.some(qualityActive)) ? 2500 : false,
   });
 }
 export function useQualityRun(id: string, run: string | undefined, enabled: boolean) {
@@ -38,7 +42,8 @@ export function useQualityResults(
   params: URLSearchParams,
 ) {
   const owner = useDatasetOwner();
-  return useQuery({
+  const baseQuery = params.toString();
+  return useInfiniteQuery({
     queryKey: [
       "dataset-quality",
       id,
@@ -46,16 +51,21 @@ export function useQualityResults(
       run?.id,
       run?.status,
       run?.processed,
-      params.toString(),
+      baseQuery,
       ...owner.key,
     ],
-    queryFn: async ({ signal }) => {
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const value = await datasetQualityApi.results(id, run!.id, params, signal);
+      const requestParams = new URLSearchParams(baseQuery);
+      if (pageParam) requestParams.set("cursor", pageParam);
+      const value = await datasetQualityApi.results(id, run!.id, requestParams, signal);
       owner.assert(signal);
       if (value.items.some((row) => row.run_id !== run!.id)) throw new Error("质量结果归属已变化");
       return value;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!run && owner.enabled,
     refetchInterval: qualityActive(run) ? 2500 : false,
   });

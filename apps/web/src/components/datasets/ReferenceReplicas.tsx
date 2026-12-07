@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import {
   referenceReplicasApi as api,
@@ -7,9 +7,11 @@ import {
   type ReferenceReplicaOut,
 } from "@/api/referenceReplicas";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useDatasetOwner } from "@/hooks/useDatasets";
 import { useSessionRevision } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 
 const field =
   "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
@@ -80,7 +82,7 @@ function ReplicaRow({
   const number = priority.trim() === "" ? NaN : Number(priority);
   const valid = Number.isInteger(number) && number >= 0 && number <= 1000;
   return (
-    <li className="space-y-2 py-3">
+    <div className="space-y-2 border-b border-border py-3 last:border-b-0">
       <SourceInfo source={replica} />
       {archived ? (
         <p className="text-xs text-muted-foreground">优先级：{replica.priority}</p>
@@ -115,7 +117,7 @@ function ReplicaRow({
           </Button>
         </form>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -138,10 +140,6 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
   const hint = useId();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
-  const [candidatePage, setCandidatePage] = useState(0);
-  const [candidateSize, setCandidateSize] = useState(10);
   const [newPriority, setNewPriority] = useState("100");
   const [busy, setBusy] = useState(false);
   const [serverArchived, setServerArchived] = useState(false);
@@ -152,52 +150,76 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
   useEffect(() => () => pending.current?.abort(), []);
   const listKey = ["reference-replicas", itemId, ...owner.key];
   const candidateKey = ["reference-replica-candidates", itemId, ...owner.key];
-  const replicas = useQuery({
-    queryKey: [...listKey, page, pageSize],
-    queryFn: async ({ signal }) => {
+  const replicas = useInfiniteQuery({
+    queryKey: listKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const result = await api.list(itemId, { limit: pageSize, offset: page * pageSize }, signal);
+      const result = await api.list(itemId, { limit: 10, cursor: pageParam }, signal);
       owner.assert(signal);
       if (result.items.some((replica) => replica.item_id !== itemId))
         throw new Error("样本归属已变化");
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: open && owner.enabled,
-    placeholderData: keepPreviousData,
   });
-  const candidates = useQuery({
-    queryKey: [...candidateKey, candidatePage, candidateSize],
-    queryFn: async ({ signal }) => {
+  const replicaItems = useMemo(
+    () => replicas.data?.pages.flatMap((page) => page.items) ?? [],
+    [replicas.data?.pages],
+  );
+  const replicaTotal = replicas.data?.pages[0]?.total ?? null;
+  const replicasScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: replicasSentinelRef,
+    handleVisibleRange: handleReplicasVisibleRange,
+    triggerNextPage: triggerReplicasNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: replicaItems.length,
+    estimateSize: 96,
+    hasNextPage: Boolean(replicas.hasNextPage),
+    isFetchingNextPage: replicas.isFetchingNextPage,
+    isFetchNextPageError: replicas.isFetchNextPageError,
+    fetchNextPage: () => replicas.fetchNextPage(),
+    resetKey: `${itemId}|replicas`,
+    scrollElementRef: replicasScrollRef,
+    enabled: open && !replicas.isLoading,
+  });
+  const candidates = useInfiniteQuery({
+    queryKey: candidateKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       owner.assert(signal);
-      const result = await api.candidates(
-        itemId,
-        { limit: candidateSize, offset: candidatePage * candidateSize },
-        signal,
-      );
+      const result = await api.candidates(itemId, { limit: 10, cursor: pageParam }, signal);
       owner.assert(signal);
       return result;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: open && adding && !readOnly && owner.enabled,
-    placeholderData: keepPreviousData,
   });
-  useEffect(() => {
-    if (
-      replicas.data &&
-      !replicas.isPlaceholderData &&
-      page > 0 &&
-      page * pageSize >= replicas.data.total
-    )
-      setPage(Math.max(0, Math.ceil(replicas.data.total / pageSize) - 1));
-  }, [replicas.data, replicas.isPlaceholderData, page, pageSize]);
-  useEffect(() => {
-    if (
-      candidates.data &&
-      !candidates.isPlaceholderData &&
-      candidatePage > 0 &&
-      candidatePage * candidateSize >= candidates.data.total
-    )
-      setCandidatePage(Math.max(0, Math.ceil(candidates.data.total / candidateSize) - 1));
-  }, [candidates.data, candidates.isPlaceholderData, candidatePage, candidateSize]);
+  const candidateItems = useMemo(
+    () => candidates.data?.pages.flatMap((page) => page.items) ?? [],
+    [candidates.data?.pages],
+  );
+  const candidateTotal = candidates.data?.pages[0]?.total ?? null;
+  const candidatesScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: candidatesSentinelRef,
+    handleVisibleRange: handleCandidatesVisibleRange,
+    triggerNextPage: triggerCandidatesNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: candidateItems.length,
+    estimateSize: 72,
+    hasNextPage: Boolean(candidates.hasNextPage),
+    isFetchingNextPage: candidates.isFetchingNextPage,
+    isFetchNextPageError: candidates.isFetchNextPageError,
+    fetchNextPage: () => candidates.fetchNextPage(),
+    resetKey: `${itemId}|candidates`,
+    scrollElementRef: candidatesScrollRef,
+    enabled: open && adding && !readOnly && !candidates.isLoading,
+  });
   const act = async (operation: (signal: AbortSignal) => Promise<unknown>, success: string) => {
     if (readOnly || pending.current) return;
     const current = owner.capture();
@@ -234,7 +256,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
       if (current() && !controller.signal.aborted) setBusy(false);
     }
   };
-  const disabled = busy || replicas.isPlaceholderData || replicas.isFetching;
+  const disabled = busy || replicas.isFetching;
   const priority = newPriority.trim() === "" ? NaN : Number(newPriority);
   const validPriority = Number.isInteger(priority) && priority >= 0 && priority <= 1000;
   return (
@@ -244,7 +266,7 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer text-sm font-semibold">
-        备用来源{replicas.data ? `（${replicas.data.total}）` : ""}
+        备用来源{replicaTotal != null ? `（${replicaTotal}）` : ""}
       </summary>
       <div className="mt-3 space-y-3">
         <p id={hint} className="text-xs leading-relaxed text-muted-foreground">
@@ -283,52 +305,53 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
             </Button>
           </div>
         )}
-        {replicas.data && (
-          <>
-            {replicas.data.items.length ? (
-              <ul
-                aria-label="已关联备用来源"
-                aria-busy={replicas.isFetching || busy}
-                className="divide-y divide-border"
-              >
-                {replicas.data.items.map((replica) => (
-                  <ReplicaRow
-                    key={`${replica.id}/${replica.priority}`}
-                    replica={replica}
-                    archived={readOnly}
-                    busy={disabled}
-                    onUpdate={(value) =>
-                      void act(
-                        (signal) => api.update(itemId, replica.id, value, signal),
-                        "备用来源优先级已更新。",
-                      )
-                    }
-                    onRemove={() =>
-                      void act(
-                        (signal) => api.remove(itemId, replica.id, signal),
-                        "已解除备用来源关联。",
-                      )
-                    }
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-muted-foreground">尚未关联备用来源。</p>
-            )}
-            <ListPagination
-              label="备用来源"
-              page={page}
-              pageSize={pageSize}
-              total={replicas.data.total}
-              loading={busy || replicas.isFetching}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
-          </>
-        )}
+        {replicas.data &&
+          (replicaItems.length ? (
+            <VirtualListViewport
+              items={replicaItems}
+              getItemKey={(replica) => `${replica.id}/${replica.priority}`}
+              estimateSize={96}
+              ariaLabel="已关联备用来源"
+              className="max-h-72"
+              scrollElementRef={replicasScrollRef}
+              sentinelRef={replicasSentinelRef}
+              onVisibleRangeChange={handleReplicasVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={replicaItems.length}
+                  total={replicaTotal}
+                  hasNextPage={Boolean(replicas.hasNextPage)}
+                  isFetchingNextPage={replicas.isFetchingNextPage}
+                  isFetchNextPageError={replicas.isFetchNextPageError}
+                  onRetryNextPage={() => void replicas.fetchNextPage()}
+                  onLoadMore={triggerReplicasNextPage}
+                  loadMoreLabel="加载更多备用来源"
+                />
+              }
+            >
+              {(replica) => (
+                <ReplicaRow
+                  replica={replica}
+                  archived={readOnly}
+                  busy={disabled}
+                  onUpdate={(value) =>
+                    void act(
+                      (signal) => api.update(itemId, replica.id, value, signal),
+                      "备用来源优先级已更新。",
+                    )
+                  }
+                  onRemove={() =>
+                    void act(
+                      (signal) => api.remove(itemId, replica.id, signal),
+                      "已解除备用来源关联。",
+                    )
+                  }
+                />
+              )}
+            </VirtualListViewport>
+          ) : (
+            <p className="text-xs text-muted-foreground">尚未关联备用来源。</p>
+          ))}
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -393,58 +416,52 @@ function ReferenceReplicasOwner({ itemId, archived, onChanged }: Props) {
                 </Button>
               </div>
             )}
-            {candidates.data && (
-              <>
-                {candidates.data.items.length ? (
-                  <ul
-                    aria-label="可关联来源"
-                    aria-busy={candidates.isFetching || busy}
-                    className="divide-y divide-border"
-                  >
-                    {candidates.data.items.map((candidate) => (
-                      <li
-                        key={candidate.item_id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3"
+            {candidates.data &&
+              (candidateItems.length ? (
+                <VirtualListViewport
+                  items={candidateItems}
+                  getItemKey={(candidate) => candidate.item_id}
+                  estimateSize={72}
+                  ariaLabel="可关联来源"
+                  className="max-h-72"
+                  scrollElementRef={candidatesScrollRef}
+                  sentinelRef={candidatesSentinelRef}
+                  onVisibleRangeChange={handleCandidatesVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={candidateItems.length}
+                      total={candidateTotal}
+                      hasNextPage={Boolean(candidates.hasNextPage)}
+                      isFetchingNextPage={candidates.isFetchingNextPage}
+                      isFetchNextPageError={candidates.isFetchNextPageError}
+                      onRetryNextPage={() => void candidates.fetchNextPage()}
+                      onLoadMore={triggerCandidatesNextPage}
+                      loadMoreLabel="加载更多候选来源"
+                    />
+                  }
+                >
+                  {(candidate) => (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 last:border-b-0">
+                      <SourceInfo source={candidate} />
+                      <Button
+                        size="sm"
+                        disabled={busy || !validPriority || candidates.isFetching}
+                        aria-label={`关联${candidate.source_name}`}
+                        onClick={() =>
+                          void act(
+                            (signal) => api.add(itemId, candidate.item_id, priority, signal),
+                            "备用来源已关联，样本保持独立。",
+                          )
+                        }
                       >
-                        <SourceInfo source={candidate} />
-                        <Button
-                          size="sm"
-                          disabled={
-                            busy ||
-                            !validPriority ||
-                            candidates.isPlaceholderData ||
-                            candidates.isFetching
-                          }
-                          aria-label={`关联${candidate.source_name}`}
-                          onClick={() =>
-                            void act(
-                              (signal) => api.add(itemId, candidate.item_id, priority, signal),
-                              "备用来源已关联，样本保持独立。",
-                            )
-                          }
-                        >
-                          关联
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">暂无可关联的其他来源。</p>
-                )}
-                <ListPagination
-                  label="候选来源"
-                  page={candidatePage}
-                  pageSize={candidateSize}
-                  total={candidates.data.total}
-                  loading={busy || candidates.isFetching}
-                  onPageChange={setCandidatePage}
-                  onPageSizeChange={(size) => {
-                    setCandidateSize(size);
-                    setCandidatePage(0);
-                  }}
-                />
-              </>
-            )}
+                        关联
+                      </Button>
+                    </div>
+                  )}
+                </VirtualListViewport>
+              ) : (
+                <p className="text-xs text-muted-foreground">暂无可关联的其他来源。</p>
+              ))}
           </section>
         )}
       </div>

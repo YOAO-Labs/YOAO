@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useId, useMemo, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { datasetsApi } from "@/api/datasets";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { Button } from "@/components/ui/Button";
@@ -29,54 +29,63 @@ function SceneFilterOwner({
   const hint = useId();
   const actor = useAuthStore((state) => state.user?.id);
   const session = useAuthStore((state) => state.sessionId);
-  const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
 
-  const optionsQuery = useQuery({
+  const optionsQuery = useInfiniteQuery({
     queryKey: [
       "dataset-scene-options",
       actor,
       session,
       revision,
       datasetId,
-      offset,
       search.trim(),
       sceneId,
     ],
-    queryFn: ({ signal }) =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       datasetsApi.sceneOptions(
         datasetId,
-        { limit: PAGE_SIZE, offset, search: search.trim() || undefined, selected_id: sceneId },
+        {
+          limit: PAGE_SIZE,
+          cursor: pageParam,
+          search: search.trim() || undefined,
+          selected_id: sceneId,
+        },
         { signal },
       ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: !!datasetId,
   });
 
   const denied =
     optionsQuery.error instanceof ApiError && [401, 403, 404].includes(optionsQuery.error.status);
-  const data = denied ? undefined : optionsQuery.data;
-
-  useEffect(() => {
-    if (!data || optionsQuery.isFetching) return;
-    const last = Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE;
-    if (offset > last) setOffset(last);
-  }, [data, offset, optionsQuery.isFetching]);
+  const pages = denied ? undefined : optionsQuery.data?.pages;
+  const firstPage = pages?.[0];
 
   const choices = useMemo(() => {
-    const list = [...(data?.items ?? [])];
-    if (data?.selected && !list.some((row) => row.id === data.selected!.id)) {
-      list.unshift(data.selected);
+    const seen = new Set<string>();
+    const list: { id: string; display_id: string; name: string }[] = [];
+    if (firstPage?.selected) {
+      seen.add(firstPage.selected.id);
+      list.push(firstPage.selected);
+    }
+    for (const page of pages ?? []) {
+      for (const scene of page.items) {
+        if (!seen.has(scene.id)) {
+          seen.add(scene.id);
+          list.push(scene);
+        }
+      }
     }
     return list.map((scene) => ({
       value: scene.id,
       label: scene.name,
       keywords: [scene.display_id, scene.id],
     }));
-  }, [data]);
+  }, [firstPage?.selected, pages]);
 
-  const total = data?.total ?? 0;
-  const page = Math.floor(offset / PAGE_SIZE);
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const total = firstPage?.total ?? null;
 
   return (
     <div className="space-y-1.5">
@@ -95,21 +104,20 @@ function SceneFilterOwner({
         clearable={Boolean(sceneId)}
         clearLabel="清除 Scene 筛选"
         search={search}
-        onSearchChange={(next) => {
-          setSearch(next);
-          setOffset(0);
-        }}
-        loading={optionsQuery.isPending || optionsQuery.isFetching}
-        page={page}
-        pageCount={pageCount}
-        total={total}
-        onPageChange={(nextPage) => setOffset(nextPage * PAGE_SIZE)}
-        previousPageLabel="上一页 Scene"
-        nextPageLabel="下一页 Scene"
+        onSearchChange={(next) => setSearch(next)}
+        loading={
+          optionsQuery.isPending || (optionsQuery.isFetching && !optionsQuery.isFetchingNextPage)
+        }
+        loadingMore={optionsQuery.isFetchingNextPage}
+        hasMore={Boolean(optionsQuery.hasNextPage)}
+        onLoadMore={() => void optionsQuery.fetchNextPage()}
+        loadMoreLabel="加载更多 Scene"
+        total={total ?? undefined}
         className="w-full"
       />
       <p id={hint} className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        Scene 条件按场景 ID 筛选，包含同场景的多模态与校准成员。查找或翻页只改变选项，保留当前筛选。
+        Scene 条件按场景 ID
+        筛选，包含同场景的多模态与校准成员。查找或加载更多只改变选项，保留当前筛选。
       </p>
       {optionsQuery.isPending && (
         <p role="status" className="mt-2 text-xs text-muted-foreground">
@@ -129,7 +137,7 @@ function SceneFilterOwner({
           </Button>
         </p>
       )}
-      {data && !data.total && (
+      {firstPage && total === 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           {search.trim() ? "没有匹配的 Scene 选项。" : "暂无 Scene 选项。"}
         </p>

@@ -26,11 +26,19 @@ router = APIRouter(
 async def list_runs(
     dataset_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     db=Depends(get_db),
     actor=Depends(get_current_user),
 ):
-    return await svc.list_runs(db, dataset_id, actor, limit=limit, offset=offset)
+    return await svc.list_runs(
+        db,
+        dataset_id,
+        actor,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+    )
 
 
 @router.post(
@@ -91,7 +99,8 @@ async def results(
     dataset_id: uuid.UUID,
     run_id: uuid.UUID,
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    include_total: bool | None = None,
     finding: Literal[
         "decode_failed", "dimensions_out_of_range", "exact_duplicate", "skipped"
     ]
@@ -107,7 +116,8 @@ async def results(
         run,
         actor,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
         finding=finding,
         review=review,
         sha256=sha256,

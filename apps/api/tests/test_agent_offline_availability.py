@@ -138,8 +138,7 @@ async def test_offline_sources_keep_search_pagination_and_independent_preview(
     assert not availability["original_cache_recorded"]
     counts = (await httpx_client.get(url + "/workbench", headers=auth)).json()
     assert counts["availability_counts"][state] == 1
-    next_page = await httpx_client.get(url + "/items?limit=1&offset=1", headers=auth)
-    assert next_page.json()["total"] == 1 and next_page.json()["items"] == []
+    assert page.json()["has_more"] is False and page.json()["next_cursor"] is None
     assert str(world[0]) not in str(item)
 
 

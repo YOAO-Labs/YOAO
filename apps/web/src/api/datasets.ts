@@ -72,9 +72,9 @@ export interface DatasetTrainingVersions {
     status: string;
     created_at: string;
   }[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total?: number | null;
 }
 export type DatasetSavedView = DatasetSavedViewOut;
 export type DatasetSavedViewPayload = DatasetSavedViewWrite;
@@ -93,7 +93,8 @@ export interface DatasetItemFilters {
 }
 export interface DatasetItemListParams extends DatasetItemFilters {
   limit?: number;
-  offset?: number;
+  cursor?: string;
+  include_total?: boolean;
 }
 export interface DatasetItemResponse {
   id: string;
@@ -116,16 +117,16 @@ export interface DatasetItemResponse {
 
 export interface DatasetListResponse {
   items: DatasetResponse[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total?: number | null;
 }
 
 export interface DatasetItemListResponse {
   items: DatasetItemResponse[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total?: number | null;
 }
 
 export interface DatasetCreatePayload {
@@ -173,7 +174,8 @@ export const datasetsApi = {
       has_scenes?: boolean;
       location_id?: string;
       limit?: number;
-      offset?: number;
+      cursor?: string;
+      include_total?: boolean;
     },
     init?: RequestInit,
   ) => {
@@ -186,7 +188,10 @@ export const datasetsApi = {
       q.set("has_scenes", String(params.has_scenes));
     }
     if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.offset) q.set("offset", String(params.offset));
+    if (params?.cursor) q.set("cursor", params.cursor);
+    if (params?.include_total !== undefined) {
+      q.set("include_total", String(params.include_total));
+    }
     const qs = q.toString();
     const path = `/datasets${qs ? `?${qs}` : ""}`;
     return datasetGet<DatasetListResponse>(path, init);
@@ -197,24 +202,40 @@ export const datasetsApi = {
     datasetGet<DatasetWorkbench>(`/datasets/${id}/workbench`, init),
   sceneOptions: (
     id: string,
-    params: { limit: number; offset: number; search?: string; selected_id?: string },
+    params: {
+      limit: number;
+      cursor?: string;
+      include_total?: boolean;
+      search?: string;
+      selected_id?: string;
+    },
     init?: RequestInit,
   ) => {
     const query = new URLSearchParams({
       limit: String(params.limit),
-      offset: String(params.offset),
     });
+    if (params.cursor) query.set("cursor", params.cursor);
+    if (params.include_total !== undefined) {
+      query.set("include_total", String(params.include_total));
+    }
     if (params.search) query.set("search", params.search);
     if (params.selected_id) query.set("selected_id", params.selected_id);
     return datasetGet<DatasetSceneOptions>(`/datasets/${id}/scene-options?${query}`, init);
   },
   item: (id: string, itemId: string, init?: RequestInit) =>
     datasetGet<DatasetItemResponse>(`/datasets/${id}/items/${itemId}`, init),
-  trainingVersions: (id: string, params: { limit: number; offset: number }, init?: RequestInit) =>
-    datasetGet<DatasetTrainingVersions>(
-      `/datasets/${id}/training-versions?${new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) })}`,
-      init,
-    ),
+  trainingVersions: (
+    id: string,
+    params: { limit: number; cursor?: string; include_total?: boolean },
+    init?: RequestInit,
+  ) => {
+    const query = new URLSearchParams({ limit: String(params.limit) });
+    if (params.cursor) query.set("cursor", params.cursor);
+    if (params.include_total !== undefined) {
+      query.set("include_total", String(params.include_total));
+    }
+    return datasetGet<DatasetTrainingVersions>(`/datasets/${id}/training-versions?${query}`, init);
+  },
 
   previewLifecycle: (
     id: string,
@@ -255,7 +276,10 @@ export const datasetsApi = {
   listItems: (id: string, params?: DatasetItemListParams, init?: RequestInit) => {
     const q = new URLSearchParams();
     if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.offset) q.set("offset", String(params.offset));
+    if (params?.cursor) q.set("cursor", params.cursor);
+    if (params?.include_total !== undefined) {
+      q.set("include_total", String(params.include_total));
+    }
     if (params?.search) q.set("search", params.search);
     if (params?.source_id) q.set("source_id", params.source_id);
     if (params?.scene_id) q.set("scene_id", params.scene_id);

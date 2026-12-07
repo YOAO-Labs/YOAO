@@ -5,6 +5,15 @@ import uuid
 
 from fastapi import HTTPException
 
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+)
 from app.schemas.dataset_quality import DatasetQualityResultOut
 from app.services import jobs_lifecycle_data as jobs
 from app.services import storage_access
@@ -19,16 +28,52 @@ ACTIVE = {"pending", "running"}
 LEASE_SECONDS = 120
 MAX_MEMBERS = 10000
 
+_RUN_ORDER = (CursorSortField("created_at", "desc"),)
+_RESULT_ORDER = (CursorSortField("file_name", "asc"),)
+
 
 def now():
     return datetime.now(timezone.utc)
 
 
-async def list_runs(db, dataset_id, actor, *, limit, offset):
+async def list_runs(db, dataset_id, actor, *, limit, cursor=None, include_total=None):
     actor = await access.assert_dataset_manage(db, dataset_id, actor)
-    return await QualityData(db).run_page(
-        dataset_id, actor.id, limit=limit, offset=offset
+    after_created_at = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_RUN_ORDER)
+            after_created_at = parse_cursor_datetime(
+                decoded.values.get("created_at"), field_name="created_at"
+            )
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
+    page = await QualityData(db).run_page(
+        dataset_id,
+        actor.id,
+        limit=limit,
+        after_created_at=after_created_at,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
     )
+    items = page["items"]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_RUN_ORDER,
+            values={"created_at": items[-1]["created_at"]},
+            tie_id=items[-1]["id"],
+        )
+        if has_more and items
+        else None
+    )
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "total": page["total"],
+    }
 
 
 async def require_run(db, dataset_id, run_id, actor, *, lock=False):
@@ -235,19 +280,55 @@ async def cancel_job(db, job, actor):
 
 
 async def result_page(
-    db, run, actor, *, limit, offset, finding=None, review=None, sha256=None
+    db,
+    run,
+    actor,
+    *,
+    limit,
+    cursor=None,
+    include_total=None,
+    finding=None,
+    review=None,
+    sha256=None,
 ):
+    after_file_name = None
+    after_id = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor(cursor, expected_order=_RESULT_ORDER)
+            raw_name = decoded.values.get("file_name")
+            if not isinstance(raw_name, str):
+                raise InvalidCursorError("cursor missing file_name")
+            after_file_name = raw_name
+            after_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(422, detail="Invalid pagination cursor") from exc
     page = await QualityData(db).result_page(
         run.id,
         actor.id,
         limit=limit,
-        offset=offset,
         finding=finding,
         review=review,
         sha=sha256,
+        after_file_name=after_file_name,
+        after_id=after_id,
+        include_total=should_include_total(cursor, include_total),
+    )
+    items = [DatasetQualityResultOut.model_validate(row) for row in page["items"]]
+    has_more = bool(page["has_more"])
+    next_cursor = (
+        encode_cursor(
+            order=_RESULT_ORDER,
+            values={"file_name": items[-1].file_name},
+            tie_id=items[-1].id,
+        )
+        if has_more and items
+        else None
     )
     return {
-        "items": [DatasetQualityResultOut.model_validate(row) for row in page["items"]],
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
         "total": page["total"],
     }
 

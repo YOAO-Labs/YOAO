@@ -107,6 +107,10 @@ class Dataset(_SDKModel):
     lifecycle_revision: int = 1
 
 
+class DatasetPage(CursorPage[Dataset]):
+    """datasets.list 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
+
+
 DatasetListState = Literal["active", "archived", "all"]
 DatasetLifecycleOperation = Literal["archive", "restore"]
 DatasetLifecycleState = Literal["active", "archived"]
@@ -163,6 +167,10 @@ class DatasetItem(_SDKModel):
     thumbnail_url: str | None = None
     blurhash: str | None = None
     created_at: datetime | None = None
+
+
+class DatasetItemPage(CursorPage[DatasetItem]):
+    """datasets.list_items 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
 
 
 class DatasetUnlinkPreview(_SDKModel):

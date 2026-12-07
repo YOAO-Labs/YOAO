@@ -1,16 +1,14 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { DirectoryMoveConfirmation } from "./DirectoryMoveConfirmation";
 import { DirectoryRevisionConfirmation } from "./DirectoryRevisionConfirmation";
-import type {
-  DatasetSourceChangeOut,
-  DatasetSourceChangeList,
-  SourceMoveCandidate,
-} from "@/api/generated/types.gen";
+import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@/api/generated/types.gen";
 import { listStyles } from "@/components/ui/listStyles";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 
 const labels: Record<string, string> = {
@@ -41,13 +39,17 @@ const reasons: Record<string, string> = {
 
 export function DirectorySourceChanges({
   complete,
-  data,
+  items,
+  counts,
+  total,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onFetchNextPage,
   pending,
   error,
   kind,
-  offset,
   onKind,
-  onOffset,
   scanId,
   busy = false,
   actionError = "",
@@ -62,17 +64,33 @@ export function DirectorySourceChanges({
   actionError?: string;
   onAccept?: (entry: DatasetSourceChangeOut) => Promise<boolean>;
   complete: boolean;
-  data?: DatasetSourceChangeList;
+  items: readonly DatasetSourceChangeOut[];
+  counts?: Record<string, number>;
+  total?: number | null;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError?: boolean;
+  onFetchNextPage: () => void;
   pending: boolean;
   error: unknown;
   kind: string;
-  offset: number;
   onKind: (value: string) => void;
-  onOffset: (value: number) => void;
 }) {
   const [selected, setSelected] = useState<DatasetSourceChangeOut | null>(null);
   const [moving, setMoving] = useState<DatasetSourceChangeOut | null>(null);
   const capture = useSessionGuard();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 48,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError: Boolean(isFetchNextPageError),
+    fetchNextPage: onFetchNextPage,
+    resetKey: `${registrationId ?? ""}|${kind}`,
+    scrollElementRef: scrollRef,
+    enabled: complete && !pending,
+  });
   return (
     <section aria-label="本轮增量差异" className="mt-4 text-sm">
       <h3 className="text-sm font-semibold">本轮增量差异</h3>
@@ -89,95 +107,96 @@ export function DirectorySourceChanges({
             {Object.entries(labels).map(([key, label]) => (
               <div key={key}>
                 <dt className="text-xs leading-relaxed text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-sm font-semibold tabular-nums">
-                  {data?.counts[key] ?? "—"}
-                </dd>
+                <dd className="mt-1 text-sm font-semibold tabular-nums">{counts?.[key] ?? "—"}</dd>
               </div>
             ))}
           </dl>
-          <FilterCombobox
-            label="差异类型"
-            placeholder="全部差异"
-            options={kindOptions}
-            value={kind || null}
-            emptyValue=""
-            onValueChange={(next) => onKind(next ?? "")}
-            className="w-56"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterCombobox
+              label="差异类型"
+              placeholder="全部差异"
+              options={kindOptions}
+              value={kind || null}
+              emptyValue=""
+              onValueChange={(next) => onKind(next ?? "")}
+              className="w-56"
+            />
+            {pending && (
+              <span role="status" className="text-xs text-muted-foreground">
+                正在刷新差异…
+              </span>
+            )}
+          </div>
           {error ? (
             <p role="alert" className="mt-2 text-status-danger">
               {verifiedContentError(error)}
             </p>
           ) : null}
-          <ScrollArea className="mt-2 overflow-x-auto">
-            <table className={listStyles.table}>
-              <thead>
-                <tr className="text-muted-foreground">
-                  <th className="p-2">相对路径</th>
-                  <th>差异</th>
-                  <th>依据与处理</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data?.items.map((entry) => (
-                  <tr key={entry.path_digest} className="border-t border-border">
-                    <td className="max-w-64 break-words">{entry.relative_path}</td>
-                    <td>{labels[entry.kind]}</td>
-                    <td>
-                      {entry.relocated_to_path
-                        ? `已重定位 · 目标 ${entry.relocated_to_path} · 保留样本 ${entry.accepted_item_id}`
-                        : entry.accepted_revision_id
-                          ? entry.accepted_item_id === entry.before_item_id
-                            ? `已重新核验 · 保留样本 ${entry.accepted_item_id}，可重新读取或重开原任务`
-                            : `已接受为新修订 · 新样本 ${entry.accepted_item_id}`
-                          : entry.reason
-                            ? (reasons[entry.reason] ?? entry.reason)
-                            : entry.registration_state === "error"
-                              ? "本轮登记异常，详见下方结果"
-                              : entry.registration_state === "registered"
-                                ? "本轮已登记"
-                                : entry.registration_state === "unchanged"
-                                  ? "已有样本保留"
-                                  : entry.kind === "added"
-                                    ? "确认后登记为新增样本"
-                                    : "保留已有样本与内容绑定"}
-                      {entry.can_relocate && onRelocate && (
-                        <Button size="sm" disabled={busy} onClick={() => setMoving({ ...entry })}>
-                          选择移动目标
-                        </Button>
-                      )}
-                      {(entry.can_accept_revision || entry.can_revalidate) && onAccept && (
-                        <Button size="sm" disabled={busy} onClick={() => setSelected({ ...entry })}>
-                          {entry.can_revalidate ? "重新核验并保留样本" : "接受为新修订"}
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Button
-              size="sm"
-              disabled={pending || !offset}
-              onClick={() => onOffset(Math.max(0, offset - 20))}
-            >
-              上一页差异
-            </Button>
-            <span>
-              {Math.min(offset + 1, data?.total ?? 0)}–{Math.min(offset + 20, data?.total ?? 0)} /{" "}
-              {data?.total ?? 0}
-            </span>
-            <Button
-              size="sm"
-              disabled={pending || offset + 20 >= (data?.total ?? 0)}
-              onClick={() => onOffset(offset + 20)}
-            >
-              下一页差异
-            </Button>
-            {pending && <span role="status">正在刷新差异…</span>}
-          </div>
+          <VirtualTableViewport
+            items={items}
+            getItemKey={(entry) => entry.path_digest}
+            columnCount={3}
+            estimateSize={48}
+            className="mt-2 max-h-96 overflow-x-auto"
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={sentinelRef}
+            onVisibleRangeChange={handleVisibleRange}
+            header={
+              <tr className="text-muted-foreground">
+                <th className="p-2">相对路径</th>
+                <th>差异</th>
+                <th>依据与处理</th>
+              </tr>
+            }
+            renderRow={(entry) => (
+              <tr key={entry.path_digest} className="border-t border-border">
+                <td className="max-w-64 break-words">{entry.relative_path}</td>
+                <td>{labels[entry.kind]}</td>
+                <td>
+                  {entry.relocated_to_path
+                    ? `已重定位 · 目标 ${entry.relocated_to_path} · 保留样本 ${entry.accepted_item_id}`
+                    : entry.accepted_revision_id
+                      ? entry.accepted_item_id === entry.before_item_id
+                        ? `已重新核验 · 保留样本 ${entry.accepted_item_id}，可重新读取或重开原任务`
+                        : `已接受为新修订 · 新样本 ${entry.accepted_item_id}`
+                      : entry.reason
+                        ? (reasons[entry.reason] ?? entry.reason)
+                        : entry.registration_state === "error"
+                          ? "本轮登记异常，详见下方结果"
+                          : entry.registration_state === "registered"
+                            ? "本轮已登记"
+                            : entry.registration_state === "unchanged"
+                              ? "已有样本保留"
+                              : entry.kind === "added"
+                                ? "确认后登记为新增样本"
+                                : "保留已有样本与内容绑定"}
+                  {entry.can_relocate && onRelocate && (
+                    <Button size="sm" disabled={busy} onClick={() => setMoving({ ...entry })}>
+                      选择移动目标
+                    </Button>
+                  )}
+                  {(entry.can_accept_revision || entry.can_revalidate) && onAccept && (
+                    <Button size="sm" disabled={busy} onClick={() => setSelected({ ...entry })}>
+                      {entry.can_revalidate ? "重新核验并保留样本" : "接受为新修订"}
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total}
+                hasNextPage={hasNextPage}
+                isFetchingNextPage={isFetchingNextPage}
+                isFetchNextPageError={isFetchNextPageError}
+                onRetryNextPage={onFetchNextPage}
+                onLoadMore={triggerNextPage}
+                loadMoreLabel="加载更多差异"
+              />
+            }
+          />
         </>
       )}
       {moving && registrationId && scanId && onRelocate && (

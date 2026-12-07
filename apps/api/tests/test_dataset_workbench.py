@@ -59,10 +59,16 @@ async def test_item_pagination_single_item_parent_and_unknown_status(
     first = await httpx_client.get(url + "/items?limit=1", headers=auth)
     assert first.status_code == 200, first.text
     first = first.json()
-    assert len(first["items"]) == 1 and first["total"] == 3
+    assert (
+        len(first["items"]) == 1 and first["total"] == 3 and first["has_more"] is True
+    )
     assert first["items"][0]["availability"]["state"] == "unverified"
     second = (
-        await httpx_client.get(url + "/items?limit=1&offset=1", headers=auth)
+        await httpx_client.get(
+            url + "/items",
+            params={"limit": 1, "cursor": first["next_cursor"]},
+            headers=auth,
+        )
     ).json()
     assert first["items"][0]["id"] != second["items"][0]["id"]
     target = second["items"][0]["id"]
@@ -653,13 +659,23 @@ async def test_combined_format_dimensions_count_before_pagination(
     )
     first = await httpx_client.get(url, params=query, headers=auth)
     assert first.status_code == 200, first.text
-    assert first.json()["total"] == 2 and len(first.json()["items"]) == 1
+    first_body = first.json()
+    assert first_body["total"] == 2 and len(first_body["items"]) == 1
+    assert first_body["has_more"] is True and first_body["next_cursor"]
     second = (
-        await httpx_client.get(url, params={**query, "offset": 1}, headers=auth)
+        await httpx_client.get(
+            url,
+            params={
+                **query,
+                "cursor": first_body["next_cursor"],
+                "include_total": True,
+            },
+            headers=auth,
+        )
     ).json()
     assert (
         second["total"] == 2
-        and second["items"][0]["id"] != first.json()["items"][0]["id"]
+        and second["items"][0]["id"] != first_body["items"][0]["id"]
     )
     assert (
         await httpx_client.get(
