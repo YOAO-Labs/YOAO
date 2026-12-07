@@ -758,7 +758,8 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(phase_fresh(anchor, state))
         if arguments.fail_after == "fresh":
             raise ValidationError("injected failure after fresh")
-        asyncio.run(phase_forward(anchor, state))
+        if LEGACY_REVISION in policy.upgrade_path:
+            asyncio.run(phase_forward(anchor, state))
         if arguments.fail_after == "forward":
             raise ValidationError("injected failure after forward")
         summary.update(
