@@ -1,15 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { failedPredictionsApi } from "@/api/failed-predictions";
+import { failedPredictionsApi, type FailedPredictionListParams } from "@/api/failed-predictions";
 
-export function useFailedPredictions(
-  page = 1,
-  pageSize = 50,
-  includeDismissed = false,
-  enabled = true,
-) {
+export function useFailedPredictions(params: FailedPredictionListParams = {}, enabled = true) {
   return useQuery({
-    queryKey: ["admin", "failed-predictions", page, pageSize, includeDismissed],
-    queryFn: () => failedPredictionsApi.list(page, pageSize, includeDismissed),
+    queryKey: ["admin", "failed-predictions", params],
+    queryFn: ({ signal }) => failedPredictionsApi.list(params, signal),
     enabled,
   });
 }

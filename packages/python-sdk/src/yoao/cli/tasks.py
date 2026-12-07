@@ -49,8 +49,10 @@ def list_(
     ),
     class_name: str | None = typer.Option(None, "--class-name", help="类别名称"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="返回条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="起始偏移"),
     cursor: str | None = typer.Option(None, "--cursor", help="游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """按项目与可选条件列出任务。"""
@@ -60,8 +62,8 @@ def list_(
                 project_id,
                 status=status,
                 limit=limit,
-                offset=offset,
                 cursor=cursor,
+                include_total=include_total,
                 assignee_id=assignee_id,
                 batch_id=batch_id,
                 unbatched=unbatched,

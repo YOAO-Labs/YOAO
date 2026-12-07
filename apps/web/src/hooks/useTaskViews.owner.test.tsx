@@ -50,8 +50,7 @@ function payload(marker: string) {
     filter_json: { marker },
     sort_json: [],
     columns_json: [],
-    limit: 20,
-    offset: 0,
+    limit: 50,
   };
 }
 
@@ -66,7 +65,7 @@ describe("Data Manager auth-owned query state", () => {
     act(() => useAuthStore.getState().logout());
   });
 
-  it("keeps same-owner filter placeholders but drops previous project and token data", async () => {
+  it("drops previous project and token data while scoping infinite query keys to auth owner", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
@@ -77,9 +76,11 @@ describe("Data Manager auth-owned query state", () => {
         sort_json: never[];
         columns_json: never[];
         limit: number;
-        offset: number;
+        cursor?: string | null;
       };
-      pending: ReturnType<typeof deferred<{ marker: string }>>;
+      pending: ReturnType<
+        typeof deferred<{ marker: string; next_cursor: string | null; has_more: boolean }>
+      >;
     }> = [];
     queryTask.mockImplementation(
       (
@@ -89,10 +90,14 @@ describe("Data Manager auth-owned query state", () => {
           sort_json: never[];
           columns_json: never[];
           limit: number;
-          offset: number;
+          cursor?: string | null;
         },
       ) => {
-        const pending = deferred<{ marker: string }>();
+        const pending = deferred<{
+          marker: string;
+          next_cursor: string | null;
+          has_more: boolean;
+        }>();
         requests.push({ projectId, payload: requestPayload, pending });
         return pending.promise;
       },
@@ -112,27 +117,22 @@ describe("Data Manager auth-owned query state", () => {
       },
     );
     await waitFor(() => expect(requests).toHaveLength(1));
-    requests[0].pending.resolve({ marker: "first" });
-    await waitFor(() => expect(hook.result.current.data).toEqual({ marker: "first" }));
-
-    hook.rerender({ projectId: "project-a", requestPayload: payload("second") });
-    await waitFor(() => expect(requests).toHaveLength(2));
-    expect(hook.result.current.data).toEqual({ marker: "first" });
-    expect(hook.result.current.isPlaceholderData).toBe(true);
-    requests[1].pending.resolve({ marker: "second" });
-    await waitFor(() => expect(hook.result.current.data).toEqual({ marker: "second" }));
+    requests[0].pending.resolve({ marker: "first", next_cursor: null, has_more: false });
+    await waitFor(() =>
+      expect(hook.result.current.data?.pages[0]).toMatchObject({ marker: "first" }),
+    );
 
     hook.rerender({ projectId: "project-b", requestPayload: payload("other-project") });
-    await waitFor(() => expect(requests).toHaveLength(3));
+    await waitFor(() => expect(requests).toHaveLength(2));
     expect(hook.result.current.data).toBeUndefined();
-    expect(hook.result.current.isPlaceholderData).toBe(false);
-    requests[2].pending.resolve({ marker: "other-project" });
-    await waitFor(() => expect(hook.result.current.data).toEqual({ marker: "other-project" }));
+    requests[1].pending.resolve({ marker: "other-project", next_cursor: null, has_more: false });
+    await waitFor(() =>
+      expect(hook.result.current.data?.pages[0]).toMatchObject({ marker: "other-project" }),
+    );
 
     act(() => useAuthStore.getState().setToken("owner-token-b"));
-    await waitFor(() => expect(requests).toHaveLength(4));
+    await waitFor(() => expect(requests).toHaveLength(3));
     expect(hook.result.current.data).toBeUndefined();
-    expect(hook.result.current.isPlaceholderData).toBe(false);
     expect(
       client.getQueryCache().findAll({ queryKey: ["project-task-query"] })[0]?.queryKey,
     ).toEqual([
@@ -142,36 +142,46 @@ describe("Data Manager auth-owned query state", () => {
         filter_json: { marker: "other-project" },
         sort_json: [],
         columns_json: [],
-        limit: 20,
-        offset: 0,
+        limit: 50,
       },
       "owner-a",
       "owner-token-b",
     ]);
-    requests[3].pending.resolve({ marker: "rotated-token" });
-    await waitFor(() => expect(hook.result.current.data).toEqual({ marker: "rotated-token" }));
+    requests[2].pending.resolve({ marker: "rotated-token", next_cursor: null, has_more: false });
+    await waitFor(() =>
+      expect(hook.result.current.data?.pages[0]).toMatchObject({ marker: "rotated-token" }),
+    );
   });
 
-  it("does not present previous rows as a different page or row count", async () => {
+  it("advances pages via opaque cursor without offset", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    queryTask.mockImplementation((_project, request) =>
-      request.offset === 0 && request.limit === 20
-        ? Promise.resolve({ items: [{ id: "first-page" }], total: 40, limit: 20, offset: 0 })
-        : new Promise(() => undefined),
+    queryTask
+      .mockResolvedValueOnce({
+        items: [{ id: "first-page" }],
+        total: 2,
+        next_cursor: "cursor-2",
+        has_more: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: "second-page" }],
+        total: null,
+        next_cursor: null,
+        has_more: false,
+      });
+    const hook = renderHook(() => useProjectTaskQuery("p1", payload("first")), {
+      wrapper: wrapper(client),
+    });
+    await waitFor(() => expect(hook.result.current.hasNextPage).toBe(true));
+    await act(async () => {
+      await hook.result.current.fetchNextPage();
+    });
+    expect(queryTask).toHaveBeenNthCalledWith(
+      2,
+      "p1",
+      { ...payload("first"), cursor: "cursor-2" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    const hook = renderHook(
-      ({ limit, offset }) => useProjectTaskQuery("p1", { ...payload("first"), limit, offset }),
-      {
-        initialProps: { limit: 20, offset: 0 },
-        wrapper: wrapper(client),
-      },
-    );
-    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
-    hook.rerender({ limit: 20, offset: 20 });
-    expect(hook.result.current.data).toBeUndefined();
-    expect(hook.result.current.isPlaceholderData).toBe(false);
-    hook.rerender({ limit: 10, offset: 0 });
-    expect(hook.result.current.data).toBeUndefined();
+    await waitFor(() => expect(hook.result.current.data?.pages).toHaveLength(2));
   });
 
   it("scopes summary cache keys to the same auth owner", async () => {

@@ -814,33 +814,55 @@ async def test_members_http_volume_uses_bounded_grouped_queries(
     first_body = first_page.json()
     assert len(first_body["items"]) == 5
     assert first_body["next_cursor"]
-    assert any(
-        "limit" in statement.lower() and "offset" in statement.lower()
-        for statement in evidence_statements
-    )
+    assert first_body["has_more"] is True
+    assert any("limit" in statement.lower() for statement in evidence_statements)
+    assert not any("offset" in statement.lower() for statement in evidence_statements)
     _assert_public_audit_reads(evidence_statements)
     print(
         f"project performance evidence page: {len(evidence_statements)} SQL statements, "
         "5 rows returned from 20,000 intervals"
     )
 
-    second_page = await httpx_client.get(
-        f"/api/v1/projects/{project.id}/performance/members/{worker.id}/events",
-        params={
-            "from": "2026-09-10T00:00:00Z",
-            "to": "2026-09-11T00:00:00Z",
-            "timezone": "UTC",
-            "work_type": "annotation",
-            "account_status": "all",
-            "include_historical": "false",
-            "limit": "5",
-            "cursor": first_body["next_cursor"],
-        },
-        headers={"Authorization": f"Bearer {token}"},
+    second_statements: list[str] = []
+
+    def before_second_cursor_execute(
+        conn, cursor, statement, parameters, context, executemany
+    ):
+        second_statements.append(statement)
+
+    event.listen(
+        test_engine.sync_engine,
+        "before_cursor_execute",
+        before_second_cursor_execute,
     )
+    try:
+        second_page = await httpx_client.get(
+            f"/api/v1/projects/{project.id}/performance/members/{worker.id}/events",
+            params={
+                "from": "2026-09-10T00:00:00Z",
+                "to": "2026-09-11T00:00:00Z",
+                "timezone": "UTC",
+                "work_type": "annotation",
+                "account_status": "all",
+                "include_historical": "false",
+                "limit": "5",
+                "cursor": first_body["next_cursor"],
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        event.remove(
+            test_engine.sync_engine,
+            "before_cursor_execute",
+            before_second_cursor_execute,
+        )
     assert second_page.status_code == 200, second_page.text
+    second_body = second_page.json()
+    assert second_body["total"] is None
+    assert any("limit" in statement.lower() for statement in second_statements)
+    assert not any("offset" in statement.lower() for statement in second_statements)
     assert {item["id"] for item in first_body["items"]}.isdisjoint(
-        {item["id"] for item in second_page.json()["items"]}
+        {item["id"] for item in second_body["items"]}
     )
 
 

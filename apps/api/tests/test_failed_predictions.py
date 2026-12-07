@@ -127,11 +127,13 @@ async def test_list_failed_predictions_basic_fields(
 
     headers = {"Authorization": f"Bearer {token}"}
     resp = await httpx_client.get(
-        "/api/v1/admin/failed-predictions?page=1&page_size=10", headers=headers
+        "/api/v1/admin/failed-predictions?limit=10", headers=headers
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["total"] == 2
+    assert data["has_more"] is False
+    assert data["next_cursor"] is None
     assert len(data["items"]) == 2
 
     by_id = {item["id"]: item for item in data["items"]}
@@ -142,6 +144,33 @@ async def test_list_failed_predictions_basic_fields(
         assert item["backend_name"] == "bk"
         assert item["project_name"] == proj.name
         assert item["task_display_id"] == task.display_id
+
+    page1 = await httpx_client.get(
+        "/api/v1/admin/failed-predictions?limit=1", headers=headers
+    )
+    assert page1.status_code == 200, page1.text
+    p1 = page1.json()
+    assert p1["total"] == 2
+    assert p1["has_more"] is True
+    assert p1["next_cursor"] is not None
+    page2 = await httpx_client.get(
+        "/api/v1/admin/failed-predictions",
+        params={"limit": 1, "cursor": p1["next_cursor"]},
+        headers=headers,
+    )
+    assert page2.status_code == 200, page2.text
+    p2 = page2.json()
+    assert p2["total"] is None
+    assert p2["has_more"] is False
+    assert p2["next_cursor"] is None
+    assert {p1["items"][0]["id"], p2["items"][0]["id"]} == {str(fp1.id), str(fp2.id)}
+
+    bad = await httpx_client.get(
+        "/api/v1/admin/failed-predictions",
+        params={"cursor": "invalid-cursor"},
+        headers=headers,
+    )
+    assert bad.status_code == 422
 
 
 async def test_list_failed_predictions_requires_manager(httpx_client, annotator):

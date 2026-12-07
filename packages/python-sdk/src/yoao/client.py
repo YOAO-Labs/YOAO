@@ -100,7 +100,7 @@ from yoao.failed_predictions import FailedPredictions
 from yoao.management_operation_models import (
     AnnotationImportResult,
     AdminPersonDetail,
-    MyBatchItem,
+    MyBatchPage,
     OnboardingProjectSummary,
     PredictionCostStats,
     PredictionPurgeRequest,
@@ -761,9 +761,9 @@ class Tasks:
         project_id: IdLike,
         status: str | None = None,
         limit: int = 50,
-        offset: int = 0,
         cursor: str | None = None,
         *,
+        include_total: bool | None = None,
         assignee_id: IdLike | None = None,
         batch_id: IdLike | None = None,
         unbatched: bool | None = None,
@@ -778,8 +778,8 @@ class Tasks:
                     "project_id": str(project_id),
                     "status": status,
                     "limit": limit,
-                    "offset": offset,
                     "cursor": cursor,
+                    "include_total": include_total,
                     "assignee_id": str(assignee_id)
                     if assignee_id is not None
                     else None,
@@ -1957,10 +1957,28 @@ class Dashboard:
         )
         return OnboardingProjectSummary.model_validate(resp.json())
 
-    def annotator_batches(self) -> list[MyBatchItem]:
+    def annotator_batches(
+        self,
+        *,
+        limit: int = 100,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+    ) -> MyBatchPage:
         """List assigned active annotation batches visible to the current account."""
-        resp = self._http.request("GET", "/dashboard/annotator/batches")
-        return [MyBatchItem.model_validate(item) for item in resp.json()]
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be an integer between 1 and 200")
+        resp = self._http.request(
+            "GET",
+            "/dashboard/annotator/batches",
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                }
+            ),
+        )
+        return MyBatchPage.model_validate(resp.json())
 
     def reviewer_today_mini(self) -> ReviewerMiniStats:
         """Return the current reviewer's approved/rejected counts and time today."""

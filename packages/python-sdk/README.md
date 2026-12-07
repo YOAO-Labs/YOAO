@@ -295,7 +295,7 @@ yoao data-manager assignment-apply --project "$PROJECT_ID" --body apply.json --y
 yoao data-manager export-tasks --project "$PROJECT_ID" --body export.json --idempotency-key "$IDEMPOTENCY_KEY" --yes --json
 ```
 
-任务查询用 offset，实体查询用不透明 cursor；内置视图的 id 为空，不能传给保存视图 UUID 路由。分配提交保留 preview_version，选中任务导出保留精确任务集合与幂等键，不隐式等待或扩大范围。详见 `docs-site/dev/sdk/data-explorer.md`。
+任务查询、匹配查询与实体查询均使用不透明 cursor 游标分页；内置视图的 id 为空，不能传给保存视图 UUID 路由。分配提交保留 preview_version，选中任务导出保留精确任务集合与幂等键，不隐式等待或扩大范围。详见 `docs-site/dev/sdk/data-explorer.md`。
 
 ## 视频、项目模板与存储
 

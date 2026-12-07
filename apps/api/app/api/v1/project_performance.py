@@ -33,6 +33,7 @@ def _common_query(
     sort: str | None = Query("+name"),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=100),
+    include_total: bool | None = Query(None),
 ) -> dict:
     return {
         "from_": from_,
@@ -45,6 +46,7 @@ def _common_query(
         "sort": sort,
         "cursor": cursor,
         "limit": limit,
+        "include_total": include_total,
     }
 
 
@@ -99,7 +101,9 @@ async def get_member_performance_detail(
         current_user,
         evidence_cursor=params["cursor"],
         **{
-            key: value for key, value in params.items() if key not in {"cursor", "sort"}
+            key: value
+            for key, value in params.items()
+            if key not in {"cursor", "sort", "include_total"}
         },
     )
 

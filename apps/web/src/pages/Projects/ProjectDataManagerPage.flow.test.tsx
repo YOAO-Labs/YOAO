@@ -98,9 +98,9 @@ describe("ProjectDataManagerPage task data", () => {
       filter_json: {},
       sort_json: [{ field: "task.created_at", direction: "asc" }],
       columns_json: ["display_id"],
-      limit: 20,
-      offset: 0,
+      limit: 50,
     });
+    expect(captured.taskQueries[0]).not.toHaveProperty("offset");
   });
 
   it("never queries a newly selected project with the previous project's filter", async () => {
@@ -134,6 +134,8 @@ describe("ProjectDataManagerPage task data", () => {
         return HttpResponse.json({
           items: [createDataManagerTask({ id: "task-2", project_id: "p2", display_id: "T-2" })],
           total: 1,
+          next_cursor: null,
+          has_more: false,
         });
       }),
     );
@@ -206,15 +208,41 @@ describe("ProjectDataManagerPage task data", () => {
     expect(summaryRequests[0]).toEqual({ filter_json: expectedFilter });
   });
 
-  it("uses the selected row count at the API boundary and returns to the first page", async () => {
+  it("loads the next cursor page on demand and preserves previously loaded tasks", async () => {
     const captured = installDataManagerApi();
+    server.use(
+      http.post("*/api/v1/projects/p1/tasks/query", async ({ request }) => {
+        const payload = (await request.json()) as ProjectTaskQueryPayload;
+        captured.taskQueries.push(payload);
+        if (payload.cursor === "cursor-page-2") {
+          return HttpResponse.json({
+            items: [
+              createDataManagerTask({ id: "task-2", display_id: "T-2", file_name: "two.png" }),
+            ],
+            total: 2,
+            next_cursor: null,
+            has_more: false,
+          });
+        }
+        return HttpResponse.json({
+          items: [createDataManagerTask({ id: "task-1", display_id: "T-1", file_name: "one.png" })],
+          total: 2,
+          next_cursor: "cursor-page-2",
+          has_more: true,
+        });
+      }),
+    );
+
     renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
     expect(await screen.findByText("T-1")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("每页任务数"), { target: { value: "50" } });
-    await waitFor(() =>
-      expect(lastTaskQuery(captured.taskQueries)).toMatchObject({ limit: 50, offset: 0 }),
-    );
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+
+    expect(await screen.findByText("T-2")).toBeInTheDocument();
+    expect(screen.getByText("T-1")).toBeInTheDocument();
+    expect(lastTaskQuery(captured.taskQueries)).toMatchObject({
+      limit: 50,
+      cursor: "cursor-page-2",
+    });
   });
 
   it("restores the URL filter for a saved view without issuing a premature query", async () => {

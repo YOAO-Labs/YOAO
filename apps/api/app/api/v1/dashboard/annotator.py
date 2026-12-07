@@ -1,9 +1,20 @@
 import uuid
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, cast, Date, or_, and_, true
 from sqlalchemy.orm import aliased
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.deps import (
     get_current_user,
     get_db,
@@ -17,6 +28,7 @@ from app.db.enums import UserRole, TaskStatus, ProjectRole
 from app.schemas.dashboard import (
     AnnotatorDashboardStats,
     MyBatchItem,
+    MyBatchListResponse,
     MyPerformance,
     OnboardingProjectSummary,
 )
@@ -428,10 +440,18 @@ async def annotator_dashboard(
     )
 
 
-@router.get("/annotator/batches", response_model=list[MyBatchItem])
+_MY_BATCHES_ORDER = (
+    CursorSortField("project_name", "asc"),
+    CursorSortField("created_at", "desc"),
+    CursorSortField("id", "desc"),
+)
+
+
+@router.get("/annotator/batches", response_model=MyBatchListResponse)
 async def my_batches(
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(
         require_roles(*DASHBOARD_PLATFORM_ROLES)
@@ -442,10 +462,30 @@ async def my_batches(
     一眼看到自己手里的批次进度，并直接「提交质检」/ 查看 reviewer 留言。
 
     super_admin 看到所有同状态批次（便于演示 / 调试）；其他角色按 annotator_id 过滤。"""
+    cursor_pname: str | None = None
+    cursor_created_at: datetime | None = None
+    cursor_id: uuid.UUID | None = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_MY_BATCHES_ORDER)
+            raw_pname = decoded.values.get("project_name")
+            if not isinstance(raw_pname, str):
+                raise InvalidCursorError("cursor missing project_name")
+            cursor_pname = raw_pname
+            ts = parse_cursor_datetime(decoded.values.get("created_at"))
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            cursor_created_at = ts.astimezone(timezone.utc)
+            cursor_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+
     visible_statuses = ["active", "annotating", "rejected", "reviewing"]
 
     visible_projects = project_search_scope(current_user)
-    q = (
+    base_q = (
         select(
             batch_row,
             visible_projects.c.project_name,
@@ -458,19 +498,49 @@ async def my_batches(
         .where(batch_row.status.in_(visible_statuses))
     )
     if current_user.role != UserRole.SUPER_ADMIN:
-        q = q.where(batch_row.annotator_id == current_user.id)
+        base_q = base_q.where(batch_row.annotator_id == current_user.id)
         batch_scope = project_scope_clause(
             current_user, batch_row.project_id, project_roles=(ANNOTATOR_ROLE,)
         )
         if batch_scope is not None:
-            q = q.where(batch_scope)
-    q = (
-        q.order_by(visible_projects.c.project_name, batch_row.created_at.desc())
-        .offset(offset)
-        .limit(limit)
-    )
+            base_q = base_q.where(batch_scope)
 
-    rows = (await db.execute(q)).all()
+    total: int | None = None
+    if should_include_total(cursor, include_total):
+        total = int(
+            await db.scalar(select(func.count()).select_from(base_q.subquery())) or 0
+        )
+
+    q = base_q
+    if cursor_id is not None:
+        q = q.where(
+            keyset_after(
+                [
+                    (visible_projects.c.project_name, cursor_pname, "asc", False),
+                    (batch_row.created_at, cursor_created_at, "desc", False),
+                ],
+                batch_row.id,
+                cursor_id,
+                tie_direction="desc",
+            )
+        )
+    q = q.order_by(
+        visible_projects.c.project_name.asc(),
+        batch_row.created_at.desc(),
+        batch_row.id.desc(),
+    ).limit(limit + 1)
+
+    raw_rows = (await db.execute(q)).all()
+    page = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_MY_BATCHES_ORDER,
+            values={"project_name": row[1], "created_at": row[0].created_at},
+            tie_id=row[0].id,
+        ),
+    )
+    rows = page.items
 
     batch_ids = [b.id for b, _, _ in rows]
     in_progress_map: dict = {}
@@ -601,7 +671,12 @@ async def my_batches(
                 reviewer=reviewer,
             )
         )
-    return items
+    return MyBatchListResponse(
+        items=items,
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=total,
+    )
 
 
 @router.get("/me/performance", response_model=MyPerformance)

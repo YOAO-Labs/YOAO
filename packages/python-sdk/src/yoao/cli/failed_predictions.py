@@ -22,8 +22,11 @@ app = typer.Typer(
 
 @app.command("list")
 def list_(
-    page: int = typer.Option(1, "--page", min=1),
-    page_size: int = typer.Option(50, "--page-size", min=1, max=200),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="每页条数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     include_dismissed: bool = typer.Option(
         False, "--include-dismissed", help="包含已放弃记录"
     ),
@@ -33,8 +36,9 @@ def list_(
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.failed_predictions.list(
-                page=page,
-                page_size=page_size,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
                 include_dismissed=include_dismissed,
             )
     data = result.model_dump(mode="json")
@@ -58,7 +62,14 @@ def list_(
             "是" if item.dismissed_at else "否",
         )
     console.print(table)
-    console.print(f"第 {result.page} 页 · 共 {result.total} 条")
+    summary = (
+        f"共 {result.total} 条"
+        if result.total is not None
+        else f"本页 {len(result.items)} 条"
+    )
+    if result.next_cursor:
+        summary = f"{summary} · next_cursor={result.next_cursor}"
+    console.print(summary)
 
 
 @app.command("retry")

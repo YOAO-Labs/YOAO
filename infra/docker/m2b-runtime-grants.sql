@@ -778,6 +778,7 @@ GRANT EXECUTE ON FUNCTION
     yoao_diagnostics_v1.create_bug_report(uuid,jsonb),
     yoao_diagnostics_v1.confirm_bug_attachment_binding(uuid,uuid),
     yoao_diagnostics_v1.list_bug_reports(uuid,boolean,text,text,text,integer,integer),
+    yoao_diagnostics_v1.list_bug_reports_cursor(uuid,boolean,text,text,text,integer,timestamptz,uuid,boolean),
     yoao_diagnostics_v1.read_bug_report(uuid,uuid),
     yoao_diagnostics_v1.patch_bug_report(uuid,uuid,jsonb),
     yoao_diagnostics_v1.prepare_bug_comment(uuid,uuid),

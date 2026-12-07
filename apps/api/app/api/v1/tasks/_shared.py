@@ -1,10 +1,18 @@
-import base64
 import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_datetime,
+    parse_cursor_int,
+    parse_cursor_uuid,
+)
 from yoao_assets_media.contract import MediaFailure, ReadSourceRequest
 from yoao_assets_images.contract import (
     BATCH_SIZE,
@@ -194,30 +202,41 @@ async def require_task_review_write(
 
 
 _SEQ_NULL_SENTINEL = 2147483647
+_TASK_LIST_ORDER = (
+    CursorSortField("seq", "asc"),
+    CursorSortField("created_at", "asc"),
+)
 
 
 def _encode_task_cursor(seq_order: int | None, created_at, task_id: uuid.UUID) -> str:
     seq = _SEQ_NULL_SENTINEL if seq_order is None else seq_order
     ts = (
-        created_at.astimezone(timezone.utc).isoformat()
+        created_at.astimezone(timezone.utc)
         if created_at.tzinfo
-        else created_at.isoformat()
+        else created_at.replace(tzinfo=timezone.utc)
     )
-    return base64.urlsafe_b64encode(f"{seq}|{ts}|{task_id.hex}".encode()).decode()
+    return encode_cursor(
+        order=_TASK_LIST_ORDER,
+        values={"seq": seq, "created_at": ts},
+        tie_id=task_id,
+    )
 
 
-def _decode_task_cursor(cursor: str):
-    raw = base64.urlsafe_b64decode(cursor.encode()).decode()
-
-    parts = raw.split("|", 2)
-    if len(parts) == 3:
-        seq_str, ts_str, id_hex = parts
-        seq = int(seq_str)
-    else:
-        ts_str, id_hex = parts
-        seq = _SEQ_NULL_SENTINEL
-    ts = datetime.fromisoformat(ts_str)
-    return seq, ts, uuid.UUID(id_hex)
+def _decode_task_cursor(cursor: str) -> tuple[int, datetime, uuid.UUID]:
+    decoded = decode_cursor(cursor, expected_order=_TASK_LIST_ORDER)
+    try:
+        seq = parse_cursor_int(decoded.values.get("seq"), field_name="seq")
+        ts = parse_cursor_datetime(
+            decoded.values.get("created_at"), field_name="created_at"
+        )
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        uid = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return seq, ts.astimezone(timezone.utc), uid
 
 
 def _task_with_url(

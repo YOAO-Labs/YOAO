@@ -12,7 +12,11 @@ import { OverviewTeamSection } from "./overview/OverviewTeamSection";
 
 export function AdminDashboard() {
   const { data: stats, isLoading, isError, refetch } = useAdminStats();
-  const failedQuery = useFailedPredictions(1, 1, false);
+  const failedQuery = useFailedPredictions({
+    limit: 1,
+    include_total: true,
+    include_dismissed: false,
+  });
   const failedTotal = failedQuery.data?.total ?? 0;
 
   const refreshNotice =

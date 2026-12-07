@@ -1,6 +1,15 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import String, Boolean, Integer, DateTime, ForeignKey, func
+from sqlalchemy import (
+    String,
+    Boolean,
+    Integer,
+    DateTime,
+    ForeignKey,
+    Index,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -14,6 +23,16 @@ class TaskEvent(Base):
     """
 
     __tablename__ = "task_events"
+    __table_args__ = (
+        Index(
+            "ix_task_events_project_user_started_id_desc",
+            "project_id",
+            "user_id",
+            "kind",
+            text("started_at DESC"),
+            text("id DESC"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

@@ -152,6 +152,7 @@ BEGIN
         'yoao_notifications_v1.inbox_page_scoped(uuid,text,boolean,integer,integer)',
         'yoao_notifications_v1.inbox_page_cursor(uuid,text,boolean,integer,timestamptz,uuid)',
         'yoao_notifications_v1.inbox_page_cursor_scoped(uuid,text,boolean,integer,timestamptz,uuid)',
+        'yoao_diagnostics_v1.list_bug_reports_cursor(uuid,boolean,text,text,text,integer,timestamptz,uuid,boolean)',
         'yoao_audit_v1.append_events(jsonb)',
         'yoao_audit_v1.query_events(jsonb)',
         'yoao_audit_v1.platform_maintenance(text,date,bigint,bigint,text,uuid,timestamptz)',

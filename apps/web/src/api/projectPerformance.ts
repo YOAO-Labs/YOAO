@@ -23,6 +23,7 @@ export interface ProjectPerformanceQuery {
   sort?: string;
   cursor?: string | null;
   limit?: number;
+  include_total?: boolean;
 }
 
 export interface ProjectPerformanceScope {
@@ -97,6 +98,8 @@ export interface ProjectMembersPerformanceResponse {
   project_totals: ProjectPerformanceTotals;
   items: ProjectMemberPerformance[];
   next_cursor: string | null;
+  has_more?: boolean;
+  total?: number | null;
 }
 
 export interface ProjectPerformanceTrendPoint {
@@ -146,12 +149,15 @@ export interface ProjectMemberPerformanceDetail {
   geometry_distribution: ProjectPerformanceGeometryBreakdown[];
   evidence: ProjectPerformanceEvidenceItem[];
   evidence_next_cursor?: string | null;
+  evidence_has_more?: boolean;
 }
 
 export interface ProjectMemberPerformanceEventsResponse {
   scope: ProjectPerformanceScope;
   items: ProjectPerformanceEvidenceItem[];
   next_cursor: string | null;
+  has_more?: boolean;
+  total?: number | null;
 }
 
 function queryString(query: ProjectPerformanceQuery) {
@@ -166,6 +172,7 @@ function queryString(query: ProjectPerformanceQuery) {
   if (query.sort) params.set("sort", query.sort);
   if (query.cursor) params.set("cursor", query.cursor);
   if (query.limit) params.set("limit", String(query.limit));
+  if (query.include_total !== undefined) params.set("include_total", String(query.include_total));
   return params.toString();
 }
 

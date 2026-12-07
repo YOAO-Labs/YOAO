@@ -52,6 +52,13 @@ class PredictionOut(BaseModel):
         from_attributes = True
 
 
+class TaskPredictionPage(BaseModel):
+    items: list[PredictionOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
 class PredictionMetaOut(BaseModel):
     inference_time_ms: int | None = None
     total_tokens: int | None = None

@@ -46,6 +46,7 @@ def _query(
     sort: str | None,
     cursor: str | None,
     limit: int,
+    include_total: bool | None = None,
 ) -> ProjectPerformanceQuery:
     if q is not None and len(q) > 200:
         raise typer.BadParameter("--q 最多 200 个字符")
@@ -60,6 +61,7 @@ def _query(
         sort=sort,
         cursor=cursor,
         limit=limit,
+        include_total=include_total,
     )
 
 
@@ -80,6 +82,9 @@ def members(
     ),
     cursor: str | None = typer.Option(None, "--cursor", help="上页返回的 cursor"),
     limit: int = typer.Option(50, min=1, max=100, help="页面条数"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """读取项目成员绩效一页；超级管理员或项目负责人可访问。"""
@@ -94,6 +99,7 @@ def members(
         sort=sort,
         cursor=cursor,
         limit=limit,
+        include_total=include_total,
     )
     with cli_errors(json_output):
         with get_client(json_output) as client:
@@ -181,6 +187,9 @@ def events(
     q: str | None = typer.Option(None, "--q", help="成员姓名或邮箱筛选"),
     cursor: str | None = typer.Option(None, "--cursor", help="上页返回的事件 cursor"),
     limit: int = typer.Option(50, min=1, max=100, help="页面条数"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """读取成员绩效证据事件的一页。"""
@@ -195,6 +204,7 @@ def events(
         sort=None,
         cursor=cursor,
         limit=limit,
+        include_total=include_total,
     )
     with cli_errors(json_output):
         with get_client(json_output) as client:

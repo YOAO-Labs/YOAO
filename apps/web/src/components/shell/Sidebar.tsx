@@ -459,7 +459,10 @@ export function Sidebar({
   });
   const showAi = !collapsed && panel.kind === "section" && panel.section.id === "ai";
   const canSeeFailed = hasAnyPermission("ml-backend.manage");
-  const failedQuery = useFailedPredictions(1, 1, false, showAi && canSeeFailed);
+  const failedQuery = useFailedPredictions(
+    { limit: 1, include_total: true, include_dismissed: false },
+    showAi && canSeeFailed,
+  );
   const failedTotal = canSeeFailed ? (failedQuery.data?.total ?? 0) : 0;
   const adminStatsQ = useAdminStats(showAi && role === "super_admin");
   const preAnnotatedTotal =

@@ -27,21 +27,22 @@ def test_list_tasks(client, respx_mock):
             200,
             json={
                 "items": [TASK],
-                "total": 1,
-                "limit": 20,
-                "offset": 0,
                 "next_cursor": "abc",
+                "has_more": True,
+                "total": 1,
             },
         )
     )
-    page = client.tasks.list(PROJECT_ID, status="pending", limit=20, offset=0)
+    page = client.tasks.list(PROJECT_ID, status="pending", limit=20)
     req = route.calls.last.request
     assert req.url.params["project_id"] == PROJECT_ID
     assert req.url.params["status"] == "pending"
     assert req.url.params["limit"] == "20"
     assert "cursor" not in req.url.params
+    assert "offset" not in req.url.params
     assert isinstance(page, TaskPage)
     assert page.next_cursor == "abc"
+    assert page.has_more is True
     assert page.items[0].display_id == "T-1"
 
 

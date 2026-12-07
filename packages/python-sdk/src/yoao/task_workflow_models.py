@@ -106,6 +106,13 @@ class TaskPrediction(_TaskWorkflowResponse):
     total_cost: float | None = None
 
 
+class TaskPredictionPage(_TaskWorkflowResponse):
+    items: list[TaskPrediction] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
 class ImagePyramidLevel(_TaskWorkflowResponse):
     level: int
     scale_factor: int = Field(alias="scaleFactor")

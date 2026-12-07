@@ -159,15 +159,23 @@ def annotator_onboarding(
 
 @app.command("annotator-batches")
 def annotator_batches(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="返回批次数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出当前账号可见的活动标注批次。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            rows = client.dashboard.annotator_batches()
-    data = [row.model_dump(mode="json") for row in rows]
+            page = client.dashboard.annotator_batches(
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+            )
     if json_output:
-        print_json(data)
+        print_json(page.model_dump(mode="json"))
         return
     table = Table()
     table.add_column("批次")
@@ -175,7 +183,7 @@ def annotator_batches(
     table.add_column("状态")
     table.add_column("标注进度")
     table.add_column("审核员")
-    for row in rows:
+    for row in page.items:
         table.add_row(
             row.batch_display_id,
             row.project_name,
@@ -184,6 +192,8 @@ def annotator_batches(
             row.reviewer.name if row.reviewer else "-",
         )
     console.print(table)
+    if page.next_cursor:
+        console.print(f"next_cursor={page.next_cursor}")
 
 
 @app.command("people-export")

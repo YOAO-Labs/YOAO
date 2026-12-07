@@ -8,6 +8,11 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    should_include_total,
+)
 from app.schemas.bug_report import (
     BugCommentOut,
     BugReportCreate,
@@ -30,10 +35,11 @@ _CONFIRM = text(
 _PATCH = text(
     "SELECT yoao_diagnostics_v1.patch_bug_report(CAST(:actor AS uuid), CAST(:report AS uuid), CAST(:patch AS jsonb))"
 )
-_LIST = text(
-    "SELECT yoao_diagnostics_v1.list_bug_reports(CAST(:actor AS uuid), CAST(:mine AS boolean), "
+_LIST_CURSOR = text(
+    "SELECT yoao_diagnostics_v1.list_bug_reports_cursor(CAST(:actor AS uuid), CAST(:mine AS boolean), "
     "CAST(:status AS text), CAST(:severity AS text), CAST(:route AS text), "
-    "CAST(:limit AS integer), CAST(:offset AS integer))"
+    "CAST(:limit AS integer), CAST(:after_created_at AS timestamptz), "
+    "CAST(:after_id AS uuid), CAST(:include_total AS boolean))"
 )
 _DETAIL = text(
     "SELECT yoao_diagnostics_v1.read_bug_report(CAST(:actor AS uuid), CAST(:report AS uuid))"
@@ -185,10 +191,16 @@ class BugReportService:
         severity: str | None = None,
         route: str | None = None,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> BugReportList:
+        after_created_at = None
+        after_id = None
+        if cursor is not None:
+            after_created_at, after_id = decode_created_uuid_cursor(cursor)
+        compute_total = should_include_total(cursor, include_total)
         result = await self._run(
-            _LIST,
+            _LIST_CURSOR,
             {
                 "actor": actor_id,
                 "mine": mine,
@@ -196,11 +208,26 @@ class BugReportService:
                 "severity": severity,
                 "route": route,
                 "limit": limit,
-                "offset": offset,
+                "after_created_at": after_created_at,
+                "after_id": after_id,
+                "include_total": compute_total,
             },
             denied="需要角色权限: super_admin或project_admin",
         )
-        return BugReportList(items=result["reports"], total=result["total"])
+        items = [BugReportOut.model_validate(item) for item in result["reports"]]
+        has_more = bool(result.get("has_more"))
+        next_cursor = (
+            encode_created_cursor(items[-1].created_at, items[-1].id)
+            if has_more and items
+            else None
+        )
+        total = result.get("total")
+        return BugReportList(
+            items=items,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            total=int(total) if total is not None else None,
+        )
 
     async def get_with_comments(
         self, report_id: uuid.UUID, actor_id: uuid.UUID

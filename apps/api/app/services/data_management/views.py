@@ -45,17 +45,33 @@ from app.services.data_management.entity_filters import validate_entity_view  # 
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import (
     Select,
+    String,
     case,
+    cast,
     func,
     select,
 )
+from sqlalchemy.dialects.postgresql import ARRAY, array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_int,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 
 from app.db.models.project import Project
 from app.db.models.user import User
@@ -523,14 +539,107 @@ def _scene_total_frames_sq() -> ColumnElement[int | None]:
     )
 
 
-def apply_sort(q: Select, sort_json: list[dict[str, Any]] | None) -> Select:
+_NULLABLE_SORT_FIELDS = frozenset(
+    {
+        "task.assignee",
+        "task.reviewer",
+        "task.batch_id",
+        "avg_prediction_confidence",
+        "scene_name",
+        "scene.scene_name",
+        "frame_index",
+        "scene.frame_index",
+    }
+)
+
+_SORT_FIELD_TYPES: dict[str, str] = {
+    "task.status": "str",
+    "status": "str",
+    "task.assignee": "uuid",
+    "task.reviewer": "uuid",
+    "task.batch_id": "uuid",
+    "task.created_at": "datetime",
+    "task.updated_at": "datetime",
+    "task.display_id": "str",
+    "display_id": "str",
+    "file_name": "str",
+    "annotation_count": "int",
+    "prediction_count": "int",
+    "avg_prediction_confidence": "float",
+    "unresolved_feedback_count": "int",
+    "unresolved_issue_count": "int",
+    "comment_count": "int",
+    "model_versions": "str_list",
+    "scene_name": "str",
+    "scene.scene_name": "str",
+    "frame_index": "int",
+    "scene.frame_index": "int",
+    "last_activity_at": "datetime",
+    "low_confidence_prediction_shape_count": "int",
+}
+
+
+def _normalize_sort_spec(
+    sort_json: list[dict[str, Any]] | None,
+) -> list[tuple[str, Literal["asc", "desc"], bool]]:
     validate_sort(sort_json)
     sorts = sort_json or [{"field": "task.created_at", "direction": "asc"}]
-    order_by = []
+    result: list[tuple[str, Literal["asc", "desc"], bool]] = []
     for item in sorts:
-        field = item.get("field")
+        field = str(item["field"])
+        direction: Literal["asc", "desc"] = (
+            "desc" if item.get("direction") == "desc" else "asc"
+        )
+        result.append((field, direction, field in _NULLABLE_SORT_FIELDS))
+    return result
+
+
+def _sort_cursor_order(
+    spec: list[tuple[str, Literal["asc", "desc"], bool]],
+) -> tuple[CursorSortField, ...]:
+    return (
+        *(
+            CursorSortField(field, direction, nulls_last=nulls_last)
+            for field, direction, nulls_last in spec
+        ),
+        CursorSortField("id", "asc"),
+    )
+
+
+def _parse_sort_cursor_value(field: str, raw: Any) -> Any:
+    if raw is None:
+        if field not in _NULLABLE_SORT_FIELDS:
+            raise InvalidCursorError(f"cursor field {field} cannot be null")
+        return None
+    kind = _SORT_FIELD_TYPES.get(field, "str")
+    if kind == "uuid":
+        return parse_cursor_uuid(raw, field_name=field)
+    if kind == "datetime":
+        return parse_cursor_datetime(raw, field_name=field)
+    if kind == "int":
+        return parse_cursor_int(raw, field_name=field)
+    if kind == "float":
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise InvalidCursorError(f"invalid float in cursor field {field}")
+        return float(raw)
+    if kind == "str_list":
+        if not isinstance(raw, list) or any(not isinstance(v, str) for v in raw):
+            raise InvalidCursorError(f"invalid string array in cursor field {field}")
+        return cast(pg_array(raw, type_=String), ARRAY(String))
+    if not isinstance(raw, str):
+        raise InvalidCursorError(f"invalid string in cursor field {field}")
+    return raw
+
+
+def apply_sort(q: Select, sort_json: list[dict[str, Any]] | None) -> Select:
+    spec = _normalize_sort_spec(sort_json)
+    order_by = []
+    for field, direction, nulls_last in spec:
         expr = _sort_expr(field)
-        order_by.append(expr.desc() if item.get("direction") == "desc" else expr.asc())
+        ordered = expr.desc() if direction == "desc" else expr.asc()
+        if nulls_last:
+            ordered = ordered.nulls_last()
+        order_by.append(ordered)
     order_by.append(task_row.id.asc())
     return q.order_by(*order_by)
 
@@ -708,20 +817,46 @@ class TaskViewService:
         sort_json: list[dict[str, Any]],
         columns_json: list[str],
         limit: int,
-        offset: int,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         user: User | IdentityActorFacts,
         project: Project,
         project_role: str | None = None,
-    ) -> tuple[list[Any], int]:
+    ) -> tuple[list[Any], str | None, bool, int | None]:
+        spec = _normalize_sort_spec(sort_json)
+        cursor_order = _sort_cursor_order(spec)
+        cursor_values: list[
+            tuple[ColumnElement[Any], Any, Literal["asc", "desc"], bool]
+        ] = []
+        cursor_tie_id: uuid.UUID | None = None
+        if cursor is not None:
+            try:
+                decoded = decode_cursor_raw(cursor, expected_order=cursor_order)
+                cursor_tie_id = parse_cursor_uuid(decoded.tie_id, field_name="id")
+                for idx, (field, direction, nulls_last) in enumerate(spec):
+                    key = f"s{idx}"
+                    if key not in decoded.values:
+                        raise InvalidCursorError(f"cursor missing sort value {key}")
+                    parsed_val = _parse_sort_cursor_value(field, decoded.values[key])
+                    cursor_values.append(
+                        (_sort_expr(field), parsed_val, direction, nulls_last)
+                    )
+            except InvalidCursorError as exc:
+                raise HTTPException(
+                    status_code=422, detail="Invalid pagination cursor"
+                ) from exc
+
         clause = compile_filter(filter_json, project=project, user=user)
         base = task_row.project_id == project_id
-        count_stmt = self._apply_visibility(
-            select(func.count()).select_from(task_row).where(base, clause),
-            user,
-            project,
-            project_role=project_role,
-        )
-        total = await self.db.scalar(count_stmt)
+        total: int | None = None
+        if should_include_total(cursor, include_total):
+            count_stmt = self._apply_visibility(
+                select(func.count()).select_from(task_row).where(base, clause),
+                user,
+                project,
+                project_role=project_role,
+            )
+            total = int(await self.db.scalar(count_stmt) or 0)
         requested = set(columns_json)
         if not requested:
             requested = set(DEFAULT_COLUMNS) | {
@@ -736,6 +871,8 @@ class TaskViewService:
             _TASK_FIELD_MAP["task.assignee"].label("effective_assignee_id"),
             _TASK_FIELD_MAP["task.reviewer"].label("effective_reviewer_id"),
         ]
+        for idx, (field, _, _) in enumerate(spec):
+            projection.append(_sort_expr(field).label(f"_cursor_sort_{idx}"))
         if "avg_prediction_confidence" in requested:
             projection.append(
                 _avg_prediction_confidence_sq().label("avg_prediction_confidence")
@@ -798,9 +935,30 @@ class TaskViewService:
             projection.append(_scene_total_frames_sq().label("scene_total_frames"))
         q = select(*projection).where(base, clause)
         q = self._apply_visibility(q, user, project, project_role=project_role)
-        q = apply_sort(q, sort_json).limit(limit).offset(offset)
-        rows = (await self.db.execute(q)).all()
-        return rows, int(total or 0)
+        if cursor_tie_id is not None:
+            q = q.where(
+                keyset_after(
+                    cursor_values,
+                    task_row.id,
+                    cursor_tie_id,
+                    tie_direction="asc",
+                )
+            )
+        q = apply_sort(q, sort_json).limit(limit + 1)
+        raw_rows = (await self.db.execute(q)).all()
+        page = slice_cursor_page(
+            raw_rows,
+            limit,
+            lambda row: encode_cursor(
+                order=cursor_order,
+                values={
+                    f"s{idx}": row._mapping[f"_cursor_sort_{idx}"]
+                    for idx in range(len(spec))
+                },
+                tie_id=row[0].id,
+            ),
+        )
+        return page.items, page.next_cursor, page.has_more, total
 
 
 def _validate_payload(

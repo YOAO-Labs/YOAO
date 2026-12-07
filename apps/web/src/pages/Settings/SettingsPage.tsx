@@ -519,7 +519,7 @@ function MyFeedbackSection() {
   useEffect(() => {
     (async () => {
       try {
-        const data = await bugReportsApi.listMine(20);
+        const data = await bugReportsApi.listMine({ limit: 20 });
         setReports(data.items);
       } catch {
         setUnavailable(true);

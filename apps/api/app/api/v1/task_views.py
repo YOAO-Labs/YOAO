@@ -405,13 +405,14 @@ async def query_project_tasks(
     validate_sort(_sort_to_json(payload.sort_json))
     validate_columns(payload.columns_json)
     svc = TaskViewService(db)
-    rows, total = await svc.query_tasks(
+    rows, next_cursor, has_more, total = await svc.query_tasks(
         project_id=project_id,
         filter_json=payload.filter_json,
         sort_json=_sort_to_json(payload.sort_json),
         columns_json=payload.columns_json,
         limit=payload.limit,
-        offset=payload.offset,
+        cursor=payload.cursor,
+        include_total=payload.include_total,
         user=user,
         project=project,
         project_role=access.project_role,
@@ -499,9 +500,9 @@ async def query_project_tasks(
         items.append(DataManagerTaskOut(**base))
     return ProjectTaskQueryResponse(
         items=items,
+        next_cursor=next_cursor,
+        has_more=has_more,
         total=total,
-        limit=payload.limit,
-        offset=payload.offset,
     )
 
 
@@ -513,7 +514,8 @@ async def query_task_view_tasks(
     project_id: uuid.UUID,
     view_id: uuid.UUID,
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=2048),
+    include_total: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -531,7 +533,8 @@ async def query_task_view_tasks(
             sort_json=view.sort_json,
             columns_json=view.columns_json,
             limit=limit,
-            offset=offset,
+            cursor=cursor,
+            include_total=include_total,
         ),
         db,
         user,

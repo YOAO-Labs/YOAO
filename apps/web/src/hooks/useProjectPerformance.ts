@@ -20,6 +20,7 @@ function performanceKey(query: ProjectPerformanceQuery) {
     sort: query.sort ?? "",
     cursor: query.cursor ?? null,
     limit: query.limit ?? null,
+    include_total: query.include_total ?? null,
   };
 }
 

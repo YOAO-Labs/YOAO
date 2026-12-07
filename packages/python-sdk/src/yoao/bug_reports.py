@@ -70,7 +70,8 @@ class BugReports:
         severity: str | None = None,
         route: str | None = None,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         format: Literal["markdown"] | None = None,
     ) -> BugReportPage | str:
         """Global manager list; markdown output is an intentional plain-text variant."""
@@ -83,7 +84,8 @@ class BugReports:
                     "severity": severity,
                     "route": route,
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                     "format": format,
                 }
             ),
@@ -92,9 +94,23 @@ class BugReports:
             return response.text
         return BugReportPage.model_validate(response.json())
 
-    def list_mine(self, *, limit: int = 50, offset: int = 0) -> BugReportPage:
+    def list_mine(
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+    ) -> BugReportPage:
         response = self._http.request(
-            "GET", "/bug_reports/mine", params={"limit": limit, "offset": offset}
+            "GET",
+            "/bug_reports/mine",
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                }
+            ),
         )
         return BugReportPage.model_validate(response.json())
 

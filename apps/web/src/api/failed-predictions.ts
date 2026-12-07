@@ -19,9 +19,16 @@ export interface FailedPredictionItem {
 
 export interface FailedPredictionList {
   items: FailedPredictionItem[];
-  total: number;
-  page: number;
-  page_size: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
+}
+
+export interface FailedPredictionListParams {
+  limit?: number;
+  cursor?: string | null;
+  include_total?: boolean;
+  include_dismissed?: boolean;
 }
 
 export interface RetryResponse {
@@ -36,11 +43,18 @@ export interface DismissResponse {
 }
 
 export const failedPredictionsApi = {
-  list: (page = 1, pageSize = 50, includeDismissed = false) =>
-    apiClient.get<FailedPredictionList>(
-      `/admin/failed-predictions?page=${page}&page_size=${pageSize}` +
-        (includeDismissed ? `&include_dismissed=true` : ``),
-    ),
+  list: (params: FailedPredictionListParams = {}, signal?: AbortSignal) => {
+    const q = new URLSearchParams();
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    if (params.include_dismissed) q.set("include_dismissed", "true");
+    const qs = q.toString();
+    const path = qs ? `/admin/failed-predictions?${qs}` : "/admin/failed-predictions";
+    return signal
+      ? apiClient.get<FailedPredictionList>(path, { signal })
+      : apiClient.get<FailedPredictionList>(path);
+  },
 
   retry: (failedId: string) =>
     apiClient.post<RetryResponse>(`/admin/failed-predictions/${failedId}/retry`),

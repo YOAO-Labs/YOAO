@@ -477,3 +477,76 @@ async def test_unknown_legacy_attachment_metadata_stays_readable_but_no_io(
         f"/api/v1/bug_reports/{report.id}", headers=_bearer(annotator[1])
     )
     assert deleted.status_code == 204 and not objects.reads and not objects.deleted
+
+
+@pytest.mark.asyncio
+async def test_bug_reports_cursor_pagination_and_concurrent_insert(
+    httpx_client, annotator, super_admin, db_session
+):
+    from datetime import datetime, timedelta, timezone
+
+    reporter, reporter_token = annotator
+    _, admin_token = super_admin
+    base = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    seeded = []
+    for idx in range(4):
+        report = await _seed_bug(db_session, reporter.id, status="new")
+        report.created_at = base + timedelta(minutes=idx)
+        seeded.append(report)
+    await db_session.commit()
+
+    page1 = await httpx_client.get(
+        "/api/v1/bug_reports",
+        params={"limit": 2},
+        headers=_bearer(admin_token),
+    )
+    assert page1.status_code == 200, page1.text
+    body1 = page1.json()
+    assert body1["total"] == 4
+    assert body1["has_more"] is True
+    assert body1["next_cursor"] is not None
+    ids1 = [item["id"] for item in body1["items"]]
+    assert ids1 == [str(seeded[3].id), str(seeded[2].id)]
+
+    inserted = await _seed_bug(db_session, reporter.id, status="new")
+    inserted.created_at = base + timedelta(minutes=10)
+    await db_session.commit()
+
+    page2 = await httpx_client.get(
+        "/api/v1/bug_reports",
+        params={"limit": 2, "cursor": body1["next_cursor"]},
+        headers=_bearer(admin_token),
+    )
+    assert page2.status_code == 200, page2.text
+    body2 = page2.json()
+    assert body2["total"] is None
+    assert body2["has_more"] is False
+    assert body2["next_cursor"] is None
+    ids2 = [item["id"] for item in body2["items"]]
+    assert ids2 == [str(seeded[1].id), str(seeded[0].id)]
+    assert set(ids1).isdisjoint(ids2)
+
+    mine1 = await httpx_client.get(
+        "/api/v1/bug_reports/mine",
+        params={"limit": 2},
+        headers=_bearer(reporter_token),
+    )
+    assert mine1.status_code == 200, mine1.text
+    mine_body1 = mine1.json()
+    assert mine_body1["total"] == 5
+    assert mine_body1["has_more"] is True
+    mine2 = await httpx_client.get(
+        "/api/v1/bug_reports/mine",
+        params={"limit": 3, "cursor": mine_body1["next_cursor"], "include_total": True},
+        headers=_bearer(reporter_token),
+    )
+    assert mine2.status_code == 200, mine2.text
+    assert mine2.json()["total"] == 5
+    assert mine2.json()["has_more"] is False
+
+    bad = await httpx_client.get(
+        "/api/v1/bug_reports",
+        params={"cursor": "bad-cursor"},
+        headers=_bearer(admin_token),
+    )
+    assert bad.status_code == 422

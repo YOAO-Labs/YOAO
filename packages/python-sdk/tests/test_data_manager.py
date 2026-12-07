@@ -169,22 +169,28 @@ def test_matches_uses_joint_project_task_path_and_one_window(client, respx_mock)
                         "shape_index": 4,
                     }
                 ],
+                "next_cursor": "match-cur-2",
+                "has_more": True,
                 "total": 3,
-                "limit": 1,
-                "offset": 1,
             },
         )
     )
     result = client.data_manager.matches(
-        PROJECT, TASK, DataManagerMatchesRequest(filter_json=FILTER, limit=1, offset=1)
+        PROJECT,
+        TASK,
+        DataManagerMatchesRequest(filter_json=FILTER, limit=1, cursor="match-cur-1"),
     )
     assert json.loads(route.calls.last.request.content) == {
         "filter_json": FILTER,
         "limit": 1,
-        "offset": 1,
+        "cursor": "match-cur-1",
     }
     assert result.task_id == UUID(TASK) and result.items[0].shape_index == 4
-    assert result.total == 3 and result.offset == 1
+    assert (
+        result.total == 3
+        and result.next_cursor == "match-cur-2"
+        and result.has_more is True
+    )
 
 
 def test_object_pages_details_and_direct_location_keep_envelopes(client, respx_mock):

@@ -62,7 +62,12 @@ def _print_view(view) -> None:
 
 
 def _print_query(result) -> None:
-    table = Table(title=f"任务 {result.total} 项 · offset {result.offset}")
+    total_label = (
+        f"共 {result.total} 项"
+        if result.total is not None
+        else f"本页 {len(result.items)} 项"
+    )
+    table = Table(title=f"任务 · {total_label}")
     table.add_column("ID")
     table.add_column("任务编号")
     table.add_column("状态")
@@ -77,6 +82,8 @@ def _print_query(result) -> None:
             str(task.annotation_count),
         )
     console.print(table)
+    if result.next_cursor:
+        console.print(f"next_cursor={result.next_cursor}")
 
 
 def _emit_view(view, json_output: bool) -> None:
@@ -228,13 +235,20 @@ def query_view_tasks(
     view_id: str = typer.Argument(..., help="保存任务视图 UUID"),
     project_id: str = typer.Option(..., "--project", help="项目 UUID"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="返回条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="起始偏移"),
+    cursor: str | None = typer.Option(None, "--cursor", help="游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """使用保存的任务视图查询一页任务。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.task_views.query_view(
-                project_id, view_id, limit=limit, offset=offset
+                project_id,
+                view_id,
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
             )
     _emit_query(result, json_output)

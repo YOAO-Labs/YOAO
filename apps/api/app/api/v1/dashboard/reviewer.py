@@ -1,8 +1,20 @@
+import uuid
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, true
 from yoao_assets_media.contract import ReadSourceRequest
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.deps import (
     get_db,
     require_roles,
@@ -21,6 +33,7 @@ from app.schemas.dashboard import (
     ReviewerDashboardStats,
     ReviewTaskItem,
     ReviewingBatchItem,
+    ReviewingBatchListResponse,
     RecentReviewItem,
     ReviewerMiniStats,
 )
@@ -85,13 +98,43 @@ def _reviewable_claim_clause(user: User | IdentityActorFacts, workspace_projects
     )
 
 
-async def _reviewing_batches(
+_REVIEWING_BATCHES_ORDER = (
+    CursorSortField("project_name", "asc"),
+    CursorSortField("updated_at", "desc"),
+    CursorSortField("id", "asc"),
+)
+
+
+async def _reviewing_batches_page(
     db: AsyncSession,
     current_user: IdentityActorFacts,
     *,
     limit: int = 100,
-    offset: int = 0,
-) -> list[ReviewingBatchItem]:
+    cursor: str | None = None,
+    include_total: bool | None = None,
+) -> ReviewingBatchListResponse:
+    cursor_pname: str | None = None
+    cursor_updated_at: datetime | None = None
+    cursor_id: uuid.UUID | None = None
+    if cursor is not None:
+        try:
+            decoded = decode_cursor_raw(cursor, expected_order=_REVIEWING_BATCHES_ORDER)
+            raw_pname = decoded.values.get("project_name")
+            if not isinstance(raw_pname, str):
+                raise InvalidCursorError("cursor missing project_name")
+            cursor_pname = raw_pname
+            ts = parse_cursor_datetime(
+                decoded.values.get("updated_at"), field_name="updated_at"
+            )
+            if ts.utcoffset() is None:
+                raise InvalidCursorError("cursor datetime missing timezone")
+            cursor_updated_at = ts.astimezone(timezone.utc)
+            cursor_id = parse_cursor_uuid(decoded.tie_id)
+        except InvalidCursorError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid pagination cursor"
+            ) from exc
+
     workspace_projects = project_search_scope(current_user)
     project_scope = _visible_project_clause(
         current_user, workspace_projects.c.project_id
@@ -102,31 +145,60 @@ async def _reviewing_batches(
         task_row.status == TaskStatus.REVIEW,
         claim_scope if claim_scope is not None else True,
     )
-    batch_rows = (
-        await db.execute(
-            select(batch_row, workspace_projects.c.project_name)
-            .join(
-                workspace_projects,
-                batch_row.project_id == workspace_projects.c.project_id,
-            )
-            .where(
-                or_(
-                    batch_row.status == "reviewing",
-                    batch_row.review_tasks > 0,
-                ),
-                batch_row.status.in_(["active", "annotating", "reviewing"]),
-                project_scope if project_scope is not None else True,
-                actionable_review.exists(),
-            )
-            .order_by(
-                workspace_projects.c.project_name,
-                batch_row.updated_at.desc(),
+    base_q = (
+        select(batch_row, workspace_projects.c.project_name)
+        .join(
+            workspace_projects,
+            batch_row.project_id == workspace_projects.c.project_id,
+        )
+        .where(
+            or_(
+                batch_row.status == "reviewing",
+                batch_row.review_tasks > 0,
+            ),
+            batch_row.status.in_(["active", "annotating", "reviewing"]),
+            project_scope if project_scope is not None else True,
+            actionable_review.exists(),
+        )
+    )
+    total: int | None = None
+    if should_include_total(cursor, include_total):
+        total = int(
+            await db.scalar(select(func.count()).select_from(base_q.subquery())) or 0
+        )
+
+    q = base_q
+    if cursor_id is not None:
+        q = q.where(
+            keyset_after(
+                [
+                    (workspace_projects.c.project_name, cursor_pname, "asc", False),
+                    (batch_row.updated_at, cursor_updated_at, "desc", False),
+                ],
                 batch_row.id,
+                cursor_id,
+                tie_direction="asc",
             )
-            .offset(offset)
-            .limit(limit)
+        )
+    raw_rows = (
+        await db.execute(
+            q.order_by(
+                workspace_projects.c.project_name.asc(),
+                batch_row.updated_at.desc(),
+                batch_row.id.asc(),
+            ).limit(limit + 1)
         )
     ).all()
+    page = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_REVIEWING_BATCHES_ORDER,
+            values={"project_name": row[1], "updated_at": row[0].updated_at},
+            tie_id=row[0].id,
+        ),
+    )
+    batch_rows = page.items
     project_user_map: dict = {}
     for b, _ in batch_rows:
         if b.annotator_id is not None:
@@ -234,19 +306,47 @@ async def _reviewing_batches(
             )
         )
 
-    return reviewing_batches
+    return ReviewingBatchListResponse(
+        items=reviewing_batches,
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=total,
+    )
 
 
-@router.get("/reviewer/batches", response_model=list[ReviewingBatchItem])
+async def _reviewing_batches(
+    db: AsyncSession,
+    current_user: IdentityActorFacts,
+    *,
+    limit: int = 100,
+) -> list[ReviewingBatchItem]:
+    return (
+        await _reviewing_batches_page(
+            db,
+            current_user,
+            limit=limit,
+            include_total=False,
+        )
+    ).items
+
+
+@router.get("/reviewer/batches", response_model=ReviewingBatchListResponse)
 async def reviewer_batches(
     limit: int = Query(100, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(
         require_roles(*DASHBOARD_PLATFORM_ROLES)
     ),
 ):
-    return await _reviewing_batches(db, current_user, limit=limit, offset=offset)
+    return await _reviewing_batches_page(
+        db,
+        current_user,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+    )
 
 
 @router.get("/reviewer", response_model=ReviewerDashboardStats)

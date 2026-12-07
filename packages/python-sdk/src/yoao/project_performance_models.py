@@ -34,6 +34,7 @@ class ProjectPerformanceQuery(_SDKModel):
     sort: str | None = "+name"
     cursor: str | None = None
     limit: int = Field(default=50, ge=1, le=100)
+    include_total: bool | None = None
 
 
 class ProjectPerformanceScope(_SDKModel):
@@ -144,6 +145,8 @@ class ProjectMembersPerformance(_SDKModel):
     project_totals: ProjectPerformanceTotals
     items: list[ProjectMemberPerformance]
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class ProjectMemberPerformanceDetail(_SDKModel):
@@ -157,9 +160,12 @@ class ProjectMemberPerformanceDetail(_SDKModel):
     geometry_distribution: list[ProjectPerformanceGeometryBreakdown]
     evidence: list[ProjectPerformanceEvidenceItem]
     evidence_next_cursor: str | None = None
+    evidence_has_more: bool = False
 
 
 class ProjectMemberPerformanceEvents(_SDKModel):
     scope: ProjectPerformanceScope
     items: list[ProjectPerformanceEvidenceItem]
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

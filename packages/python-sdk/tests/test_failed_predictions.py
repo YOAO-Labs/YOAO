@@ -40,9 +40,9 @@ def test_failed_prediction_list_and_mutation_receipts(client, respx_mock):
                         "created_at": "2026-10-16T00:00:00Z",
                     }
                 ],
+                "next_cursor": "fp-cur-2",
+                "has_more": True,
                 "total": 1,
-                "page": 2,
-                "page_size": 25,
             },
         )
     )
@@ -73,7 +73,7 @@ def test_failed_prediction_list_and_mutation_receipts(client, respx_mock):
     )
 
     resource = FailedPredictions(client._http)
-    page = resource.list(page=2, page_size=25, include_dismissed=True)
+    page = resource.list(limit=25, cursor="fp-cur-1", include_dismissed=True)
     queued = resource.retry(failed_id)
     dismissed = resource.dismiss(failed_id)
     restored = resource.restore(failed_id)
@@ -81,6 +81,9 @@ def test_failed_prediction_list_and_mutation_receipts(client, respx_mock):
     assert isinstance(page, FailedPredictionPage)
     assert page.items[0].id == failed_id
     assert page.items[0].project_id == project_id
+    assert page.next_cursor == "fp-cur-2" and page.has_more is True
+    assert listed.calls.last.request.url.params["limit"] == "25"
+    assert listed.calls.last.request.url.params["cursor"] == "fp-cur-1"
     assert listed.calls.last.request.url.params["include_dismissed"] == "true"
     assert isinstance(queued, FailedPredictionRetryReceipt)
     assert queued.status == "queued"
@@ -104,8 +107,8 @@ def test_failed_prediction_retry_conflict_is_never_retried(client, respx_mock):
 
 def test_failed_prediction_page_bounds_fail_before_http(client, respx_mock):
     resource = FailedPredictions(client._http)
-    with pytest.raises(ValueError, match="page must"):
-        resource.list(page=0)
-    with pytest.raises(ValueError, match="page_size"):
-        resource.list(page_size=201)
+    with pytest.raises(ValueError, match="limit must"):
+        resource.list(limit=0)
+    with pytest.raises(ValueError, match="limit must"):
+        resource.list(limit=201)
     assert not respx_mock.calls

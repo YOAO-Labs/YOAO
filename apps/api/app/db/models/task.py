@@ -34,6 +34,19 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_project_created_id", "project_id", "created_at", "id"),
         Index(
+            "ix_tasks_project_seq_created_id",
+            "project_id",
+            text("COALESCE(sequence_order, 2147483647)"),
+            "created_at",
+            "id",
+        ),
+        Index(
+            "ix_tasks_project_updated_id",
+            "project_id",
+            text("updated_at DESC"),
+            "id",
+        ),
+        Index(
             "ix_tasks_batch_unlabeled",
             "batch_id",
             postgresql_where=text("is_labeled = false"),

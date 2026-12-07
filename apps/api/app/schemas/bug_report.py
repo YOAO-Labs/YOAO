@@ -136,4 +136,6 @@ class BugReportDetail(BugReportOut):
 
 class BugReportList(BaseModel):
     items: list[BugReportOut]
-    total: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

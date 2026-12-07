@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +24,22 @@ from app.db.base import Base
 
 class AnnotationFeedback(Base):
     __tablename__ = "annotation_feedbacks"
+    __table_args__ = (
+        Index(
+            "ix_annotation_feedbacks_project_active_created_id_desc",
+            "project_id",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("is_active = true"),
+        ),
+        Index(
+            "ix_annotation_feedbacks_task_active_created_id_desc",
+            "task_id",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("is_active = true AND task_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

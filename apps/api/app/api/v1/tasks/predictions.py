@@ -57,6 +57,17 @@ from app.api.v1.tasks._shared import (
 )
 from yoao_workspace_contract.access import ProjectAccess
 from app.services.identity_contracts import IdentityActorFacts
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_int,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
+from app.schemas.prediction import TaskPredictionPage
 from app.services.labeling_core_read_relations import (
     prediction_meta_row,
     prediction_row,
@@ -64,27 +75,56 @@ from app.services.labeling_core_read_relations import (
 
 router = APIRouter()
 
+_TASK_PREDICTION_ORDER = (
+    CursorSortField("confidence", "desc"),
+    CursorSortField("prediction_id", "asc"),
+    CursorSortField("shape_index", "asc"),
+)
+
+
+def _decode_prediction_cursor(cursor: str) -> tuple[float, str, int]:
+    decoded = decode_cursor(cursor, expected_order=_TASK_PREDICTION_ORDER)
+    raw_conf = decoded.values.get("confidence")
+    if isinstance(raw_conf, bool) or not isinstance(raw_conf, (int, float)):
+        raise HTTPException(status_code=422, detail="Invalid pagination cursor")
+    try:
+        pred_id = str(
+            parse_cursor_uuid(
+                decoded.values.get("prediction_id"), field_name="prediction_id"
+            )
+        )
+        shape_index = parse_cursor_int(decoded.tie_id, field_name="shape_index")
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    if shape_index < 0:
+        raise HTTPException(status_code=422, detail="Invalid pagination cursor")
+    return float(raw_conf), pred_id, shape_index
+
 
 @router.get(
     "/{task_id}/predictions",
-    response_model=list[PredictionOut],
+    response_model=TaskPredictionPage,
     dependencies=[Depends(require_scopes("annotations:read"))],
 )
 async def get_predictions(
     task_id: uuid.UUID,
     model_version: str | None = None,
     min_confidence: float | None = Query(None, ge=0.0, le=1.0),
-    limit: int | None = Query(None, ge=1, le=2000),
-    offset: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=2000),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
-    """
-    返回该任务的预测。每个 Prediction.result 内含多个 shape；当 limit 设定时，
-    按 shape 置信度 desc 跨 Prediction 排序、截取 [offset, offset+limit]，再回到原 Prediction 容器。
-    """
     task = await _load_task_or_404(db, task_id)
     await task_access.assert_task_visible(db, task, current_user.id)
+    after_key: tuple[float, str, int] | None = None
+    if cursor is not None:
+        last_conf, last_pred_id, last_shape_idx = _decode_prediction_cursor(cursor)
+        after_key = (-last_conf, last_pred_id, last_shape_idx)
+
     svc = PredictionService(db)
     predictions = await svc.list_by_task(task_id, model_version=model_version)
 
@@ -141,24 +181,45 @@ async def get_predictions(
         if shapes:
             base.append((p, shapes))
 
-    if limit is None and offset == 0:
-        return [_build_out(p, shapes) for p, shapes in base]
-
-    flat: list[tuple[int, dict]] = []
-    for idx, (_, shapes) in enumerate(base):
+    flat: list[tuple[int, uuid.UUID, float, int, dict]] = []
+    for idx, (p, shapes) in enumerate(base):
         for s in shapes:
-            flat.append((idx, s))
-    flat.sort(key=lambda x: x[1].get("confidence", 0.0), reverse=True)
-    sliced = flat[offset : (offset + limit) if limit else None]
+            conf = float(s.get("confidence", 0.0))
+            shape_idx = int(s["shape_index"])
+            flat.append((idx, p.id, conf, shape_idx, s))
+    flat.sort(key=lambda item: (-item[2], str(item[1]), item[3]))
+    total = len(flat) if should_include_total(cursor, include_total) else None
+
+    if after_key is not None:
+        filtered_flat = [
+            item for item in flat if (-item[2], str(item[1]), item[3]) > after_key
+        ]
+    else:
+        filtered_flat = flat
+
+    page = slice_cursor_page(
+        filtered_flat[: limit + 1],
+        limit,
+        lambda item: encode_cursor(
+            order=_TASK_PREDICTION_ORDER,
+            values={"confidence": item[2], "prediction_id": item[1]},
+            tie_id=item[3],
+        ),
+    )
 
     grouped: dict[int, list[dict]] = {}
-    for idx, s in sliced:
+    for idx, _pid, _conf, _sidx, s in page.items:
         grouped.setdefault(idx, []).append(s)
     result: list[PredictionOut] = []
     for idx, (p, _) in enumerate(base):
         if idx in grouped:
             result.append(_build_out(p, grouped[idx]))
-    return result
+    return TaskPredictionPage(
+        items=result,
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=total,
+    )
 
 
 @router.get(

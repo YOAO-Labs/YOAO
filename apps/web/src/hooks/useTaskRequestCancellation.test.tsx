@@ -64,7 +64,7 @@ describe("task-scoped query cancellation", () => {
           _model?: string,
           _confidence?: number,
           _limit?: number,
-          _offset?: number,
+          _cursor?: string | null,
           init?: RequestInit,
         ) => pendingUntilAbort(init),
       );

@@ -414,7 +414,7 @@ async def test_image_accept_is_atomic_and_replays_exact_result(
         headers=_headers(token),
     )
     assert pending.status_code == 200, pending.text
-    assert pending.json() == []
+    assert pending.json()["items"] == []
 
     legacy_accept = await httpx_client.post(
         f"/api/v1/tasks/{task.id}/predictions/{payload['prediction']['id']}/accept",
@@ -451,7 +451,7 @@ async def test_image_accept_is_atomic_and_replays_exact_result(
         headers=_headers(token),
     )
     assert pending_after_delete.status_code == 200, pending_after_delete.text
-    assert pending_after_delete.json() == []
+    assert pending_after_delete.json()["items"] == []
 
     for model in (AiMaskAcceptDecision, Prediction, PredictionMeta, Annotation):
         count = (

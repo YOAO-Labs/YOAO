@@ -3,16 +3,22 @@ import { dashboardApi, type MyBatchItem, type ReviewingBatchItem } from "../api/
 import { useAuthStore } from "@/stores/authStore";
 
 async function allBatches<T extends { batch_id: string }>(
-  fetchPage: (limit: number, offset: number, signal?: AbortSignal) => Promise<T[]>,
+  fetchPage: (
+    params: { limit?: number; cursor?: string | null; include_total?: boolean },
+    signal?: AbortSignal,
+  ) => Promise<{ items: T[]; next_cursor: string | null; has_more: boolean }>,
   signal: AbortSignal,
 ): Promise<T[]> {
   const items = new Map<string, T>();
-  const limit = 200;
-  for (let offset = 0; ; offset += limit) {
+  let cursor: string | null = null;
+  for (;;) {
     signal.throwIfAborted();
-    const page = await fetchPage(limit, offset, signal);
-    for (const item of page) items.set(item.batch_id, item);
-    if (page.length < limit) return [...items.values()];
+    const page = await fetchPage({ limit: 200, cursor, include_total: false }, signal);
+    for (const item of page.items) items.set(item.batch_id, item);
+    if (!page.has_more || !page.next_cursor || page.next_cursor === cursor) {
+      return [...items.values()];
+    }
+    cursor = page.next_cursor;
   }
 }
 

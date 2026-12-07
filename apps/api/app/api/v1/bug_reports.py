@@ -207,7 +207,8 @@ async def list_bug_reports(
     route: str | None = Query(None),
     format: str | None = Query(None, alias="format"),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(
         require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
@@ -226,19 +227,27 @@ async def list_bug_reports(
         severity=severity,
         route=route,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
+        include_total=include_total,
     )
 
 
 @router.get("/bug_reports/mine", response_model=BugReportList)
 async def list_my_bug_reports(
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
     svc = BugReportService(db)
-    return await svc.list(current_user.id, mine=True, limit=limit, offset=offset)
+    return await svc.list(
+        current_user.id,
+        mine=True,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+    )
 
 
 @router.get("/bug_reports/{report_id}", response_model=BugReportDetail)

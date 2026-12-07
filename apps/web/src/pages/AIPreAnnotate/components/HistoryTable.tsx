@@ -1,6 +1,8 @@
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 
 import { useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -23,12 +25,28 @@ type SortDir = "asc" | "desc";
 
 interface Props {
   items: PreannotateQueueItem[];
+  total?: number | null;
   isLoading: boolean;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  isFetchNextPageError?: boolean;
+  onFetchNextPage?: () => void;
+  resetKey?: string;
 }
 
-export function HistoryTable({ items, isLoading }: Props) {
+export function HistoryTable({
+  items,
+  total = null,
+  isLoading,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  isFetchNextPageError = false,
+  onFetchNextPage,
+  resetKey,
+}: Props) {
   const navigate = useNavigate();
   const location = useLocation();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("last_run_at");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -117,6 +135,17 @@ export function HistoryTable({ items, isLoading }: Props) {
     }
     return rows;
   }, [grouped, collapsed]);
+  const infinite = useVirtualInfiniteList({
+    itemCount: displayRows.length,
+    estimateSize: 46,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage: () => onFetchNextPage?.(),
+    resetKey: `${resetKey ?? ""}\0${search}`,
+    scrollElementRef: scrollRef,
+    enabled: Boolean(onFetchNextPage),
+  });
   const toggleProject = (pid: string) => {
     setCollapsed((s) => {
       const n = new Set(s);
@@ -225,7 +254,9 @@ export function HistoryTable({ items, isLoading }: Props) {
   return (
     <section>
       <div className={styles.cardHeader}>
-        <span>AI 预标已就绪批次（{filtered.length}）</span>
+        <span>
+          AI 预标已就绪批次（{search.trim() ? filtered.length : (total ?? filtered.length)}）
+        </span>
         <input
           type="text"
           value={search}
@@ -252,6 +283,23 @@ export function HistoryTable({ items, isLoading }: Props) {
             tableAriaLabel="AI 预标已就绪批次"
             className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
             tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={infinite.sentinelRef}
+            onVisibleRangeChange={infinite.handleVisibleRange}
+            footer={
+              onFetchNextPage ? (
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={total}
+                  hasNextPage={hasNextPage}
+                  isFetchingNextPage={isFetchingNextPage}
+                  isFetchNextPageError={isFetchNextPageError}
+                  onRetryNextPage={onFetchNextPage}
+                  onLoadMore={infinite.triggerNextPage}
+                  loadMoreLabel="加载更多批次"
+                />
+              ) : undefined
+            }
             header={
               <tr className={styles.headerRow}>
                 <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>

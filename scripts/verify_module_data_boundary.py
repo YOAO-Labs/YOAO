@@ -1441,6 +1441,12 @@ FUNCTION_BODY_ARTIFACTS = {
             "yoao_workspace_project_query_v1._project_query_step_impl(jsonb,text,jsonb,text,text,text[],text[],uuid,text,timestamp with time zone,timestamp with time zone,bigint,integer)",
         )
     },
+    **{
+        signature: "0537_tasks_dm_bugs_perf_cursor_pagination.sql"
+        for signature in (
+            "yoao_diagnostics_v1.list_bug_reports_cursor(uuid,boolean,text,text,text,integer,timestamptz,uuid,boolean)",
+        )
+    },
 }
 AUDIT_APPEND_ROLE = "yoao_audit_append_client"
 AUDIT_QUERY_ROLE = "yoao_audit_query_client"
@@ -2128,6 +2134,7 @@ CURRENT_NAMESPACE_SQL = (
     "0534_ism_phase3_boundary_contracts.sql",
     "0535_notifications_jobs_cursor_pagination.sql",
     "0536_identity_workspace_audit_cursor_pagination.sql",
+    "0537_tasks_dm_bugs_perf_cursor_pagination.sql",
 )
 SQL_ARTIFACTS = (
     "0190_workspace_data_contract.sql",

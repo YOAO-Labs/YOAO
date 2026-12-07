@@ -7,14 +7,13 @@ assignee fields are never used to rewrite historical credit.
 
 from __future__ import annotations
 
-import base64
 import csv
 import io
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -35,6 +34,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from yoao_identity.read_relation_contract import AccountProfile
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_str,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
@@ -196,25 +208,30 @@ def resolve_scope(
     return ResolvedScope(start=start, end=end, timezone_name=name, as_of=current)
 
 
-def _decode_offset(cursor: str | None) -> int:
-    if not cursor:
-        return 0
+_EVIDENCE_CURSOR_ORDER = (
+    CursorSortField("at", "desc"),
+    CursorSortField("source_kind", "desc"),
+    CursorSortField("source_id", "desc"),
+)
+
+
+def _decode_evidence_cursor(cursor: str) -> tuple[datetime, str, str]:
     try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        value = json.loads(raw)
-        offset = int(value["offset"])
-        if offset < 0:
-            raise ValueError
-        return offset
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        decoded = decode_cursor_raw(cursor, expected_order=_EVIDENCE_CURSOR_ORDER)
+        at = parse_cursor_datetime(decoded.values.get("at"), field_name="at")
+        if at.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        source_kind = parse_cursor_str(
+            decoded.values.get("source_kind"), field_name="source_kind"
+        )
+        if source_kind not in {"audit", "session"}:
+            raise InvalidCursorError("invalid evidence source_kind")
+        source_id = parse_cursor_str(decoded.tie_id, field_name="source_id")
+    except InvalidCursorError as exc:
         raise HTTPException(
             status_code=422, detail="invalid performance cursor"
         ) from exc
-
-
-def _encode_offset(offset: int) -> str:
-    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return at.astimezone(timezone.utc), source_kind, source_id
 
 
 def _as_uuid(value: Any) -> UUID | None:
@@ -1485,23 +1502,81 @@ _SORT_FIELDS = {
 }
 
 
-def _sort_items(
-    items: list[PerformanceMember], sort: str | None
-) -> list[PerformanceMember]:
+def _parse_member_sort(sort: str | None) -> tuple[str, Literal["asc", "desc"]]:
     requested = sort or "+name"
-    direction = requested[0] if requested[:1] in {"+", "-"} else "+"
+    sign = requested[0] if requested[:1] in {"+", "-"} else "+"
     field = requested[1:] if requested[:1] in {"+", "-"} else requested
-    key_fn = _SORT_FIELDS.get(field)
-    if key_fn is None:
+    if field not in _SORT_FIELDS:
         raise HTTPException(
             status_code=422, detail=f"unsupported performance sort: {field}"
         )
+    return field, ("desc" if sign == "-" else "asc")
+
+
+def _member_cursor_order(
+    field: str, direction: Literal["asc", "desc"]
+) -> tuple[CursorSortField, ...]:
+    return (
+        CursorSortField(field, direction, nulls_last=True),
+        CursorSortField("user_id", "asc"),
+    )
+
+
+def _decode_member_cursor(
+    cursor: str, field: str, direction: Literal["asc", "desc"]
+) -> tuple[str | int | float | None, str]:
+    try:
+        decoded = decode_cursor_raw(
+            cursor, expected_order=_member_cursor_order(field, direction)
+        )
+        tie_uid = str(parse_cursor_uuid(decoded.tie_id, field_name="user_id"))
+        if "v" not in decoded.values:
+            raise InvalidCursorError("cursor missing sort value")
+        raw_val = decoded.values["v"]
+        if field == "name":
+            if not isinstance(raw_val, str):
+                raise InvalidCursorError("invalid name cursor value")
+            sort_val: str | int | float | None = raw_val
+        elif raw_val is None:
+            sort_val = None
+        elif isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+            raise InvalidCursorError("invalid numeric cursor value")
+        else:
+            sort_val = raw_val
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="invalid performance cursor"
+        ) from exc
+    return sort_val, tie_uid
+
+
+def _member_is_after(
+    item: PerformanceMember,
+    key_fn,
+    direction: Literal["asc", "desc"],
+    cursor_val: str | int | float | None,
+    cursor_uid: str,
+) -> bool:
+    val = key_fn(item)
+    uid = str(item.user_id)
+    if cursor_val is None:
+        return val is None and uid > cursor_uid
+    if val is None:
+        return True
+    if val == cursor_val:
+        return uid > cursor_uid
+    return val < cursor_val if direction == "desc" else val > cursor_val
+
+
+def _sort_items(
+    items: list[PerformanceMember], sort: str | None
+) -> list[PerformanceMember]:
+    field, direction = _parse_member_sort(sort)
+    key_fn = _SORT_FIELDS[field]
     non_null = [item for item in items if key_fn(item) is not None]
     nulls = [item for item in items if key_fn(item) is None]
-    non_null.sort(
-        key=lambda item: (key_fn(item), str(item.user_id)),
-        reverse=direction == "-",
-    )
+    non_null.sort(key=lambda item: str(item.user_id))
+    non_null.sort(key=key_fn, reverse=direction == "desc")
     nulls.sort(key=lambda item: str(item.user_id))
     return non_null + nulls
 
@@ -1569,17 +1644,14 @@ def _geometry_breakdowns(
     ]
 
 
-async def _load_evidence_page(
-    db: AsyncSession,
+def _evidence_union(
     project_id: UUID,
     member_id: UUID,
-    member_name: str,
     scope: ResolvedScope,
     work_type: str,
-    cursor: str | None,
-    limit: int,
-) -> tuple[list[PerformanceEvidenceItem], str | None]:
-    """Fetch one bounded, SQL-paginated page of audit and session evidence."""
+    *,
+    at_upper_bound: datetime | None = None,
+):
     audit_detail = func.coalesce(
         audit_event.detail_json["reason"].astext,
         audit_event.detail_json["result"].astext,
@@ -1598,6 +1670,8 @@ async def _load_evidence_page(
         audit_event.created_at >= scope.start,
         audit_event.created_at < scope.end,
     )
+    if at_upper_bound is not None:
+        audit_stmt = audit_stmt.where(audit_event.created_at <= at_upper_bound)
     if work_type == "review":
         audit_stmt = audit_stmt.where(
             audit_event.actor_id == member_id,
@@ -1641,29 +1715,92 @@ async def _load_evidence_page(
             task_event_facts.c.ended_at > scope.start,
         )
     )
-    combined = union_all(audit_stmt, session_stmt).subquery()
-    offset = _decode_offset(cursor)
-    rows = (
-        await db.execute(
-            select(
-                combined.c.source_kind,
+    if at_upper_bound is not None:
+        session_stmt = session_stmt.where(
+            task_event_facts.c.started_at <= at_upper_bound
+        )
+    return union_all(audit_stmt, session_stmt).subquery()
+
+
+async def _load_evidence_page(
+    db: AsyncSession,
+    project_id: UUID,
+    member_id: UUID,
+    member_name: str,
+    scope: ResolvedScope,
+    work_type: str,
+    cursor: str | None,
+    limit: int,
+    *,
+    include_total: bool | None = None,
+) -> tuple[list[PerformanceEvidenceItem], str | None, bool, int | None]:
+    """Fetch one bounded, SQL keyset-paginated page of audit and session evidence."""
+    cursor_at: datetime | None = None
+    cursor_kind: str | None = None
+    cursor_id: str | None = None
+    if cursor is not None:
+        cursor_at, cursor_kind, cursor_id = _decode_evidence_cursor(cursor)
+
+    total: int | None = None
+    if should_include_total(cursor, include_total):
+        total_combined = _evidence_union(project_id, member_id, scope, work_type)
+        total = int(
+            await db.scalar(select(func.count()).select_from(total_combined)) or 0
+        )
+
+    combined = _evidence_union(
+        project_id,
+        member_id,
+        scope,
+        work_type,
+        at_upper_bound=cursor_at,
+    )
+    stmt = select(
+        combined.c.source_kind,
+        combined.c.source_id,
+        combined.c.at,
+        combined.c.action,
+        combined.c.task_id,
+        combined.c.detail,
+    )
+    if cursor_at is not None:
+        stmt = stmt.where(
+            keyset_after(
+                [
+                    (combined.c.at, cursor_at, "desc", False),
+                    (combined.c.source_kind, cursor_kind, "desc", False),
+                ],
                 combined.c.source_id,
-                combined.c.at,
-                combined.c.action,
-                combined.c.task_id,
-                combined.c.detail,
+                cursor_id,
+                tie_direction="desc",
             )
-            .order_by(combined.c.at.desc(), combined.c.source_id.desc())
-            .offset(offset)
-            .limit(limit + 1)
+        )
+    raw_rows = (
+        await db.execute(
+            stmt.order_by(
+                combined.c.at.desc(),
+                combined.c.source_kind.desc(),
+                combined.c.source_id.desc(),
+            ).limit(limit + 1)
         )
     ).all()
+    page = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_cursor(
+            order=_EVIDENCE_CURSOR_ORDER,
+            values={"at": row.at, "source_kind": row.source_kind},
+            tie_id=row.source_id,
+        ),
+    )
     task_ids = {
-        value for value in (_as_uuid(row.task_id) for row in rows) if value is not None
+        value
+        for value in (_as_uuid(row.task_id) for row in page.items)
+        if value is not None
     }
     display_ids = await _load_task_display_ids(db, project_id, task_ids)
     items = []
-    for row in rows[:limit]:
+    for row in page.items:
         task_id = _as_uuid(row.task_id)
         detail = str(row.detail) if row.detail is not None else None
         if row.source_kind == "session" and detail is not None:
@@ -1679,8 +1816,7 @@ async def _load_evidence_page(
                 contributor_name=member_name,
             )
         )
-    next_cursor = _encode_offset(offset + limit) if len(rows) > limit else None
-    return items, next_cursor
+    return items, page.next_cursor, page.has_more, total
 
 
 async def _prepare_aggregate(
@@ -1739,9 +1875,14 @@ async def list_members_performance(
     sort: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    include_total: bool | None = None,
     all_items: bool = False,
 ) -> PerformanceMembersResponse:
     scope = resolve_scope(from_, to, timezone_name)
+    field, direction = _parse_member_sort(sort)
+    cursor_state: tuple[str | int | float | None, str] | None = None
+    if not all_items and cursor is not None:
+        cursor_state = _decode_member_cursor(cursor, field, direction)
     aggregate = await _prepare_aggregate(
         db,
         project_id,
@@ -1754,21 +1895,49 @@ async def list_members_performance(
         query=query,
     )
     items = _sort_items(aggregate.items, sort)
+    total = (
+        len(items)
+        if (all_items or should_include_total(cursor, include_total))
+        else None
+    )
     if all_items:
-        page = items
+        page_items = items
         next_cursor = None
+        has_more = False
     else:
-        offset = _decode_offset(cursor)
-        page = items[offset : offset + limit]
-        next_cursor = (
-            _encode_offset(offset + limit) if offset + limit < len(items) else None
+        key_fn = _SORT_FIELDS[field]
+        order = _member_cursor_order(field, direction)
+        remaining = (
+            [
+                item
+                for item in items
+                if _member_is_after(
+                    item, key_fn, direction, cursor_state[0], cursor_state[1]
+                )
+            ]
+            if cursor_state is not None
+            else items
         )
+        sliced = slice_cursor_page(
+            remaining[: limit + 1],
+            limit,
+            lambda item: encode_cursor(
+                order=order,
+                values={"v": key_fn(item)},
+                tie_id=item.user_id,
+            ),
+        )
+        page_items = sliced.items
+        next_cursor = sliced.next_cursor
+        has_more = sliced.has_more
     return PerformanceMembersResponse(
         scope=scope.output(),
         coverage=aggregate.coverage,
         project_totals=aggregate.totals,
-        items=page,
+        items=page_items,
         next_cursor=next_cursor,
+        has_more=has_more,
+        total=total,
     )
 
 
@@ -1801,7 +1970,7 @@ async def member_performance_detail(
         query=query,
     )
     member = aggregate.items[0]
-    evidence_page, evidence_next = await _load_evidence_page(
+    evidence_page, evidence_next, evidence_has_more, _ = await _load_evidence_page(
         db,
         project_id,
         member_id,
@@ -1810,6 +1979,7 @@ async def member_performance_detail(
         work_type,
         evidence_cursor,
         limit,
+        include_total=False,
     )
     return PerformanceMemberDetailResponse(
         scope=scope.output(),
@@ -1830,6 +2000,7 @@ async def member_performance_detail(
         ),
         evidence=evidence_page,
         evidence_next_cursor=evidence_next,
+        evidence_has_more=evidence_has_more,
     )
 
 
@@ -1848,6 +2019,7 @@ async def member_performance_events(
     query: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    include_total: bool | None = None,
 ) -> PerformanceEventsResponse:
     scope = resolve_scope(from_, to, timezone_name)
     aggregate = await _prepare_aggregate(
@@ -1861,7 +2033,7 @@ async def member_performance_events(
         account_status=account_status,
         query=query,
     )
-    page, next_cursor = await _load_evidence_page(
+    page, next_cursor, has_more, total = await _load_evidence_page(
         db,
         project_id,
         member_id,
@@ -1870,9 +2042,14 @@ async def member_performance_events(
         work_type,
         cursor,
         limit,
+        include_total=include_total,
     )
     return PerformanceEventsResponse(
-        scope=scope.output(), items=page, next_cursor=next_cursor
+        scope=scope.output(),
+        items=page,
+        next_cursor=next_cursor,
+        has_more=has_more,
+        total=total,
     )
 
 

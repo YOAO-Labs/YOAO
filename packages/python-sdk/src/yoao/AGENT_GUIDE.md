@@ -73,7 +73,7 @@ For preannotation, persist the complete request and any caller-supplied `Idempot
 
 ## Data Explorer and saved views
 
-Fetch `data_manager.schema` for the current project and entity grain before building unfamiliar filters. Preserve dynamic attribute keys and boolean groups; the SDK does not execute filters or compile SQL. Task queries use limit/offset; object/track queries use opaque cursors and currently only the first sort item. Entity columns are validated but do not prune row fields. Reset cursors after query changes. Track references are opaque locators, distinct from track IDs; track detail has no member pagination.
+Fetch `data_manager.schema` for the current project and entity grain before building unfamiliar filters. Preserve dynamic attribute keys and boolean groups; the SDK does not execute filters or compile SQL. Task, match, object, and track queries all use opaque cursors; object/track queries currently use only the first sort item. Entity columns are validated but do not prune row fields. Reset cursors after query changes. Track references are opaque locators, distinct from track IDs; track detail has no member pagination.
 
 Saved-view lists include built-ins with null IDs and keys; only saved UUIDs work with view routes. Invalid fields and null counts preserve an unusable configuration rather than proving it matches no data. Shared copies inherit visibility unless explicitly changed to private, and current project permissions still apply. View patch nulls mean unchanged; empty objects/arrays clear configuration.
 

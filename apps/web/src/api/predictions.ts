@@ -40,22 +40,31 @@ export interface PredictionPurgeResult {
   counts: PredictionPurgeCounts;
 }
 
+export interface TaskPredictionPage {
+  items: PredictionResponse[];
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
+}
+
 export const predictionsApi = {
   listByTask: (
     taskId: string,
     modelVersion?: string,
     minConfidence?: number,
     limit?: number,
-    offset?: number,
+    cursor?: string | null,
     init?: RequestInit,
+    includeTotal?: boolean,
   ) => {
     const params = new URLSearchParams();
     if (modelVersion) params.set("model_version", modelVersion);
     if (minConfidence !== undefined) params.set("min_confidence", String(minConfidence));
     if (limit !== undefined) params.set("limit", String(limit));
-    if (offset !== undefined && offset > 0) params.set("offset", String(offset));
+    if (cursor) params.set("cursor", cursor);
+    if (includeTotal !== undefined) params.set("include_total", String(includeTotal));
     const qs = params.size ? `?${params}` : "";
-    return apiClient.get<PredictionResponse[]>(`/tasks/${taskId}/predictions${qs}`, init);
+    return apiClient.get<TaskPredictionPage>(`/tasks/${taskId}/predictions${qs}`, init);
   },
 
   accept: (

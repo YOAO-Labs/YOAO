@@ -32,12 +32,22 @@ _PANELS = {
 @app.command("preannotate-queue")
 def preannotate_queue(
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="返回批次数"),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
+    project_id: str | None = typer.Option(None, "--project", help="按项目 UUID 过滤"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出当前账号可管理项目中的已预标批次。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.admin_operations.preannotate_queue(limit=limit)
+            result = client.admin_operations.preannotate_queue(
+                limit=limit,
+                cursor=cursor,
+                include_total=include_total,
+                project_id=project_id,
+            )
     print_learning_result(result, json_output)
 
 

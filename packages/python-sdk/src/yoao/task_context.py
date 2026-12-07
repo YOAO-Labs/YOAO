@@ -12,7 +12,7 @@ from yoao.task_workflow_models import (
     TaskAnnotationPage,
     TaskMaskCapabilities,
     TaskNeighbors,
-    TaskPrediction,
+    TaskPredictionPage,
 )
 
 IdLike = str | UUID
@@ -80,9 +80,10 @@ class TaskContext:
         *,
         model_version: str | None = None,
         min_confidence: float | None = None,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> list[TaskPrediction]:
+        limit: int = 500,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+    ) -> TaskPredictionPage:
         resp = self._http.request(
             "GET",
             f"/tasks/{task_id}/predictions",
@@ -91,8 +92,9 @@ class TaskContext:
                     "model_version": model_version,
                     "min_confidence": min_confidence,
                     "limit": limit,
-                    "offset": offset,
+                    "cursor": cursor,
+                    "include_total": include_total,
                 }
             ),
         )
-        return [TaskPrediction.model_validate(item) for item in resp.json()]
+        return TaskPredictionPage.model_validate(resp.json())

@@ -165,24 +165,29 @@ def test_dashboard_reviewer_and_annotator_operations(client, respx_mock):
     batches = respx_mock.get(f"{API}/dashboard/annotator/batches").mock(
         return_value=httpx.Response(
             200,
-            json=[
-                {
-                    "batch_id": "batch-1",
-                    "batch_display_id": "B-1",
-                    "batch_name": "Batch",
-                    "project_id": "project-1",
-                    "project_name": "Demo",
-                    "status": "active",
-                    "total_tasks": 5,
-                    "completed_tasks": 2,
-                    "review_tasks": 1,
-                    "in_progress_tasks": 2,
-                    "approved_tasks": 1,
-                    "rejected_tasks": 1,
-                    "progress_pct": 40.0,
-                    "reviewer": None,
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "batch_id": "batch-1",
+                        "batch_display_id": "B-1",
+                        "batch_name": "Batch",
+                        "project_id": "project-1",
+                        "project_name": "Demo",
+                        "status": "active",
+                        "total_tasks": 5,
+                        "completed_tasks": 2,
+                        "review_tasks": 1,
+                        "in_progress_tasks": 2,
+                        "approved_tasks": 1,
+                        "rejected_tasks": 1,
+                        "progress_pct": 40.0,
+                        "reviewer": None,
+                    }
+                ],
+                "next_cursor": None,
+                "has_more": False,
+                "total": 1,
+            },
         )
     )
 
@@ -199,8 +204,9 @@ def test_dashboard_reviewer_and_annotator_operations(client, respx_mock):
     assert recent.calls.last.request.url.params["limit"] == "12"
     assert isinstance(onboarding_result, OnboardingProjectSummary)
     assert onboarding_result.saved_annotation_count == 1
-    assert isinstance(batches_result[0], MyBatchItem)
-    assert batches_result[0].progress_pct == 40.0
+    assert isinstance(batches_result.items[0], MyBatchItem)
+    assert batches_result.items[0].progress_pct == 40.0
+    assert batches_result.total == 1
     assert mini.called and onboarding.called and batches.called
 
 

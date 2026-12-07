@@ -88,7 +88,8 @@ class ProjectTaskQueryRequest(_RequestModel):
     sort_json: list[TaskSortItem] = Field(default_factory=list)
     columns_json: list[str] = Field(default_factory=list)
     limit: int = Field(default=50, ge=1, le=200, strict=True)
-    offset: int = Field(default=0, ge=0, strict=True)
+    cursor: str | None = Field(default=None, max_length=2048)
+    include_total: bool | None = None
 
 
 class DataManagerTask(Task):
@@ -120,6 +121,6 @@ class DataManagerTask(Task):
 
 class ProjectTaskQueryResponse(_SDKModel):
     items: list[DataManagerTask]
-    total: int
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

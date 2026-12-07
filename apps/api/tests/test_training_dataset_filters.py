@@ -84,21 +84,28 @@ async def test_filtered_items_task_pages_and_preflight_share_members(
         str(i.id) for i in items[:2]
     }
     pages = []
-    for offset in (0, 1):
+    cursor = None
+    for page_index in range(2):
+        params = {
+            "project_id": str(project.id),
+            "dataset_id": str(ds.id),
+            "dataset_filter": json.dumps(filters),
+            "limit": 1,
+        }
+        if cursor is not None:
+            params["cursor"] = cursor
         page = await httpx_client.get(
             "/api/v1/tasks",
-            params={
-                "project_id": str(project.id),
-                "dataset_id": str(ds.id),
-                "dataset_filter": json.dumps(filters),
-                "limit": 1,
-                "offset": offset,
-            },
+            params=params,
             headers=auth,
         )
         assert page.status_code == 200, page.text
-        pages.extend(row["id"] for row in page.json()["items"])
-        assert page.json()["total"] == (2 if offset == 0 else None)
+        body = page.json()
+        pages.extend(row["id"] for row in body["items"])
+        assert body["total"] == (2 if page_index == 0 else None)
+        assert body["has_more"] is (page_index == 0)
+        cursor = body["next_cursor"]
+    assert cursor is None
     assert set(pages) == {str(t.id) for t in tasks[:2]}
     report = await httpx_client.post(
         f"/api/v1/projects/{project.id}/training-datasets:preflight",
@@ -323,32 +330,37 @@ async def test_combined_dataset_scope_filters_each_dataset_independently(
     auth = headers(super_admin)
     filters = {"extension": "png", "min_width": 1000}
 
-    def params(dataset_row, *, offset=0, limit=2, filters_value=filters):
+    def params(dataset_row, *, cursor=None, limit=2, filters_value=filters):
         values = {
             "project_id": str(project.id),
             "dataset_id": str(dataset_row.id),
-            "offset": offset,
             "limit": limit,
         }
+        if cursor is not None:
+            values["cursor"] = cursor
         if filters_value is not None:
             values["dataset_filter"] = json.dumps(filters_value)
         return values
 
     alpha_expected = {task_ids["alpha-wide.png"], task_ids["alpha-second.png"]}
     alpha_seen = set()
-    for offset in (0, 1):
+    cursor = None
+    for page_index in range(2):
         page = await httpx_client.get(
             "/api/v1/tasks",
-            params=params(datasets[0], limit=1, offset=offset),
+            params=params(datasets[0], limit=1, cursor=cursor),
             headers=auth,
         )
         assert page.status_code == 200, page.text
         body = page.json()
-        assert body["total"] == (2 if offset == 0 else None)
+        assert body["total"] == (2 if page_index == 0 else None)
+        assert body["has_more"] is (page_index == 0)
         assert len(body["items"]) == 1
         item_id = body["items"][0]["id"]
         assert item_id in {str(value) for value in alpha_expected}
         alpha_seen.add(item_id)
+        cursor = body["next_cursor"]
+    assert cursor is None
     assert alpha_seen == {str(value) for value in alpha_expected}
 
     beta_page = await httpx_client.get(

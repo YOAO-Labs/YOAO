@@ -182,7 +182,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     if (!current()) return;
     dispatch({ type: "LIST_LOAD_START" });
     try {
-      const data = await bugReportsApi.listMine(20);
+      const data = await bugReportsApi.listMine({ limit: 20 });
       if (!current()) return;
       dispatch({ type: "LIST_LOAD_SUCCESS", reports: data.items });
     } catch {

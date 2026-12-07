@@ -8,14 +8,26 @@ prediction_count / failed_count / last_run_at, 让 admin 在 /ai-pre 页面看�
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+
+from app.core.cursor import (
+    CursorSortField,
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 
 from app.db.enums import BatchStatus, UserRole
 from app.db.models.project import Project
@@ -53,22 +65,41 @@ class PreannotateQueueItem(BaseModel):
 
 class PreannotateQueueResponse(BaseModel):
     items: list[PreannotateQueueItem]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
+_PREANNOTATE_QUEUE_ORDER = (CursorSortField("updated_at", "desc"),)
+
+
+def _decode_preannotate_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    decoded = decode_cursor(cursor, expected_order=_PREANNOTATE_QUEUE_ORDER)
+    try:
+        ts = parse_cursor_datetime(
+            decoded.values.get("updated_at"), field_name="updated_at"
+        )
+        if ts.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        uid = parse_cursor_uuid(decoded.tie_id)
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return ts.astimezone(timezone.utc), uid
 
 
 @router.get("/admin/preannotate-queue", response_model=PreannotateQueueResponse)
 async def list_preannotate_queue(
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
+    include_total: bool | None = Query(default=None),
     project_id: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(
         require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
     ),
 ) -> PreannotateQueueResponse:
-    """列出已预标 (pre_annotated 状态) 的批次, 按最近一次预标时间倒序.
-
-    含 prediction / failed 计数 + 项目元数据, 供 AIPreAnnotatePage 历史表渲染.
-    """
     stmt = select(batch_row).where(batch_row.status == BatchStatus.PRE_ANNOTATED)
     if project_id is not None:
         stmt = stmt.where(batch_row.project_id == project_id)
@@ -79,14 +110,49 @@ async def list_preannotate_queue(
                 select(owner_facts.c.id).where(owner_facts.c.owner_id == admin.id)
             )
         )
+
+    total: int | None = None
+    if should_include_total(cursor, include_total):
+        total = int(
+            (
+                await db.execute(
+                    select(func.count()).select_from(stmt.order_by(None).subquery())
+                )
+            ).scalar()
+            or 0
+        )
+
+    if cursor is not None:
+        after_updated, after_id = _decode_preannotate_cursor(cursor)
+        stmt = stmt.where(
+            keyset_after(
+                ((batch_row.updated_at, after_updated, "desc", False),),
+                batch_row.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
+
     bres = await db.execute(
-        stmt.order_by(batch_row.updated_at.desc(), batch_row.id.desc())
-        .offset(offset)
-        .limit(limit)
+        stmt.order_by(batch_row.updated_at.desc(), batch_row.id.desc()).limit(limit + 1)
     )
-    batches = list(bres.scalars().all())
+    page = slice_cursor_page(
+        list(bres.scalars().all()),
+        limit,
+        lambda b: encode_cursor(
+            order=_PREANNOTATE_QUEUE_ORDER,
+            values={"updated_at": b.updated_at},
+            tie_id=b.id,
+        ),
+    )
+    batches = page.items
     if not batches:
-        return PreannotateQueueResponse(items=[])
+        return PreannotateQueueResponse(
+            items=[],
+            next_cursor=None,
+            has_more=False,
+            total=total,
+        )
 
     batch_ids = [b.id for b in batches]
     project_ids = list({b.project_id for b in batches})
@@ -150,7 +216,12 @@ async def list_preannotate_queue(
             )
         )
 
-    return PreannotateQueueResponse(items=items)
+    return PreannotateQueueResponse(
+        items=items,
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=total,
+    )
 
 
 class BulkClearRequest(BaseModel):

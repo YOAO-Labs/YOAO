@@ -24,6 +24,13 @@ from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.cursor import (
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+    keyset_after,
+    should_include_total,
+    slice_cursor_page,
+)
 from app.deps import (
     get_current_user,
     get_current_user_id,
@@ -85,9 +92,9 @@ class FailedPredictionItem(BaseModel):
 
 class FailedPredictionList(BaseModel):
     items: list[FailedPredictionItem]
-    total: int
-    page: int
-    page_size: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class RetryResponse(BaseModel):
@@ -101,8 +108,9 @@ class RetryResponse(BaseModel):
     dependencies=[Depends(require_scopes("predictions:read"))],
 )
 async def list_failed_predictions(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     include_dismissed: bool = Query(
         False,
         description="为 true 时包含已隐藏的失败预测；默认不包含",
@@ -120,7 +128,6 @@ async def list_failed_predictions(
         select(failed_prediction_row, task_row, project_row)
         .outerjoin(task_row, task_row.id == failed_prediction_row.task_id)
         .outerjoin(project_row, project_row.id == failed_prediction_row.project_id)
-        .order_by(desc(failed_prediction_row.created_at))
     )
     if actor.role == UserRole.PROJECT_ADMIN.value:
         owner_facts = project_facts()
@@ -132,11 +139,36 @@ async def list_failed_predictions(
     if base_filter is not None:
         count_q = count_q.where(base_filter)
         rows_q = rows_q.where(base_filter)
-    total = (await db.execute(count_q)).scalar() or 0
 
-    rows = (
-        await db.execute(rows_q.offset((page - 1) * page_size).limit(page_size))
+    total = (
+        int((await db.execute(count_q)).scalar() or 0)
+        if should_include_total(cursor, include_total)
+        else None
+    )
+    if cursor is not None:
+        after_created, after_id = decode_created_uuid_cursor(cursor)
+        rows_q = rows_q.where(
+            keyset_after(
+                ((failed_prediction_row.created_at, after_created, "desc", False),),
+                failed_prediction_row.id,
+                after_id,
+                tie_direction="desc",
+            )
+        )
+
+    raw_rows = (
+        await db.execute(
+            rows_q.order_by(
+                desc(failed_prediction_row.created_at), desc(failed_prediction_row.id)
+            ).limit(limit + 1)
+        )
     ).all()
+    page = slice_cursor_page(
+        raw_rows,
+        limit,
+        lambda row: encode_created_cursor(row[0].created_at, row[0].id),
+    )
+    rows = page.items
     from app.services.inference_topology_data import InferenceTopologyData
 
     registry_ids = list(
@@ -169,7 +201,10 @@ async def list_failed_predictions(
             )
         )
     return FailedPredictionList(
-        items=items, total=int(total), page=page, page_size=page_size
+        items=items,
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
+        total=total,
     )
 
 

@@ -16,6 +16,9 @@ export interface PreannotateQueueItem {
 
 export interface PreannotateQueueResponse {
   items: PreannotateQueueItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export type BulkClearMode = "predictions_only" | "reset_to_draft";
@@ -60,28 +63,22 @@ export interface PreannotateProjectSummaryResponse {
 export const adminPreannotateApi = {
   queue: (
     limit = 50,
-    options: { projectId?: string; offset?: number; signal?: AbortSignal } = {},
+    options: {
+      projectId?: string;
+      cursor?: string | null;
+      includeTotal?: boolean;
+      signal?: AbortSignal;
+    } = {},
   ) => {
     const query = new URLSearchParams({ limit: String(limit) });
     if (options.projectId) query.set("project_id", options.projectId);
-    if (options.offset) query.set("offset", String(options.offset));
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.includeTotal !== undefined) {
+      query.set("include_total", String(options.includeTotal));
+    }
     return apiClient.get<PreannotateQueueResponse>(`/admin/preannotate-queue?${query}`, {
       signal: options.signal,
     });
-  },
-
-  projectQueue: async (
-    projectId: string,
-    signal?: AbortSignal,
-  ): Promise<PreannotateQueueResponse> => {
-    const items: PreannotateQueueItem[] = [];
-    const limit = 200;
-    for (let offset = 0; ; offset += limit) {
-      const next = await adminPreannotateApi.queue(limit, { projectId, offset, signal });
-      items.push(...next.items);
-      if (next.items.length < limit) break;
-    }
-    return { items };
   },
 
   bulkClear: (payload: BulkClearRequest) =>

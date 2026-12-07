@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from pydantic import Field
+
 from yoao.models import _SDKModel
 
 
@@ -27,10 +29,10 @@ class FailedPredictionItem(_SDKModel):
 
 
 class FailedPredictionPage(_SDKModel):
-    items: list[FailedPredictionItem]
-    total: int
-    page: int
-    page_size: int
+    items: list[FailedPredictionItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class FailedPredictionRetryReceipt(_SDKModel):

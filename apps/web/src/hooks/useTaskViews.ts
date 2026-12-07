@@ -24,24 +24,21 @@ export function useTaskViews(
 
 export function useProjectTaskQuery(
   projectId: string | undefined,
-  payload: ProjectTaskQueryPayload,
+  payload: Omit<ProjectTaskQueryPayload, "cursor">,
   enabled = true,
 ) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const tokenEpoch = useAuthStore((state) => state.token);
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["project-task-query", projectId, payload, userId, tokenEpoch],
-    queryFn: ({ signal }) => taskViewsApi.query(projectId!, payload, { signal }),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      taskViewsApi.query(projectId!, pageParam ? { ...payload, cursor: pageParam } : payload, {
+        signal,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!projectId && !!userId && enabled,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === projectId &&
-      previousQuery?.queryKey[3] === userId &&
-      previousQuery?.queryKey[4] === tokenEpoch &&
-      (previousQuery?.queryKey[2] as ProjectTaskQueryPayload | undefined)?.limit ===
-        payload.limit &&
-      (previousQuery?.queryKey[2] as ProjectTaskQueryPayload | undefined)?.offset === payload.offset
-        ? previousData
-        : undefined,
   });
 }
 
@@ -142,22 +139,23 @@ export function useDataManagerMatches(
   taskId: string | null,
   filterJson: Record<string, unknown>,
   enabled = true,
-  pagination = { limit: 100, offset: 0 },
+  limit = 100,
 ) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const tokenEpoch = useAuthStore((state) => state.token);
-  return useQuery({
-    queryKey: [
-      "data-manager-matches",
-      projectId,
-      taskId,
-      filterJson,
-      pagination,
-      userId,
-      tokenEpoch,
-    ],
-    queryFn: ({ signal }) =>
-      taskViewsApi.matches(projectId!, taskId!, filterJson, { signal }, pagination),
+  return useInfiniteQuery({
+    queryKey: ["data-manager-matches", projectId, taskId, filterJson, limit, userId, tokenEpoch],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      taskViewsApi.matches(
+        projectId!,
+        taskId!,
+        filterJson,
+        { signal },
+        { limit, cursor: pageParam },
+      ),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!projectId && !!taskId && !!userId && enabled,
   });
 }

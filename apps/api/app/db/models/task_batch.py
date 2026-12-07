@@ -9,8 +9,10 @@ from sqlalchemy import (
     DateTime,
     Text,
     ForeignKey,
+    Index,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,6 +36,26 @@ class TaskBatch(Base):
         CheckConstraint(
             "admin_locked IS TRUE OR (admin_lock_reason IS NULL AND admin_locked_at IS NULL AND admin_locked_by IS NULL)",
             name="ck_task_batches_admin_lock_fields",
+        ),
+        Index(
+            "ix_task_batches_status_updated_id_desc",
+            "status",
+            text("updated_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_task_batches_project_status_updated_id_desc",
+            "project_id",
+            "status",
+            text("updated_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_task_batches_annotator_status_created_id_desc",
+            "annotator_id",
+            "status",
+            text("created_at DESC"),
+            text("id DESC"),
         ),
     )
 

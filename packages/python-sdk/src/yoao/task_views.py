@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.task_view_models import (
     ProjectTaskQueryRequest,
     ProjectTaskQueryResponse,
@@ -115,13 +115,22 @@ class TaskViews:
         view_id: IdLike,
         *,
         limit: int = 50,
-        offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool | None = None,
     ) -> ProjectTaskQueryResponse:
-        """Query one saved task view using offset pagination."""
-        page = ProjectTaskQueryRequest(limit=limit, offset=offset)
+        """Query one saved task view using cursor pagination."""
+        page = ProjectTaskQueryRequest(
+            limit=limit, cursor=cursor, include_total=include_total
+        )
         response = self._http.request(
             "GET",
             f"/projects/{project_id}/task-views/{view_id}/tasks",
-            params={"limit": page.limit, "offset": page.offset},
+            params=_drop_none(
+                {
+                    "limit": page.limit,
+                    "cursor": page.cursor,
+                    "include_total": page.include_total,
+                }
+            ),
         )
         return ProjectTaskQueryResponse.model_validate(response.json())

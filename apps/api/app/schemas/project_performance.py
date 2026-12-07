@@ -129,6 +129,8 @@ class PerformanceMembersResponse(BaseModel):
     project_totals: PerformanceTotals
     items: list[PerformanceMember]
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class PerformanceMemberDetailResponse(BaseModel):
@@ -142,9 +144,12 @@ class PerformanceMemberDetailResponse(BaseModel):
     geometry_distribution: list[PerformanceGeometryBreakdown]
     evidence: list[PerformanceEvidenceItem]
     evidence_next_cursor: str | None = None
+    evidence_has_more: bool = False
 
 
 class PerformanceEventsResponse(BaseModel):
     scope: PerformanceScope
     items: list[PerformanceEvidenceItem]
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None

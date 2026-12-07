@@ -198,4 +198,21 @@ class VideoTrackerJob(Base):
                 "('queued', 'running', 'pending_review', 'partially_reviewed')"
             ),
         ),
+        Index(
+            "ix_video_tracker_jobs_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_video_tracker_jobs_status_created_id_desc",
+            "status",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_video_tracker_jobs_task_created_id",
+            "task_id",
+            "created_at",
+            "id",
+        ),
     )

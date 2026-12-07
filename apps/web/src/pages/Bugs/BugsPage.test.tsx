@@ -124,7 +124,12 @@ describe("BugsPage", () => {
     });
     mocks.pushToast.mockReset();
     mocks.download.mockReset();
-    mocks.list.mockResolvedValue({ items: [item], total: 1 });
+    mocks.list.mockResolvedValue({
+      items: [item],
+      total: 1,
+      next_cursor: null,
+      has_more: false,
+    });
     mocks.update.mockReset().mockResolvedValue({});
     mocks.addComment.mockReset().mockResolvedValue({});
     mocks.get.mockResolvedValue({
@@ -142,35 +147,45 @@ describe("BugsPage", () => {
       ],
     });
     mocks.useBugReports.mockReturnValue({
-      data: { items: [item], total: 1 },
+      data: {
+        pages: [{ items: [item], total: 1, next_cursor: null, has_more: false }],
+      },
       isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       error: null,
       refetch: vi.fn(),
     });
   });
 
-  it("requests feedback pages with limit/offset and resets the page on size changes", () => {
+  it("requests feedback with cursor pagination and triggers fetchNextPage on load more", () => {
+    const fetchNextPage = vi.fn();
     mocks.useBugReports.mockReturnValue({
-      data: { items: [item], total: 45 },
+      data: {
+        pages: [{ items: [item], total: 45, next_cursor: "cur-2", has_more: true }],
+      },
       isLoading: false,
       isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: true,
+      fetchNextPage,
+      error: null,
+      refetch: vi.fn(),
     });
     render(
       <MemoryRouter>
         <BugsPage />
       </MemoryRouter>,
     );
-    expect(mocks.useBugReports).toHaveBeenLastCalledWith(
-      expect.objectContaining({ limit: 20, offset: 0 }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(mocks.useBugReports).toHaveBeenLastCalledWith(
-      expect.objectContaining({ limit: 20, offset: 20 }),
-    );
-    fireEvent.change(screen.getByLabelText("每页问题反馈数"), { target: { value: "50" } });
-    expect(mocks.useBugReports).toHaveBeenLastCalledWith(
-      expect.objectContaining({ limit: 50, offset: 0 }),
-    );
+    expect(mocks.useBugReports).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50 }));
+    const lastCall = mocks.useBugReports.mock.calls[mocks.useBugReports.mock.calls.length - 1];
+    expect(lastCall?.[0]).not.toHaveProperty("offset");
+    fireEvent.click(screen.getByRole("button", { name: "加载更多反馈" }));
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
   });
 
   it("renders markdown descriptions, comments, and downloads attachment bytes", async () => {
@@ -258,8 +273,15 @@ describe("BugsPage", () => {
       }),
     );
     mocks.useBugReports.mockReturnValue({
-      data: { items: [item, secondItem], total: 2 },
+      data: {
+        pages: [{ items: [item, secondItem], total: 2, next_cursor: null, has_more: false }],
+      },
       isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       error: null,
       refetch: vi.fn(),
     });

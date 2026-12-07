@@ -34,7 +34,10 @@ class PreannotateQueueItem(_SDKModel):
 
 
 class PreannotateQueueResponse(_SDKModel):
-    items: list[PreannotateQueueItem]
+    items: list[PreannotateQueueItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 PreannotateClearMode = Literal["predictions_only", "reset_to_draft"]

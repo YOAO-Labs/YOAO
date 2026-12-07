@@ -582,7 +582,7 @@ async def test_import_aap_json_polyline_and_rotated_bbox(
         headers=headers,
     )
     assert read_resp.status_code == 200, read_resp.text
-    assert {p["tool_unit_id"] for p in read_resp.json()} == {
+    assert {p["tool_unit_id"] for p in read_resp.json()["items"]} == {
         "polyline",
         "rotated_bbox",
     }
@@ -644,7 +644,7 @@ async def test_import_aap_json_keypoint(
         headers=headers,
     )
     assert read_resp.status_code == 200, read_resp.text
-    body = read_resp.json()
+    body = read_resp.json()["items"]
     assert body[0]["tool_unit_id"] == "keypoint"
     assert body[0]["result"][0]["geometry"]["type"] == "keypoint"
     assert body[0]["result"][0]["geometry"]["points"][1]["v"] == 1

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.annotation import Annotation
@@ -436,19 +437,61 @@ async def test_empty_task_filter_paginates_equal_activity_by_task_id(
     await db_session.flush()
 
     service = TaskViewService(db_session)
-    for offset, expected in ((0, [newest.id, first_tied.id]), (2, [second_tied.id])):
-        rows, total = await service.query_tasks(
+    rows1, next_cursor, has_more1, total1 = await service.query_tasks(
+        project_id=project.id,
+        filter_json={},
+        sort_json=[{"field": "last_activity_at", "direction": "desc"}],
+        columns_json=["last_activity_at"],
+        limit=2,
+        user=owner,
+        project=project,
+    )
+    assert total1 == 3
+    assert has_more1 is True
+    assert next_cursor is not None
+    assert [row[0].id for row in rows1] == [newest.id, first_tied.id]
+
+    rows2, next_cursor2, has_more2, total2 = await service.query_tasks(
+        project_id=project.id,
+        filter_json={},
+        sort_json=[{"field": "last_activity_at", "direction": "desc"}],
+        columns_json=["last_activity_at"],
+        limit=2,
+        cursor=next_cursor,
+        user=owner,
+        project=project,
+    )
+    assert total2 is None
+    assert has_more2 is False
+    assert next_cursor2 is None
+    assert [row[0].id for row in rows2] == [second_tied.id]
+
+    rows3, _, _, total3 = await service.query_tasks(
+        project_id=project.id,
+        filter_json={},
+        sort_json=[{"field": "last_activity_at", "direction": "desc"}],
+        columns_json=["last_activity_at"],
+        limit=2,
+        cursor=next_cursor,
+        include_total=True,
+        user=owner,
+        project=project,
+    )
+    assert total3 == 3
+    assert [row[0].id for row in rows3] == [second_tied.id]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await service.query_tasks(
             project_id=project.id,
             filter_json={},
-            sort_json=[{"field": "last_activity_at", "direction": "desc"}],
+            sort_json=[{"field": "task.created_at", "direction": "asc"}],
             columns_json=["last_activity_at"],
             limit=2,
-            offset=offset,
+            cursor=next_cursor,
             user=owner,
             project=project,
         )
-        assert total == 3
-        assert [row[0].id for row in rows] == expected
+    assert exc_info.value.status_code == 422
 
 
 async def test_keyword_search_matches_task_id_and_file_name(
@@ -866,16 +909,23 @@ async def test_match_evidence_preserves_nested_witnesses_and_true_or_branches(
         ],
     }
     pages = []
-    for offset in range(3):
+    cursor = None
+    for page_index in range(3):
+        body = {"filter_json": all_sources_filter, "limit": 1}
+        if cursor is not None:
+            body["cursor"] = cursor
         page_response = await httpx_client.post(
             f"/api/v1/projects/{project.id}/tasks/{task.id}/data-manager/matches",
             headers={"Authorization": f"Bearer {token}"},
-            json={"filter_json": all_sources_filter, "limit": 1, "offset": offset},
+            json=body,
         )
         assert page_response.status_code == 200, page_response.text
         page = page_response.json()
-        assert page["total"] == 3
+        assert page["total"] == (3 if page_index == 0 else None)
+        assert page["has_more"] is (page_index < 2)
         pages.append(page["items"][0]["entity_kind"])
+        cursor = page["next_cursor"]
+    assert cursor is None
     assert pages == ["annotation", "prediction_shape", "prediction_shape"]
 
     low_response = await httpx_client.post(

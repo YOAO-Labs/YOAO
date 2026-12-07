@@ -221,14 +221,8 @@ class Task(_SDKModel):
     created_at: datetime | None = None
 
 
-class TaskPage(_SDKModel):
-    """tasks.list 响应; cursor 翻页时 total 为 None (复用首页值)。"""
-
-    items: list[Task]
-    total: int | None = None
-    limit: int = 50
-    offset: int = 0
-    next_cursor: str | None = None
+class TaskPage(CursorPage[Task]):
+    """tasks.list 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
 
 
 class Annotation(_SDKModel):

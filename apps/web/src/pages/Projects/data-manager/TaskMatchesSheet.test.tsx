@@ -17,13 +17,37 @@ const items = Array.from({ length: 45 }, (_, index) => ({
 }));
 
 describe("matching entity pages", () => {
-  it("requests each offset and resets paging before querying another task", () => {
-    useMatches.mockImplementation((_project, _task, _filter, _open, pagination) => ({
+  it("loads pages with cursor infinite scroll and resets when switching tasks", () => {
+    const fetchNextPage = vi.fn();
+    useMatches.mockImplementation((_project, taskId) => ({
       data: {
-        items: items.slice(pagination.offset, pagination.offset + pagination.limit),
-        total: 45,
+        pages:
+          taskId === "task-a"
+            ? [
+                {
+                  task_id: "task-a",
+                  items: items.slice(0, 20),
+                  total: 45,
+                  next_cursor: "cur-2",
+                  has_more: true,
+                },
+              ]
+            : [
+                {
+                  task_id: "task-b",
+                  items: items.slice(20, 25),
+                  total: 5,
+                  next_cursor: null,
+                  has_more: false,
+                },
+              ],
       },
+      isLoading: false,
       isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: taskId === "task-a",
+      fetchNextPage,
     }));
     const props = {
       projectId: "p1",
@@ -39,19 +63,16 @@ describe("matching entity pages", () => {
     );
     expect(screen.getByText("匹配对象 0")).toBeInTheDocument();
     expect(screen.queryByText("匹配对象 20")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(useMatches).toHaveBeenLastCalledWith("p1", "task-a", {}, true, {
-      limit: 20,
-      offset: 20,
-    });
-    expect(screen.getByText("匹配对象 20")).toBeInTheDocument();
-    expect(screen.queryByText("匹配对象 0")).not.toBeInTheDocument();
+    expect(useMatches).toHaveBeenLastCalledWith("p1", "task-a", {}, true, 100);
+    fireEvent.click(screen.getByRole("button", { name: "加载更多匹配对象" }));
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
     view.rerender(
       <MemoryRouter>
         <TaskMatchesSheet {...props} task={{ ...props.task, id: "task-b" }} />
       </MemoryRouter>,
     );
-    expect(useMatches).toHaveBeenLastCalledWith("p1", "task-b", {}, true, { limit: 20, offset: 0 });
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+    expect(useMatches).toHaveBeenLastCalledWith("p1", "task-b", {}, true, 100);
+    expect(screen.getByText("匹配对象 20")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多匹配对象" })).not.toBeInTheDocument();
   });
 });

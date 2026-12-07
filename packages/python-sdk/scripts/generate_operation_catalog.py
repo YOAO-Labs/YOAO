@@ -273,7 +273,7 @@ METHOD_NOTES: dict[str, dict[str, Any]] = {
     },
     "data_manager.summary": {
         "domain_effects": [
-            "This POST computes a read-only task-centric summary over the full matched visible scope, independently of page offsets."
+            "This POST computes a read-only task-centric summary over the full matched visible scope, independently of page cursors."
         ],
         "constraints": [
             "The current handler accepts dimensions for compatibility but returns the standard aggregate set; it does not provide selective dimension projection."
@@ -284,7 +284,7 @@ METHOD_NOTES: dict[str, dict[str, Any]] = {
             "This POST is a read-only explanation query, not a task mutation."
         ],
         "constraints": [
-            "The project/task pair and current task visibility are jointly checked. Annotation, prediction-shape and tracker matches share one offset/limit window; this response is not raw geometry."
+            "The project/task pair and current task visibility are jointly checked. Annotation, prediction-shape and tracker matches share one opaque cursor/limit window; reset cursor when filters change. This response is not raw geometry."
         ],
     },
     "data_manager.query_objects": {
@@ -370,12 +370,12 @@ METHOD_NOTES: dict[str, dict[str, Any]] = {
             "This POST is a read-only project task query, with no task mutation or job creation."
         ],
         "constraints": [
-            "Uses limit/offset (1–200 per page), not cursor/revision/ETag. Get dynamic fields/operators from data_manager.schema. Explicit columns reduce expensive task projections; empty columns retain broader compatibility behavior. Interpret metrics with the requested columns: unrequested expensive fields may retain compatibility defaults. Do not flatten filter groups or compile filters locally."
+            "Uses limit/cursor/include_total (1–200 per page); reset cursor when filter_json or sort_json changes. Get dynamic fields/operators from data_manager.schema. Explicit columns reduce expensive task projections; empty columns retain broader compatibility behavior. Interpret metrics with the requested columns: unrequested expensive fields may retain compatibility defaults. Do not flatten filter groups or compile filters locally."
         ],
     },
     "task_views.query_view": {
         "constraints": [
-            "Only saved views with entity_scope=tasks can use this route. Pass the view UUID and owning project, not a built-in key. Pagination is limit/offset without a cursor."
+            "Only saved views with entity_scope=tasks can use this route. Pass the view UUID and owning project, not a built-in key. Pagination uses opaque limit/cursor/include_total."
         ],
     },
     "notifications.list": {
@@ -1038,7 +1038,7 @@ for _namespace, _methods, _note in [
     (
         "project_performance",
         "members member events export_members",
-        "Project owner/superadmin only; member_id is the user UUID, with current/historical roster eligibility rechecked. Date scope defaults to Asia/Shanghai and at most 90 local days. Cursors are offset-based and must reset when filters change. Preserve null/partial/unknown metric coverage rather than inventing zero.",
+        "Project owner/superadmin only; member_id is the user UUID, with current/historical roster eligibility rechecked. Date scope defaults to Asia/Shanghai and at most 90 local days. Cursors are keyset-based and must reset when filters or sort change. Preserve null/partial/unknown metric coverage rather than inventing zero.",
     ),
     (
         "project_performance",
@@ -1063,7 +1063,7 @@ for _namespace, _methods, _note in [
     (
         "dashboard",
         "annotator_onboarding annotator_batches reviewer_today_mini recent_reviews",
-        "Current-actor views, not global team metrics. Annotator batches are bounded to 100; reviewer mini and recent reviews preserve current membership/actor authority. Server remains authoritative after role changes.",
+        "Current-actor views, not global team metrics. Annotator batches use cursor/limit/include_total (limit 1-200); reviewer mini and recent reviews preserve current membership/actor authority. Server remains authoritative after role changes.",
     ),
     (
         "dashboard",
@@ -1073,7 +1073,7 @@ for _namespace, _methods, _note in [
     (
         "failed_predictions",
         "list",
-        "Platform manager plus predictions:read for API keys; project admins see only owned-project rows. Page/page_size are bounded; include_dismissed changes soft-hidden visibility.",
+        "Platform manager plus predictions:read for API keys; project admins see only owned-project rows. Pagination uses cursor/limit/include_total (limit 1-200); include_dismissed changes soft-hidden visibility.",
     ),
     (
         "failed_predictions",
@@ -1131,7 +1131,7 @@ for _namespace, _methods, _note in [
     (
         "bug_reports",
         "list cluster",
-        "Global manager policy: both super_admin and platform project_admin can manage the report queue, independent of report project metadata. list uses limit/offset (limit <=200). cluster computes suggestions for up to 50 new reports without changing their state.",
+        "Global manager policy: both super_admin and platform project_admin can manage the report queue, independent of report project metadata. list uses limit/cursor/include_total (limit <=200). cluster computes suggestions for up to 50 new reports without changing their state.",
     ),
     (
         "bug_reports",
@@ -1207,7 +1207,7 @@ for _namespace, _methods, _note in [
     (
         "task_context",
         "annotations_page neighbors neighbor_annotations mask_capabilities predictions",
-        "Current actual task visibility remains authoritative. Annotation pages preserve opaque cursor/limit1-1000 and require video_segment_id for collaborative video. Neighbor UUIDs are navigation metadata, including unavailable placeholders; they do not grant read/write authority. Prediction shapes preserve original shape_index after filtering and require annotations:read for API keys.",
+        "Current actual task visibility remains authoritative. Annotation pages preserve opaque cursor/limit 1-1000 and require video_segment_id for collaborative video. Neighbor UUIDs are navigation metadata, including unavailable placeholders; they do not grant read/write authority. Prediction pages use opaque cursor/limit 1-2000 ordered by confidence descending, preserve original shape_index after filtering, and require annotations:read for API keys.",
     ),
     (
         "image_pyramids",

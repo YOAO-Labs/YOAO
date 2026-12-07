@@ -77,6 +77,13 @@ class ReviewingBatchItem(BaseModel):
         from_attributes = True
 
 
+class ReviewingBatchListResponse(BaseModel):
+    items: list[ReviewingBatchItem]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
 class ReviewerDashboardStats(BaseModel):
     pending_review_count: int
     today_reviewed: int
@@ -226,6 +233,13 @@ class MyBatchItem(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class MyBatchListResponse(BaseModel):
+    items: list[MyBatchItem]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class BackendCostBreakdown(BaseModel):

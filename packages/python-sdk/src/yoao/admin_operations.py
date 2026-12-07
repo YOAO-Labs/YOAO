@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.admin_operation_models import (
     AliasFrequencyResponse,
     AnalyticsPanelName,
@@ -25,12 +25,28 @@ class AdminOperations:
     def __init__(self, http: HttpTransport):
         self._http = http
 
-    def preannotate_queue(self, *, limit: int = 50) -> PreannotateQueueResponse:
+    def preannotate_queue(
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
+        project_id: IdLike | None = None,
+    ) -> PreannotateQueueResponse:
         """List completed preannotation batches in the caller's permitted scope."""
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be an integer between 1 and 200")
         response = self._http.request(
-            "GET", "/admin/preannotate-queue", params={"limit": limit}
+            "GET",
+            "/admin/preannotate-queue",
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                    "project_id": str(project_id) if project_id is not None else None,
+                }
+            ),
         )
         return PreannotateQueueResponse.model_validate(response.json())
 

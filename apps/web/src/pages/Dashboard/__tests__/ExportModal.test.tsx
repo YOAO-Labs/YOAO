@@ -216,9 +216,8 @@ describe("ExportModal", () => {
     vi.mocked(tasksApi.listByProject).mockResolvedValue({
       items: [{ id: "task-1", display_id: "T-1", file_name: "clip.mp4" }] as never,
       total: 1,
-      limit: 100,
-      offset: 0,
       next_cursor: null,
+      has_more: false,
     });
     vi.mocked(videoTrackerApi.segments).mockResolvedValue({
       task_id: "task-1",

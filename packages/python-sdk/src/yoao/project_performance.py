@@ -81,6 +81,7 @@ class ProjectPerformance:
         params = _params(query)
         params.pop("cursor", None)
         params.pop("limit", None)
+        params.pop("include_total", None)
         return self._http.stream_download(
             f"/api/v1/projects/{project_id}/performance/export",
             Path(dest),

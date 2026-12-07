@@ -1470,7 +1470,7 @@ export function useWorkbenchShellModel({
   }, [isVideoTask, s.selectedId, openPropagateDialog]);
   const predictionsInfinite = usePredictions(taskId, undefined, debouncedConf);
   const predictionsData = useMemo(
-    () => predictionsInfinite.data?.pages.flatMap((p) => p) ?? [],
+    () => predictionsInfinite.data?.pages.flatMap((p) => p.items) ?? [],
     [predictionsInfinite.data?.pages],
   );
 
@@ -2403,9 +2403,9 @@ export function useWorkbenchShellModel({
       }
       queryClient.prefetchInfiniteQuery({
         queryKey: ["predictions", t.id, undefined, debouncedConf, 100],
-        initialPageParam: 0,
+        initialPageParam: null as string | null,
         queryFn: () =>
-          predictionsApi.listByTask(t.id, undefined, debouncedConf, 100, 0, {
+          predictionsApi.listByTask(t.id, undefined, debouncedConf, 100, null, {
             signal: controller.signal,
           }),
       });

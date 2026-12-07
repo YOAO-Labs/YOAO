@@ -283,20 +283,20 @@ flowchart LR
 
 ### PR-07B：任务、数据管理、问题反馈、绩效与预标注域纯游标化及 SDK 同步（交互评审门禁；通知与异步任务子集已迁入 `1796613685` Slice 4）
 
-- [ ] **依赖**：`PR-07A` 与 `1796613685` Slice 4。
-- [ ] **允许修改文件**：
+- [x] **依赖**：`PR-07A` 与 `1796613685` Slice 4。
+- [x] **允许修改文件**：
   - 后端（破坏性移除 `offset`/`page`/`page_size`，统一纯游标）：
     - `apps/api/app/api/v1/tasks/list.py`（移除 `GET /tasks` 遗留 `offset`）、`apps/api/app/api/v1/task_views.py`、`data_manager.py`、`apps/api/app/services/data_management/views.py`、`service.py`
     - `apps/api/app/api/v1/bug_reports.py`、`tasks/predictions.py`、`admin_preannotate.py`、`predictions.py`（`admin/failed-predictions` 补 `id` 次序键并改游标）、`dashboard/annotator.py`、`dashboard/reviewer.py`（补 `id` 次序键并改游标）
     - `apps/api/app/services/project_performance.py`（`events` 升级为真 SQL Keyset 游标，`members` 升级为稳定排序键游标，彻底移除 `_encode_offset`/`_decode_offset` 伪游标）
-    - 新增 Alembic 复合索引迁移：`bug_reports`、`video_tracker_jobs`、`annotation_comments`、`annotation_feedbacks`、`tasks`（表达式或辅助排序索引）。
-  - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/`（`client.py`、`task_views.py`、`data_manager.py`、`bug_reports.py`、`task_context.py`、`admin_operations.py`、`failed_predictions.py`、`project_performance.py` 及对应 `*_models.py`）、`cli/`（`tasks.py`、`task_views.py`、`data_manager.py`、`bug_reports.py`、`task_context.py`、`failed_predictions.py`）、`tui/app.py`、OpenAPI 快照与前端生成类型。
-  - 前端：`ProjectDataManagerPage.tsx`（替换 `usePageTableHeader`）、`TaskMatchesSheet.tsx`、`HistoryTable.tsx`（删除循环拉全量 `projectQueue()`）、`BugsPage.tsx`、`AIInspectorPanel.tsx`（切真游标）、`AdminDashboard.tsx` / `Sidebar.tsx`（角标查 `limit=1&include_total=true`），及关联 hooks/tests。
-- [ ] **本 PR 构建的单一变更**：将剩余 12 个任务/数据管理/问题反馈/预标注/绩效接口彻底切换为纯游标协议（通知与异步任务 2 项及 `AIPreAnnotateJobsPage.tsx` 已在 `1796613685` Slice 4 落地），同步升级 SDK/CLI/TUI 与前端。
-- [ ] **可见结果**：数据管理任务表（多列动态排序 + 跨滚屏多选）、匹配列表、通知与后台任务浮窗、预标注队列与历史、问题反馈、AI 预测面板、绩效事件流全部无分页流畅滚动。
-- [ ] **单元测试**：后端各域 pytest（含并发插入不重复不漏项与多列排序游标测试）、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与受影响 SDK/CLI/TUI 测试；前端受影响单测、`lint`、`typecheck`。
-- [ ] **实机验证（`agent-browser` + CLI）**：在独立测试栈走通 `/projects/:id/data`（切换多列排序、跨滚屏多选批量操作）、`/bugs`、`/ai-preannotate`（`HistoryTable` 不再发循环全量请求）、顶栏通知/后台任务浮窗滚动续载（验证 `scroll-pt-8` 与 403 权限围栏不回归）、工作台 `AIInspectorPanel` 滚到底续载；实跑 `yoao tasks`、`yoao jobs`、`yoao notifications`、`yoao bug-reports` CLI 验证。
-- [ ] **性能指标**：在 50,000 条 `tasks`、`notifications`、`async_jobs` 测试库样本上对比主干 `OFFSET 40000` 基线与新游标查询：`EXPLAIN (ANALYZE, BUFFERS)` 走索引扫描且耗时 `<= 15ms`；`HistoryTable` 首屏请求数由 `ceil(N/200)` 降为 `1` 次。
+    - 新增 Alembic 复合索引迁移 `bo0537`（18 个复合键集索引 + `yoao_diagnostics_v1.list_bug_reports_cursor`，并同步 8 个 SQLAlchemy 模型与 4 处权限/边界验证脚本）。
+  - Python SDK / CLI / TUI 同步：`packages/python-sdk/src/yoao/`（`client.py`、`task_views.py`、`bug_reports.py`、`task_context.py`、`admin_operations.py`、`failed_predictions.py`、`project_performance.py` 及对应 `*_models.py`）、`cli/`、`scripts/generate_operation_catalog.py`、`_operation_catalog.generated.json`、`AGENT_GUIDE.md`、`README.md`、OpenAPI 快照与前端生成类型。
+  - 前端：`ProjectDataManagerPage.tsx`（替换 `usePageTableHeader` 与 `ListPagination`，接入 `VirtualTableViewport` / `VirtualGridViewport` + `VirtualListFooter`）、`TaskMatchesSheet.tsx`、`HistoryTable.tsx` + `ProjectDetailPanel.tsx`（删除循环拉全量 `projectQueue()`）、`BugsPage.tsx`、`BugReportDrawer.tsx`、`SettingsPage.tsx`、`AdminDashboard.tsx` / `Sidebar.tsx`、`useWorkbenchShellModel.tsx` / `ReviewWorkbench.tsx`，及关联 hooks/tests。
+- [x] **本 PR 构建的单一变更**：将剩余 12 个任务/数据管理/问题反馈/预标注/绩效接口彻底切换为纯游标协议（通知与异步任务 2 项及 `AIPreAnnotateJobsPage.tsx` 已在 `1796613685` Slice 4 落地），同步升级 SDK/CLI 与前端。
+- [x] **可见结果**：数据管理任务表（多列动态排序 + 跨滚屏多选 + 表/画廊虚拟化）、匹配列表、通知与后台任务浮窗、预标注队列与历史、问题反馈、AI 预测面板、绩效事件流全部无分页流畅滚动。
+- [x] **单元测试**：15 个受影响后端域 pytest 套件（含并发插入游标、多列排序游标与零 `OFFSET` SQL 断言）全绿；Python SDK/CLI 套件 `1,880 passed, 0 failed`（含 `test_openapi_contract.py`）；`pnpm openapi:check`、`pnpm lint:python`、前端 `tsc --noEmit`、变更文件 `eslint`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns` 与受影响 Vitest 套件均通过（仅 1 例与本变更无关的既有 `ProjectDetailPanel.test.tsx:465` 变体类别索引测试失败）。
+- [x] **实机验证（`agent-browser` + CLI）**：在独立测试栈（`bo0537` 迁移的临时 DB `yoao_live_pr07b` + 端口 `18000`/`13000`）实测 `/projects/:id/data-manager`（表/画廊虚拟滚动、跨滚屏多选 `T7B-001` + `T7B-075` 保留、匹配明细抽屉 `100 -> 125` 游标续载）、`/bugs`（`50 -> 65` 游标续载 + 详情面板 + 0 嵌套边框）、`/ai-pre`（uvicorn 日志实证 `HistoryTable` 首屏仅发 **1** 次 `limit=50` 请求，点击加载更多后发第 2 次 `cursor=` 请求加载 `60/60`）、顶栏通知/后台任务浮窗（`scroll-pt-8` 与 0 控制台报错）；实跑 12 条 `yoao` CLI 命令游标翻页全通过（0 `offset`/`page`/`page_size` 键且翻页无重叠）。
+- [x] **性能指标**：在 50,000 条 `tasks`、`bug_reports`、`failed_predictions`、`task_batches`、`video_tracker_jobs`、`task_events`、`notifications`、`async_jobs` 样本上对比 `OFFSET 40000/20000` 基线与新游标查询：11 组 `EXPLAIN (ANALYZE, BUFFERS)` 全部走索引扫描且耗时 `0.11–0.18 ms <= 15 ms`（详见 `docs/plans/evidence/1796614522_paginated-lists-and-filters-optimization/pr07b-evidence.md`）；`HistoryTable` 首屏请求数由 `ceil(N/200)` 降为 `1` 次；`check-ui-sdk-routes.mjs` 全通过。
 
 ### PR-08：数据集、目录来源、副本与质量域纯游标化及 SDK 同步（交互评审门禁）
 

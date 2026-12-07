@@ -1,7 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
-import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
@@ -12,7 +12,7 @@ import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { Button } from "@/components/ui/Button";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { bugReportsApi, type BugReportDetail } from "@/api/bug-reports";
+import { bugReportsApi, type BugReportDetail, type BugReportResponse } from "@/api/bug-reports";
 import { useToastStore } from "@/components/ui/Toast";
 import { Icon } from "@/components/ui/Icon";
 import { MarkdownBlock } from "@/components/bugreport/MarkdownBlock";
@@ -20,6 +20,7 @@ import type { MarkdownEditorProps } from "@/components/markdown/MarkdownEditor";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { useBugReports } from "@/hooks/useBugReports";
 import { useBugAttachmentDownload } from "@/hooks/useBugAttachmentDownload";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { BUGS_URL_DEFAULTS, BUGS_URL_KEYS, bugsUrlCodec } from "./bugsUrlState";
 import { BUG_SEVERITY_LABELS } from "@/constants/bugReports";
@@ -101,25 +102,40 @@ export function BugsPage() {
   const { state: filters, issues, patch } = urlState;
   const authOwnerId = useAuthStore((state) => state.user?.id ?? null);
   const authToken = useAuthStore((state) => state.token);
-  const pagination = useOffsetListPagination(`${filters.status}\0${filters.severity}`);
   const listParams = useMemo(
     () => ({
       status: filters.status || undefined,
       severity: filters.severity || undefined,
-      limit: pagination.pageSize,
-      offset: pagination.offset,
+      limit: 50,
     }),
-    [filters.severity, filters.status, pagination.pageSize, pagination.offset],
+    [filters.severity, filters.status],
   );
   const listQuery = useBugReports(listParams);
-  const items = listQuery.data?.items ?? [];
-  const total = listQuery.data?.total ?? 0;
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: BugReportResponse[] = [];
+    for (const page of listQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [listQuery.data?.pages]);
+  const total = listQuery.data?.pages[0]?.total ?? items.length;
   const loading = listQuery.isLoading;
-  useEffect(() => {
-    if (!listQuery.data || listQuery.isFetching) return;
-    const lastPage = Math.max(0, Math.ceil(total / pagination.pageSize) - 1);
-    if (pagination.page > lastPage) pagination.setPage(lastPage);
-  }, [listQuery.data, listQuery.isFetching, total, pagination]);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const infinite = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(listQuery.hasNextPage),
+    isFetchingNextPage: listQuery.isFetchingNextPage,
+    isFetchNextPageError: listQuery.isFetchNextPageError,
+    fetchNextPage: () => listQuery.fetchNextPage(),
+    resetKey: `${filters.status}\0${filters.severity}`,
+    scrollElementRef: listScrollRef,
+  });
   const [detailId, setDetailId] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [detail, setDetail] = useState<BugReportDetail | null>(null);
@@ -335,11 +351,22 @@ export function BugsPage() {
 
       <div className={detailId ? styles.layoutWithDetail : styles.layout}>
         <div className={listStyles.pane}>
-          {loading && <div className={styles.emptyState}>加载中...</div>}
-          {!loading && items.length === 0 && <div className={styles.emptyState}>暂无反馈</div>}
-          <ScrollArea className={listStyles.viewport}>
-            <table className={`${listStyles.table} min-w-[540px]`}>
-              <thead>
+          {loading ? (
+            <div className={styles.emptyState}>加载中...</div>
+          ) : (
+            <VirtualTableViewport
+              items={items}
+              getItemKey={(item) => item.id}
+              columnCount={5}
+              estimateSize={44}
+              pinnedKey={detailId ?? undefined}
+              tableAriaLabel="问题反馈列表"
+              className={listStyles.viewport}
+              tableClassName={`${listStyles.table} min-w-[540px]`}
+              scrollElementRef={listScrollRef}
+              sentinelRef={infinite.sentinelRef}
+              onVisibleRangeChange={infinite.handleVisibleRange}
+              header={
                 <tr className={styles.headerRow}>
                   <th>ID</th>
                   <th>标题</th>
@@ -347,59 +374,67 @@ export function BugsPage() {
                   <th>状态</th>
                   <th>时间</th>
                 </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    onClick={() => loadDetail(item.id)}
-                    className={
-                      detailId === item.id
-                        ? `${styles.itemRow} ${styles.itemRowSelected}`
-                        : styles.itemRow
-                    }
-                  >
-                    <td className={styles.idCell}>{item.display_id}</td>
-                    <td className={styles.titleCell}>
-                      {item.title.length > 40 ? item.title.slice(0, 40) + "..." : item.title}
-                    </td>
-                    <td>
-                      <span className={`${styles.severity} ${severityClass[item.severity] ?? ""}`}>
-                        {BUG_SEVERITY_LABELS[item.severity] ?? item.severity}
+              }
+              empty={
+                <tr>
+                  <td colSpan={5} className={styles.emptyState}>
+                    暂无反馈
+                  </td>
+                </tr>
+              }
+              renderRow={(item) => (
+                <tr
+                  key={item.id}
+                  onClick={() => loadDetail(item.id)}
+                  className={
+                    detailId === item.id
+                      ? `${styles.itemRow} ${styles.itemRowSelected}`
+                      : styles.itemRow
+                  }
+                >
+                  <td className={styles.idCell}>{item.display_id}</td>
+                  <td className={styles.titleCell}>
+                    {item.title.length > 40 ? item.title.slice(0, 40) + "..." : item.title}
+                  </td>
+                  <td>
+                    <span className={`${styles.severity} ${severityClass[item.severity] ?? ""}`}>
+                      {BUG_SEVERITY_LABELS[item.severity] ?? item.severity}
+                    </span>
+                  </td>
+                  <td>
+                    {statusLabel[item.status] ?? item.status}
+                    {item.reopen_count > 0 && (
+                      <span
+                        title={
+                          item.last_reopened_at
+                            ? `最近重开：${new Date(item.last_reopened_at).toLocaleString("zh-CN")}`
+                            : undefined
+                        }
+                        className={styles.reopenPill}
+                      >
+                        ↻{item.reopen_count}
                       </span>
-                    </td>
-                    <td>
-                      {statusLabel[item.status] ?? item.status}
-                      {item.reopen_count > 0 && (
-                        <span
-                          title={
-                            item.last_reopened_at
-                              ? `最近重开：${new Date(item.last_reopened_at).toLocaleString("zh-CN")}`
-                              : undefined
-                          }
-                          className={styles.reopenPill}
-                        >
-                          ↻{item.reopen_count}
-                        </span>
-                      )}
-                    </td>
-                    <td className={styles.dateCell}>
-                      {new Date(item.created_at).toLocaleDateString("zh-CN")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          <ListPagination
-            label="问题反馈"
-            page={pagination.page}
-            pageSize={pagination.pageSize}
-            total={total}
-            loading={loading}
-            onPageChange={pagination.setPage}
-            onPageSizeChange={pagination.setPageSize}
-          />
+                    )}
+                  </td>
+                  <td className={styles.dateCell}>
+                    {new Date(item.created_at).toLocaleDateString("zh-CN")}
+                  </td>
+                </tr>
+              )}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={listQuery.data?.pages[0]?.total ?? null}
+                  hasNextPage={Boolean(listQuery.hasNextPage)}
+                  isFetchingNextPage={listQuery.isFetchingNextPage}
+                  isFetchNextPageError={listQuery.isFetchNextPageError}
+                  onRetryNextPage={() => void listQuery.fetchNextPage()}
+                  onLoadMore={infinite.triggerNextPage}
+                  loadMoreLabel="加载更多反馈"
+                />
+              }
+            />
+          )}
         </div>
 
         {detailId && detail && (

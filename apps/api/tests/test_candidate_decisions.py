@@ -171,7 +171,10 @@ async def test_manual_candidate_rejection_commits_single_all_and_repeat_indexes(
         f"/api/v1/tasks/{task.id}/predictions", headers=headers
     )
     assert pending.status_code == 200
-    assert [shape["shape_index"] for shape in pending.json()[0]["result"]] == [0, 2]
+    assert [shape["shape_index"] for shape in pending.json()["items"][0]["result"]] == [
+        0,
+        2,
+    ]
 
     all_shapes = await httpx_client.post(
         f"/api/v1/tasks/{task.id}/predictions/{prediction.id}/reject",
@@ -184,7 +187,7 @@ async def test_manual_candidate_rejection_commits_single_all_and_repeat_indexes(
         f"/api/v1/tasks/{task.id}/predictions", headers=headers
     )
     assert complete.status_code == 200
-    assert complete.json() == []
+    assert complete.json()["items"] == []
     await db_session.refresh(task)
     assert task.total_annotations == 0
 

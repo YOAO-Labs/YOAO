@@ -8,7 +8,9 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,6 +22,9 @@ INTERACTIVE_ACCEPT_PREDICTION_SOURCE = "interactive_accept"
 
 class Prediction(Base):
     __tablename__ = "predictions"
+    __table_args__ = (
+        Index("ix_predictions_task_created_id", "task_id", "created_at", "id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -99,6 +104,19 @@ class PredictionMeta(Base):
 
 class FailedPrediction(Base):
     __tablename__ = "failed_predictions"
+    __table_args__ = (
+        Index(
+            "ix_failed_predictions_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_failed_predictions_active_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("dismissed_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

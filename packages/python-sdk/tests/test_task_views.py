@@ -172,7 +172,6 @@ def test_task_view_resource_calls_all_eight_routes(client, respx_mock):
     assert views.query_view(PROJECT, VIEW, limit=10).total == 1
     assert dict(query_view_route.calls.last.request.url.params) == {
         "limit": "10",
-        "offset": "0",
     }
 
 
@@ -203,10 +202,10 @@ def test_query_request_rejects_invalid_limit(limit):
         ProjectTaskQueryRequest(limit=limit)
 
 
-@pytest.mark.parametrize("offset", [-1])
-def test_query_request_rejects_invalid_offset(offset):
+@pytest.mark.parametrize("extra_field", [{"offset": 0}])
+def test_query_request_rejects_legacy_offset(extra_field):
     with pytest.raises(ValidationError):
-        ProjectTaskQueryRequest(offset=offset)
+        ProjectTaskQueryRequest(**extra_field)
 
 
 def test_query_view_reuses_query_request_bounds(client, respx_mock):

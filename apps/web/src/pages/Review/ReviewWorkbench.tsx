@@ -81,7 +81,7 @@ export function ReviewWorkbench({
   const { data: annotationsData } = useAnnotations(taskId);
   const predictionsInfinite = usePredictions(taskId);
   const predictionsData = useMemo(
-    () => (predictionsInfinite.data?.pages ?? []).flatMap((p) => p),
+    () => (predictionsInfinite.data?.pages ?? []).flatMap((p) => p.items),
     [predictionsInfinite.data],
   );
 

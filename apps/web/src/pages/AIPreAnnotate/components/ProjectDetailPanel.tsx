@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -288,15 +288,28 @@ export function ProjectDetailPanel({ projectId, summary, initialCatalogModelId }
     }>
   ).filter(batchPreannotationEligible);
 
-  const queueQ = useQuery({
+  const queueQ = useInfiniteQuery({
     queryKey: ["admin", "preannotate-queue", projectId],
-    queryFn: ({ signal }) => adminPreannotateApi.projectQueue(projectId, signal),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      adminPreannotateApi.queue(50, { projectId, cursor: pageParam, signal }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     staleTime: 1000 * 30,
   });
-  const projectQueue = useMemo(
-    () => (queueQ.data?.items ?? []).filter((it) => it.project_id === projectId),
-    [queueQ.data, projectId],
-  );
+  const projectQueue = useMemo(() => {
+    const seen = new Set<string>();
+    const merged = [];
+    for (const page of queueQ.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (item.project_id !== projectId || seen.has(item.batch_id)) continue;
+        seen.add(item.batch_id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [queueQ.data?.pages, projectId]);
+  const projectQueueTotal = queueQ.data?.pages[0]?.total ?? null;
 
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
   const [predictMode, setPredictMode] = useState<PredictMode>("skip_predicted");
@@ -1062,7 +1075,17 @@ export function ProjectDetailPanel({ projectId, summary, initialCatalogModelId }
         </div>
       </section>
 
-      <HistoryTable key={projectId} items={projectQueue} isLoading={queueQ.isLoading} />
+      <HistoryTable
+        key={projectId}
+        items={projectQueue}
+        total={projectQueueTotal}
+        isLoading={queueQ.isLoading}
+        hasNextPage={Boolean(queueQ.hasNextPage)}
+        isFetchingNextPage={queueQ.isFetchingNextPage}
+        isFetchNextPageError={queueQ.isFetchNextPageError}
+        onFetchNextPage={() => void queueQ.fetchNextPage()}
+        resetKey={projectId}
+      />
     </div>
   );
 }

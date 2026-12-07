@@ -1,7 +1,16 @@
 import uuid
 from datetime import datetime
 from typing import Any
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Text, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -15,6 +24,13 @@ class AnnotationComment(Base):
         CheckConstraint(
             "NOT (is_active = false AND is_resolved = true)",
             name="ck_annotation_comments_inactive_not_resolved",
+        ),
+        Index(
+            "ix_annotation_comments_annotation_active_created_id_desc",
+            "annotation_id",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("is_active = true"),
         ),
     )
 

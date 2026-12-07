@@ -697,13 +697,12 @@ async def test_task_view_query_and_count_share_project_role_scope(
     await db_session.flush()
 
     svc = TaskViewService(db_session)
-    rows, total = await svc.query_tasks(
+    rows, _, _, total = await svc.query_tasks(
         project_id=project.id,
         filter_json={},
         sort_json=[],
         columns_json=[],
         limit=50,
-        offset=0,
         user=annotator,
         project=project,
         project_role="annotator",
@@ -718,13 +717,12 @@ async def test_task_view_query_and_count_share_project_role_scope(
     assert {row[0].id for row in rows} == {task_a.id}
     assert total == count == 1
 
-    rows_none, total_none = await svc.query_tasks(
+    rows_none, _, _, total_none = await svc.query_tasks(
         project_id=project.id,
         filter_json={},
         sort_json=[],
         columns_json=[],
         limit=50,
-        offset=0,
         user=annotator,
         project=project,
         project_role=None,
@@ -732,13 +730,12 @@ async def test_task_view_query_and_count_share_project_role_scope(
     assert rows_none == []
     assert total_none == 0
 
-    _manager_rows, manager_total = await svc.query_tasks(
+    _manager_rows, _, _, manager_total = await svc.query_tasks(
         project_id=project.id,
         filter_json={},
         sort_json=[],
         columns_json=[],
         limit=50,
-        offset=0,
         user=admin,
         project=project,
         project_role=None,

@@ -131,7 +131,8 @@ class DataManagerSummaryResponse(BaseModel):
 class DataManagerMatchesRequest(BaseModel):
     filter_json: dict[str, Any] = Field(default_factory=dict)
     limit: int = Field(default=100, ge=1, le=200)
-    offset: int = Field(default=0, ge=0)
+    cursor: str | None = Field(default=None, max_length=2048)
+    include_total: bool | None = None
 
 
 class DataManagerMatchItem(BaseModel):
@@ -150,9 +151,9 @@ class DataManagerMatchItem(BaseModel):
 class DataManagerMatchesResponse(BaseModel):
     task_id: UUID
     items: list[DataManagerMatchItem] = Field(default_factory=list)
-    total: int = 0
-    limit: int
-    offset: int
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class DataManagerEntityQueryRequest(BaseModel):

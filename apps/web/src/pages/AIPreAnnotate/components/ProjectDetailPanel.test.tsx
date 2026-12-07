@@ -108,8 +108,7 @@ vi.mock("@/api/adminPreannotate", async () => {
     adminPreannotateApi: {
       ...actual.adminPreannotateApi,
       summary: () => mockSummaryAPI(),
-      queue: (limit: number) => mockQueueAPI(limit),
-      projectQueue: (projectId: string) => mockQueueAPI(projectId),
+      queue: (limit: number, options?: unknown) => mockQueueAPI(limit, options),
     },
   };
 });
@@ -270,7 +269,7 @@ describe("ProjectDetailPanel", () => {
       isPending: false,
     });
     mockSummaryAPI.mockResolvedValue({ items: [] });
-    mockQueueAPI.mockResolvedValue({ items: [] });
+    mockQueueAPI.mockResolvedValue({ items: [], next_cursor: null, has_more: false, total: 0 });
     mockAliasFreqAPI.mockReset();
     mockAliasFreqAPI.mockResolvedValue({
       project_id: "p1",

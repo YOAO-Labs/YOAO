@@ -73,7 +73,9 @@ export interface BugCommentResponse {
 
 export interface BugReportListResponse {
   items: BugReportResponse[];
-  total: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface BugReportListParams {
@@ -81,7 +83,8 @@ export interface BugReportListParams {
   severity?: string;
   route?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string | null;
+  include_total?: boolean;
 }
 
 export interface BugReportUpdatePayload {
@@ -105,14 +108,29 @@ export const bugReportsApi = {
     if (params?.severity) q.set("severity", params.severity);
     if (params?.route) q.set("route", params.route);
     if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.offset) q.set("offset", String(params.offset));
+    if (params?.cursor) q.set("cursor", params.cursor);
+    if (params?.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
+    const path = qs ? `/bug_reports?${qs}` : "/bug_reports";
     return signal
-      ? apiClient.get<BugReportListResponse>(`/bug_reports?${q}`, { signal })
-      : apiClient.get<BugReportListResponse>(`/bug_reports?${q}`);
+      ? apiClient.get<BugReportListResponse>(path, { signal })
+      : apiClient.get<BugReportListResponse>(path);
   },
 
-  listMine: (limit = 50, offset = 0) =>
-    apiClient.get<BugReportListResponse>(`/bug_reports/mine?limit=${limit}&offset=${offset}`),
+  listMine: (
+    params: { limit?: number; cursor?: string | null; include_total?: boolean } = {},
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams();
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
+    const path = qs ? `/bug_reports/mine?${qs}` : "/bug_reports/mine";
+    return signal
+      ? apiClient.get<BugReportListResponse>(path, { signal })
+      : apiClient.get<BugReportListResponse>(path);
+  },
 
   get: (id: string) => apiClient.get<BugReportDetail>(`/bug_reports/${id}`),
 

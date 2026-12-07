@@ -197,10 +197,9 @@ class TaskLockResponse(BaseModel):
 
 class TaskListResponse(BaseModel):
     items: list[TaskOut]
-    total: int | None = None
-    limit: int
-    offset: int
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class UploadInitRequest(BaseModel):

@@ -271,14 +271,17 @@ async def test_reviewer_dashboard_filters_invisible_and_other_claimed_work(
     assert data["approval_rate"] == data["approval_rate_24h"] == 50
     assert [row["batch_id"] for row in data["reviewing_batches"]] == [str(batch.id)]
     first_page = await httpx_client.get(
-        "/api/v1/dashboard/reviewer/batches?limit=1&offset=0",
+        "/api/v1/dashboard/reviewer/batches?limit=1",
         headers=headers(token),
     )
     assert first_page.status_code == 200, first_page.text
-    assert [row["batch_id"] for row in first_page.json()] == [str(batch.id)]
-    next_page = await httpx_client.get(
-        "/api/v1/dashboard/reviewer/batches?limit=1&offset=1",
+    first_body = first_page.json()
+    assert [row["batch_id"] for row in first_body["items"]] == [str(batch.id)]
+    assert first_body["has_more"] is False
+    assert first_body["next_cursor"] is None
+    assert first_body["total"] == 1
+    bad_cursor = await httpx_client.get(
+        "/api/v1/dashboard/reviewer/batches?cursor=invalid",
         headers=headers(token),
     )
-    assert next_page.status_code == 200, next_page.text
-    assert next_page.json() == []
+    assert bad_cursor.status_code == 422

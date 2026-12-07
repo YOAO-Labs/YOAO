@@ -32,7 +32,10 @@ def list_(
     severity: str | None = typer.Option(None, "--severity", help="严重程度"),
     route: str | None = typer.Option(None, "--route", help="前端路由过滤"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="每页条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="分页偏移"),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     markdown: bool = typer.Option(False, "--markdown", help="返回新问题 Markdown 摘要"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
@@ -44,7 +47,8 @@ def list_(
                 severity=severity,
                 route=route,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
                 format="markdown" if markdown else None,
             )
     print_learning_result(result, json_output)
@@ -53,13 +57,18 @@ def list_(
 @app.command("mine")
 def mine(
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="每页条数"),
-    offset: int = typer.Option(0, "--offset", min=0, help="分页偏移"),
+    cursor: str | None = typer.Option(None, "--cursor", help="分页游标"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="是否返回总数"
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
     """列出当前提交者自己的问题反馈。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            result = client.bug_reports.list_mine(limit=limit, offset=offset)
+            result = client.bug_reports.list_mine(
+                limit=limit, cursor=cursor, include_total=include_total
+            )
     print_learning_result(result, json_output)
 
 

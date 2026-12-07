@@ -150,9 +150,36 @@ async def test_predictions_include_original_shape_index_after_confidence_filter(
     )
 
     assert resp.status_code == 200
-    shapes = resp.json()[0]["result"]
+    body = resp.json()
+    shapes = body["items"][0]["result"]
     assert [s["shape_index"] for s in shapes] == [1, 2]
     assert [s["class_name"] for s in shapes] == ["person", "car"]
+    assert body["has_more"] is False
+    assert body["next_cursor"] is None
+    assert body["total"] == 2
+
+    page1 = await httpx_client.get(
+        f"/api/v1/tasks/{task.id}/predictions?min_confidence=0.5&limit=1",
+        headers=_bearer(token),
+    )
+    assert page1.status_code == 200
+    p1_body = page1.json()
+    assert p1_body["has_more"] is True
+    assert p1_body["next_cursor"] is not None
+    assert p1_body["total"] == 2
+    assert [s["shape_index"] for s in p1_body["items"][0]["result"]] == [1]
+
+    page2 = await httpx_client.get(
+        f"/api/v1/tasks/{task.id}/predictions",
+        params={"min_confidence": 0.5, "limit": 1, "cursor": p1_body["next_cursor"]},
+        headers=_bearer(token),
+    )
+    assert page2.status_code == 200
+    p2_body = page2.json()
+    assert p2_body["has_more"] is False
+    assert p2_body["next_cursor"] is None
+    assert p2_body["total"] is None
+    assert [s["shape_index"] for s in p2_body["items"][0]["result"]] == [2]
 
 
 @pytest.mark.asyncio
@@ -228,7 +255,7 @@ async def test_predictions_expose_source_for_ml_and_external_import(
     )
 
     assert resp.status_code == 200
-    by_id = {row["id"]: row for row in resp.json()}
+    by_id = {row["id"]: row for row in resp.json()["items"]}
     assert by_id[str(ml_prediction.id)]["source"] == "ml_backend"
     assert by_id[str(imported_prediction.id)]["source"] == "external_import"
 

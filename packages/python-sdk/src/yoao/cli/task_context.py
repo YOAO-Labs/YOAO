@@ -100,8 +100,11 @@ def predictions(
     min_confidence: float | None = typer.Option(
         None, "--min-confidence", min=0.0, max=1.0
     ),
-    limit: int | None = typer.Option(None, "--limit", min=1, max=2000),
-    offset: int = typer.Option(0, "--offset", min=0),
+    limit: int = typer.Option(500, "--limit", min=1, max=2000),
+    cursor: str | None = typer.Option(None, "--cursor", help="Opaque next-page cursor"),
+    include_total: bool | None = typer.Option(
+        None, "--include-total/--no-include-total", help="Include total count"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
 ) -> None:
     """Read prediction shapes without renumbering their original shape indexes."""
@@ -112,9 +115,10 @@ def predictions(
                 model_version=model_version,
                 min_confidence=min_confidence,
                 limit=limit,
-                offset=offset,
+                cursor=cursor,
+                include_total=include_total,
             )
-    data = [item.model_dump(mode="json", by_alias=True) for item in result]
+    data = result.model_dump(mode="json", by_alias=True)
     if json_output:
         print_json(data)
     else:

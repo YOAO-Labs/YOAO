@@ -53,6 +53,13 @@ class MyBatchItem(_SDKModel):
     reviewer: UserBrief | None = None
 
 
+class MyBatchPage(_SDKModel):
+    items: list[MyBatchItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
+
+
 class ReviewerMiniStats(_SDKModel):
     approved_today: int = 0
     rejected_today: int = 0

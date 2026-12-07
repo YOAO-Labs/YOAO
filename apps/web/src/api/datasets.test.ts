@@ -71,11 +71,11 @@ describe("datasetsApi · endpoint 契约", () => {
     const signal = new AbortController().signal;
     tasksApi.listByProject(
       "project",
-      { dataset_id: "ds", batch_id: "batch", limit: 25, offset: 25 },
+      { dataset_id: "ds", batch_id: "batch", limit: 25, cursor: "cur-2" },
       { signal },
     );
     expect(get).toHaveBeenCalledWith(
-      "/tasks?project_id=project&dataset_id=ds&batch_id=batch&limit=25&offset=25",
+      "/tasks?project_id=project&dataset_id=ds&batch_id=batch&limit=25&cursor=cur-2",
       { signal },
     );
   });

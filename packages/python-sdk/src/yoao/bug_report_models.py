@@ -136,8 +136,10 @@ class BugReportDetail(BugReport):
 
 
 class BugReportPage(_BugReportResponse):
-    items: list[BugReport]
-    total: int
+    items: list[BugReport] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class BugScreenshotUploadRequest(_BugReportRequest):

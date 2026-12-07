@@ -241,7 +241,7 @@ async def test_task_predictions_requires_api_key_annotation_read_scope(
 
     assert denied.status_code == 403, denied.text
     assert allowed.status_code == 200, allowed.text
-    assert len(allowed.json()) == 1
+    assert len(allowed.json()["items"]) == 1
 
 
 async def test_scene_timeline_hides_selected_interval_on_unavailable_task(

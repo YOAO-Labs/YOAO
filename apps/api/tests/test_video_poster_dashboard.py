@@ -54,6 +54,9 @@ async def test_annotator_video_batch_cover_never_signs_legacy_poster(
         async def execute(self, _statement):
             return SimpleNamespace(all=lambda: responses.pop(0))
 
+        async def scalar(self, _statement):
+            return 1
+
     async def posters(_db, requests):
         assert requests == [
             ReadSourceRequest(
@@ -78,13 +81,14 @@ async def test_annotator_video_batch_cover_never_signs_legacy_poster(
 
     result = await annotator_dashboard.my_batches(
         limit=100,
-        offset=0,
+        cursor=None,
+        include_total=None,
         db=FakeDb(),
         current_user=SimpleNamespace(id=actor_id, role=UserRole.SUPER_ADMIN),
     )
 
-    assert result[0].thumbnail_url == poster_url
-    assert result[0].cover_blurhash is None
+    assert result.items[0].thumbnail_url == poster_url
+    assert result.items[0].cover_blurhash is None
     assert signed == []
 
 

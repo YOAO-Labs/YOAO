@@ -154,13 +154,13 @@ def test_task_view_query_is_read_only_post_and_accepts_dynamic_filter_from_stdin
     assert len(cli_client_factory) == 1
 
 
-def test_saved_view_tasks_alias_forwards_offset_query_params(
+def test_saved_view_tasks_alias_forwards_cursor_query_params(
     cli_client_factory, respx_mock
 ):
     route = respx_mock.get(f"{API}/projects/{PROJECT}/task-views/{VIEW}/tasks").mock(
         return_value=httpx.Response(
             200,
-            json={"items": [], "total": 7, "limit": 3, "offset": 6},
+            json={"items": [], "next_cursor": "cur-next", "has_more": True, "total": 7},
         )
     )
     result = CliRunner().invoke(
@@ -172,13 +172,16 @@ def test_saved_view_tasks_alias_forwards_offset_query_params(
             PROJECT,
             "--limit",
             "3",
-            "--offset",
-            "6",
+            "--cursor",
+            "cur-1",
             "--json",
         ],
         env=ENV,
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["offset"] == 6
-    assert dict(route.calls.last.request.url.params) == {"limit": "3", "offset": "6"}
+    assert json.loads(result.stdout)["next_cursor"] == "cur-next"
+    assert dict(route.calls.last.request.url.params) == {
+        "limit": "3",
+        "cursor": "cur-1",
+    }
     assert len(cli_client_factory) == 1

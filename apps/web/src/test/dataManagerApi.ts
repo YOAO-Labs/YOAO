@@ -277,15 +277,20 @@ export function installDataManagerApi(options: DataManagerApiOptions = {}): Capt
     http.post("*/api/v1/projects/p1/tasks/query", async ({ request }) => {
       const payload = (await request.json()) as ProjectTaskQueryPayload;
       captured.taskQueries.push(payload);
-      return HttpResponse.json({ items: tasks, total: tasks.length, limit: 50, offset: 0 });
+      return HttpResponse.json({
+        items: tasks,
+        total: tasks.length,
+        next_cursor: null,
+        has_more: false,
+      });
     }),
     http.post("*/api/v1/projects/p1/tasks/:taskId/data-manager/matches", ({ params }) =>
       HttpResponse.json({
         task_id: String(params.taskId),
         items: [],
         total: 0,
-        limit: 100,
-        offset: 0,
+        next_cursor: null,
+        has_more: false,
       }),
     ),
     http.post("*/api/v1/projects/p1/data-manager/summary", () => HttpResponse.json(SUMMARY)),

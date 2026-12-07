@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { predictionsApi } from "@/api/predictions";
-import type { PredictionResponse } from "@/types";
+import { predictionsApi, type TaskPredictionPage } from "@/api/predictions";
 
 const PAGE_SIZE = 100;
 
@@ -12,24 +11,13 @@ export function usePredictions(
 ) {
   return useInfiniteQuery({
     queryKey: ["predictions", taskId, modelVersion, minConfidence, pageSize],
-    initialPageParam: 0,
-    queryFn: ({ pageParam = 0, signal }) =>
-      predictionsApi.listByTask(
-        taskId!,
-        modelVersion,
-        minConfidence,
-        pageSize,
-        pageParam as number,
-        { signal },
-      ),
-    getNextPageParam: (lastPage: PredictionResponse[], allPages) => {
-      const lastShapes = lastPage.reduce((sum, p) => sum + (p.result?.length ?? 0), 0);
-      if (lastShapes < pageSize) return undefined;
-      return allPages.reduce(
-        (sum, page) => sum + page.reduce((s, p) => s + (p.result?.length ?? 0), 0),
-        0,
-      );
-    },
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      predictionsApi.listByTask(taskId!, modelVersion, minConfidence, pageSize, pageParam, {
+        signal,
+      }),
+    getNextPageParam: (lastPage: TaskPredictionPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
     enabled: !!taskId,
     gcTime: 30_000,
   });

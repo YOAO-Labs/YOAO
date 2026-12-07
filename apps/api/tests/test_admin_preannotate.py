@@ -19,7 +19,12 @@ async def test_preannotate_queue_empty(httpx_client, super_admin):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert res.status_code == 200
-    assert res.json() == {"items": []}
+    assert res.json() == {
+        "items": [],
+        "next_cursor": None,
+        "has_more": False,
+        "total": 0,
+    }
 
 
 @pytest.mark.asyncio
@@ -81,19 +86,30 @@ async def test_preannotate_queue_project_filter_and_offset_cover_all_batches(
     await create_batch(db_session, project_id=other.id, status="pre_annotated")
     headers = {"Authorization": f"Bearer {token}"}
     pages = []
-    for offset in (0, 50):
+    cursor = None
+    for page_index in range(2):
+        params = {"project_id": str(project.id), "limit": 50}
+        if cursor is not None:
+            params["cursor"] = cursor
         response = await httpx_client.get(
             "/api/v1/admin/preannotate-queue",
-            params={"project_id": str(project.id), "limit": 50, "offset": offset},
+            params=params,
             headers=headers,
         )
         assert response.status_code == 200
-        pages.append(response.json()["items"])
+        body = response.json()
+        assert body["total"] == (53 if page_index == 0 else None)
+        assert body["has_more"] is (page_index == 0)
+        pages.append(body["items"])
+        cursor = body["next_cursor"]
+    assert cursor is None
     assert [len(page) for page in pages] == [50, 3]
     assert {item["batch_id"] for page in pages for item in page} == expected
     assert all(item["project_id"] == str(project.id) for page in pages for item in page)
     invalid = await httpx_client.get(
-        "/api/v1/admin/preannotate-queue", params={"offset": -1}, headers=headers
+        "/api/v1/admin/preannotate-queue",
+        params={"cursor": "not-a-valid-cursor"},
+        headers=headers,
     )
     assert invalid.status_code == 422
 

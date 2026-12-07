@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.failed_prediction_models import (
     FailedPredictionDismissReceipt,
     FailedPredictionPage,
@@ -23,23 +23,25 @@ class FailedPredictions:
     def list(
         self,
         *,
-        page: int = 1,
-        page_size: int = 50,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         include_dismissed: bool = False,
     ) -> FailedPredictionPage:
         """List failed predictions (super admin globally, project admin for owned projects)."""
-        if type(page) is not int or page < 1:
-            raise ValueError("page must be a positive integer")
-        if type(page_size) is not int or not 1 <= page_size <= 200:
-            raise ValueError("page_size must be an integer between 1 and 200")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be an integer between 1 and 200")
         resp = self._http.request(
             "GET",
             "/admin/failed-predictions",
-            params={
-                "page": page,
-                "page_size": page_size,
-                "include_dismissed": include_dismissed,
-            },
+            params=_drop_none(
+                {
+                    "limit": limit,
+                    "cursor": cursor,
+                    "include_total": include_total,
+                    "include_dismissed": include_dismissed,
+                }
+            ),
         )
         return FailedPredictionPage.model_validate(resp.json())
 

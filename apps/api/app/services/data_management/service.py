@@ -30,6 +30,7 @@ from app.services.data_management.task_metrics import (  # noqa: F401
 )
 
 import json
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -47,6 +48,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.cursor import (
+    InvalidCursorError,
+    decode_cursor_raw,
+    encode_cursor,
+    keyset_after,
+    parse_cursor_datetime,
+    parse_cursor_int,
+    parse_cursor_uuid,
+    should_include_total,
+    slice_cursor_page,
+)
 
 from app.db.models.project import Project
 from app.db.models.user import User
@@ -139,6 +152,51 @@ def _attribute_eligibility_clause(
             ]
         )
     return and_(*clauses)
+
+
+_MATCHES_CURSOR_ORDER = "dm_matches:v1"
+
+
+def _encode_match_cursor(
+    section: int,
+    created_at: datetime,
+    entity_id: UUID,
+    shape_index: int | None,
+) -> str:
+    values: dict[str, Any] = {"section": section, "created_at": created_at}
+    if shape_index is not None:
+        values["shape_index"] = shape_index
+    return encode_cursor(
+        order=_MATCHES_CURSOR_ORDER,
+        values=values,
+        tie_id=entity_id,
+    )
+
+
+def _decode_match_cursor(
+    cursor: str,
+) -> tuple[int, datetime, UUID, int | None]:
+    try:
+        decoded = decode_cursor_raw(cursor, expected_order=_MATCHES_CURSOR_ORDER)
+        section = parse_cursor_int(decoded.values.get("section"), field_name="section")
+        if section not in (0, 1, 2):
+            raise InvalidCursorError("invalid match cursor section")
+        created_at = parse_cursor_datetime(
+            decoded.values.get("created_at"), field_name="created_at"
+        )
+        if created_at.utcoffset() is None:
+            raise InvalidCursorError("cursor datetime missing timezone")
+        entity_id = parse_cursor_uuid(decoded.tie_id, field_name="id")
+        shape_index: int | None = None
+        if section == 1:
+            shape_index = parse_cursor_int(
+                decoded.values.get("shape_index"), field_name="shape_index"
+            )
+    except InvalidCursorError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid pagination cursor"
+        ) from exc
+    return section, created_at.astimezone(timezone.utc), entity_id, shape_index
 
 
 class DataManagerService:
@@ -528,11 +586,24 @@ class DataManagerService:
         task_id,
         filter_json: dict[str, Any],
         limit: int,
-        offset: int,
+        cursor: str | None = None,
+        include_total: bool | None = None,
         user: User | IdentityActorFacts,
         project: Project,
         project_role: str | None = None,
     ) -> DataManagerMatchesResponse:
+        cursor_section: int | None = None
+        cursor_created_at: datetime | None = None
+        cursor_id: UUID | None = None
+        cursor_shape_index: int | None = None
+        if cursor is not None:
+            (
+                cursor_section,
+                cursor_created_at,
+                cursor_id,
+                cursor_shape_index,
+            ) = _decode_match_cursor(cursor)
+
         visible = await self.db.scalar(
             visible_tasks_stmt(
                 project_id, user=user, project=project, project_role=project_role
@@ -548,9 +619,14 @@ class DataManagerService:
                 compile_filter(filter_json, project=project, user=user),
             )
         )
+        include_count = should_include_total(cursor, include_total)
         if matched is None:
             return DataManagerMatchesResponse(
-                task_id=task_id, items=[], total=0, limit=limit, offset=offset
+                task_id=task_id,
+                items=[],
+                next_cursor=None,
+                has_more=False,
+                total=0 if include_count else None,
             )
 
         evidence = await collect_match_evidence(
@@ -561,68 +637,86 @@ class DataManagerService:
             user=user,
         )
 
-        items: list[DataManagerMatchItem] = []
-        total = 0
-        remaining_offset = offset
-        remaining_limit = limit
+        collected: list[
+            tuple[DataManagerMatchItem, tuple[int, datetime, UUID, int | None]]
+        ] = []
+        target_count = limit + 1
+        total: int | None = 0 if include_count else None
+
         annotation_where = (
             annotation_row.task_id == task_id,
             annotation_row.is_active.is_(True),
             annotation_row.was_cancelled.is_(False),
         )
-        annotation_total = 0
         if evidence.annotation_condition is not None:
             annotation_where += (evidence.annotation_condition,)
-            annotation_total = int(
-                await self.db.scalar(
-                    select(func.count())
-                    .select_from(annotation_row)
-                    .where(*annotation_where)
+            if include_count:
+                total = (total or 0) + int(
+                    await self.db.scalar(
+                        select(func.count())
+                        .select_from(annotation_row)
+                        .where(*annotation_where)
+                    )
+                    or 0
                 )
-                or 0
-            )
-            if remaining_limit > 0 and remaining_offset < annotation_total:
+            remaining = target_count - len(collected)
+            if remaining > 0 and (cursor_section is None or cursor_section <= 0):
+                ann_stmt = select(
+                    annotation_row.id,
+                    annotation_row.created_at,
+                    annotation_row.track_id,
+                    annotation_row.class_name,
+                    annotation_row.tool_unit_id,
+                    annotation_row.annotation_type,
+                    annotation_row.source,
+                    annotation_row.attributes,
+                    cast(annotation_row.geometry["frame_index"].astext, Integer).label(
+                        "frame_index"
+                    ),
+                ).where(*annotation_where)
+                if cursor_section == 0:
+                    ann_stmt = ann_stmt.where(
+                        keyset_after(
+                            [
+                                (
+                                    annotation_row.created_at,
+                                    cursor_created_at,
+                                    "asc",
+                                    False,
+                                )
+                            ],
+                            annotation_row.id,
+                            cursor_id,
+                            tie_direction="asc",
+                        )
+                    )
                 annotation_rows = await self.db.execute(
-                    select(
-                        annotation_row.id,
-                        annotation_row.track_id,
-                        annotation_row.class_name,
-                        annotation_row.tool_unit_id,
-                        annotation_row.annotation_type,
-                        annotation_row.source,
-                        annotation_row.attributes,
-                        cast(
-                            annotation_row.geometry["frame_index"].astext, Integer
-                        ).label("frame_index"),
-                    )
-                    .where(*annotation_where)
-                    .order_by(annotation_row.created_at, annotation_row.id)
-                    .offset(remaining_offset)
-                    .limit(remaining_limit)
+                    ann_stmt.order_by(
+                        annotation_row.created_at.asc(), annotation_row.id.asc()
+                    ).limit(remaining)
                 )
-                items.extend(
-                    DataManagerMatchItem(
-                        entity_kind="annotation",
-                        id=row.id,
-                        track_id=row.track_id,
-                        class_name=row.class_name,
-                        tool_unit_id=row.tool_unit_id,
-                        annotation_type=row.annotation_type,
-                        source=row.source,
-                        attributes={
-                            key: value
-                            for key, value in (row.attributes or {}).items()
-                            if not str(key).startswith("_")
-                        },
-                        frame_index=row.frame_index,
+                for row in annotation_rows:
+                    collected.append(
+                        (
+                            DataManagerMatchItem(
+                                entity_kind="annotation",
+                                id=row.id,
+                                track_id=row.track_id,
+                                class_name=row.class_name,
+                                tool_unit_id=row.tool_unit_id,
+                                annotation_type=row.annotation_type,
+                                source=row.source,
+                                attributes={
+                                    key: value
+                                    for key, value in (row.attributes or {}).items()
+                                    if not str(key).startswith("_")
+                                },
+                                frame_index=row.frame_index,
+                            ),
+                            (0, row.created_at, row.id, None),
+                        )
                     )
-                    for row in annotation_rows
-                )
-        total += annotation_total
-        remaining_offset = max(remaining_offset - annotation_total, 0)
-        remaining_limit = limit - len(items)
 
-        prediction_total = 0
         if evidence.prediction_scope is not None:
             pending = _pending_prediction_shape_rows(
                 lambda prediction: prediction.task_id == task_id,
@@ -631,45 +725,67 @@ class DataManagerService:
             prediction_where = [pending.c.task_id == task_id]
             if evidence.prediction_scope == "low":
                 prediction_where.append(pending.c.confidence < LOW_CONFIDENCE_THRESHOLD)
-            prediction_total = int(
-                await self.db.scalar(
-                    select(func.count()).select_from(pending).where(*prediction_where)
-                )
-                or 0
-            )
-            if remaining_limit > 0 and remaining_offset < prediction_total:
-                prediction_rows = await self.db.execute(
-                    select(pending)
-                    .where(*prediction_where)
-                    .order_by(
-                        pending.c.prediction_created_at,
-                        pending.c.prediction_id,
-                        pending.c.shape_index,
+            if include_count:
+                total = (total or 0) + int(
+                    await self.db.scalar(
+                        select(func.count())
+                        .select_from(pending)
+                        .where(*prediction_where)
                     )
-                    .offset(remaining_offset)
-                    .limit(remaining_limit)
+                    or 0
+                )
+            remaining = target_count - len(collected)
+            if remaining > 0 and (cursor_section is None or cursor_section <= 1):
+                pred_stmt = select(pending).where(*prediction_where)
+                if cursor_section == 1:
+                    pred_stmt = pred_stmt.where(
+                        keyset_after(
+                            [
+                                (
+                                    pending.c.prediction_created_at,
+                                    cursor_created_at,
+                                    "asc",
+                                    False,
+                                ),
+                                (pending.c.prediction_id, cursor_id, "asc", False),
+                            ],
+                            pending.c.shape_index,
+                            cursor_shape_index,
+                            tie_direction="asc",
+                        )
+                    )
+                prediction_rows = await self.db.execute(
+                    pred_stmt.order_by(
+                        pending.c.prediction_created_at.asc(),
+                        pending.c.prediction_id.asc(),
+                        pending.c.shape_index.asc(),
+                    ).limit(remaining)
                 )
                 for row in prediction_rows.mappings():
                     shape = to_internal_shape(row["shape_value"])
                     geometry = shape.get("geometry") or {}
-                    items.append(
-                        DataManagerMatchItem(
-                            entity_kind="prediction_shape",
-                            id=row["prediction_id"],
-                            shape_index=row["shape_index"],
-                            class_name=shape.get("class_name"),
-                            tool_unit_id=row["tool_unit_id"],
-                            annotation_type=shape.get("type"),
-                            source="prediction_candidate",
-                            attributes=shape.get("attributes") or {},
-                            frame_index=geometry.get("frame_index"),
+                    collected.append(
+                        (
+                            DataManagerMatchItem(
+                                entity_kind="prediction_shape",
+                                id=row["prediction_id"],
+                                shape_index=row["shape_index"],
+                                class_name=shape.get("class_name"),
+                                tool_unit_id=row["tool_unit_id"],
+                                annotation_type=shape.get("type"),
+                                source="prediction_candidate",
+                                attributes=shape.get("attributes") or {},
+                                frame_index=geometry.get("frame_index"),
+                            ),
+                            (
+                                1,
+                                row["prediction_created_at"],
+                                row["prediction_id"],
+                                row["shape_index"],
+                            ),
                         )
                     )
-        total += prediction_total
-        remaining_offset = max(remaining_offset - prediction_total, 0)
-        remaining_limit = limit - len(items)
 
-        tracker_total = 0
         if evidence.tracker_jobs:
             tracker_results = video_tracker_job_row.staged_result["results"]
             tracker_clause = and_(
@@ -695,40 +811,62 @@ class DataManagerService:
                 tracker_clause = and_(
                     tracker_clause, video_tracker_job_row.created_by == user.id
                 )
-            tracker_total = int(
-                await self.db.scalar(
-                    select(func.count())
-                    .select_from(video_tracker_job_row)
-                    .where(tracker_clause)
+            if include_count:
+                total = (total or 0) + int(
+                    await self.db.scalar(
+                        select(func.count())
+                        .select_from(video_tracker_job_row)
+                        .where(tracker_clause)
+                    )
+                    or 0
                 )
-                or 0
-            )
-            total += tracker_total
-
-            if remaining_limit > 0 and remaining_offset < tracker_total:
+            remaining = target_count - len(collected)
+            if remaining > 0 and (cursor_section is None or cursor_section <= 2):
+                tracker_stmt = select(video_tracker_job_row).where(tracker_clause)
+                if cursor_section == 2:
+                    tracker_stmt = tracker_stmt.where(
+                        keyset_after(
+                            [
+                                (
+                                    video_tracker_job_row.created_at,
+                                    cursor_created_at,
+                                    "asc",
+                                    False,
+                                )
+                            ],
+                            video_tracker_job_row.id,
+                            cursor_id,
+                            tie_direction="asc",
+                        )
+                    )
                 tracker_rows = await self.db.execute(
-                    select(video_tracker_job_row)
-                    .where(tracker_clause)
-                    .order_by(
-                        video_tracker_job_row.created_at, video_tracker_job_row.id
-                    )
-                    .offset(remaining_offset)
-                    .limit(remaining_limit)
+                    tracker_stmt.order_by(
+                        video_tracker_job_row.created_at.asc(),
+                        video_tracker_job_row.id.asc(),
+                    ).limit(remaining)
                 )
-                items.extend(
-                    DataManagerMatchItem(
-                        entity_kind="tracker_job",
-                        id=job.id,
-                        source="ai_tracker_candidate",
-                        frame_index=job.from_frame,
+                for job in tracker_rows.scalars().all():
+                    collected.append(
+                        (
+                            DataManagerMatchItem(
+                                entity_kind="tracker_job",
+                                id=job.id,
+                                source="ai_tracker_candidate",
+                                frame_index=job.from_frame,
+                            ),
+                            (2, job.created_at, job.id, None),
+                        )
                     )
-                    for job in tracker_rows.scalars().all()
-                )
 
+        page = slice_cursor_page(
+            collected,
+            limit,
+            lambda entry: _encode_match_cursor(*entry[1]),
+        )
         return DataManagerMatchesResponse(
             task_id=task_id,
-            items=items,
+            items=[item for item, _ in page.items],
+            next_cursor=page.next_cursor,
+            has_more=page.has_more,
             total=total,
-            limit=limit,
-            offset=offset,
         )

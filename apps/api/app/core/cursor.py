@@ -57,6 +57,8 @@ def order_fingerprint(order: Sequence[CursorSortField] | str) -> str:
 def _serialize_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, (list, tuple)):
+        return [_serialize_value(item) for item in value]
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, (uuid.UUID, Decimal)):

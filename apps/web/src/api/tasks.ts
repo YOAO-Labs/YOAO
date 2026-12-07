@@ -75,10 +75,9 @@ export interface InterpolateRangeResponse {
 
 export interface TaskListResponse {
   items: TaskResponse[];
+  next_cursor: string | null;
+  has_more: boolean;
   total: number | null;
-  limit: number;
-  offset: number;
-  next_cursor?: string | null;
 }
 
 export interface TaskListParams {
@@ -91,8 +90,8 @@ export interface TaskListParams {
   reject_reason_type?: string;
   class_name?: string;
   limit?: number;
-  offset?: number;
-  cursor?: string;
+  cursor?: string | null;
+  include_total?: boolean;
 }
 
 export interface AnnotationPayload {
@@ -310,8 +309,8 @@ export const tasksApi = {
     if (params?.reject_reason_type) q.set("reject_reason_type", params.reject_reason_type);
     if (params?.class_name) q.set("class_name", params.class_name);
     if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.offset) q.set("offset", String(params.offset));
     if (params?.cursor) q.set("cursor", params.cursor);
+    if (params?.include_total !== undefined) q.set("include_total", String(params.include_total));
     return apiClient.get<TaskListResponse>(`/tasks?${q}`, init);
   },
 

@@ -78,8 +78,8 @@ async def test_candidate_uses_original_index_and_reads_independently_of_write_ga
         headers=_headers(token),
     )
     assert listed.status_code == 200, listed.text
-    assert listed.json()[0]["result"][0]["shape_index"] == 1
-    assert listed.json()[0]["result"][0]["tool_unit_id"] == "region"
+    assert listed.json()["items"][0]["result"][0]["shape_index"] == 1
+    assert listed.json()["items"][0]["result"][0]["tool_unit_id"] == "region"
     first = await httpx_client.get(_url(task, prediction), headers=_headers(token))
     assert first.status_code == 200, first.text
     assert first.json() == FOREGROUND_RLE
@@ -248,7 +248,9 @@ async def test_legacy_and_mixed_shape_units_are_readable(
         f"/api/v1/tasks/{task.id}/predictions", headers=_headers(token)
     )
     assert response.status_code == 200, response.text
-    assert [shape["tool_unit_id"] for shape in response.json()[0]["result"]] == [
-        "bbox",
+    assert [
+        shape["tool_unit_id"] for shape in response.json()["items"][0]["result"]
+    ] == [
         "region",
+        "bbox",
     ]

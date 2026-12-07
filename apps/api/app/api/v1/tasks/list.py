@@ -1,9 +1,10 @@
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
-from sqlalchemy import select, func, or_, and_, exists
+from sqlalchemy import select, func, exists
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cursor import keyset_after, should_include_total, slice_cursor_page
 from app.deps import (
     get_db,
     get_current_user,
@@ -113,8 +114,8 @@ async def list_tasks(
     reject_reason_type: str | None = None,
     class_name: str | None = None,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    cursor: str | None = None,
+    cursor: str | None = Query(None),
+    include_total: bool | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -164,23 +165,30 @@ async def list_tasks(
     if cursor:
         last_seq, last_ts, last_id = _decode_task_cursor(cursor)
         q = q.where(
-            or_(
-                seq_key > last_seq,
-                and_(seq_key == last_seq, task_row.created_at > last_ts),
-                and_(
-                    seq_key == last_seq,
-                    task_row.created_at == last_ts,
-                    task_row.id > last_id,
+            keyset_after(
+                (
+                    (seq_key, last_seq, "asc", False),
+                    (task_row.created_at, last_ts, "asc", False),
                 ),
+                task_row.id,
+                last_id,
+                tie_direction="asc",
             )
         )
 
-    q = q.order_by(seq_key, task_row.created_at, task_row.id).limit(limit)
-    if not cursor and offset:
-        q = q.offset(offset)
-    tasks = list((await db.execute(q)).scalars().all())
-    is_first_page = cursor is None and offset == 0
-    total = ((await db.execute(count_q)).scalar() or 0) if is_first_page else None
+    q = q.order_by(seq_key, task_row.created_at, task_row.id).limit(limit + 1)
+    rows = list((await db.execute(q)).scalars().all())
+    page = slice_cursor_page(
+        rows,
+        limit,
+        lambda t: _encode_task_cursor(t.sequence_order, t.created_at, t.id),
+    )
+    tasks = page.items
+    total = (
+        ((await db.execute(count_q)).scalar() or 0)
+        if should_include_total(cursor, include_total)
+        else None
+    )
     dims = await _attach_dimensions_batch(db, tasks)
     source_references = await _linked_source_references(db, tasks, actor_id=user.id)
     pyramids = await _attach_image_pyramids_batch(db, tasks, dims, actor_id=user.id)
@@ -188,13 +196,6 @@ async def list_tasks(
         t.reviewer_id for t in tasks if t.reviewer_id
     }
     briefs = await resolve_briefs(db, user_ids) if user_ids else {}
-    next_cursor = (
-        _encode_task_cursor(
-            tasks[-1].sequence_order, tasks[-1].created_at, tasks[-1].id
-        )
-        if len(tasks) == limit
-        else None
-    )
     return TaskListResponse(
         items=[
             _task_with_url(
@@ -208,10 +209,9 @@ async def list_tasks(
             )
             for t in tasks
         ],
+        next_cursor=page.next_cursor,
+        has_more=page.has_more,
         total=total,
-        limit=limit,
-        offset=0 if cursor else offset,
-        next_cursor=next_cursor,
     )
 
 

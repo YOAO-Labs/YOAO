@@ -186,9 +186,9 @@ export interface DataManagerMatchItem {
 export interface DataManagerMatchesResponse {
   task_id: string;
   items: DataManagerMatchItem[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface ProjectTaskQueryPayload {
@@ -196,14 +196,15 @@ export interface ProjectTaskQueryPayload {
   sort_json: TaskSortItem[];
   columns_json: string[];
   limit: number;
-  offset: number;
+  cursor?: string | null;
+  include_total?: boolean;
 }
 
 export interface ProjectTaskQueryResponse {
   items: DataManagerTask[];
-  total: number;
-  limit: number;
-  offset: number;
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
 }
 
 export interface DataManagerEntityLocation {
@@ -379,11 +380,20 @@ export const taskViewsApi = {
     taskId: string,
     filterJson: Record<string, unknown>,
     init?: RequestInit,
-    pagination = { limit: 100, offset: 0 },
+    pagination: { limit?: number; cursor?: string | null; include_total?: boolean } = {
+      limit: 100,
+    },
   ) =>
     apiClient.post<DataManagerMatchesResponse>(
       `/projects/${projectId}/tasks/${taskId}/data-manager/matches`,
-      { filter_json: filterJson, ...pagination },
+      {
+        filter_json: filterJson,
+        limit: pagination.limit ?? 100,
+        ...(pagination.cursor ? { cursor: pagination.cursor } : {}),
+        ...(pagination.include_total !== undefined
+          ? { include_total: pagination.include_total }
+          : {}),
+      },
       init,
     ),
 
@@ -422,13 +432,16 @@ export const taskViewsApi = {
   queryView: (
     projectId: string,
     viewId: string,
-    limit: number,
-    offset: number,
+    params: { limit?: number; cursor?: string | null; include_total?: boolean } = {},
     init?: RequestInit,
   ) => {
-    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const q = new URLSearchParams();
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
     return apiClient.get<ProjectTaskQueryResponse>(
-      `/projects/${projectId}/task-views/${viewId}/tasks?${q}`,
+      `/projects/${projectId}/task-views/${viewId}/tasks${qs ? `?${qs}` : ""}`,
       init,
     );
   },

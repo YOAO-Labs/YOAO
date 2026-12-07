@@ -4,6 +4,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -25,6 +26,23 @@ class BugReport(Base):
         CheckConstraint(
             "status <> 'duplicate' OR (duplicate_of_id IS NOT NULL AND duplicate_of_id <> id)",
             name="ck_bug_reports_duplicate_ref",
+        ),
+        Index(
+            "ix_bug_reports_created_id_desc",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_bug_reports_reporter_created_id_desc",
+            "reporter_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_bug_reports_status_created_id_desc",
+            "status",
+            text("created_at DESC"),
+            text("id DESC"),
         ),
     )
 

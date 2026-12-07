@@ -226,38 +226,43 @@ def test_task_context_forwards_cursor_segment_track_and_prediction_filters(
     predictions_route = respx_mock.get(f"{API}/tasks/{TASK_ID}/predictions").mock(
         return_value=httpx.Response(
             200,
-            json=[
-                {
-                    "id": str(uuid4()),
-                    "task_id": TASK_ID,
-                    "project_id": PROJECT_ID,
-                    "ml_backend_id": None,
-                    "model_version": "model-4",
-                    "score": 0.8,
-                    "source": "ml_backend",
-                    "tool_unit_id": "bbox",
-                    "result": [
-                        {
-                            "type": "rectanglelabels",
-                            "class_name": "cat",
-                            "geometry": {"type": "bbox", "x": 1},
-                            "confidence": 0.8,
-                            "attributes": {},
-                            "shape_index": 2,
-                        },
-                        {
-                            "type": "rectanglelabels",
-                            "class_name": "dog",
-                            "geometry": {"type": "bbox", "x": 2},
-                            "confidence": 0.7,
-                            "attributes": {},
-                            "shape_index": 7,
-                        },
-                    ],
-                    "cluster": None,
-                    "created_at": NOW,
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "id": str(uuid4()),
+                        "task_id": TASK_ID,
+                        "project_id": PROJECT_ID,
+                        "ml_backend_id": None,
+                        "model_version": "model-4",
+                        "score": 0.8,
+                        "source": "ml_backend",
+                        "tool_unit_id": "bbox",
+                        "result": [
+                            {
+                                "type": "rectanglelabels",
+                                "class_name": "cat",
+                                "geometry": {"type": "bbox", "x": 1},
+                                "confidence": 0.8,
+                                "attributes": {},
+                                "shape_index": 2,
+                            },
+                            {
+                                "type": "rectanglelabels",
+                                "class_name": "dog",
+                                "geometry": {"type": "bbox", "x": 2},
+                                "confidence": 0.7,
+                                "attributes": {},
+                                "shape_index": 7,
+                            },
+                        ],
+                        "cluster": None,
+                        "created_at": NOW,
+                    }
+                ],
+                "next_cursor": "pred-cur-2",
+                "has_more": True,
+                "total": 2,
+            },
         )
     )
     predictions = TaskContext(client._http).predictions(
@@ -265,13 +270,14 @@ def test_task_context_forwards_cursor_segment_track_and_prediction_filters(
         model_version="model-4",
         min_confidence=0.6,
         limit=20,
-        offset=3,
+        cursor="pred-cur-1",
     )
-    assert [shape.shape_index for shape in predictions[0].result] == [2, 7]
+    assert [shape.shape_index for shape in predictions.items[0].result] == [2, 7]
+    assert predictions.next_cursor == "pred-cur-2" and predictions.has_more is True
     params = predictions_route.calls.last.request.url.params
     assert params["model_version"] == "model-4"
     assert params["min_confidence"] == "0.6"
-    assert params["limit"] == "20" and params["offset"] == "3"
+    assert params["limit"] == "20" and params["cursor"] == "pred-cur-1"
 
 
 def test_image_pyramid_preserves_signed_generation_assets_and_celery_receipt(

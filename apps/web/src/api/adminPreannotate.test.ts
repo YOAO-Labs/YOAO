@@ -18,27 +18,40 @@ const history: PreannotateQueueItem[] = Array.from({ length: 201 }, (_, index) =
 }));
 
 describe("project preannotation history", () => {
-  it("keeps every batch in order, including mixed successes and failures across pages", async () => {
+  it("fetches single cursor-paginated pages scoped by project_id without offset", async () => {
     vi.mocked(apiClient.get)
-      .mockResolvedValueOnce({ items: structuredClone(history.slice(0, 200)) })
-      .mockResolvedValueOnce({ items: structuredClone(history.slice(200)) });
+      .mockResolvedValueOnce({
+        items: structuredClone(history.slice(0, 50)),
+        next_cursor: "cur-2",
+        has_more: true,
+        total: 201,
+      })
+      .mockResolvedValueOnce({
+        items: structuredClone(history.slice(50, 100)),
+        next_cursor: "cur-3",
+        has_more: true,
+        total: null,
+      });
     const controller = new AbortController();
-    const response = await adminPreannotateApi.projectQueue("project-one", controller.signal);
-    expect(response.items).toEqual(history);
+    const first = await adminPreannotateApi.queue(50, {
+      projectId: "project-one",
+      signal: controller.signal,
+    });
+    expect(first.items).toEqual(history.slice(0, 50));
+    expect(first.next_cursor).toBe("cur-2");
+    expect(first.has_more).toBe(true);
+    const second = await adminPreannotateApi.queue(50, {
+      projectId: "project-one",
+      cursor: first.next_cursor,
+      signal: controller.signal,
+    });
+    expect(second.items).toEqual(history.slice(50, 100));
     expect(vi.mocked(apiClient.get).mock.calls).toEqual([
-      ["/admin/preannotate-queue?limit=200&project_id=project-one", { signal: controller.signal }],
+      ["/admin/preannotate-queue?limit=50&project_id=project-one", { signal: controller.signal }],
       [
-        "/admin/preannotate-queue?limit=200&project_id=project-one&offset=200",
+        "/admin/preannotate-queue?limit=50&project_id=project-one&cursor=cur-2",
         { signal: controller.signal },
       ],
     ]);
-  });
-  it("does not mistake a failed continuation for a complete collection", async () => {
-    vi.mocked(apiClient.get)
-      .mockResolvedValueOnce({ items: history.slice(0, 200) })
-      .mockRejectedValueOnce(new Error("continuation failed"));
-    await expect(adminPreannotateApi.projectQueue("project-one")).rejects.toThrow(
-      "continuation failed",
-    );
   });
 });

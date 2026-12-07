@@ -51,6 +51,13 @@ export interface ReviewingBatchItem {
   annotator: UserBrief | null;
 }
 
+export interface ReviewingBatchListResponse {
+  items: ReviewingBatchItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
+}
+
 export interface ReviewerDashboardStats {
   pending_review_count: number;
   today_reviewed: number;
@@ -198,6 +205,13 @@ export interface MyBatchItem {
   reviewer: UserBrief | null;
 }
 
+export interface MyBatchListResponse {
+  items: MyBatchItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number | null;
+}
+
 export interface BackendCostBreakdown {
   backend_id: string | null;
   backend_name: string | null;
@@ -231,18 +245,36 @@ export const dashboardApi = {
   getAdminStats: () => apiClient.get<AdminDashboardStats>("/dashboard/admin"),
   getReviewerStats: (signal?: AbortSignal) =>
     apiClient.get<ReviewerDashboardStats>("/dashboard/reviewer", { signal }),
-  getReviewerBatches: (limit = 100, offset = 0, signal?: AbortSignal) =>
-    apiClient.get<ReviewingBatchItem[]>(
-      `/dashboard/reviewer/batches?limit=${limit}&offset=${offset}`,
+  getReviewerBatches: (
+    params: { limit?: number; cursor?: string | null; include_total?: boolean } = {},
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams();
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
+    return apiClient.get<ReviewingBatchListResponse>(
+      `/dashboard/reviewer/batches${qs ? `?${qs}` : ""}`,
       { signal },
-    ),
+    );
+  },
   getAnnotatorStats: () => apiClient.get<AnnotatorDashboardStats>("/dashboard/annotator"),
   getPredictionCostStats: (range: "7d" | "30d" = "30d") =>
     apiClient.get<PredictionCostStats>(`/dashboard/admin/prediction-cost-stats?range=${range}`),
-  getMyBatches: (limit = 100, offset = 0, signal?: AbortSignal) =>
-    apiClient.get<MyBatchItem[]>(`/dashboard/annotator/batches?limit=${limit}&offset=${offset}`, {
+  getMyBatches: (
+    params: { limit?: number; cursor?: string | null; include_total?: boolean } = {},
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams();
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
+    if (params.include_total !== undefined) q.set("include_total", String(params.include_total));
+    const qs = q.toString();
+    return apiClient.get<MyBatchListResponse>(`/dashboard/annotator/batches${qs ? `?${qs}` : ""}`, {
       signal,
-    }),
+    });
+  },
   getOnboardingProjectSummary: (projectId: string) =>
     apiClient.get<OnboardingProjectSummary>(
       `/dashboard/annotator/projects/${projectId}/onboarding`,

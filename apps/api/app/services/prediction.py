@@ -1086,7 +1086,7 @@ class PredictionService:
         q = select(prediction_row).where(prediction_row.task_id == task_id)
         if model_version:
             q = q.where(prediction_row.model_version == model_version)
-        q = q.order_by(prediction_row.created_at.desc())
+        q = q.order_by(prediction_row.created_at.desc(), prediction_row.id.desc())
         result = await self.db.execute(q)
         return list(result.scalars().all())
 

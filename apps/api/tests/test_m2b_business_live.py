@@ -457,7 +457,8 @@ async def test_default_host_runs_one_public_business_flow(
                 notification_id = await _annotate_and_review(
                     annotator, reviewer, project_id, task_id, annotator_id, reviewer_id
                 )
-                (persisted,) = await owner("GET", f"/tasks/{task_id}/predictions")
+                predictions_page = await owner("GET", f"/tasks/{task_id}/predictions")
+                (persisted,) = predictions_page["items"]
                 assert persisted["id"] == prediction_id
             async with default_engine.connect() as db:
                 proof = await db.scalar(
