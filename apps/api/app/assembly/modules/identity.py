@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
+    ComposeOverlaySpec,
     CronSpec,
     MigrationSurface,
     RouterMount,
@@ -90,6 +91,13 @@ MANIFEST = BuiltinModuleManifest(
             ("public", "identity_suspension_operation_receipts"),
             ("public", "identity_deletion_operation_receipts"),
             ("public", "identity_offboarding_operation_receipts"),
+        ),
+    ),
+    compose_overlays=(
+        ComposeOverlaySpec(
+            file="docker-compose.identity.yml",
+            tier="optional_split",
+            services=("identity-mail-v2",),
         ),
     ),
 )
