@@ -8,12 +8,13 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.models.async_job import AsyncJob
 from app.services.async_job import ensure_video_tracker_summary
 from app.services.jobs_lifecycle_data import JobsLifecyclePostgresData
 from tests.labeling_class_query_helpers import assert_owned_test_database
+from tests.workspace_consumer_test_support import _api_url
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -29,10 +30,12 @@ async def test_concurrent_redelivery_keeps_one_summary_and_never_resets_terminal
 ):
     await assert_owned_test_database(test_engine)
     job_id = uuid4()
-    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    owner_sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    api_engine = create_async_engine(_api_url(test_engine))
+    api_sessions = async_sessionmaker(api_engine, expire_on_commit=False)
 
     async def ensure(kind="video_tracker"):
-        async with sessions() as db:
+        async with api_sessions() as db:
             summary = await ensure_video_tracker_summary(
                 JobsLifecyclePostgresData(db),
                 tracker_job_id=job_id,
@@ -48,7 +51,7 @@ async def test_concurrent_redelivery_keeps_one_summary_and_never_resets_terminal
     try:
         deliveries = await asyncio.gather(ensure(), ensure())
         assert deliveries == [(job_id, "pending")] * 2
-        async with sessions() as db:
+        async with owner_sessions() as db:
             assert (
                 await db.scalar(
                     select(func.count())
@@ -60,19 +63,20 @@ async def test_concurrent_redelivery_keeps_one_summary_and_never_resets_terminal
             await db.execute(
                 update(AsyncJob)
                 .where(AsyncJob.id == job_id)
-                .values(status="completed", progress_pct=100)
+                .values(status="completed", progress_pct=100, completed_at=func.now())
             )
             await db.commit()
         assert await ensure() == (job_id, "completed")
         with pytest.raises(ValueError, match="identity conflict"):
             await ensure("video_correction")
-        async with sessions() as db:
+        async with owner_sessions() as db:
             summary = await db.get(AsyncJob, job_id)
             assert summary.kind == "video_tracker"
             assert summary.status == "completed"
             assert summary.progress_pct == 100
     finally:
-        async with sessions() as db:
+        await api_engine.dispose()
+        async with owner_sessions() as db:
             await db.execute(delete(AsyncJob).where(AsyncJob.id == job_id))
             await db.commit()
 
