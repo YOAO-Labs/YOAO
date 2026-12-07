@@ -1,20 +1,12 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/shadcn/ui/table";
+import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { SearchInput } from "@/components/ui/SearchInput";
@@ -130,11 +122,6 @@ export function ProjectBindingsSection({
     return rows;
   }, [poolBindings, url.bindingPool, url.projectQ]);
 
-  const resetKey = `${url.bindingPool}|${url.projectQ}|${url.bindingView}`;
-  const projectsPagination = useListPagination(filteredProjectBindings, resetKey);
-  const poolsPagination = useListPagination(filteredPoolBindings, resetKey);
-  const pagination = isByProject ? projectsPagination : poolsPagination;
-
   if (loading.overview) {
     return <LoadingState label="加载项目绑定…" />;
   }
@@ -158,12 +145,6 @@ export function ProjectBindingsSection({
           message="尚无项目启用 AI 或服务池"
           hint="在项目设置中启用 AI 和模型服务后会出现在这里。"
         />
-        <ListPagination
-          label="项目绑定"
-          {...pagination}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
       </div>
     );
   }
@@ -179,8 +160,15 @@ export function ProjectBindingsSection({
       />
 
       {isByProject ? (
-        <Table containerClassName={listStyles.surface}>
-          <TableHeader>
+        <VirtualTableViewport
+          items={filteredProjectBindings}
+          getItemKey={(b) => b.project_id}
+          columnCount={5}
+          estimateSize={56}
+          tableAriaLabel="按项目查看绑定"
+          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+          tableClassName={listStyles.table}
+          header={
             <TableRow>
               <TableHead>项目</TableHead>
               <TableHead>关联服务池</TableHead>
@@ -188,58 +176,55 @@ export function ProjectBindingsSection({
               <TableHead>风险</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            {projectsPagination.items.map((b) => (
-              <ProjectBindingRow
-                key={b.project_id}
-                binding={b}
-                ordinal={projectOrdinals.get(b.project_id)}
-              />
-            ))}
-            {filteredProjectBindings.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5}>
-                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                    没有匹配的项目
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+          }
+          empty={
+            <TableRow>
+              <TableCell colSpan={5}>
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                  没有匹配的项目
+                </div>
+              </TableCell>
+            </TableRow>
+          }
+          renderRow={(b) => (
+            <ProjectBindingRow
+              key={b.project_id}
+              binding={b}
+              ordinal={projectOrdinals.get(b.project_id)}
+            />
+          )}
+        />
       ) : (
-        <Table containerClassName={listStyles.surface}>
-          <TableHeader>
+        <VirtualTableViewport
+          items={filteredPoolBindings}
+          getItemKey={(b) => b.pool.id}
+          columnCount={4}
+          estimateSize={56}
+          tableAriaLabel="按服务池查看绑定"
+          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+          tableClassName={listStyles.table}
+          header={
             <TableRow>
               <TableHead>服务池</TableHead>
               <TableHead>可路由实例</TableHead>
               <TableHead>绑定项目</TableHead>
               <TableHead>状态</TableHead>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            {poolsPagination.items.map((b) => (
-              <PoolBindingRow key={b.pool.id} binding={b} ordinal={poolOrdinals.get(b.pool.id)} />
-            ))}
-            {filteredPoolBindings.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={4}>
-                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                    没有匹配的服务池
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+          }
+          empty={
+            <TableRow>
+              <TableCell colSpan={4}>
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                  没有匹配的服务池
+                </div>
+              </TableCell>
+            </TableRow>
+          }
+          renderRow={(b) => (
+            <PoolBindingRow key={b.pool.id} binding={b} ordinal={poolOrdinals.get(b.pool.id)} />
+          )}
+        />
       )}
-      <ListPagination
-        label="项目绑定"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
     </div>
   );
 }

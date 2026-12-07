@@ -1,9 +1,8 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { Box, Check } from "lucide-react";
 import type { TrainingHubCatalog } from "@/api/trainingHub";
 import { Badge } from "@/components/ui/Badge";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { cn } from "@/lib/utils";
 import {
   trainingModelFamily,
@@ -80,7 +79,6 @@ function WarehouseCard({
 }) {
   const name = item.framework === "libreyolo" ? "LibreYOLO" : "Ultralytics";
   const modelGroups = compact ? [] : groupModels(item);
-  const pagination = useListPagination(modelGroups, item.framework);
   return (
     <article
       key={item.framework}
@@ -132,17 +130,21 @@ function WarehouseCard({
                   {item.base_models.length} 个 · {modelGroups.length} 组
                 </span>
               </p>
-              <ul
-                className="divide-y divide-border border-y border-border"
-                aria-label={`${name} 基础模型`}
+              <VirtualListViewport
+                items={modelGroups}
+                getItemKey={(group) => `${group.family}:${group.task}`}
+                estimateSize={88}
+                ariaLabel={`${name} 基础模型`}
+                className="max-h-96 border-y border-border"
+                listClassName="divide-y divide-border"
               >
-                {pagination.items.map((group) => {
+                {(group) => {
                   const registrations = group.models.map((model) =>
                     supportsRegistration(model, item),
                   );
                   const mixedCapabilities = new Set(registrations).size > 1;
                   return (
-                    <li key={`${group.family}:${group.task}`} className="py-3 text-xs">
+                    <div className="py-3 text-xs">
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <p className="min-w-0 break-words font-medium">
                           {trainingModelFamilyLabels[group.family] ?? group.family}
@@ -210,18 +212,10 @@ function WarehouseCard({
                           </p>
                         ))}
                       </div>
-                    </li>
+                    </div>
                   );
-                })}
-              </ul>
-              <ListPagination
-                label={`${name} 模型组`}
-                page={pagination.page}
-                pageSize={pagination.pageSize}
-                total={pagination.total}
-                onPageChange={pagination.setPage}
-                onPageSizeChange={pagination.setPageSize}
-              />
+                }}
+              </VirtualListViewport>
               <p className="mt-3 text-xs text-muted-foreground">
                 规格旁可复制基础权重校验值，完整参数目录位于项目内。
               </p>

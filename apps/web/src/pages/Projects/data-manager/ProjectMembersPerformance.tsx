@@ -1,8 +1,9 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import type { ReactNode } from "react";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useCursorListPagination } from "@/hooks/useCursorListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -25,8 +26,9 @@ import { Icon } from "@/components/ui/Icon";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
   useProjectMemberPerformance,
-  useProjectMemberPerformanceEvents,
+  useProjectMemberPerformanceEventsInfinite,
   useProjectMembersPerformance,
+  useProjectMembersPerformanceInfinite,
 } from "@/hooks/useProjectPerformance";
 import {
   projectPerformanceApi,
@@ -287,14 +289,12 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
   const [queryDraft, setQueryDraft] = useState(state.q);
   const syncingQueryDraft = useRef(false);
   const lastUrlQuery = useRef(state.q);
-  const [cursorStack, setCursorStack] = useState<string[]>([]);
-  const [pageSize, setPageSize] = useState(20);
   const debouncedQuery = useDebouncedValue(queryDraft, 250);
   const viewAsOf = useRef(new Date()).current;
   const range = useMemo(() => resolvedDateRange(state, viewAsOf), [state, viewAsOf]);
   const query = useMemo(
-    () => ({ ...queryFromState(state, viewAsOf), limit: pageSize }),
-    [state, viewAsOf, pageSize],
+    () => ({ ...queryFromState(state, viewAsOf), cursor: null, limit: 50 }),
+    [state, viewAsOf],
   );
   const maximumDate = dateInTimeZone(viewAsOf, range.timezone);
   const rangeIssue =
@@ -314,7 +314,24 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
   const pushToast = useToastStore((store) => store.push);
   const authOwnerId = useAuthStore((store) => store.user?.id);
   const invalidState = issues.length > 0;
-  const membersQ = useProjectMembersPerformance(projectId, query, !invalidState);
+  const membersQ = useProjectMembersPerformanceInfinite(projectId, query, !invalidState);
+  const membersFirstPage = membersQ.data?.pages[0];
+  const memberItems = useMemo(
+    () => membersQ.data?.pages.flatMap((page) => page.items) ?? [],
+    [membersQ.data?.pages],
+  );
+  const membersScrollRef = useRef<HTMLDivElement | null>(null);
+  const membersInfinite = useVirtualInfiniteList({
+    itemCount: memberItems.length,
+    estimateSize: 52,
+    hasNextPage: Boolean(membersQ.hasNextPage),
+    isFetchingNextPage: membersQ.isFetchingNextPage,
+    isFetchNextPageError: membersQ.isFetchNextPageError,
+    fetchNextPage: () => membersQ.fetchNextPage(),
+    resetKey: JSON.stringify([projectId, query]),
+    scrollElementRef: membersScrollRef,
+    enabled: !invalidState && !membersQ.isLoading,
+  });
   const selectedMemberId = state.selected;
   const detailQ = useProjectMemberPerformance(
     projectId,
@@ -336,15 +353,29 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
     previousQuery ?? query,
     Boolean(selectedMemberId && previousQuery && !invalidState),
   );
-  const eventsPagination = useCursorListPagination(
-    JSON.stringify([projectId, selectedMemberId, { ...query, cursor: null, limit: undefined }]),
-  );
-  const eventsQ = useProjectMemberPerformanceEvents(
+  const eventsQ = useProjectMemberPerformanceEventsInfinite(
     projectId,
     selectedMemberId,
-    { ...query, cursor: eventsPagination.cursor, limit: eventsPagination.pageSize },
+    { ...query, limit: 50 },
     Boolean(selectedMemberId && !invalidState),
   );
+  const eventItems = useMemo(() => {
+    const pages = eventsQ.data?.pages;
+    if (pages && pages.length > 0) return pages.flatMap((page) => page.items);
+    return detailQ.data?.evidence ?? [];
+  }, [detailQ.data?.evidence, eventsQ.data?.pages]);
+  const eventsScrollRef = useRef<HTMLDivElement | null>(null);
+  const eventsInfinite = useVirtualInfiniteList({
+    itemCount: eventItems.length,
+    estimateSize: 56,
+    hasNextPage: Boolean(eventsQ.hasNextPage),
+    isFetchingNextPage: eventsQ.isFetchingNextPage,
+    isFetchNextPageError: eventsQ.isFetchNextPageError,
+    fetchNextPage: () => eventsQ.fetchNextPage(),
+    resetKey: JSON.stringify([projectId, selectedMemberId, query]),
+    scrollElementRef: eventsScrollRef,
+    enabled: Boolean(selectedMemberId && !invalidState && !eventsQ.isLoading),
+  });
   const [exporting, setExporting] = useState(false);
   const exportControllerRef = useRef<AbortController | null>(null);
 
@@ -366,7 +397,6 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
     }
     const nextQuery = debouncedQuery.trim();
     if (nextQuery !== queryDraft.trim() || nextQuery === state.q) return;
-    setCursorStack([]);
     patch({ q: nextQuery, cursor: null, selected: null });
   }, [debouncedQuery, patch, queryDraft, state.q]);
 
@@ -375,24 +405,8 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
     patch({ timezone: currentTimeZone() }, { replace: true });
   }, [issues, patch, state.timezone]);
 
-  useEffect(() => {
-    setCursorStack([]);
-  }, [
-    state.preset,
-    state.from,
-    state.to,
-    state.timezone,
-    state.workType,
-    state.accountStatus,
-    state.includeHistorical,
-    state.q,
-    state.sort,
-    state.direction,
-  ]);
-
   const updateState = useCallback(
     (update: Partial<ProjectMembersPerformanceUrlState>) => {
-      setCursorStack([]);
       patch({ ...update, cursor: null, selected: null }, { replace: false });
     },
     [patch],
@@ -439,21 +453,7 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
     }
   }, [authOwnerId, projectId, pushToast, query]);
 
-  const goNext = () => {
-    const next = membersQ.data?.next_cursor;
-    if (!next) return;
-    setCursorStack((previous) => [...previous, state.cursor ?? ""]);
-    patch({ cursor: next });
-  };
-
-  const goPrevious = () => {
-    const previous = cursorStack[cursorStack.length - 1];
-    if (previous === undefined) return;
-    setCursorStack((stack) => stack.slice(0, -1));
-    patch({ cursor: previous || null });
-  };
-
-  const selectedMember = membersQ.data?.items.find((member) => member.user_id === selectedMemberId);
+  const selectedMember = memberItems.find((member) => member.user_id === selectedMemberId);
 
   return (
     <section aria-label="成员绩效" className="flex min-w-0 flex-col gap-3 p-3 md:p-4">
@@ -491,7 +491,6 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
         onQueryCommit={(value) => {
           syncingQueryDraft.current = false;
           lastUrlQuery.current = value.trim();
-          setCursorStack([]);
           patch({ q: value.trim(), cursor: null, selected: null }, { replace: true });
         }}
         onUpdate={updateState}
@@ -506,32 +505,24 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
         <>
           <MembersSummary
             workType={state.workType}
-            totals={membersQ.data?.project_totals}
+            totals={membersFirstPage?.project_totals}
             loading={membersQ.isLoading}
-            scope={membersQ.data?.scope}
-            coverage={membersQ.data?.coverage}
+            scope={membersFirstPage?.scope}
+            coverage={membersFirstPage?.coverage}
           />
           <MembersTable
             workType={state.workType}
-            members={membersQ.data?.items ?? []}
+            members={memberItems}
             loading={membersQ.isLoading}
             onSelect={selectMember}
-          />
-          <ListPagination
-            label="成员"
-            page={cursorStack.length}
-            pageSize={pageSize}
-            count={membersQ.data?.items.length ?? 0}
-            hasNext={Boolean(membersQ.data?.next_cursor)}
-            loading={membersQ.isFetching}
-            previousLabel="上一页成员"
-            nextLabel="下一页成员"
-            onPageChange={(page) => (page < cursorStack.length ? goPrevious() : goNext())}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setCursorStack([]);
-              patch({ cursor: null, selected: null });
-            }}
+            scrollRef={membersScrollRef}
+            sentinelRef={membersInfinite.sentinelRef}
+            onVisibleRangeChange={membersInfinite.handleVisibleRange}
+            hasNextPage={Boolean(membersQ.hasNextPage)}
+            isFetchingNextPage={membersQ.isFetchingNextPage}
+            isFetchNextPageError={membersQ.isFetchNextPageError}
+            onRetryNextPage={() => void membersQ.fetchNextPage()}
+            onLoadMore={membersInfinite.triggerNextPage}
           />
         </>
       )}
@@ -542,10 +533,7 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
             <MemberDetail
               member={selectedMember}
               detail={detailQ.data}
-              events={
-                eventsQ.data?.items ??
-                (eventsPagination.page === 0 ? (detailQ.data?.evidence ?? []) : [])
-              }
+              events={eventItems}
               workType={state.workType}
               loading={detailQ.isLoading}
               error={detailQ.isError}
@@ -557,23 +545,15 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
               eventsLoading={eventsQ.isLoading}
               eventsError={eventsQ.isError}
               onRetryEvents={() => void eventsQ.refetch()}
-              eventsPagination={
-                <ListPagination
-                  label="活动依据"
-                  page={eventsPagination.page}
-                  pageSize={eventsPagination.pageSize}
-                  count={eventsQ.data?.items.length ?? 0}
-                  hasNext={Boolean(eventsQ.data?.next_cursor)}
-                  loading={eventsQ.isFetching}
-                  previousLabel="上一页活动依据"
-                  nextLabel="下一页活动依据"
-                  onPageChange={(page) =>
-                    eventsPagination.changePage(page, eventsQ.data?.next_cursor)
-                  }
-                  onPageSizeChange={eventsPagination.setPageSize}
-                />
-              }
-              timezone={membersQ.data?.scope.timezone ?? range.timezone}
+              eventsScrollRef={eventsScrollRef}
+              eventsSentinelRef={eventsInfinite.sentinelRef}
+              onEventsVisibleRangeChange={eventsInfinite.handleVisibleRange}
+              eventsHasNextPage={Boolean(eventsQ.hasNextPage)}
+              eventsIsFetchingNextPage={eventsQ.isFetchingNextPage}
+              eventsIsFetchNextPageError={eventsQ.isFetchNextPageError}
+              onRetryNextEvents={() => void eventsQ.fetchNextPage()}
+              onLoadMoreEvents={eventsInfinite.triggerNextPage}
+              timezone={membersFirstPage?.scope.timezone ?? range.timezone}
               projectId={projectId}
             />
           )}
@@ -895,12 +875,88 @@ function MembersTable({
   members,
   loading,
   onSelect,
+  scrollRef,
+  sentinelRef,
+  onVisibleRangeChange,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onRetryNextPage,
+  onLoadMore,
 }: {
   workType: ProjectMembersWorkType;
   members: ProjectMemberPerformance[];
   loading: boolean;
   onSelect: (memberId: string) => void;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+  onVisibleRangeChange: (lastVisibleIndex: number, viewportHeight: number) => void;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onRetryNextPage: () => void;
+  onLoadMore: () => void;
 }) {
+  const colCount = workType === "annotation" ? 8 : 6;
+  const headerRow = (
+    <tr className="bg-muted text-xs text-muted-foreground">
+      <th scope="col" className="px-3 py-2 text-left font-medium">
+        成员
+      </th>
+      {workType === "annotation" ? (
+        <>
+          <th
+            scope="col"
+            className="px-3 py-2 text-right font-medium"
+            title="区间内创建且仍保留标注的不同图片任务数（按任务实际媒体类型统计，不含视频/点云）。多人标注同一图片时项目汇总按图片去重。"
+          >
+            已标注图片
+          </th>
+          <th
+            scope="col"
+            className="px-3 py-2 text-right font-medium"
+            title="区间内创建且仍保留的标注记录数，无需提交或审核。视频轨迹计一条，Scene 跨帧实例分别计数；删除或取消会减少计数。"
+          >
+            保留标注
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            提交任务
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            审核通过
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            首审通过率
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            记录时长
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            当前待办
+          </th>
+        </>
+      ) : (
+        <>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            审核决策
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            通过
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            退回
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            记录时长
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            当前待审
+          </th>
+        </>
+      )}
+    </tr>
+  );
+
   return (
     <div className="overflow-hidden rounded-md border border-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
@@ -909,94 +965,60 @@ function MembersTable({
           点击姓名查看趋势、原因和依据 · 没有活动的成员仍保留
         </span>
       </div>
-      <ScrollArea className="overflow-x-auto">
-        <table className={cn(listStyles.table, "min-w-[980px]")}>
-          <caption className="sr-only">项目成员绩效表</caption>
-          <thead className="bg-muted text-xs text-muted-foreground">
-            <tr>
-              <th scope="col" className="px-3 py-2 text-left font-medium">
-                成员
-              </th>
-              {workType === "annotation" ? (
-                <>
-                  <th
-                    scope="col"
-                    className="px-3 py-2 text-right font-medium"
-                    title="区间内创建且仍保留标注的不同图片任务数（按任务实际媒体类型统计，不含视频/点云）。多人标注同一图片时项目汇总按图片去重。"
-                  >
-                    已标注图片
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-3 py-2 text-right font-medium"
-                    title="区间内创建且仍保留的标注记录数，无需提交或审核。视频轨迹计一条，Scene 跨帧实例分别计数；删除或取消会减少计数。"
-                  >
-                    保留标注
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    提交任务
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    审核通过
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    首审通过率
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    记录时长
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    当前待办
-                  </th>
-                </>
-              ) : (
-                <>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    审核决策
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    通过
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    退回
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    记录时长
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    当前待审
-                  </th>
-                </>
-              )}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {loading ? (
-              Array.from({ length: 4 }, (_, index) => (
+      {loading ? (
+        <ScrollArea className="overflow-x-auto">
+          <table aria-label="项目成员绩效表" className={cn(listStyles.table, "min-w-[980px]")}>
+            <thead className="bg-muted text-xs text-muted-foreground">{headerRow}</thead>
+            <tbody className="divide-y divide-border">
+              {Array.from({ length: 4 }, (_, index) => (
                 <MemberSkeletonRow key={index} workType={workType} />
-              ))
-            ) : members.length ? (
-              members.map((member) => (
-                <MemberRow
-                  key={member.user_id}
-                  member={member}
-                  workType={workType}
-                  onSelect={onSelect}
-                />
-              ))
-            ) : (
-              <tr>
-                <td
-                  colSpan={workType === "annotation" ? 8 : 6}
-                  className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
-                >
-                  没有符合条件的成员
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ScrollArea>
+              ))}
+            </tbody>
+          </table>
+        </ScrollArea>
+      ) : (
+        <VirtualTableViewport
+          items={members}
+          getItemKey={(member) => member.user_id}
+          columnCount={colCount}
+          estimateSize={52}
+          tableAriaLabel="项目成员绩效表"
+          className="max-h-[min(65dvh,40rem)]"
+          tableClassName={cn(listStyles.table, "min-w-[980px]")}
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={onVisibleRangeChange}
+          header={headerRow}
+          empty={
+            <tr>
+              <td
+                colSpan={colCount}
+                className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+              >
+                没有符合条件的成员
+              </td>
+            </tr>
+          }
+          renderRow={(member) => (
+            <MemberRow
+              key={member.user_id}
+              member={member}
+              workType={workType}
+              onSelect={onSelect}
+            />
+          )}
+          footer={
+            <VirtualListFooter
+              loadedCount={members.length}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              isFetchNextPageError={isFetchNextPageError}
+              onRetryNextPage={onRetryNextPage}
+              onLoadMore={onLoadMore}
+            />
+          }
+        />
+      )}
     </div>
   );
 }
@@ -1122,7 +1144,14 @@ function MemberDetail({
   eventsLoading,
   eventsError,
   onRetryEvents,
-  eventsPagination,
+  eventsScrollRef,
+  eventsSentinelRef,
+  onEventsVisibleRangeChange,
+  eventsHasNextPage,
+  eventsIsFetchingNextPage,
+  eventsIsFetchNextPageError,
+  onRetryNextEvents,
+  onLoadMoreEvents,
   timezone,
   projectId,
 }: {
@@ -1177,7 +1206,14 @@ function MemberDetail({
   eventsLoading: boolean;
   eventsError: boolean;
   onRetryEvents: () => void;
-  eventsPagination: ReactNode;
+  eventsScrollRef: React.RefObject<HTMLDivElement | null>;
+  eventsSentinelRef: (node: HTMLDivElement | null) => void;
+  onEventsVisibleRangeChange: (lastVisibleIndex: number, viewportHeight: number) => void;
+  eventsHasNextPage: boolean;
+  eventsIsFetchingNextPage: boolean;
+  eventsIsFetchNextPageError: boolean;
+  onRetryNextEvents: () => void;
+  onLoadMoreEvents: () => void;
   timezone: string;
   projectId: string;
 }) {
@@ -1335,7 +1371,14 @@ function MemberDetail({
               loading={eventsLoading}
               error={eventsError}
               onRetry={onRetryEvents}
-              pagination={eventsPagination}
+              scrollRef={eventsScrollRef}
+              sentinelRef={eventsSentinelRef}
+              onVisibleRangeChange={onEventsVisibleRangeChange}
+              hasNextPage={eventsHasNextPage}
+              isFetchingNextPage={eventsIsFetchingNextPage}
+              isFetchNextPageError={eventsIsFetchNextPageError}
+              onRetryNextPage={onRetryNextEvents}
+              onLoadMore={onLoadMoreEvents}
               timezone={timezone}
               projectId={projectId}
               workType={workType}
@@ -1596,7 +1639,14 @@ function EvidenceCard({
   loading,
   error,
   onRetry,
-  pagination,
+  scrollRef,
+  sentinelRef,
+  onVisibleRangeChange,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onRetryNextPage,
+  onLoadMore,
   timezone,
   projectId,
   workType,
@@ -1613,7 +1663,14 @@ function EvidenceCard({
   loading: boolean;
   error: boolean;
   onRetry: () => void;
-  pagination: ReactNode;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+  onVisibleRangeChange: (lastVisibleIndex: number, viewportHeight: number) => void;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onRetryNextPage: () => void;
+  onLoadMore: () => void;
   timezone: string;
   projectId: string;
   workType: ProjectMembersWorkType;
@@ -1640,50 +1697,67 @@ function EvidenceCard({
           </Button>
         </div>
       ) : events.length ? (
-        <>
-          <ul className="divide-y divide-border">
-            {events.map((event) => (
-              <li key={event.id} className="flex items-start gap-2 px-3 py-2.5 text-xs">
-                <Icon name="activity" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-                    <span className="font-medium text-foreground">{event.action}</span>
-                    <time className="text-muted-foreground">{dateTime(event.at, timezone)}</time>
-                  </div>
-                  <div className="mt-0.5 truncate text-muted-foreground">
-                    {event.detail || event.contributor_name || "已记录活动"}
-                  </div>
+        <VirtualListViewport
+          items={events}
+          getItemKey={(event) => event.id}
+          estimateSize={56}
+          ariaLabel="活动依据"
+          className="max-h-80"
+          listClassName="divide-y divide-border"
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={onVisibleRangeChange}
+          footer={
+            <VirtualListFooter
+              loadedCount={events.length}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              isFetchNextPageError={isFetchNextPageError}
+              onRetryNextPage={onRetryNextPage}
+              onLoadMore={onLoadMore}
+            />
+          }
+        >
+          {(event) => (
+            <div className="flex items-start gap-2 px-3 py-2.5 text-xs">
+              <Icon name="activity" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                  <span className="font-medium text-foreground">{event.action}</span>
+                  <time className="text-muted-foreground">{dateTime(event.at, timezone)}</time>
                 </div>
-                {event.task_id && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      navigate(
-                        workType === "review"
-                          ? buildReviewWorkbenchUrl(projectId, {
-                              taskId: event.task_id,
-                              returnTo: `${location.pathname}${location.search}`,
-                            })
-                          : buildWorkbenchUrl(projectId, {
-                              taskId: event.task_id,
-                              returnTo: `${location.pathname}${location.search}`,
-                            }),
-                      )
-                    }
-                  >
-                    查看任务
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
+                <div className="mt-0.5 truncate text-muted-foreground">
+                  {event.detail || event.contributor_name || "已记录活动"}
+                </div>
+              </div>
+              {event.task_id && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    navigate(
+                      workType === "review"
+                        ? buildReviewWorkbenchUrl(projectId, {
+                            taskId: event.task_id,
+                            returnTo: `${location.pathname}${location.search}`,
+                          })
+                        : buildWorkbenchUrl(projectId, {
+                            taskId: event.task_id,
+                            returnTo: `${location.pathname}${location.search}`,
+                          }),
+                    )
+                  }
+                >
+                  查看任务
+                </Button>
+              )}
+            </div>
+          )}
+        </VirtualListViewport>
       ) : (
         <EmptyDetail text="当前范围暂无可见活动依据" />
       )}
-      {pagination}
     </section>
   );
 }

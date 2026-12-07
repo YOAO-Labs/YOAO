@@ -1,4 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -244,10 +245,6 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
     files.data && !files.isFetching
       ? clampDatasetPage(state.page, state.pageSize, files.data.total)
       : state.page;
-  const projectPage =
-    workbench.data && !workbench.isFetching
-      ? clampDatasetPage(state.projectPage, state.projectPageSize, workbench.data.projects.length)
-      : state.projectPage;
   const versionPage =
     versions.data && !versions.isFetching
       ? clampDatasetPage(state.versionPage, state.versionPageSize, versions.data.total)
@@ -255,7 +252,6 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
   useEffect(() => {
     const changes = [
       ["page", itemPage, state.page],
-      ["project_page", projectPage, state.projectPage],
       ["version_page", versionPage, state.versionPage],
     ] as const;
     if (!currentOwner() || !changes.some(([, value, current]) => value !== current)) return;
@@ -271,16 +267,7 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
       },
       { replace: true },
     );
-  }, [
-    itemPage,
-    projectPage,
-    versionPage,
-    state.page,
-    state.projectPage,
-    state.versionPage,
-    currentOwner,
-    setParams,
-  ]);
+  }, [itemPage, versionPage, state.page, state.versionPage, currentOwner, setParams]);
   const allProjects = useQuery({
     queryKey: ["dataset-link-project-options", ds.id, revision],
     queryFn: async ({ signal }) => {
@@ -773,76 +760,66 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
               未关联可见项目；关联后可在项目中标注，并创建冻结训练版本。
             </p>
           )}
-          {projects
-            .slice(
-              state.projectPage * state.projectPageSize,
-              (state.projectPage + 1) * state.projectPageSize,
-            )
-            .map((project) => (
-              <article key={project.id} className="rounded-lg border border-border bg-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <Link
-                      to={datasetDataManagerPath(project.id, ds.id)}
-                      className="text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                    >
-                      {project.name}
-                    </Link>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {project.display_id} · {project.type_label}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    {!archived && project.can_manage && (
+          {projects.length > 0 && (
+            <VirtualListViewport
+              items={projects}
+              getItemKey={(project) => project.id}
+              estimateSize={132}
+              ariaLabel="关联项目"
+              className="max-h-[min(60dvh,32rem)]"
+              listClassName="space-y-3"
+            >
+              {(project) => (
+                <article className="rounded-lg border border-border bg-card p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
                       <Link
-                        className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                        to={datasetTrainingPath(project.id, ds.id)}
+                        to={datasetDataManagerPath(project.id, ds.id)}
+                        className="text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       >
-                        为整份数据集创建版本
+                        {project.name}
                       </Link>
-                    )}
-                    {canManage && project.can_manage && (
-                      <Button size="sm" variant="ghost" onClick={() => setUnlinkProject(project)}>
-                        取消关联
-                      </Button>
-                    )}
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {project.display_id} · {project.type_label}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      {!archived && project.can_manage && (
+                        <Link
+                          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                          to={datasetTrainingPath(project.id, ds.id)}
+                        >
+                          为整份数据集创建版本
+                        </Link>
+                      )}
+                      {canManage && project.can_manage && (
+                        <Button size="sm" variant="ghost" onClick={() => setUnlinkProject(project)}>
+                          取消关联
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <dl className="mt-3 flex flex-wrap gap-5 text-xs">
-                  <div>
-                    <dt className="text-muted-foreground">本数据集任务</dt>
-                    <dd className="mt-1 tabular-nums">{project.total_tasks}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">有标注任务</dt>
-                    <dd className="mt-1 tabular-nums">{project.labeled_tasks}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">已完成任务</dt>
-                    <dd className="mt-1 tabular-nums">{project.completed_tasks}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">待审核任务</dt>
-                    <dd className="mt-1 tabular-nums">{project.review_tasks}</dd>
-                  </div>
-                </dl>
-              </article>
-            ))}
-          {!workbench.error && projects.length > 0 && (
-            <ListPagination
-              label="关联项目"
-              page={state.projectPage}
-              pageSize={state.projectPageSize}
-              total={projects.length}
-              loading={workbench.isFetching}
-              onPageChange={(page) => patch({ project_page: page ? String(page + 1) : undefined })}
-              onPageSizeChange={(size) =>
-                patch({
-                  project_page_size: size === 20 ? undefined : String(size),
-                  project_page: undefined,
-                })
-              }
-            />
+                  <dl className="mt-3 flex flex-wrap gap-5 text-xs">
+                    <div>
+                      <dt className="text-muted-foreground">本数据集任务</dt>
+                      <dd className="mt-1 tabular-nums">{project.total_tasks}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">有标注任务</dt>
+                      <dd className="mt-1 tabular-nums">{project.labeled_tasks}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">已完成任务</dt>
+                      <dd className="mt-1 tabular-nums">{project.completed_tasks}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">待审核任务</dt>
+                      <dd className="mt-1 tabular-nums">{project.review_tasks}</dd>
+                    </div>
+                  </dl>
+                </article>
+              )}
+            </VirtualListViewport>
           )}
           {canManage && !workbench.error && availableProjects.length > 0 && (
             <label className="grid max-w-md gap-2 text-xs">

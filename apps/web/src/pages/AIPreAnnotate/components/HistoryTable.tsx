@@ -1,10 +1,8 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 
-import { Fragment, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -64,15 +62,12 @@ export function HistoryTable({ items, isLoading }: Props) {
     return arr;
   }, [filtered, sortKey, sortDir]);
 
-  const pagination = useListPagination(sorted, `${search}|${sortKey}|${sortDir}`);
-  const { items: pageItems, setPage } = pagination;
-
   const grouped = useMemo(() => {
     const m = new Map<
       string,
       { name: string; displayId: string | null; batches: PreannotateQueueItem[] }
     >();
-    for (const it of pageItems) {
+    for (const it of sorted) {
       const k = it.project_id;
       const cur = m.get(k);
       if (cur) cur.batches.push(it);
@@ -84,8 +79,44 @@ export function HistoryTable({ items, isLoading }: Props) {
         });
     }
     return Array.from(m.entries()).map(([id, g]) => ({ id, ...g }));
-  }, [pageItems]);
+  }, [sorted]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const displayRows = useMemo(() => {
+    const rows: Array<
+      | {
+          kind: "group";
+          key: string;
+          id: string;
+          name: string;
+          displayId: string | null;
+          totalBatches: number;
+          totalTasks: number;
+          totalFailed: number;
+          isCollapsed: boolean;
+        }
+      | { kind: "batch"; key: string; item: PreannotateQueueItem }
+    > = [];
+    for (const g of grouped) {
+      const isCollapsed = collapsed.has(g.id);
+      rows.push({
+        kind: "group",
+        key: `g:${g.id}`,
+        id: g.id,
+        name: g.name,
+        displayId: g.displayId,
+        totalBatches: g.batches.length,
+        totalTasks: g.batches.reduce((s, b) => s + b.total_tasks, 0),
+        totalFailed: g.batches.reduce((s, b) => s + b.failed_count, 0),
+        isCollapsed,
+      });
+      if (!isCollapsed) {
+        for (const item of g.batches) {
+          rows.push({ kind: "batch", key: item.batch_id, item });
+        }
+      }
+    }
+    return rows;
+  }, [grouped, collapsed]);
   const toggleProject = (pid: string) => {
     setCollapsed((s) => {
       const n = new Set(s);
@@ -96,7 +127,6 @@ export function HistoryTable({ items, isLoading }: Props) {
   };
 
   const onSort = (key: SortKey) => {
-    setPage(0);
     if (sortKey === key) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -119,18 +149,16 @@ export function HistoryTable({ items, isLoading }: Props) {
     });
   };
 
-  const pageBatchIds = pageItems.map((it) => it.batch_id);
-  const allOnPageSelected =
-    pageBatchIds.length > 0 && pageBatchIds.every((id) => selectedIds.has(id));
-  const someOnPageSelected =
-    pageBatchIds.length > 0 && pageBatchIds.some((id) => selectedIds.has(id));
-  const togglePageAll = () => {
+  const allBatchIds = sorted.map((it) => it.batch_id);
+  const allSelected = allBatchIds.length > 0 && allBatchIds.every((id) => selectedIds.has(id));
+  const someSelected = allBatchIds.length > 0 && allBatchIds.some((id) => selectedIds.has(id));
+  const toggleAll = () => {
     setSelectedIds((s) => {
       const n = new Set(s);
-      if (allOnPageSelected) {
-        for (const id of pageBatchIds) n.delete(id);
+      if (allSelected) {
+        for (const id of allBatchIds) n.delete(id);
       } else {
-        for (const id of pageBatchIds) n.add(id);
+        for (const id of allBatchIds) n.add(id);
       }
       return n;
     });
@@ -203,7 +231,6 @@ export function HistoryTable({ items, isLoading }: Props) {
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
-            setPage(0);
           }}
           placeholder="搜索批次/项目..."
           className={styles.searchInput}
@@ -217,165 +244,134 @@ export function HistoryTable({ items, isLoading }: Props) {
         ) : sorted.length === 0 ? (
           <div className={styles.message}>无匹配批次（搜索：{search}）</div>
         ) : (
-          <>
-            <div className={listStyles.surface}>
-              <ScrollArea className={listStyles.scroll}>
-                <table className={listStyles.table}>
-                  <thead>
-                    <tr className={styles.headerRow}>
-                      <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>
-                        <SelectionCheckbox
-                          aria-label="全选当前页"
-                          checked={allOnPageSelected}
-                          indeterminate={someOnPageSelected && !allOnPageSelected}
-                          onChange={togglePageAll}
-                        />
-                      </th>
-                      <th className={styles.tableHeaderCell}>项目</th>
-                      <th className={styles.tableHeaderCell}>批次</th>
-                      <th
-                        className={styles.sortableHeaderCell}
-                        onClick={() => onSort("total_tasks")}
+          <VirtualTableViewport
+            items={displayRows}
+            getItemKey={(row) => row.key}
+            columnCount={8}
+            estimateSize={46}
+            tableAriaLabel="AI 预标已就绪批次"
+            className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+            tableClassName={listStyles.table}
+            header={
+              <tr className={styles.headerRow}>
+                <th className={`${styles.tableHeaderCell} ${styles.checkboxHeaderCell}`}>
+                  <SelectionCheckbox
+                    aria-label="全选"
+                    checked={allSelected}
+                    indeterminate={someSelected && !allSelected}
+                    onChange={toggleAll}
+                  />
+                </th>
+                <th className={styles.tableHeaderCell}>项目</th>
+                <th className={styles.tableHeaderCell}>批次</th>
+                <th className={styles.sortableHeaderCell} onClick={() => onSort("total_tasks")}>
+                  总数{sortIndicator("total_tasks")}
+                </th>
+                <th
+                  className={styles.sortableHeaderCell}
+                  onClick={() => onSort("prediction_count")}
+                >
+                  已预标{sortIndicator("prediction_count")}
+                </th>
+                <th className={styles.sortableHeaderCell} onClick={() => onSort("failed_count")}>
+                  失败{sortIndicator("failed_count")}
+                </th>
+                <th className={styles.sortableHeaderCell} onClick={() => onSort("last_run_at")}>
+                  最近预标{sortIndicator("last_run_at")}
+                </th>
+                <th className={styles.tableHeaderCell}>操作</th>
+              </tr>
+            }
+            renderRow={(row) => {
+              if (row.kind === "group") {
+                return (
+                  <tr key={row.key} className={styles.groupRow}>
+                    <td colSpan={8} className={styles.groupCell}>
+                      <button
+                        type="button"
+                        aria-expanded={!row.isCollapsed}
+                        onClick={() => toggleProject(row.id)}
+                        className={`${styles.groupLabel} w-full cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit`}
                       >
-                        总数{sortIndicator("total_tasks")}
-                      </th>
-                      <th
-                        className={styles.sortableHeaderCell}
-                        onClick={() => onSort("prediction_count")}
+                        <Icon name={row.isCollapsed ? "chevRight" : "chevDown"} size={11} />
+                        <strong>{row.name}</strong>
+                        {row.displayId && <span className={styles.subtle}>({row.displayId})</span>}
+                        <span className={styles.mutedText}>
+                          · {row.totalBatches} 批 · {row.totalTasks} 任务
+                          {row.totalFailed > 0 && (
+                            <span className={styles.failedCount}>· {row.totalFailed} 失败</span>
+                          )}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              }
+              const it = row.item;
+              const isSel = selectedIds.has(it.batch_id);
+              return (
+                <tr
+                  key={it.batch_id}
+                  data-selected={isSel || undefined}
+                  className={isSel ? styles.selectedRow : undefined}
+                >
+                  <td className={styles.tableCell}>
+                    <SelectionCheckbox
+                      aria-label={`选择 ${it.batch_name}`}
+                      checked={isSel}
+                      onChange={() => toggleOne(it.batch_id)}
+                    />
+                  </td>
+                  <td className={`${styles.tableCell} ${styles.childMarkerCell}`}>↳</td>
+                  <td className={styles.tableCell}>{it.batch_name}</td>
+                  <td className={`${styles.tableCell} ${styles.numeric}`}>{it.total_tasks}</td>
+                  <td className={styles.tableCell}>
+                    <Badge variant="ai">{it.prediction_count}</Badge>
+                  </td>
+                  <td className={styles.tableCell}>
+                    {it.failed_count > 0 ? (
+                      <Badge variant="danger">{it.failed_count}</Badge>
+                    ) : (
+                      <span className={styles.subtle}>0</span>
+                    )}
+                  </td>
+                  <td className={`${styles.tableCell} ${styles.mutedCell}`}>
+                    {formatRelative(it.last_run_at)}
+                  </td>
+                  <td className={styles.tableCell}>
+                    <div className={styles.rowActions}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          navigate(
+                            buildWorkbenchUrl(it.project_id, {
+                              batchId: it.batch_id,
+                              returnTo: currentWorkbenchReturnTo(location),
+                            }),
+                          )
+                        }
+                        title="打开工作台接管 review"
                       >
-                        已预标{sortIndicator("prediction_count")}
-                      </th>
-                      <th
-                        className={styles.sortableHeaderCell}
-                        onClick={() => onSort("failed_count")}
-                      >
-                        失败{sortIndicator("failed_count")}
-                      </th>
-                      <th
-                        className={styles.sortableHeaderCell}
-                        onClick={() => onSort("last_run_at")}
-                      >
-                        最近预标{sortIndicator("last_run_at")}
-                      </th>
-                      <th className={styles.tableHeaderCell}>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {grouped.map((g) => {
-                      const isCollapsed = collapsed.has(g.id);
-                      const totalBatches = g.batches.length;
-                      const totalFailed = g.batches.reduce((s, b) => s + b.failed_count, 0);
-                      const totalTasks = g.batches.reduce((s, b) => s + b.total_tasks, 0);
-                      return (
-                        <Fragment key={g.id}>
-                          <tr className={styles.groupRow}>
-                            <td colSpan={8} className={styles.groupCell}>
-                              <button
-                                type="button"
-                                aria-expanded={!isCollapsed}
-                                onClick={() => toggleProject(g.id)}
-                                className={`${styles.groupLabel} w-full cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit`}
-                              >
-                                <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
-                                <strong>{g.name}</strong>
-                                {g.displayId && (
-                                  <span className={styles.subtle}>({g.displayId})</span>
-                                )}
-                                <span className={styles.mutedText}>
-                                  · {totalBatches} 批 · {totalTasks} 任务
-                                  {totalFailed > 0 && (
-                                    <span className={styles.failedCount}>· {totalFailed} 失败</span>
-                                  )}
-                                </span>
-                              </button>
-                            </td>
-                          </tr>
-                          {!isCollapsed &&
-                            g.batches.map((it) => {
-                              const isSel = selectedIds.has(it.batch_id);
-                              return (
-                                <tr
-                                  key={it.batch_id}
-                                  data-selected={isSel || undefined}
-                                  className={isSel ? styles.selectedRow : undefined}
-                                >
-                                  <td className={styles.tableCell}>
-                                    <SelectionCheckbox
-                                      aria-label={`选择 ${it.batch_name}`}
-                                      checked={isSel}
-                                      onChange={() => toggleOne(it.batch_id)}
-                                    />
-                                  </td>
-                                  <td className={`${styles.tableCell} ${styles.childMarkerCell}`}>
-                                    ↳
-                                  </td>
-                                  <td className={styles.tableCell}>{it.batch_name}</td>
-                                  <td className={`${styles.tableCell} ${styles.numeric}`}>
-                                    {it.total_tasks}
-                                  </td>
-                                  <td className={styles.tableCell}>
-                                    <Badge variant="ai">{it.prediction_count}</Badge>
-                                  </td>
-                                  <td className={styles.tableCell}>
-                                    {it.failed_count > 0 ? (
-                                      <Badge variant="danger">{it.failed_count}</Badge>
-                                    ) : (
-                                      <span className={styles.subtle}>0</span>
-                                    )}
-                                  </td>
-                                  <td className={`${styles.tableCell} ${styles.mutedCell}`}>
-                                    {formatRelative(it.last_run_at)}
-                                  </td>
-                                  <td className={styles.tableCell}>
-                                    <div className={styles.rowActions}>
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() =>
-                                          navigate(
-                                            buildWorkbenchUrl(it.project_id, {
-                                              batchId: it.batch_id,
-                                              returnTo: currentWorkbenchReturnTo(location),
-                                            }),
-                                          )
-                                        }
-                                        title="打开工作台接管 review"
-                                      >
-                                        <Icon name="chevRight" size={11} />
-                                      </Button>
-                                      {it.can_retry && (
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          onClick={() =>
-                                            navigate(`/ai-pre?failed=1&batch_id=${it.batch_id}`)
-                                          }
-                                          title="到下方失败预测列表重试"
-                                        >
-                                          <Icon name="refresh" size={11} />
-                                        </Button>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </ScrollArea>
-            </div>
-          </>
+                        <Icon name="chevRight" size={11} />
+                      </Button>
+                      {it.can_retry && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => navigate(`/ai-pre?failed=1&batch_id=${it.batch_id}`)}
+                          title="到下方失败预测列表重试"
+                        >
+                          <Icon name="refresh" size={11} />
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            }}
+          />
         )}
-        <ListPagination
-          label="已就绪批次"
-          {...pagination}
-          loading={isLoading}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
       </div>
 
       <SelectionBar

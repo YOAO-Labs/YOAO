@@ -15,7 +15,6 @@ describe("Audit URL state", () => {
       detailKey: "role",
       detailValue: "",
       scope: "all",
-      page: 3,
     });
     expect(encoded.get("from")).toBe("kept");
     expect(encoded.get("business_only")).toBe("false");
@@ -28,7 +27,6 @@ describe("Audit URL state", () => {
       detailKey: "role",
       detailValue: "",
       scope: "all",
-      page: 3,
     });
   });
 

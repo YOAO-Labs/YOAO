@@ -1,8 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -101,7 +100,7 @@ export function TrainingRunMonitor({
     | { effective_values?: { evaluate_train?: boolean } }
     | undefined;
   const points = epochPoints(events, framework);
-  const epochPage = useListPagination([...points].reverse(), `${run.id}:${selectedAttemptId}`);
+  const reversedPoints = [...points].reverse();
   const keys = [
     ...new Set(points.flatMap((point) => Object.keys(point).filter((key) => key !== "epoch"))),
   ];
@@ -476,42 +475,37 @@ export function TrainingRunMonitor({
                 <summary className="cursor-pointer font-medium">
                   逐轮指标表 · {points.length} 轮
                 </summary>
-                <ScrollArea className="mt-2 overflow-x-auto">
-                  <table className={listStyles.table}>
-                    <thead>
-                      <tr className="border-b border-border">
-                        <th className="whitespace-nowrap py-2 pr-3">轮次</th>
-                        {keys.map((key) => (
-                          <th
-                            key={key}
-                            className="whitespace-nowrap px-2 py-2 font-medium text-muted-foreground"
-                          >
-                            {metricLabel(key)}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {epochPage.items.map((point, index) => (
-                        <tr key={`${point.epoch}-${index}`} className="border-b border-border">
-                          <td className="py-2 pr-3">{point.epoch}</td>
-                          {keys.map((key) => (
-                            <td key={key} className="px-2 py-2">
-                              {point[key] == null ? "—" : point[key].toFixed(4)}
-                            </td>
-                          ))}
-                        </tr>
+                <VirtualTableViewport
+                  items={reversedPoints}
+                  getItemKey={(point, index) => `${point.epoch}-${index}`}
+                  columnCount={keys.length + 1}
+                  estimateSize={38}
+                  tableAriaLabel="逐轮指标表"
+                  className="mt-2 max-h-80"
+                  tableClassName={listStyles.table}
+                  header={
+                    <tr className="border-b border-border">
+                      <th className="whitespace-nowrap py-2 pr-3">轮次</th>
+                      {keys.map((key) => (
+                        <th
+                          key={key}
+                          className="whitespace-nowrap px-2 py-2 font-medium text-muted-foreground"
+                        >
+                          {metricLabel(key)}
+                        </th>
                       ))}
-                    </tbody>
-                  </table>
-                </ScrollArea>
-                <ListPagination
-                  label="训练轮次"
-                  page={epochPage.page}
-                  pageSize={epochPage.pageSize}
-                  total={epochPage.total}
-                  onPageChange={epochPage.setPage}
-                  onPageSizeChange={epochPage.setPageSize}
+                    </tr>
+                  }
+                  renderRow={(point, index) => (
+                    <tr key={`${point.epoch}-${index}`} className="border-b border-border">
+                      <td className="py-2 pr-3">{point.epoch}</td>
+                      {keys.map((key) => (
+                        <td key={key} className="px-2 py-2">
+                          {point[key] == null ? "—" : point[key].toFixed(4)}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
                 />
               </details>
             )}

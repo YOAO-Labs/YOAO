@@ -25,9 +25,9 @@ const batches: Array<MyBatchItem & ReviewingBatchItem> = Array.from({ length: 25
   reviewer: null,
 }));
 
-describe("batch card pagination", () => {
+describe("batch card grid virtualization", () => {
   it.each(["annotate", "review"])(
-    "pages the complete sorted %s collection and resets when row count changes",
+    "virtualizes the complete sorted %s collection and selects items",
     (area) => {
       const onSelect = vi.fn();
       render(
@@ -38,16 +38,10 @@ describe("batch card pagination", () => {
         ),
       );
       expect(screen.getByText("批次 1")).toBeInTheDocument();
-      expect(screen.queryByText("批次 21")).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-      expect(screen.getByText("批次 21")).toBeInTheDocument();
-      expect(screen.queryByText("批次 1")).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText("批次 21"));
-      expect(onSelect).toHaveBeenCalledWith(batches[20]);
-      fireEvent.change(screen.getByLabelText("每页批次数"), { target: { value: "10" } });
-      expect(screen.getByText("批次 1")).toBeInTheDocument();
-      expect(screen.queryByText("批次 11")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+      expect(screen.queryByRole("navigation", { name: /分页/ })).not.toBeInTheDocument();
+      expect(screen.getAllByText(/^批次 \d+$/).length).toBeLessThan(25);
+      fireEvent.click(screen.getByText("批次 1"));
+      expect(onSelect).toHaveBeenCalledWith(batches[0]);
     },
   );
 });

@@ -1,7 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -29,7 +28,6 @@ const TABLE_CELL = "whitespace-nowrap px-3 py-2.5 align-middle";
 export function DatasetsSection({ project }: { project: ProjectResponse }) {
   const pushToast = useToastStore((s) => s.push);
   const { data: linked = [], isLoading } = useProjectDatasets(project.id);
-  const pagination = useListPagination(linked, project.id);
   const { data: allDatasetsRes } = useDatasets();
   const allDatasets = allDatasetsRes?.items ?? [];
 
@@ -45,88 +43,76 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
   return (
     <>
       <Card className={listStyles.pane}>
-        <ScrollArea className={listStyles.viewport}>
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-            <h3 className="text-sm font-semibold">关联数据集</h3>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setLinkOpen(true)}
-              disabled={candidates.length === 0}
-            >
-              <Icon name="plus" /> 关联数据集
-            </Button>
+        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5">
+          <h3 className="text-sm font-semibold">关联数据集</h3>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setLinkOpen(true)}
+            disabled={candidates.length === 0}
+          >
+            <Icon name="plus" /> 关联数据集
+          </Button>
+        </div>
+
+        {isLoading && (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中...
           </div>
+        )}
 
-          {isLoading && (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              加载中...
-            </div>
-          )}
+        {!isLoading && linked.length === 0 && (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            尚未关联任何数据集。点击右上角「关联数据集」开始。
+          </div>
+        )}
 
-          {!isLoading && linked.length === 0 && (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              尚未关联任何数据集。点击右上角「关联数据集」开始。
-            </div>
-          )}
-
-          {!isLoading && linked.length > 0 && (
-            <ScrollArea className="w-full overflow-x-auto">
-              <table className={cn(listStyles.table, "min-w-[840px]")}>
-                <thead>
-                  <tr className="border-b border-border">
-                    {["数据集", "类型", "原数据集条目", "本项目任务", "关联时间", "操作"].map(
-                      (h) => (
-                        <th key={h} className={TABLE_HEAD_CELL}>
-                          {h}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {pagination.items.map((d) => (
-                    <tr key={d.id} className="border-b border-border">
-                      <td className={TABLE_CELL}>
-                        <div className="max-w-[240px] truncate font-medium" title={d.name}>
-                          {d.name}
-                        </div>
-                        <div
-                          className={cn("mono", "whitespace-nowrap text-xs text-muted-foreground")}
-                        >
-                          {d.display_id}
-                        </div>
-                      </td>
-                      <td className={cn(TABLE_CELL, "text-muted-foreground")}>{d.data_type}</td>
-                      <td className={TABLE_CELL}>{d.items_count}</td>
-                      <td className={TABLE_CELL}>{d.tasks_in_project}</td>
-                      <td className={cn(TABLE_CELL, "text-xs text-muted-foreground")}>
-                        {d.linked_at ? new Date(d.linked_at).toLocaleString() : "—"}
-                      </td>
-                      <td className={cn(TABLE_CELL, "text-right")}>
-                        <Button
-                          onClick={() => setUnlinkTarget({ dataset_id: d.id, name: d.name })}
-                          title="取消关联（会清理对应的任务、标注与空批次）"
-                        >
-                          <Icon name="x" size={12} /> 取消关联
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
-          )}
-        </ScrollArea>
-        <ListPagination
-          label="关联数据集"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          loading={isLoading}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
+        {!isLoading && linked.length > 0 && (
+          <VirtualTableViewport
+            items={linked}
+            getItemKey={(d) => d.id}
+            columnCount={6}
+            estimateSize={56}
+            tableAriaLabel="关联数据集"
+            className={listStyles.viewport}
+            tableClassName={cn(listStyles.table, "min-w-[840px]")}
+            header={
+              <tr className="border-b border-border">
+                {["数据集", "类型", "原数据集条目", "本项目任务", "关联时间", "操作"].map((h) => (
+                  <th key={h} className={TABLE_HEAD_CELL}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            }
+            renderRow={(d) => (
+              <tr key={d.id} className="border-b border-border">
+                <td className={TABLE_CELL}>
+                  <div className="max-w-[240px] truncate font-medium" title={d.name}>
+                    {d.name}
+                  </div>
+                  <div className={cn("mono", "whitespace-nowrap text-xs text-muted-foreground")}>
+                    {d.display_id}
+                  </div>
+                </td>
+                <td className={cn(TABLE_CELL, "text-muted-foreground")}>{d.data_type}</td>
+                <td className={TABLE_CELL}>{d.items_count}</td>
+                <td className={TABLE_CELL}>{d.tasks_in_project}</td>
+                <td className={cn(TABLE_CELL, "text-xs text-muted-foreground")}>
+                  {d.linked_at ? new Date(d.linked_at).toLocaleString() : "—"}
+                </td>
+                <td className={cn(TABLE_CELL, "text-right")}>
+                  <Button
+                    onClick={() => setUnlinkTarget({ dataset_id: d.id, name: d.name })}
+                    title="取消关联（会清理对应的任务、标注与空批次）"
+                  >
+                    <Icon name="x" size={12} /> 取消关联
+                  </Button>
+                </td>
+              </tr>
+            )}
+          />
+        )}
       </Card>
 
       {linkOpen && (

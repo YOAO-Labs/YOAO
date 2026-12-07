@@ -30,7 +30,7 @@ import { SampleEvaluationGallery } from "./SampleEvaluationGallery";
 import { PickerPage } from "./SampleEvaluationCreate";
 import { listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 
 export function SampleEvaluationPage() {
   const { id = "", evaluationId } = useParams();
@@ -715,7 +715,6 @@ function aggregateValue(aggregate: EvaluationAggregate | null | undefined, key: 
   return aggregate?.[key];
 }
 function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
-  const classes = useListPagination(aggregate.per_class);
   return (
     <section className="mt-5 rounded-lg border border-border bg-card p-4" aria-label="完整评估指标">
       <dl className="grid grid-cols-3 gap-4 sm:grid-cols-6">
@@ -779,39 +778,34 @@ function AggregateMetrics({ aggregate }: { aggregate: EvaluationAggregate }) {
       )}
       <details className="mt-4 text-xs">
         <summary className="cursor-pointer text-muted-foreground">按类别统计与诊断</summary>
-        <ScrollArea className="mt-3 overflow-auto">
-          <table className={listStyles.table}>
-            <thead>
-              <tr className="text-muted-foreground">
-                <th className="py-2 text-left">类别</th>
-                {metrics.map(([, label]) => (
-                  <th key={label} className="px-2 py-2 text-right font-normal">
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {classes.items.map((item) => (
-                <tr key={item.class_index} className="border-t border-border">
-                  <td className="py-2">{item.name}</td>
-                  {metrics.map(([key, , fraction]) => (
-                    <td key={key} className="px-2 py-2 text-right tabular-nums">
-                      {metricValue(item[key], fraction)}
-                    </td>
-                  ))}
-                </tr>
+        <VirtualTableViewport
+          items={aggregate.per_class}
+          getItemKey={(item) => item.class_index}
+          columnCount={metrics.length + 1}
+          estimateSize={38}
+          tableAriaLabel="按类别统计与诊断"
+          className="mt-3 max-h-80"
+          tableClassName={listStyles.table}
+          header={
+            <tr className="text-muted-foreground">
+              <th className="py-2 text-left">类别</th>
+              {metrics.map(([, label]) => (
+                <th key={label} className="px-2 py-2 text-right font-normal">
+                  {label}
+                </th>
               ))}
-            </tbody>
-          </table>
-        </ScrollArea>
-        <PickerPage
-          label="评估类别"
-          page={classes.page}
-          pageSize={classes.pageSize}
-          total={classes.total}
-          onChange={classes.setPage}
-          onPageSizeChange={classes.setPageSize}
+            </tr>
+          }
+          renderRow={(item) => (
+            <tr key={item.class_index} className="border-t border-border">
+              <td className="py-2">{item.name}</td>
+              {metrics.map(([key, , fraction]) => (
+                <td key={key} className="px-2 py-2 text-right tabular-nums">
+                  {metricValue(item[key], fraction)}
+                </td>
+              ))}
+            </tr>
+          )}
         />
         <p className="mt-3 text-muted-foreground">
           混淆 {aggregate.diagnostics.confusion ?? 0} · 定位偏差{" "}

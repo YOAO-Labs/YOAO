@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 
-const mockUseAuditLogs = vi.fn();
+const mockUseAuditLogsInfinite = vi.fn();
 const mockUseAuditMonthlySummary = vi.fn();
 const mockUseUsers = vi.fn();
 const mockExport = vi.fn();
@@ -11,7 +11,7 @@ const mockRefetch = vi.fn();
 const mockSummaryRefetch = vi.fn();
 
 vi.mock("@/hooks/useAudit", () => ({
-  useAuditLogs: (...args: unknown[]) => mockUseAuditLogs(...args),
+  useAuditLogsInfinite: (...args: unknown[]) => mockUseAuditLogsInfinite(...args),
   useAuditMonthlySummary: (...args: unknown[]) => mockUseAuditMonthlySummary(...args),
 }));
 vi.mock("@/hooks/useUsers", () => ({
@@ -59,10 +59,14 @@ describe("AuditPage", () => {
     mockRefetch.mockReset();
     mockSummaryRefetch.mockReset();
     mockUseUsers.mockReturnValue({ data: [] });
-    mockUseAuditLogs.mockReturnValue({
-      data: { items: [], total: 0 },
+    mockUseAuditLogsInfinite.mockReturnValue({
+      data: { pages: [{ items: [], total: 0, next_cursor: null }] },
       isLoading: false,
       isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       refetch: mockRefetch,
     });
     mockUseAuditMonthlySummary.mockReturnValue({
@@ -118,19 +122,18 @@ describe("AuditPage", () => {
         for (const [field, expectedValue] of Object.entries(expected))
           expect(params().get(field)).toBe(expectedValue);
         expect(params().get("keep")).toBe("yes");
-        expect(mockUseAuditLogs).toHaveBeenLastCalledWith(
+        expect(mockUseAuditLogsInfinite).toHaveBeenLastCalledWith(
           expect.objectContaining({
             ...expected,
             business_only: true,
             target_type: "task",
-            page: 1,
           }),
           expect.anything(),
         );
         fireEvent.change(input, { target: { value: later } });
         await act(async () => vi.advanceTimersByTime(250));
         expect(params().get(key)).toBe(later);
-        expect(mockUseAuditLogs).toHaveBeenLastCalledWith(
+        expect(mockUseAuditLogsInfinite).toHaveBeenLastCalledWith(
           expect.objectContaining({ ...restored, [key]: later }),
           expect.anything(),
         );
@@ -168,7 +171,7 @@ describe("AuditPage", () => {
       expect(params().get(key)).toBe("pending-edit");
       expect(params().get(sibling)).toBe("restored-sibling");
       await act(async () => vi.advanceTimersByTime(100));
-      expect(mockUseAuditLogs).toHaveBeenLastCalledWith(
+      expect(mockUseAuditLogsInfinite).toHaveBeenLastCalledWith(
         expect.objectContaining({ ...restored, [key]: "pending-edit" }),
         expect.anything(),
       );
@@ -197,7 +200,7 @@ describe("AuditPage", () => {
       expect(params.get("detail_value")).toBe("");
       expect(params.get("scope")).toBe("all");
       expect(params.get("keep")).toBe("yes");
-      expect(mockUseAuditLogs).toHaveBeenLastCalledWith(
+      expect(mockUseAuditLogsInfinite).toHaveBeenLastCalledWith(
         expect.objectContaining({
           target_id: "new-target",
           detail_key: "new.key",
@@ -211,15 +214,14 @@ describe("AuditPage", () => {
     }
   });
 
-  it("空数据 → 显示总数 0 + 第 1/1 页", () => {
+  it("空数据 → 显示总数 0", () => {
     renderUI();
     expect(screen.getByText(/共 0 条/)).toBeInTheDocument();
-    expect(screen.getByText(/第 1 \/ 1 页/)).toBeInTheDocument();
   });
 
   it("默认仅业务事件 → 后端查询带 business_only", () => {
     renderUI();
-    const calls = mockUseAuditLogs.mock.calls;
+    const calls = mockUseAuditLogsInfinite.mock.calls;
     const lastCall = calls[calls.length - 1][0];
     expect(lastCall.business_only).toBe(true);
     const summaryCalls = mockUseAuditMonthlySummary.mock.calls;
@@ -267,38 +269,47 @@ describe("AuditPage", () => {
     renderUI();
     fireEvent.click(screen.getByRole("button", { name: /task\.approve.*4/ }));
     await waitFor(() => {
-      const calls = mockUseAuditLogs.mock.calls;
+      const calls = mockUseAuditLogsInfinite.mock.calls;
       const lastCall = calls[calls.length - 1]?.[0];
       expect(lastCall.action).toBe("task.approve");
     });
   });
 
   it("有数据 → 总数显示 1 条", () => {
-    mockUseAuditLogs.mockReturnValue({
+    mockUseAuditLogsInfinite.mockReturnValue({
       data: {
-        total: 1,
-        items: [
+        pages: [
           {
-            id: "a1",
-            actor_id: "u1",
-            actor_name: "alice",
-            action: "project.create",
-            target_type: "project",
-            target_id: "p1",
-            ip: "127.0.0.1",
-            status_code: 200,
-            request_id: "r1",
-            created_at: "2026-05-09T00:00:00Z",
-            detail_json: {},
+            total: 1,
+            next_cursor: null,
+            items: [
+              {
+                id: "a1",
+                actor_id: "u1",
+                actor_name: "alice",
+                action: "project.create",
+                target_type: "project",
+                target_id: "p1",
+                ip: "127.0.0.1",
+                status_code: 200,
+                request_id: "r1",
+                created_at: "2026-05-09T00:00:00Z",
+                detail_json: {},
+              },
+            ],
           },
         ],
       },
       isLoading: false,
       isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       refetch: mockRefetch,
     });
     renderUI();
-    expect(screen.getByText(/共 1 条/)).toBeInTheDocument();
+    expect(screen.getAllByText(/共 1 条/).length).toBeGreaterThan(0);
   });
 
   it("点 CSV 导出按钮 → 调用 auditApi.export + toast", async () => {
@@ -328,7 +339,7 @@ describe("AuditPage", () => {
     renderUI();
     fireEvent.click(screen.getByRole("radio", { name: "全部（含 HTTP 元数据）" }));
     await waitFor(() => {
-      const calls = mockUseAuditLogs.mock.calls;
+      const calls = mockUseAuditLogsInfinite.mock.calls;
       const lastCall = calls[calls.length - 1][0];
       expect(lastCall.business_only).toBeUndefined();
       const summaryCalls = mockUseAuditMonthlySummary.mock.calls;
@@ -344,7 +355,7 @@ describe("AuditPage", () => {
     expect(screen.getByRole("group", { name: "追溯模式" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "操作人：Alice · a@x.com" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "移除操作人筛选" }));
-    expect(mockUseAuditLogs).toHaveBeenLastCalledWith(
+    expect(mockUseAuditLogsInfinite).toHaveBeenLastCalledWith(
       expect.objectContaining({ actor_id: undefined }),
       expect.anything(),
     );
@@ -358,8 +369,8 @@ describe("AuditPage", () => {
 
   it("URL 参数 target_type → 筛选 select 同步", () => {
     renderUI("/audit?target_type=user");
-    expect(mockUseAuditLogs).toHaveBeenCalled();
-    const calls = mockUseAuditLogs.mock.calls;
+    expect(mockUseAuditLogsInfinite).toHaveBeenCalled();
+    const calls = mockUseAuditLogsInfinite.mock.calls;
     const lastCall = calls[calls.length - 1][0];
     expect(lastCall.target_type).toBe("user");
   });

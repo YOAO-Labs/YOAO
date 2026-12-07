@@ -1,7 +1,8 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -9,7 +10,7 @@ import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { videoTrackerJobsApi } from "@/api/videoTrackerJobs";
 import type {
@@ -78,7 +79,6 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
   const token = useAuthStore((state) => state.token);
   const authOwnerKey = `${userId ?? "anonymous"}:${token ?? "none"}`;
   const selectedProjectId = searchParams.get("project_id") ?? projectId ?? "";
-  const pageSize = listPageSize(searchParams.get("video_page_size"));
   const rawStatus = searchParams.get("video_status");
   const statusFilter = STATUS_ORDER.includes(rawStatus as VideoTrackerJobStatus)
     ? (rawStatus as VideoTrackerJobStatus)
@@ -89,11 +89,7 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
   const lastUrlModelKey = useRef(modelKey);
   const syncingModelDraft = useRef(false);
   const debouncedModelKey = useDebouncedValue(modelDraft, 250);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [previousCursors, setPreviousCursors] = useState<Array<string | null>>([]);
-  const filterKey = `${authOwnerKey}|${selectedProjectId}|${statusFilter}|${modelKey}|${pageSize}`;
-  const previousFilterKey = useRef(filterKey);
-  const effectiveCursor = previousFilterKey.current === filterKey ? cursor : null;
+  const filterKey = `${authOwnerKey}|${selectedProjectId}|${statusFilter}|${modelKey}`;
 
   useEffect(() => {
     if (lastUrlModelKey.current === modelKey) return;
@@ -123,8 +119,6 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
       },
       { replace: true },
     );
-    setCursor(null);
-    setPreviousCursors([]);
   }, [debouncedModelKey, modelDraft, modelKey, setSearchParams]);
 
   useEffect(() => {
@@ -144,47 +138,49 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
     if (changed) setSearchParams(next, { replace: true });
   }, [modelKey, rawModelKey, rawStatus, searchParams, setSearchParams, statusFilter]);
 
-  useEffect(() => {
-    setCursor(null);
-    setPreviousCursors([]);
-    previousFilterKey.current = filterKey;
-  }, [filterKey]);
-
   const projectsQ = useQuery({
     queryKey: ["projects", "video-tracker-job-filter", authOwnerKey],
     queryFn: ({ signal }) => projectsApi.list({ data_type: ["video"] }, { signal }),
     staleTime: 1000 * 60,
   });
 
-  const jobsQ = useQuery({
-    queryKey: [
-      "video-tracker-jobs",
-      authOwnerKey,
-      selectedProjectId,
-      statusFilter,
-      modelKey,
-      effectiveCursor,
-      pageSize,
-    ],
-    queryFn: ({ signal }) =>
+  const jobsQ = useInfiniteQuery({
+    queryKey: ["video-tracker-jobs", authOwnerKey, selectedProjectId, statusFilter, modelKey],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       videoTrackerJobsApi.list(
         {
           project_id: selectedProjectId || undefined,
           status: statusFilter || undefined,
           model_key: modelKey || undefined,
-          cursor: effectiveCursor || undefined,
-          limit: pageSize,
+          cursor: pageParam || undefined,
+          limit: 50,
         },
         { signal },
       ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     staleTime: 1000 * 30,
   });
 
   const [filterOpen, setFilterOpen] = useState(false);
-  const items = jobsQ.data?.items ?? [];
-  const counts = jobsQ.data?.counts ?? EMPTY_COUNTS;
+  const items = useMemo(
+    () => jobsQ.data?.pages.flatMap((page) => page.items) ?? [],
+    [jobsQ.data?.pages],
+  );
+  const counts = jobsQ.data?.pages[0]?.counts ?? EMPTY_COUNTS;
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const nextCursor = jobsQ.data?.next_cursor ?? null;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 52,
+    hasNextPage: Boolean(jobsQ.hasNextPage),
+    isFetchingNextPage: jobsQ.isFetchingNextPage,
+    isFetchNextPageError: jobsQ.isFetchNextPageError,
+    fetchNextPage: () => jobsQ.fetchNextPage(),
+    resetKey: filterKey,
+    scrollElementRef: scrollRef,
+    enabled: !jobsQ.isLoading,
+  });
   const projectFilterOptions = useMemo<FilterComboboxOption[]>(
     () =>
       (projectsQ.data ?? []).map((project) => ({
@@ -199,10 +195,6 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
     [],
   );
   const activeFilterCount = Number(Boolean(selectedProjectId)) + Number(Boolean(statusFilter));
-  const resetPagination = () => {
-    setCursor(null);
-    setPreviousCursors([]);
-  };
   const updateVideoUrl = (
     patch: {
       project_id?: string;
@@ -231,12 +223,11 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
       },
       { replace: options.replace ?? true },
     );
-    if (options.resetPagination) resetPagination();
   };
 
   return (
     <section aria-label="视频任务历史" className={listStyles.pane}>
-      <ScrollArea className={listStyles.viewport}>
+      <div className="shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
             <div className="text-sm font-semibold">视频追踪任务 ({total})</div>
@@ -372,85 +363,68 @@ export function VideoTrackerJobsPanel({ projectId }: { projectId?: string }) {
             </div>
           )}
         </div>
+      </div>
 
-        <div className="py-3">
-          {jobsQ.isLoading ? (
-            <div className="p-4 text-center text-xs text-muted-foreground">加载中…</div>
-          ) : jobsQ.isError ? (
-            <div className="p-4 text-center text-xs text-status-danger">
-              视频追踪任务加载失败，请稍后重试。
-            </div>
-          ) : items.length === 0 ? (
-            <EmptyState />
-          ) : (
-            <div className={listStyles.surface}>
-              <ScrollArea className={listStyles.scroll}>
-                <table className={listStyles.table}>
-                  <thead>
-                    <tr>
-                      <th>项目</th>
-                      <th>状态</th>
-                      <th>模型</th>
-                      <th>帧范围</th>
-                      <th>方向</th>
-                      <th>开始</th>
-                      <th>操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((job) => (
-                      <JobRow
-                        key={job.id}
-                        job={job}
-                        onOpenWorkbench={() =>
-                          navigate(
-                            buildWorkbenchUrl(job.project_id, {
-                              taskId: job.task_id,
-                              trackId: job.annotation_id,
-                              frameIndex: job.from_frame,
-                              returnTo: currentWorkbenchReturnTo(location),
-                            }),
-                          )
-                        }
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollArea>
-            </div>
-          )}
+      {jobsQ.isLoading ? (
+        <div className="p-4 text-center text-xs text-muted-foreground">加载中…</div>
+      ) : jobsQ.isError ? (
+        <div className="p-4 text-center text-xs text-status-danger">
+          视频追踪任务加载失败，请稍后重试。
         </div>
-      </ScrollArea>
-      <ListPagination
-        label="视频追踪任务"
-        page={previousCursors.length}
-        pageSize={pageSize}
-        count={items.length}
-        hasNext={!!nextCursor}
-        loading={jobsQ.isFetching}
-        onPageSizeChange={(size) => {
-          resetPagination();
-          setSearchParams(
-            (current) => {
-              const next = new URLSearchParams(current);
-              if (size !== 20) next.set("video_page_size", String(size));
-              else next.delete("video_page_size");
-              return next;
-            },
-            { replace: false },
-          );
-        }}
-        onPageChange={(next) => {
-          if (next < previousCursors.length) {
-            const history = [...previousCursors];
-            setCursor(history.pop() ?? null);
-            setPreviousCursors(history);
-          } else if (nextCursor) {
-            setPreviousCursors((history) => [...history, cursor]);
-            setCursor(nextCursor);
-          }
-        }}
-      />
+      ) : items.length === 0 ? (
+        <EmptyState />
+      ) : (
+        <div className={`${listStyles.surface} flex min-h-0 flex-1 flex-col`}>
+          <VirtualTableViewport
+            items={items}
+            getItemKey={(job) => job.id}
+            columnCount={7}
+            estimateSize={52}
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={sentinelRef}
+            onVisibleRangeChange={handleVisibleRange}
+            header={
+              <tr>
+                <th>项目</th>
+                <th>状态</th>
+                <th>模型</th>
+                <th>帧范围</th>
+                <th>方向</th>
+                <th>开始</th>
+                <th>操作</th>
+              </tr>
+            }
+            renderRow={(job) => (
+              <JobRow
+                key={job.id}
+                job={job}
+                onOpenWorkbench={() =>
+                  navigate(
+                    buildWorkbenchUrl(job.project_id, {
+                      taskId: job.task_id,
+                      trackId: job.annotation_id,
+                      frameIndex: job.from_frame,
+                      returnTo: currentWorkbenchReturnTo(location),
+                    }),
+                  )
+                }
+              />
+            )}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total > 0 ? total : undefined}
+                hasNextPage={Boolean(jobsQ.hasNextPage)}
+                isFetchingNextPage={jobsQ.isFetchingNextPage}
+                isFetchNextPageError={jobsQ.isFetchNextPageError}
+                onRetryNextPage={() => void jobsQ.fetchNextPage()}
+                onLoadMore={triggerNextPage}
+              />
+            }
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -463,46 +437,42 @@ function JobRow({
   onOpenWorkbench: () => void;
 }) {
   return (
-    <>
-      <tr>
-        <td>
+    <tr>
+      <td>
+        <div>
           {job.project_name ?? "(已删除)"}
           {job.project_display_id && (
             <span className="ml-1.5 text-muted-foreground">({job.project_display_id})</span>
           )}
-        </td>
-        <td>
-          <StatusBadge status={job.status} />
-        </td>
-        <td className="text-muted-foreground">{job.model_key || "—"}</td>
-        <td className="tabular-nums">
-          {job.from_frame != null && job.to_frame != null
-            ? `F${job.from_frame} → F${job.to_frame}`
-            : "—"}
-        </td>
-        <td className="text-muted-foreground">{directionLabel(job.direction)}</td>
-        <td className="text-muted-foreground">{formatRelative(job.started_at)}</td>
-        <td>
-          <Button
-            size="xs"
-            variant={job.status === "pending_review" ? "default" : "ghost"}
-            disabled={!job.task_id}
-            onClick={onOpenWorkbench}
-          >
-            返回视频工作台 <Icon name="arrowRight" size={11} />
-          </Button>
-        </td>
-      </tr>
-      {job.status === "failed" && job.error_message && (
-        <tr>
-          <td colSpan={7}>
-            <div className="break-words text-xs text-status-danger">
-              <CopyableError message={job.error_message} />
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
+        </div>
+        {job.status === "failed" && job.error_message && (
+          <div className="mt-1 break-words text-xs text-status-danger">
+            <CopyableError message={job.error_message} />
+          </div>
+        )}
+      </td>
+      <td>
+        <StatusBadge status={job.status} />
+      </td>
+      <td className="text-muted-foreground">{job.model_key || "—"}</td>
+      <td className="tabular-nums">
+        {job.from_frame != null && job.to_frame != null
+          ? `F${job.from_frame} → F${job.to_frame}`
+          : "—"}
+      </td>
+      <td className="text-muted-foreground">{directionLabel(job.direction)}</td>
+      <td className="text-muted-foreground">{formatRelative(job.started_at)}</td>
+      <td>
+        <Button
+          size="xs"
+          variant={job.status === "pending_review" ? "default" : "ghost"}
+          disabled={!job.task_id}
+          onClick={onOpenWorkbench}
+        >
+          返回视频工作台 <Icon name="arrowRight" size={11} />
+        </Button>
+      </td>
+    </tr>
   );
 }
 

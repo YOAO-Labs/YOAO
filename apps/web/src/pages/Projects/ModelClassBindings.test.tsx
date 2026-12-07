@@ -25,25 +25,28 @@ function Editor({ disabled = false, submit = vi.fn() }) {
   );
 }
 
-it("pages and searches large class lists while preserving original indices and prior choices", async () => {
+it("virtualizes and searches large class lists while preserving original indices and prior choices", async () => {
   const user = userEvent.setup();
   render(<Editor />);
-  expect(screen.getAllByRole("combobox")).toHaveLength(10);
+  expect(screen.getAllByRole("combobox").length).toBeLessThan(80);
   expect(screen.getByText("已绑定 1 / 80")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "下一页类别" }));
-  await user.selectOptions(screen.getByLabelText("原生类别 10 · 类别10"), "类别12");
+  expect(screen.queryByRole("button", { name: "下一页类别" })).not.toBeInTheDocument();
   const search = screen.getByRole("searchbox", { name: "搜索类别绑定" });
+  await user.type(search, "类别10");
+  await user.selectOptions(screen.getByLabelText("原生类别 10 · 类别10"), "类别12");
+  await user.clear(search);
   await user.type(search, "类别79");
   await user.selectOptions(screen.getByLabelText("原生类别 79 · 类别79"), "类别78");
   await user.clear(search);
   expect(screen.getByLabelText("原生类别 0 · 类别0")).toHaveValue("手动类别");
-  await user.click(screen.getByRole("button", { name: "下一页类别" }));
+  await user.type(search, "类别10");
   expect(screen.getByLabelText("原生类别 10 · 类别10")).toHaveValue("类别12");
   expect(JSON.parse(screen.getByLabelText("绑定结果").textContent!)).toEqual({
     0: "手动类别",
     10: "类别12",
     79: "类别78",
   });
+  await user.clear(search);
   await user.type(search, "不存在");
   expect(screen.getByText("没有匹配的类别，可调整搜索或取消筛选")).toBeVisible();
 });

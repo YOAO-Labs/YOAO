@@ -1,8 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPageState } from "@/hooks/useListPageState";
-import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -507,15 +506,14 @@ export function EntityDataManagerLens({
     }
   }, [baseline, currentSignature]);
   const paginationScope = JSON.stringify([projectId, scope, selectedKey, currentSignature]);
-  const pageState = useListPageState(paginationScope);
   const queryPayload = useMemo(
     () => ({
       filter_json: filterJson as Record<string, unknown>,
       sort_json: sort,
       columns_json: columns,
-      limit: pageState.pageSize,
+      limit: 50,
     }),
-    [columns, filterJson, sort, pageState.pageSize],
+    [columns, filterJson, sort],
   );
   const queryReady = Boolean(
     selectedView &&
@@ -533,8 +531,13 @@ export function EntityDataManagerLens({
   );
   const tracksQ = useDataManagerTracks(projectId, queryPayload, queryReady && scope === "tracks");
   const activeQ = scope === "objects" ? objectsQ : tracksQ;
-  const pagination = useInfiniteListPagination<EntityRow>(paginationScope, activeQ, pageState);
-  const rows = pagination.items;
+  const rows = useMemo<EntityRow[]>(
+    () =>
+      scope === "objects"
+        ? (objectsQ.data?.pages.flatMap((page) => page.items) ?? [])
+        : (tracksQ.data?.pages.flatMap((page) => page.items) ?? []),
+    [scope, objectsQ.data?.pages, tracksQ.data?.pages],
+  );
   const trackOrdinals = useMemo(() => {
     const ordinals = new Map<string, number>();
     for (const row of rows) {
@@ -547,6 +550,18 @@ export function EntityDataManagerLens({
   const total = activeQ.data?.pages[0]?.total ?? 0;
   const facets = activeQ.data?.pages[0]?.facets;
 
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: rows.length,
+    estimateSize: 46,
+    hasNextPage: Boolean(activeQ.hasNextPage),
+    isFetchingNextPage: activeQ.isFetchingNextPage,
+    isFetchNextPageError: activeQ.isFetchNextPageError,
+    fetchNextPage: () => activeQ.fetchNextPage(),
+    resetKey: paginationScope,
+    scrollElementRef: scrollContainerRef,
+    enabled: queryReady && !activeQ.isLoading,
+  });
+
   const [scrollMargin, setScrollMargin] = useState(0);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -556,6 +571,11 @@ export function EntityDataManagerLens({
     getItemKey: (index) => rows[index]?.entity_key ?? index,
     scrollMargin,
   });
+  const lastVisibleIndex = virtualizer.range?.endIndex ?? -1;
+  useEffect(() => {
+    if (lastVisibleIndex < 0) return;
+    handleVisibleRange(lastVisibleIndex, scrollContainerRef.current?.clientHeight ?? 0);
+  }, [handleVisibleRange, lastVisibleIndex, rows.length, scrollContainerRef]);
   const hasRows = rows.length > 0;
   useEffect(() => {
     const scroller = scrollContainerRef.current;
@@ -596,7 +616,7 @@ export function EntityDataManagerLens({
         8,
     );
     if (scroller.scrollTop > top) scroller.scrollTo({ top });
-  }, [filterJson, sort, columns, pageState.page, pageState.pageSize, scrollContainerRef]);
+  }, [filterJson, sort, columns, scrollContainerRef]);
 
   useEffect(() => {
     if (!hydrationRef.current || skipUrlSyncRef.current || !filterReady) {
@@ -1226,14 +1246,10 @@ export function EntityDataManagerLens({
                                 ? objectCell(
                                     row as DataManagerObject,
                                     column,
-                                    pageState.page * pageState.pageSize + virtualRow.index + 1,
+                                    virtualRow.index + 1,
                                     trackOrdinals,
                                   )
-                                : trackCell(
-                                    row as DataManagerTrack,
-                                    column,
-                                    pageState.page * pageState.pageSize + virtualRow.index + 1,
-                                  );
+                                : trackCell(row as DataManagerTrack, column, virtualRow.index + 1);
                             return (
                               <span
                                 key={`${row.entity_key}:${column}`}
@@ -1250,25 +1266,20 @@ export function EntityDataManagerLens({
                     })}
                   </div>
                 )}
-                {activeQ.isFetchingNextPage && (
-                  <div className="sticky bottom-0 bg-card py-2 text-center text-xs text-muted-foreground">
-                    正在加载更多
-                  </div>
-                )}
+                <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+                <VirtualListFooter
+                  loadedCount={rows.length}
+                  total={total}
+                  hasNextPage={Boolean(activeQ.hasNextPage)}
+                  isFetchingNextPage={activeQ.isFetchingNextPage}
+                  isFetchNextPageError={activeQ.isFetchNextPageError}
+                  onRetryNextPage={() => void activeQ.fetchNextPage()}
+                  onLoadMore={triggerNextPage}
+                />
               </ScrollArea>
             </div>
           </div>
         </ScrollArea>
-        <ListPagination
-          label={scope === "objects" ? "对象" : "轨迹"}
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          hasNext={pagination.hasNext}
-          loading={activeQ.isFetching}
-          onPageChange={pagination.onPageChange}
-          onPageSizeChange={pagination.setPageSize}
-        />
       </DataManagerLensTabs>
 
       <EntityDetailSheet

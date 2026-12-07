@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  type UIEvent,
 } from "react";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useElementStyle } from "@/components/ui/useElementStyle";
@@ -42,6 +43,8 @@ export interface VirtualListViewportProps<T> {
   footer?: ReactNode;
   sentinelRef?: Ref<HTMLDivElement>;
   scrollElementRef?: RefObject<HTMLDivElement | null>;
+  scrollTestId?: string;
+  onScroll?: (event: UIEvent<HTMLDivElement>) => void;
   handleRef?: Ref<VirtualListHandle>;
   onVisibleRangeChange?: (lastVisibleIndex: number, viewportHeight: number) => void;
 }
@@ -96,6 +99,8 @@ export function VirtualListViewport<T>({
   footer,
   sentinelRef,
   scrollElementRef,
+  scrollTestId,
+  onScroll,
   handleRef,
   onVisibleRangeChange,
 }: VirtualListViewportProps<T>) {
@@ -227,7 +232,7 @@ export function VirtualListViewport<T>({
         start={start}
         sticky={isSticky}
         measure={windowed ? virtualizer.measureElement : undefined}
-        onFocus={() => setFocusedKey(key)}
+        onFocus={windowed ? () => setFocusedKey(key) : undefined}
       >
         {children(item, index)}
       </VirtualRowItem>
@@ -237,6 +242,8 @@ export function VirtualListViewport<T>({
   return (
     <ScrollArea
       ref={attachViewport}
+      data-testid={scrollTestId}
+      onScroll={onScroll}
       className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", className)}
     >
       {header}

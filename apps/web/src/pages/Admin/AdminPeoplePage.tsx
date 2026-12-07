@@ -15,9 +15,10 @@ import {
 } from "@ui-sdk/react/drawer";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
-import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
@@ -31,7 +32,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -204,7 +205,6 @@ export function AdminPeoplePage() {
   });
 
   const items = data?.items ?? [];
-  const pagination = useListPagination(items, JSON.stringify(peopleParams));
 
   return (
     <Page layout="fill">
@@ -305,34 +305,28 @@ export function AdminPeoplePage() {
         </div>
       </div>
 
-      <ScrollArea className={listStyles.viewport}>
-        {isLoading ? (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
-            加载中...
-          </div>
-        ) : items.length === 0 ? (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
-            <Icon name="users" size={36} className="mb-2.5 opacity-25" />
-            <div className="mb-1 text-sm">暂无成员数据</div>
-            <div className="text-xs text-muted-foreground">调整筛选条件重试</div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3">
-            {pagination.items.map((it) => (
-              <PersonCard key={it.user_id} item={it} onClick={() => setActiveUserId(it.user_id)} />
-            ))}
-          </div>
-        )}
-      </ScrollArea>
-
-      <ListPagination
-        label="成员绩效"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
+      {isLoading ? (
+        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+          加载中...
+        </div>
+      ) : items.length === 0 ? (
+        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-muted-foreground">
+          <Icon name="users" size={36} className="mb-2.5 opacity-25" />
+          <div className="mb-1 text-sm">暂无成员数据</div>
+          <div className="text-xs text-muted-foreground">调整筛选条件重试</div>
+        </div>
+      ) : (
+        <VirtualGridViewport
+          items={items}
+          getItemKey={(it) => it.user_id}
+          minColumnWidth={280}
+          gap={12}
+          estimateRowHeight={240}
+          ariaLabel="成员绩效"
+          className={listStyles.viewport}
+          renderItem={(it) => <PersonCard item={it} onClick={() => setActiveUserId(it.user_id)} />}
+        />
+      )}
 
       {activeUserId && (
         <PersonDrawer
@@ -768,65 +762,78 @@ function DrillTaskList({
   classNameFilter?: string;
 }) {
   const ownerId = useAuthStore((state) => state.user?.id);
-  const taskPagination = useOffsetListPagination(
-    `${projectId}\0${assigneeId}\0${rejectReasonType}\0${classNameFilter}`,
-  );
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      "drill-tasks",
-      ownerId,
-      projectId,
-      assigneeId,
-      rejectReasonType,
-      classNameFilter,
-      taskPagination.pageSize,
-      taskPagination.offset,
-    ],
-    queryFn: ({ signal }) =>
+  const scopeKey = `${projectId}\0${assigneeId}\0${rejectReasonType ?? ""}\0${classNameFilter ?? ""}`;
+  const query = useInfiniteQuery({
+    queryKey: ["drill-tasks", ownerId, projectId, assigneeId, rejectReasonType, classNameFilter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       tasksApi.listByProject(
         projectId,
         {
           assignee_id: assigneeId,
           reject_reason_type: rejectReasonType,
           class_name: classNameFilter,
-          limit: taskPagination.pageSize,
-          offset: taskPagination.offset,
+          limit: 50,
+          ...(pageParam ? { cursor: pageParam } : {}),
         },
         { signal },
       ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: Boolean(ownerId),
   });
-  const tasks = data?.items ?? [];
-  useEffect(() => {
-    if (!data || data.total == null || isLoading) return;
-    const lastPage = Math.max(0, Math.ceil(data.total / taskPagination.pageSize) - 1);
-    if (taskPagination.page > lastPage) taskPagination.setPage(lastPage);
-  }, [data, isLoading, taskPagination]);
+  const tasks = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items) ?? [],
+    [query.data?.pages],
+  );
+  const total = query.data?.pages[0]?.total ?? undefined;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: tasks.length,
+    estimateSize: 28,
+    hasNextPage: Boolean(query.hasNextPage),
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey: scopeKey,
+    scrollElementRef: scrollRef,
+    enabled: Boolean(ownerId && !query.isLoading),
+  });
   return (
     <div className="flex flex-col gap-1 px-3.5 pb-2 pt-1">
-      {isLoading ? (
+      {query.isLoading ? (
         <div className="py-1 text-xs text-muted-foreground">加载中...</div>
       ) : tasks.length === 0 ? (
         <div className="py-1 text-xs text-muted-foreground">该项目内无匹配任务</div>
       ) : (
-        tasks.map((t) => (
-          <div key={t.id} className="flex items-center justify-between px-2 py-1 text-xs">
-            <span className="mono">{t.display_id}</span>
-            <span className="text-muted-foreground">{t.status}</span>
-          </div>
-        ))
+        <VirtualListViewport
+          items={tasks}
+          getItemKey={(t) => t.id}
+          estimateSize={28}
+          ariaLabel="绩效下钻任务"
+          className="max-h-60"
+          scrollElementRef={scrollRef}
+          sentinelRef={sentinelRef}
+          onVisibleRangeChange={handleVisibleRange}
+          footer={
+            <VirtualListFooter
+              loadedCount={tasks.length}
+              total={total}
+              hasNextPage={Boolean(query.hasNextPage)}
+              isFetchingNextPage={query.isFetchingNextPage}
+              isFetchNextPageError={query.isFetchNextPageError}
+              onRetryNextPage={() => void query.fetchNextPage()}
+              onLoadMore={triggerNextPage}
+            />
+          }
+        >
+          {(t) => (
+            <div className="flex items-center justify-between px-2 py-1 text-xs">
+              <span className="mono">{t.display_id}</span>
+              <span className="text-muted-foreground">{t.status}</span>
+            </div>
+          )}
+        </VirtualListViewport>
       )}
-      <ListPagination
-        label="绩效下钻任务"
-        page={taskPagination.page}
-        pageSize={taskPagination.pageSize}
-        total={data?.total ?? undefined}
-        count={tasks.length}
-        hasNext={data?.total == null ? tasks.length === taskPagination.pageSize : undefined}
-        loading={isLoading}
-        onPageChange={taskPagination.setPage}
-        onPageSizeChange={taskPagination.setPageSize}
-      />
     </div>
   );
 }

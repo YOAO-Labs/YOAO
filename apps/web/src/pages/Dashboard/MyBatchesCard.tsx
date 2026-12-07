@@ -1,6 +1,5 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
@@ -163,8 +162,6 @@ export function MyBatchesCard() {
     return a.batch_display_id.localeCompare(b.batch_display_id);
   });
 
-  const pagination = useListPagination(sorted);
-
   if (initialPaused) {
     return (
       <div className="mt-4">
@@ -319,8 +316,15 @@ export function MyBatchesCard() {
             </Button>
           </div>
         )}
-        <ul className="m-0 list-none px-0 py-2">
-          {pagination.items.map((b) => {
+        <VirtualListViewport
+          items={sorted}
+          getItemKey={(b) => b.batch_id}
+          estimateSize={120}
+          ariaLabel="我的批次"
+          className="max-h-[min(60dvh,32rem)]"
+          listClassName="m-0 list-none px-0 py-2"
+        >
+          {(b) => {
             const meta = STATUS_LABEL[b.status] ?? { label: b.status, variant: "outline" as const };
             const inProgress = b.in_progress_tasks ?? 0;
             const startedDone = inProgress + b.review_tasks + b.completed_tasks;
@@ -337,8 +341,7 @@ export function MyBatchesCard() {
             const submittableCount = unsubmittedTasks(b);
             const isSelected = selectedIds.has(b.batch_id);
             return (
-              <li
-                key={b.batch_id}
+              <div
                 data-selected={isSelected || undefined}
                 className={`flex flex-wrap items-center gap-3 ${listStyles.row}`}
               >
@@ -410,18 +413,10 @@ export function MyBatchesCard() {
                     提交质检
                   </Button>
                 )}
-              </li>
+              </div>
             );
-          })}
-        </ul>
-        <ListPagination
-          label="我的批次"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
+          }}
+        </VirtualListViewport>
       </Card>
     </div>
   );

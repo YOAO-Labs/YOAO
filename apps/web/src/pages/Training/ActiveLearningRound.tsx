@@ -1,7 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
@@ -287,14 +287,8 @@ export function RoundContent({
   };
   const candidateRows = rows.error ? [] : (rows.data?.items ?? []);
   const ranking = report.error ? [] : (report.data?.ranking ?? []);
-  const activePage = useListPagination(
-    ranking.filter((item) => item.arm === "active"),
-    roundId,
-  );
-  const controlPage = useListPagination(
-    ranking.filter((item) => item.arm === "random_control"),
-    roundId,
-  );
+  const activeRanking = ranking.filter((item) => item.arm === "active");
+  const controlRanking = ranking.filter((item) => item.arm === "random_control");
   const focus = candidateRows.find((item) => item.ordinal === focused);
   const sample = round?.spec.samples.find((item) => item.ordinal === focused);
   const canDecide =
@@ -444,11 +438,18 @@ export function RoundContent({
                     <h2 className="mb-3 text-sm font-semibold">
                       {armLabel[arm]} · 计划 {round.spec.batch_size} 张
                     </h2>
-                    <div className="divide-y divide-border">
-                      {(arm === "active" ? activePage.items : controlPage.items).map((item) => {
+                    <VirtualListViewport
+                      items={arm === "active" ? activeRanking : controlRanking}
+                      getItemKey={(item) => item.ordinal}
+                      estimateSize={68}
+                      ariaLabel={armLabel[arm]}
+                      className="max-h-96"
+                      listClassName="divide-y divide-border"
+                    >
+                      {(item) => {
                         const candidate = candidateRows.find((row) => row.ordinal === item.ordinal);
                         return (
-                          <div key={item.ordinal} className="flex items-start gap-3 py-3 text-xs">
+                          <div className="flex items-start gap-3 py-3 text-xs">
                             <input
                               className="mt-1"
                               type="checkbox"
@@ -498,18 +499,8 @@ export function RoundContent({
                             </div>
                           </div>
                         );
-                      })}
-                    </div>
-                    <ListPagination
-                      label={armLabel[arm]}
-                      page={arm === "active" ? activePage.page : controlPage.page}
-                      pageSize={arm === "active" ? activePage.pageSize : controlPage.pageSize}
-                      total={arm === "active" ? activePage.total : controlPage.total}
-                      onPageChange={arm === "active" ? activePage.setPage : controlPage.setPage}
-                      onPageSizeChange={
-                        arm === "active" ? activePage.setPageSize : controlPage.setPageSize
-                      }
-                    />
+                      }}
+                    </VirtualListViewport>
                   </section>
                 ))}
               </div>

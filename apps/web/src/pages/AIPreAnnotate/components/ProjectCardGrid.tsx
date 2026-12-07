@@ -1,4 +1,5 @@
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -26,11 +27,15 @@ export function ProjectCardGrid({ items, isLoading, onSelect }: Props) {
   }
 
   return (
-    <div className={listStyles.surface}>
-      {items.map((it) => (
-        <ProjectCard key={it.project_id} item={it} onClick={() => onSelect(it.project_id)} />
-      ))}
-    </div>
+    <VirtualListViewport
+      items={items}
+      getItemKey={(it) => it.project_id}
+      estimateSize={116}
+      ariaLabel="预标项目"
+      className={`${listStyles.surface} ${listStyles.viewport}`}
+    >
+      {(it) => <ProjectCard item={it} onClick={() => onSelect(it.project_id)} />}
+    </VirtualListViewport>
   );
 }
 

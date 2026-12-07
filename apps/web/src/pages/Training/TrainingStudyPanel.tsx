@@ -1,6 +1,6 @@
 import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -78,7 +78,6 @@ export function TrainingStudyPanel({
     retry: false,
   });
   const study = detail.data;
-  const trials = useListPagination(study?.trials ?? [], selected);
   const cancel = async () => {
     if (!study || lock.current || !session.owns()) return;
     const id = study.id;
@@ -238,9 +237,16 @@ export function TrainingStudyPanel({
               <p className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
                 计划摘要 <CopyValueButton value={study.plan_digest} label="复制搜索计划摘要" />
               </p>
-              <div className="mt-4 divide-y divide-border">
-                {trials.items.map((trial) => (
-                  <article key={trial.id} className="min-w-0 py-3 text-xs">
+              <VirtualListViewport
+                items={study.trials}
+                getItemKey={(trial) => trial.id}
+                estimateSize={148}
+                ariaLabel="搜索试验"
+                className="mt-4 max-h-96"
+                listClassName="divide-y divide-border"
+              >
+                {(trial) => (
+                  <article className="min-w-0 py-3 text-xs">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <p className="min-w-0 break-words font-medium">
                         试验 {trial.ordinal} · {JSON.stringify(trial.values)}
@@ -301,16 +307,8 @@ export function TrainingStudyPanel({
                       </Link>
                     )}
                   </article>
-                ))}
-              </div>
-              <ListPagination
-                label="搜索试验"
-                page={trials.page}
-                pageSize={trials.pageSize}
-                total={trials.total}
-                onPageChange={trials.setPage}
-                onPageSizeChange={trials.setPageSize}
-              />
+                )}
+              </VirtualListViewport>
               <div className="mt-4 space-y-3" aria-label="兼容结果排名">
                 {study.rankings.length === 0 && (
                   <p className="text-xs text-muted-foreground">

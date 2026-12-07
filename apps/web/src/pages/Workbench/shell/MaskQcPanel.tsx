@@ -2,6 +2,9 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -174,6 +177,18 @@ export function MaskQcPanel({
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data?.pages],
   );
+  const issuesScrollRef = useRef<HTMLDivElement | null>(null);
+  const issuesInfinite = useVirtualInfiniteList({
+    itemCount: issues.length,
+    estimateSize: 84,
+    hasNextPage: Boolean(query.hasNextPage),
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey: `${projectId}:${taskId}:${scope}:${status}:${severity}:${code}`,
+    scrollElementRef: issuesScrollRef,
+    enabled: !query.isLoading,
+  });
   const repairActions = useMemo<MaskRepairAction[]>(
     () =>
       issues
@@ -184,24 +199,39 @@ export function MaskQcPanel({
         })),
     [issues, selectedRepairIssueIds],
   );
-  const issueComments =
-    feedbackQuery.data?.pages
-      .flatMap((page) => page.items)
-      .filter((feedback) => {
-        const anchor = feedback.anchor_position;
-        if (!activeIssue || !anchor) return false;
-        if (anchor.mask_qc_issue_id && anchor.mask_qc_issue_id !== activeIssue.id) return false;
-        if ((anchor.frame ?? null) !== (activeIssue.frame_start ?? null)) return false;
-        if (activeIssue.region_digest) return anchor.region_digest === activeIssue.region_digest;
-        const bbox = activeIssue.region_bbox;
-        const anchorBbox = anchor.region_bbox;
-        return bbox && anchorBbox
-          ? anchorBbox[0] === bbox.x0 &&
-              anchorBbox[1] === bbox.y0 &&
-              anchorBbox[2] === bbox.x1 &&
-              anchorBbox[3] === bbox.y1
-          : bbox == null && anchorBbox == null;
-      }) ?? [];
+  const issueComments = useMemo(
+    () =>
+      feedbackQuery.data?.pages
+        .flatMap((page) => page.items)
+        .filter((feedback) => {
+          const anchor = feedback.anchor_position;
+          if (!activeIssue || !anchor) return false;
+          if (anchor.mask_qc_issue_id && anchor.mask_qc_issue_id !== activeIssue.id) return false;
+          if ((anchor.frame ?? null) !== (activeIssue.frame_start ?? null)) return false;
+          if (activeIssue.region_digest) return anchor.region_digest === activeIssue.region_digest;
+          const bbox = activeIssue.region_bbox;
+          const anchorBbox = anchor.region_bbox;
+          return bbox && anchorBbox
+            ? anchorBbox[0] === bbox.x0 &&
+                anchorBbox[1] === bbox.y0 &&
+                anchorBbox[2] === bbox.x1 &&
+                anchorBbox[3] === bbox.y1
+            : bbox == null && anchorBbox == null;
+        }) ?? [],
+    [activeIssue, feedbackQuery.data?.pages],
+  );
+  const commentsScrollRef = useRef<HTMLDivElement | null>(null);
+  const commentsInfinite = useVirtualInfiniteList({
+    itemCount: issueComments.length,
+    estimateSize: 64,
+    hasNextPage: Boolean(feedbackQuery.hasNextPage),
+    isFetchingNextPage: feedbackQuery.isFetchingNextPage,
+    isFetchNextPageError: feedbackQuery.isFetchNextPageError,
+    fetchNextPage: () => feedbackQuery.fetchNextPage(),
+    resetKey: activeIssue?.id ?? "",
+    scrollElementRef: commentsScrollRef,
+    enabled: Boolean(activeIssue && issueComments.length > 0 && !feedbackQuery.isLoading),
+  });
   const issueScopeLabel = scope === "task" ? "当前任务" : "整个项目";
   const busy = phase !== "idle" && phase !== "ready" && phase !== "error";
   const stale = activeIssue?.effective_status === "stale";
@@ -519,87 +549,100 @@ export function MaskQcPanel({
 
       <FieldSet className="gap-2">
         <FieldLegend className="sr-only">Mask 质检问题批量选择</FieldLegend>
-        {issues.map((issue) => {
-          const repairKind = DETERMINISTIC_REPAIR_BY_RULE[issue.code];
-          const repairEligible = issue.effective_status === "open" && repairKind !== undefined;
-          return (
-            <Field
-              key={issue.id}
-              orientation="horizontal"
-              data-disabled={!repairEligible}
-              className={cx(
-                "items-start gap-2 rounded-md border border-border bg-muted p-2",
-                activeIssue?.id === issue.id &&
-                  "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
-              )}
-            >
-              <Checkbox
-                aria-label={`选择修复 ${RULE_LABELS[issue.code] ?? issue.code}`}
-                checked={selectedRepairIssueIds.has(issue.id)}
-                disabled={!repairEligible}
-                onCheckedChange={(checked) => {
-                  setSelectedRepairIssueIds((current) => {
-                    const next = new Set(current);
-                    if (checked === true) next.add(issue.id);
-                    else next.delete(issue.id);
-                    return next;
-                  });
-                }}
+        {issues.length > 0 && (
+          <VirtualListViewport
+            items={issues}
+            getItemKey={(issue) => issue.id}
+            estimateSize={84}
+            pinnedKey={activeIssue?.id}
+            ariaLabel="Mask 质检问题列表"
+            className="max-h-72"
+            listClassName="flex flex-col gap-2"
+            scrollElementRef={issuesScrollRef}
+            sentinelRef={issuesInfinite.sentinelRef}
+            onVisibleRangeChange={issuesInfinite.handleVisibleRange}
+            footer={
+              <VirtualListFooter
+                loadedCount={issues.length}
+                hasNextPage={Boolean(query.hasNextPage)}
+                isFetchingNextPage={query.isFetchingNextPage}
+                isFetchNextPageError={query.isFetchNextPageError}
+                loadMoreLabel="加载更多问题"
+                onRetryNextPage={() => void query.fetchNextPage()}
+                onLoadMore={issuesInfinite.triggerNextPage}
               />
-              <button
-                type="button"
-                onClick={() => onNavigateIssue(issue)}
-                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 border-0 bg-transparent p-0 text-left"
-              >
-                <span className="flex items-center gap-1.5 text-sm">
-                  <span
-                    className={cx(
-                      "rounded px-1.5 py-px text-xs",
-                      issue.severity === "blocker"
-                        ? "bg-status-danger-soft text-status-danger"
-                        : issue.severity === "warning"
-                          ? "bg-status-caution-soft text-status-caution"
-                          : "bg-status-info-soft text-status-info-alt",
-                    )}
-                  >
-                    {issue.severity === "blocker"
-                      ? "阻断"
-                      : issue.severity === "warning"
-                        ? "警告"
-                        : "提示"}
-                  </span>
-                  <span className="font-semibold text-foreground">
-                    {RULE_LABELS[issue.code] ?? issue.code}
-                  </span>
-                  {issue.frame_start != null && (
-                    <span className="ml-auto text-xs text-muted-foreground">
-                      F{issue.frame_start}
-                    </span>
+            }
+          >
+            {(issue) => {
+              const repairKind = DETERMINISTIC_REPAIR_BY_RULE[issue.code];
+              const repairEligible = issue.effective_status === "open" && repairKind !== undefined;
+              return (
+                <Field
+                  orientation="horizontal"
+                  data-disabled={!repairEligible}
+                  className={cx(
+                    "items-start gap-2 rounded-md border border-border bg-muted p-2",
+                    activeIssue?.id === issue.id &&
+                      "border-strong bg-selected shadow-[inset_2px_0_0_var(--sc-foreground)]",
                   )}
-                </span>
-                {issue.suggestion && (
-                  <span className="text-sm text-muted-foreground">{issue.suggestion}</span>
-                )}
-                <span className="text-xs text-muted-foreground">
-                  状态：{issue.effective_status}
-                </span>
-              </button>
-            </Field>
-          );
-        })}
+                >
+                  <Checkbox
+                    aria-label={`选择修复 ${RULE_LABELS[issue.code] ?? issue.code}`}
+                    checked={selectedRepairIssueIds.has(issue.id)}
+                    disabled={!repairEligible}
+                    onCheckedChange={(checked) => {
+                      setSelectedRepairIssueIds((current) => {
+                        const next = new Set(current);
+                        if (checked === true) next.add(issue.id);
+                        else next.delete(issue.id);
+                        return next;
+                      });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onNavigateIssue(issue)}
+                    className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 border-0 bg-transparent p-0 text-left"
+                  >
+                    <span className="flex items-center gap-1.5 text-sm">
+                      <span
+                        className={cx(
+                          "rounded px-1.5 py-px text-xs",
+                          issue.severity === "blocker"
+                            ? "bg-status-danger-soft text-status-danger"
+                            : issue.severity === "warning"
+                              ? "bg-status-caution-soft text-status-caution"
+                              : "bg-status-info-soft text-status-info-alt",
+                        )}
+                      >
+                        {issue.severity === "blocker"
+                          ? "阻断"
+                          : issue.severity === "warning"
+                            ? "警告"
+                            : "提示"}
+                      </span>
+                      <span className="font-semibold text-foreground">
+                        {RULE_LABELS[issue.code] ?? issue.code}
+                      </span>
+                      {issue.frame_start != null && (
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          F{issue.frame_start}
+                        </span>
+                      )}
+                    </span>
+                    {issue.suggestion && (
+                      <span className="text-sm text-muted-foreground">{issue.suggestion}</span>
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      状态：{issue.effective_status}
+                    </span>
+                  </button>
+                </Field>
+              );
+            }}
+          </VirtualListViewport>
+        )}
       </FieldSet>
-      {query.hasNextPage && (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={query.isFetchingNextPage}
-          onClick={() => {
-            void query.fetchNextPage();
-          }}
-        >
-          {query.isFetchingNextPage ? "加载中…" : "加载更多问题"}
-        </Button>
-      )}
 
       {activeIssue && (
         <div className="mt-1 flex flex-col gap-2 pt-2">
@@ -845,39 +888,65 @@ export function MaskQcPanel({
             {!feedbackQuery.isLoading && issueComments.length === 0 && (
               <span className="text-sm text-muted-foreground">当前区域暂无评论。</span>
             )}
-            {issueComments.map((feedback) => (
-              <div key={feedback.id} className="py-1.5 text-sm">
-                <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                  <span>{feedback.author_name ?? "未知用户"}</span>
-                  {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}
-                  {feedback.anchor_position?.boundary_digest ||
-                  feedback.anchor_position?.region_digest ? (
-                    <CopyValueButton
-                      value={
-                        feedback.anchor_position.boundary_digest ||
-                        feedback.anchor_position.region_digest
-                      }
-                      label="复制反馈区域哈希"
-                    />
-                  ) : (
-                    <span>· 无摘要</span>
-                  )}
-                  <button
-                    type="button"
-                    className="ml-auto cursor-pointer border-0 bg-transparent text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                    onClick={() => {
-                      const locator = feedback.anchor_position?.compare_locator;
-                      if (locator) onReplayFeedback(activeIssue, locator);
-                      else onNavigateIssue(activeIssue);
-                    }}
-                  >
-                    定位
-                  </button>
-                </div>
-                <div className="mt-0.5 whitespace-pre-wrap text-foreground">{feedback.body}</div>
-              </div>
-            ))}
-            {feedbackQuery.hasNextPage && (
+            {issueComments.length > 0 && (
+              <VirtualListViewport
+                items={issueComments}
+                getItemKey={(feedback) => feedback.id}
+                estimateSize={64}
+                ariaLabel="区域评论列表"
+                className="max-h-56"
+                scrollElementRef={commentsScrollRef}
+                sentinelRef={commentsInfinite.sentinelRef}
+                onVisibleRangeChange={commentsInfinite.handleVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={issueComments.length}
+                    hasNextPage={Boolean(feedbackQuery.hasNextPage)}
+                    isFetchingNextPage={feedbackQuery.isFetchingNextPage}
+                    isFetchNextPageError={feedbackQuery.isFetchNextPageError}
+                    loadMoreLabel="加载更多评论"
+                    onRetryNextPage={() => void feedbackQuery.fetchNextPage()}
+                    onLoadMore={commentsInfinite.triggerNextPage}
+                  />
+                }
+              >
+                {(feedback) => (
+                  <div className="py-1.5 text-sm">
+                    <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                      <span>{feedback.author_name ?? "未知用户"}</span>
+                      {feedback.anchor_position?.boundary_digest && <span>· 边界</span>}
+                      {feedback.anchor_position?.boundary_digest ||
+                      feedback.anchor_position?.region_digest ? (
+                        <CopyValueButton
+                          value={
+                            feedback.anchor_position.boundary_digest ||
+                            feedback.anchor_position.region_digest
+                          }
+                          label="复制反馈区域哈希"
+                        />
+                      ) : (
+                        <span>· 无摘要</span>
+                      )}
+                      <button
+                        type="button"
+                        className="ml-auto cursor-pointer border-0 bg-transparent text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                        onClick={() => {
+                          const locator = feedback.anchor_position?.compare_locator;
+                          if (locator) onReplayFeedback(activeIssue, locator);
+                          else onNavigateIssue(activeIssue);
+                        }}
+                      >
+                        定位
+                      </button>
+                    </div>
+                    <div className="mt-0.5 whitespace-pre-wrap text-foreground">
+                      {feedback.body}
+                    </div>
+                  </div>
+                )}
+              </VirtualListViewport>
+            )}
+            {issueComments.length === 0 && feedbackQuery.hasNextPage && (
               <Button
                 variant="ghost"
                 size="sm"

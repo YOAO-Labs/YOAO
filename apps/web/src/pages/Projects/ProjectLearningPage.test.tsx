@@ -288,7 +288,7 @@ describe("project learning data versions", () => {
     await waitFor(() =>
       expect(tasksApi.listByProject).toHaveBeenCalledWith(
         "project-1",
-        expect.objectContaining({ dataset_id: datasetId, limit: 25, offset: 0 }),
+        expect.objectContaining({ dataset_id: datasetId, limit: 50 }),
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
@@ -1590,7 +1590,7 @@ it("passes the same dataset filter to preflight, creation and manager task pages
   await waitFor(() =>
     expect(tasksApi.listByProject).toHaveBeenCalledWith(
       "project-1",
-      expect.objectContaining({ dataset_filter: filter, limit: 25 }),
+      expect.objectContaining({ dataset_filter: filter, limit: 50 }),
       expect.anything(),
     ),
   );

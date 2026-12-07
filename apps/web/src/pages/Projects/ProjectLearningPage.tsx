@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   readDatasetTrainingFilter,
   datasetTrainingFilterSummary,
@@ -10,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { Link, Navigate, Outlet, useParams, useSearchParams, useLocation } from "react-router-dom";
 import { Database, FlaskConical, GitBranch, Layers, Settings2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { batchesApi } from "@/api/batches";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import { tasksApi } from "@/api/tasks";
@@ -27,6 +26,9 @@ import { useProjectDatasets } from "@/hooks/useDatasets";
 import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -250,7 +252,6 @@ function ProjectLearningContent({
   const [fraction, setFraction] = useState(String((initialBody?.validation_fraction ?? 0.2) * 100));
   const [selected, setSelected] = useState<string[]>(initialBody?.task_ids ?? []);
   const [negatives, setNegatives] = useState<string[]>(initialBody?.confirmed_negative_ids ?? []);
-  const [taskPage, setTaskPage] = useState(0);
   const datasetList = useTrainingListFilters("data_list");
   const { page, setPage, pageSize, setPageSize } = datasetList;
   const datasetSearch = useDebouncedValue(datasetList.filters.q);
@@ -538,17 +539,10 @@ function ProjectLearningContent({
     queryFn: () => batchesApi.list(projectId),
     enabled: tab === "data",
   });
-  const taskList = useQuery({
-    queryKey: [
-      "learning-tasks",
-      projectId,
-      scope,
-      sourceDatasetId,
-      datasetFilter,
-      batchId,
-      taskPage,
-    ],
-    queryFn: async ({ signal }) => {
+  const taskList = useInfiniteQuery({
+    queryKey: ["learning-tasks", projectId, scope, sourceDatasetId, datasetFilter, batchId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       assert(signal);
       const value = await tasksApi.listByProject(
         projectId,
@@ -556,15 +550,33 @@ function ProjectLearningContent({
           dataset_id: sourceDatasetId || undefined,
           dataset_filter: datasetFilter,
           batch_id: batchId || undefined,
-          limit: 25,
-          offset: taskPage * 25,
+          limit: 50,
+          ...(pageParam ? { cursor: pageParam } : {}),
         },
         { signal },
       );
       assert(signal);
       return value;
     },
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: tab === "data" && mode === "manager_confirmed" && !datasetFilterError,
+  });
+  const learningTaskItems = useMemo(
+    () => taskList.data?.pages.flatMap((page) => page.items) ?? [],
+    [taskList.data?.pages],
+  );
+  const learningTasksScrollRef = useRef<HTMLDivElement | null>(null);
+  const learningTasksInfinite = useVirtualInfiniteList({
+    itemCount: learningTaskItems.length,
+    estimateSize: 38,
+    hasNextPage: Boolean(taskList.hasNextPage),
+    isFetchingNextPage: taskList.isFetchingNextPage,
+    isFetchNextPageError: taskList.isFetchNextPageError,
+    fetchNextPage: () => taskList.fetchNextPage(),
+    resetKey: JSON.stringify([projectId, scope, sourceDatasetId, datasetFilter, batchId]),
+    scrollElementRef: learningTasksScrollRef,
+    enabled:
+      tab === "data" && mode === "manager_confirmed" && !datasetFilterError && !taskList.isLoading,
   });
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["task-datasets", projectId] });
@@ -938,7 +950,6 @@ function ProjectLearningContent({
       requestId.current = draft?.requestId ?? randomId();
       checkedDigest.current = draft?.checkedDigest ?? null;
       setParentPage(0);
-      setTaskPage(0);
     },
     [storedRequests, params],
   );
@@ -1437,7 +1448,6 @@ function ProjectLearningContent({
                         setSourceDatasetConfirmed(false);
                         setSelected([]);
                         setNegatives([]);
-                        setTaskPage(0);
                       })
                     }
                   >
@@ -1478,7 +1488,6 @@ function ProjectLearningContent({
                           setDatasetFilterError("");
                           setSelected([]);
                           setNegatives([]);
-                          setTaskPage(0);
                           setSourceDatasetConfirmed(false);
                         })
                       }
@@ -1527,7 +1536,6 @@ function ProjectLearningContent({
                         setBatchId(event.target.value);
                         setSelected([]);
                         setNegatives([]);
-                        setTaskPage(0);
                       })
                     }
                   >
@@ -1711,58 +1719,70 @@ function ProjectLearningContent({
                         <CopyableError message={taskList.error.message} />
                       </p>
                     )}
-                    <ScrollArea className="max-h-64 overflow-auto rounded-md border border-border">
-                      {taskList.data?.items.map((task) => (
-                        <div
-                          key={task.id}
-                          className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-3 py-2 text-xs last:border-b-0"
-                        >
-                          <label className="flex min-w-0 items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={selected.includes(task.id)}
-                              onChange={() => toggleTask(task.id)}
-                            />
-                            <span className="truncate">
-                              {task.display_id} · {task.file_name}
-                            </span>
-                          </label>
-                          <label className="flex items-center gap-2 text-muted-foreground">
-                            <input
-                              type="checkbox"
-                              disabled={!selected.includes(task.id)}
-                              checked={negatives.includes(task.id)}
-                              onChange={() =>
-                                updateSelection(() =>
-                                  setNegatives((current) =>
-                                    current.includes(task.id)
-                                      ? current.filter((key) => key !== task.id)
-                                      : [...current, task.id],
-                                  ),
-                                )
-                              }
-                            />
-                            确认为无目标
-                          </label>
+                    {learningTaskItems.length > 0 ? (
+                      <VirtualListViewport
+                        items={learningTaskItems}
+                        getItemKey={(task) => task.id}
+                        estimateSize={38}
+                        ariaLabel="确认训练任务列表"
+                        className="max-h-64 rounded-md border border-border"
+                        listClassName="divide-y divide-border"
+                        scrollElementRef={learningTasksScrollRef}
+                        sentinelRef={learningTasksInfinite.sentinelRef}
+                        onVisibleRangeChange={learningTasksInfinite.handleVisibleRange}
+                        footer={
+                          <VirtualListFooter
+                            loadedCount={learningTaskItems.length}
+                            total={taskList.data?.pages[0]?.total ?? undefined}
+                            hasNextPage={Boolean(taskList.hasNextPage)}
+                            isFetchingNextPage={taskList.isFetchingNextPage}
+                            isFetchNextPageError={taskList.isFetchNextPageError}
+                            onRetryNextPage={() => void taskList.fetchNextPage()}
+                            onLoadMore={learningTasksInfinite.triggerNextPage}
+                          />
+                        }
+                      >
+                        {(task) => (
+                          <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-xs">
+                            <label className="flex min-w-0 items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={selected.includes(task.id)}
+                                onChange={() => toggleTask(task.id)}
+                              />
+                              <span className="truncate">
+                                {task.display_id} · {task.file_name}
+                              </span>
+                            </label>
+                            <label className="flex items-center gap-2 text-muted-foreground">
+                              <input
+                                type="checkbox"
+                                disabled={!selected.includes(task.id)}
+                                checked={negatives.includes(task.id)}
+                                onChange={() =>
+                                  updateSelection(() =>
+                                    setNegatives((current) =>
+                                      current.includes(task.id)
+                                        ? current.filter((key) => key !== task.id)
+                                        : [...current, task.id],
+                                    ),
+                                  )
+                                }
+                              />
+                              确认为无目标
+                            </label>
+                          </div>
+                        )}
+                      </VirtualListViewport>
+                    ) : (
+                      !taskList.isLoading && (
+                        <div className="rounded-md border border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                          暂无可选任务
                         </div>
-                      ))}
-                    </ScrollArea>
+                      )
+                    )}
                     <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
                       <span>已选择 {selected.length} 个任务</span>
-                      <Button
-                        size="sm"
-                        disabled={!taskPage || taskList.isFetching}
-                        onClick={() => setTaskPage((value) => value - 1)}
-                      >
-                        上一页
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={taskList.isFetching || (taskList.data?.items.length ?? 0) < 25}
-                        onClick={() => setTaskPage((value) => value + 1)}
-                      >
-                        下一页
-                      </Button>
                     </div>
                   </div>
                 )}

@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import {
   Slider,
   SliderControl,
@@ -6,9 +5,8 @@ import {
   SliderThumb,
   SliderTrack,
 } from "@ui-sdk/react/slider";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
@@ -130,7 +128,6 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
   const { data, isLoading, isError, error } = useAvailableMLBackends(project.id);
   const items = data?.items ?? [];
   const enabledItems = items.filter((it) => it.enabled);
-  const pagination = useListPagination(enabledItems, project.id);
   const enabledBackends = enabledItems.map((it) => it.backend);
 
   const setEnablement = useSetMLBackendEnablement(project.id);
@@ -396,114 +393,106 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
           </div>
         )}
         {!isLoading && !isError && enabledItems.length > 0 && (
-          <ScrollArea className="w-full overflow-x-auto">
-            <table className={cn(listStyles.table, "min-w-[920px]")}>
-              <thead>
-                <tr>
-                  {["名称", "URL", "类型", "能力", "状态", "操作"].map((h) => (
-                    <th key={h} className={TABLE_HEAD_CELL}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {pagination.items.map((item) => {
-                  const b = item.backend;
-                  const capQ = capById.get(b.id);
-                  const cap = capQ?.data as MLBackendCapability | undefined;
-                  return (
-                    <tr key={b.id}>
-                      <td className={TABLE_CELL}>
-                        <div className="max-w-[180px] truncate" title={b.name}>
-                          {b.name}
-                        </div>
-                      </td>
-                      <td
-                        className={cn(
-                          TABLE_CELL,
-                          "mono max-w-[280px] truncate text-xs text-muted-foreground",
-                        )}
-                        title={b.url}
+          <VirtualTableViewport
+            items={enabledItems}
+            getItemKey={(item) => item.backend.id}
+            columnCount={6}
+            estimateSize={52}
+            tableAriaLabel="模型服务"
+            className="max-h-96"
+            tableClassName={cn(listStyles.table, "min-w-[920px]")}
+            header={
+              <tr>
+                {["名称", "URL", "类型", "能力", "状态", "操作"].map((h) => (
+                  <th key={h} className={TABLE_HEAD_CELL}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            }
+            renderRow={(item) => {
+              const b = item.backend;
+              const capQ = capById.get(b.id);
+              const cap = capQ?.data as MLBackendCapability | undefined;
+              return (
+                <tr key={b.id}>
+                  <td className={TABLE_CELL}>
+                    <div className="max-w-[180px] truncate" title={b.name}>
+                      {b.name}
+                    </div>
+                  </td>
+                  <td
+                    className={cn(
+                      TABLE_CELL,
+                      "mono max-w-[280px] truncate text-xs text-muted-foreground",
+                    )}
+                    title={b.url}
+                  >
+                    {b.url}
+                  </td>
+                  <td className={cn(TABLE_CELL, "whitespace-nowrap")}>
+                    <Badge variant={b.is_interactive ? "ai" : "outline"}>
+                      {b.is_interactive ? "交互式" : "批量"}
+                    </Badge>
+                  </td>
+                  <td className={TABLE_CELL}>
+                    {capQ?.isLoading && <span className="text-xs text-muted-foreground">…</span>}
+                    {capQ?.isError && <span className="text-xs text-muted-foreground">—</span>}
+                    {cap?.supported_prompts && (
+                      <div className="inline-flex flex-wrap gap-1">
+                        {cap.supported_prompts.map((p) => (
+                          <Badge key={p} variant="outline">
+                            {p}
+                          </Badge>
+                        ))}
+                        {cap.supported_trackers?.map((t) => (
+                          <Badge key={t} variant="ai">
+                            <Icon name="video" size={10} />
+                            {t}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className={cn(TABLE_CELL, "whitespace-nowrap")}>
+                    <Badge variant={STATE_VARIANT[b.state] ?? "outline"} dot>
+                      {b.state}
+                    </Badge>
+                  </td>
+                  <td className={TABLE_CELL}>
+                    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      {project.ml_backend_id !== b.id && (
+                        <Button
+                          size="xs"
+                          onClick={() => onBind(b)}
+                          disabled={!canManage || updateProject.isPending}
+                          title={
+                            canManage
+                              ? "设为本项目主模型服务（同时启用 AI）"
+                              : "需要 PROJECT_ADMIN 权限"
+                          }
+                        >
+                          设为主服务
+                        </Button>
+                      )}
+                      {project.ml_backend_id === b.id && <Badge variant="ai">主服务</Badge>}
+                      <Button
+                        size="xs"
+                        onClick={() => onHealth(b)}
+                        disabled={health.isPending}
+                        title="健康检查"
                       >
-                        {b.url}
-                      </td>
-                      <td className={cn(TABLE_CELL, "whitespace-nowrap")}>
-                        <Badge variant={b.is_interactive ? "ai" : "outline"}>
-                          {b.is_interactive ? "交互式" : "批量"}
-                        </Badge>
-                      </td>
-                      <td className={TABLE_CELL}>
-                        {capQ?.isLoading && (
-                          <span className="text-xs text-muted-foreground">…</span>
-                        )}
-                        {capQ?.isError && <span className="text-xs text-muted-foreground">—</span>}
-                        {cap?.supported_prompts && (
-                          <div className="inline-flex flex-wrap gap-1">
-                            {cap.supported_prompts.map((p) => (
-                              <Badge key={p} variant="outline">
-                                {p}
-                              </Badge>
-                            ))}
-                            {cap.supported_trackers?.map((t) => (
-                              <Badge key={t} variant="ai">
-                                <Icon name="video" size={10} />
-                                {t}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className={cn(TABLE_CELL, "whitespace-nowrap")}>
-                        <Badge variant={STATE_VARIANT[b.state] ?? "outline"} dot>
-                          {b.state}
-                        </Badge>
-                      </td>
-                      <td className={TABLE_CELL}>
-                        <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                          {project.ml_backend_id !== b.id && (
-                            <Button
-                              size="xs"
-                              onClick={() => onBind(b)}
-                              disabled={!canManage || updateProject.isPending}
-                              title={
-                                canManage
-                                  ? "设为本项目主模型服务（同时启用 AI）"
-                                  : "需要 PROJECT_ADMIN 权限"
-                              }
-                            >
-                              设为主服务
-                            </Button>
-                          )}
-                          {project.ml_backend_id === b.id && <Badge variant="ai">主服务</Badge>}
-                          <Button
-                            size="xs"
-                            onClick={() => onHealth(b)}
-                            disabled={health.isPending}
-                            title="健康检查"
-                          >
-                            <Icon name="refresh" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </ScrollArea>
+                        <Icon name="refresh" />
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            }}
+          />
         )}
       </div>
 
-      <ListPagination
-        label="模型服务"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        loading={isLoading}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
       <ManageBackendsPanel
         open={manageOpen}
         onClose={() => setManageOpen(false)}

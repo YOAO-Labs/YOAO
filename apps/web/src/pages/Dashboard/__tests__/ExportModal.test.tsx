@@ -250,7 +250,7 @@ describe("ExportModal", () => {
     render(<ExportModalHarness projectId="p-range" projectDataType="video" />);
 
     fireEvent.change(screen.getByLabelText("导出范围"), { target: { value: "task" } });
-    await screen.findByRole("option", { name: "T-1 · clip.mp4" });
+    await screen.findByDisplayValue("T-1 · clip.mp4");
     await waitFor(() =>
       expect((screen.getByLabelText("结束 Segment") as HTMLSelectElement).options).toHaveLength(2),
     );

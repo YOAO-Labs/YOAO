@@ -241,7 +241,7 @@ describe("Dataset project statistics", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("paginates many labels without truncating the complete distribution", async () => {
+  it("virtualizes many labels without truncating the complete distribution", async () => {
     vi.mocked(taskViewsApi.summary).mockResolvedValue(
       summary(
         Object.fromEntries(
@@ -251,13 +251,8 @@ describe("Dataset project statistics", () => {
     );
     mount();
     const table = await screen.findByRole("table", { name: "项目标签数量" });
-    expect(within(table).getAllByRole("row")).toHaveLength(21);
-    await userEvent.setup().click(
-      within(screen.getByRole("navigation", { name: "项目标签分页" })).getByRole("button", {
-        name: "下一页",
-      }),
-    );
-    expect(within(table).getAllByRole("row")).toHaveLength(4);
-    expect(within(table).getByRole("cell", { name: "标签22" })).toBeVisible();
+    expect(within(table).getByRole("cell", { name: "标签00" })).toBeVisible();
+    expect(within(table).getAllByRole("row").length).toBeLessThan(24);
+    expect(screen.queryByRole("navigation", { name: "项目标签分页" })).not.toBeInTheDocument();
   });
 });

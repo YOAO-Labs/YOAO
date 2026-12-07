@@ -1,19 +1,12 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useFocusedListPagination } from "./useFocusedListPagination";
-import { useEffect, useState, type ReactNode } from "react";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/shadcn/ui/table";
+import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import { Progress } from "@/components/shadcn/ui/progress";
 import { Input } from "@/components/shadcn/ui/input";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -87,12 +80,7 @@ export function GPUResourcesSection({
       .includes(q);
   });
 
-  const pagination = useFocusedListPagination(
-    rows,
-    url.gpuQ,
-    focusGpuId,
-    (resource) => resource.gpu_resource_id,
-  );
+  const tableHandleRef = useRef<VirtualListHandle>(null);
 
   useEffect(() => {
     if (!focusGpuId || !focusGpuExists) return;
@@ -102,9 +90,11 @@ export function GPUResourcesSection({
       next.add(focusGpuId);
       return next;
     });
+    const index = rows.findIndex((resource) => resource.gpu_resource_id === focusGpuId);
+    if (index >= 0) tableHandleRef.current?.scrollToIndex(index, "center");
     const row = document.querySelector<HTMLElement>(`[data-gpu-row="${focusGpuId}"]`);
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [focusGpuId, focusGpuExists, pagination.page]);
+  }, [focusGpuId, focusGpuExists, rows]);
 
   if (loading.gpu) {
     return <LoadingState label="加载 GPU 资源…" />;
@@ -151,8 +141,17 @@ export function GPUResourcesSection({
       {resources.length === 0 ? (
         <EmptyState icon="activity" message="尚未配置 GPU_ARBITER_RESOURCES_JSON" />
       ) : (
-        <Table containerClassName={listStyles.surface}>
-          <TableHeader>
+        <VirtualTableViewport
+          items={rows}
+          getItemKey={(resource) => resource.gpu_resource_id}
+          columnCount={7}
+          estimateSize={84}
+          pinnedKey={focusGpuId || undefined}
+          handleRef={tableHandleRef}
+          tableAriaLabel="GPU 资源"
+          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+          tableClassName={listStyles.table}
+          header={
             <TableRow>
               <TableHead className="w-8" />
               <TableHead>资源</TableHead>
@@ -162,36 +161,28 @@ export function GPUResourcesSection({
               <TableHead>模式</TableHead>
               <TableHead>最高诊断</TableHead>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            {pagination.items.map((resource) => (
-              <GpuResourceRow
-                key={resource.gpu_resource_id}
-                resource={resource}
-                scope={scope}
-                expanded={expanded.has(resource.gpu_resource_id)}
-                focused={resource.gpu_resource_id === focusGpuId}
-                onToggle={() => toggle(resource.gpu_resource_id)}
-              />
-            ))}
-            {rows.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={7}>
-                  <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                    没有匹配的 GPU 资源
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+          }
+          empty={
+            <TableRow>
+              <TableCell colSpan={7}>
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                  没有匹配的 GPU 资源
+                </div>
+              </TableCell>
+            </TableRow>
+          }
+          renderRow={(resource) => (
+            <GpuResourceRow
+              key={resource.gpu_resource_id}
+              resource={resource}
+              scope={scope}
+              expanded={expanded.has(resource.gpu_resource_id)}
+              focused={resource.gpu_resource_id === focusGpuId}
+              onToggle={() => toggle(resource.gpu_resource_id)}
+            />
+          )}
+        />
       )}
-      <ListPagination
-        label="GPU 资源"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
     </div>
   );
 }

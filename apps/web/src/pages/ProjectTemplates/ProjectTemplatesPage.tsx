@@ -1,14 +1,14 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
 import { useAuthStore } from "@/stores/authStore";
@@ -19,7 +19,6 @@ import {
 } from "@/hooks/useProjectTemplates";
 import type { ProjectTemplateOut } from "@/api/projectTemplates";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { useListPagination } from "@/hooks/useListPagination";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 
 import { CreateFromProjectDialog } from "./CreateFromProjectDialog";
@@ -89,7 +88,10 @@ export function ProjectTemplatesPage() {
   const duplicate = useDuplicateProjectTemplate();
 
   const templates = useMemo(() => list.data ?? [], [list.data]);
-  const pagination = useListPagination(templates, `${currentUrl.scope}\0${searchForRequest}`);
+  const gridHandleRef = useRef<VirtualListHandle>(null);
+  useEffect(() => {
+    gridHandleRef.current?.scrollToTop();
+  }, [currentUrl.scope, searchForRequest]);
 
   const handleApply = (t: ProjectTemplateOut) => {
     setApplyTemplateId(t.id);
@@ -186,39 +188,39 @@ export function ProjectTemplatesPage() {
           />
         </div>
 
-        <ScrollArea className={listStyles.viewport}>
-          {list.isLoading ? (
+        {list.isLoading ? (
+          <div className={listStyles.viewport}>
             <div className={styles.empty}>加载中…</div>
-          ) : templates.length === 0 ? (
+          </div>
+        ) : templates.length === 0 ? (
+          <div className={listStyles.viewport}>
             <div className={styles.empty}>
               暂无模板
               {currentUrl.scope === "private" ? "，点击「新建模板」开始" : ""}
             </div>
-          ) : (
-            <div className={styles.grid}>
-              {pagination.items.map((t) => (
-                <TemplateCard
-                  key={t.id}
-                  template={t}
-                  canEdit={isSuperAdmin || t.created_by === me?.id}
-                  onApply={() => handleApply(t)}
-                  onDuplicate={() => handleDuplicate(t)}
-                  onEdit={(event) => openEditor(event.currentTarget, t)}
-                  onDelete={() => handleDelete(t)}
-                />
-              ))}
-            </div>
-          )}
-        </ScrollArea>
-
-        <ListPagination
-          label="项目模板"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
+          </div>
+        ) : (
+          <VirtualGridViewport
+            items={templates}
+            getItemKey={(t) => t.id}
+            minColumnWidth={280}
+            gap={12}
+            estimateRowHeight={180}
+            ariaLabel="项目模板"
+            className={listStyles.viewport}
+            handleRef={gridHandleRef}
+            renderItem={(t) => (
+              <TemplateCard
+                template={t}
+                canEdit={isSuperAdmin || t.created_by === me?.id}
+                onApply={() => handleApply(t)}
+                onDuplicate={() => handleDuplicate(t)}
+                onEdit={(event) => openEditor(event.currentTarget, t)}
+                onDelete={() => handleDelete(t)}
+              />
+            )}
+          />
+        )}
 
         <TemplateEditModal
           open={editOpen}

@@ -1,11 +1,10 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
-import { useListPageState } from "@/hooks/useListPageState";
-import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { FilterGroup } from "@/components/filters/FilterControls";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -116,15 +115,14 @@ export function ReviewPage() {
     selectedBatchId,
     assigneeFilter,
   ]);
-  const pageState = useListPageState(paginationScope);
   const taskListParams = useMemo(
     () => ({
       status: "review" as const,
-      limit: pageState.pageSize,
+      limit: 50,
       ...(selectedBatchId ? { batch_id: selectedBatchId } : {}),
       ...(assigneeFilter ? { assignee_id: assigneeFilter } : {}),
     }),
-    [selectedBatchId, assigneeFilter, pageState.pageSize],
+    [selectedBatchId, assigneeFilter],
   );
   const taskListQuery = useTaskList(projectId, taskListParams);
   const taskListData = taskListQuery.data;
@@ -139,9 +137,23 @@ export function ReviewPage() {
       setLoadMoreRequested(false);
     }
   }, [taskListPaused, taskListQuery.isFetchingNextPage]);
-  const pagination = useInfiniteListPagination(paginationScope, taskListQuery, pageState);
-  const tasks = pagination.items;
+  const tasks = useMemo(() => flattenTaskPages(taskListData?.pages), [taskListData?.pages]);
   const total = taskListData?.pages[0]?.total ?? tasks.length;
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: tasks.length,
+    estimateSize: 88,
+    hasNextPage: Boolean(taskListQuery.hasNextPage),
+    isFetchingNextPage: taskListQuery.isFetchingNextPage,
+    isFetchNextPageError: taskListQuery.isFetchNextPageError,
+    fetchNextPage: () => {
+      setLoadMoreRequested(true);
+      return taskListQuery.fetchNextPage();
+    },
+    resetKey: paginationScope,
+    scrollElementRef: listScrollRef,
+    enabled: Boolean(projectId && !isLoading),
+  });
 
   const approveMut = useApproveTask();
   const rejectMut = useRejectTask();
@@ -484,30 +496,18 @@ export function ReviewPage() {
             onRetry={() => void taskListQuery.refetch()}
           />
         ) : tasks.length === 0 ? (
-          <>
-            <BatchQueueEmpty
-              icon={NAV.review.icon}
-              title={selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
-            >
-              <p className="text-xs text-muted-foreground">任务提交质检后会显示在这里。</p>
-            </BatchQueueEmpty>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={0}
-              hasNext={pagination.hasNext}
-              onPageChange={pagination.onPageChange}
-              onPageSizeChange={pagination.setPageSize}
-            />
-          </>
+          <BatchQueueEmpty
+            icon={NAV.review.icon}
+            title={selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
+          >
+            <p className="text-xs text-muted-foreground">任务提交质检后会显示在这里。</p>
+          </BatchQueueEmpty>
         ) : (
           <>
             <div className={`${listStyles.header} flex min-h-10 items-center`}>
               <label className="-ms-1 inline-flex min-h-6 cursor-pointer items-center gap-2">
                 <SelectionCheckbox
-                  aria-label={`选择本页任务，共 ${total} 个待审核任务`}
+                  aria-label={`选择已加载任务，共 ${total} 个待审核任务`}
                   checked={allChecked}
                   indeterminate={someChecked && !allChecked}
                   onChange={toggleAll}
@@ -536,10 +536,32 @@ export function ReviewPage() {
                 批量退回 ({checkedIds.size})
               </Button>
             </SelectionBar>
-            <ScrollArea className={listStyles.viewport}>
-              {tasks.map((task) => (
+            <VirtualListViewport
+              items={tasks}
+              getItemKey={(task) => task.id}
+              estimateSize={88}
+              ariaLabel="待审核任务列表"
+              className={listStyles.viewport}
+              scrollElementRef={listScrollRef}
+              sentinelRef={sentinelRef}
+              onVisibleRangeChange={handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={tasks.length}
+                  total={total}
+                  hasNextPage={Boolean(taskListQuery.hasNextPage)}
+                  isFetchingNextPage={taskListQuery.isFetchingNextPage}
+                  isFetchNextPageError={taskListQuery.isFetchNextPageError}
+                  onRetryNextPage={() => {
+                    setLoadMoreRequested(true);
+                    void taskListQuery.fetchNextPage();
+                  }}
+                  onLoadMore={triggerNextPage}
+                />
+              }
+            >
+              {(task) => (
                 <BatchQueueTaskRow
-                  key={task.id}
                   task={task}
                   status={
                     <Badge variant="warning" dot>
@@ -553,22 +575,8 @@ export function ReviewPage() {
                   preview={<AnnotationPreview taskId={task.id} />}
                   onOpen={() => openTask(task.id)}
                 />
-              ))}
-            </ScrollArea>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={tasks.length}
-              hasNext={pagination.hasNext}
-              loading={taskListQuery.isFetchingNextPage || isLoading}
-              onPageChange={(page) => {
-                setLoadMoreRequested(page > pagination.page);
-                void pagination.onPageChange(page);
-              }}
-              onPageSizeChange={pagination.setPageSize}
-            />
+              )}
+            </VirtualListViewport>
           </>
         )}
       </BatchQueueLayout>

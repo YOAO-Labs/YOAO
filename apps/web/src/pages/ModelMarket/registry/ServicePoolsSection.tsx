@@ -1,8 +1,8 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useFocusedListPagination } from "./useFocusedListPagination";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -15,14 +15,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/shadcn/ui/table";
+import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/shadcn/ui/tooltip";
 import { Input } from "@/components/shadcn/ui/input";
 import {
@@ -304,12 +297,7 @@ export function ServicePoolsSection({
     </div>
   );
 
-  const pagination = useFocusedListPagination(
-    rows,
-    `${url.poolQ}|${url.poolHealth}`,
-    focusPoolId,
-    (pool) => pool.id,
-  );
+  const tableHandleRef = useRef<VirtualListHandle>(null);
 
   useEffect(() => {
     if (!focusPoolId || !focusPoolExists) return;
@@ -319,21 +307,17 @@ export function ServicePoolsSection({
       next.add(focusPoolId);
       return next;
     });
+    const index = rows.findIndex((pool) => pool.id === focusPoolId);
+    if (index >= 0) tableHandleRef.current?.scrollToIndex(index, "center");
     const row = document.querySelector<HTMLElement>(`[data-pool-row="${focusPoolId}"]`);
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [focusPoolId, focusPoolExists, pagination.page]);
+  }, [focusPoolId, focusPoolExists, rows]);
 
   if (vm.pools.length === 0) {
     return (
       <div className="flex flex-col gap-3">
         {toolbar}
         <EmptyState icon="layers" message="尚无服务池" />
-        <ListPagination
-          label="服务池"
-          {...pagination}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
         <CreatePoolDialog
           open={createOpen}
           name={poolName}
@@ -357,8 +341,17 @@ export function ServicePoolsSection({
           </Button>
         </div>
       )}
-      <Table containerClassName={listStyles.surface}>
-        <TableHeader>
+      <VirtualTableViewport
+        items={rows}
+        getItemKey={(pool) => pool.id}
+        columnCount={isSuperAdmin ? 8 : 6}
+        estimateSize={72}
+        pinnedKey={focusPoolId || undefined}
+        handleRef={tableHandleRef}
+        tableAriaLabel="服务池"
+        className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+        tableClassName={listStyles.table}
+        header={
           <TableRow>
             <TableHead className="w-8" />
             <TableHead>服务池</TableHead>
@@ -369,44 +362,36 @@ export function ServicePoolsSection({
             <TableHead>状态</TableHead>
             {isSuperAdmin && <TableHead className="text-right">操作</TableHead>}
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {pagination.items.map((pool) => (
-            <PoolRow
-              key={pool.id}
-              pool={pool}
-              projectCount={
-                primaryPoolProjectCountsLoading
-                  ? "loading"
-                  : primaryPoolProjectCounts === null
-                    ? null
-                    : (primaryPoolProjectCounts[pool.id] ?? 0)
-              }
-              scope={scope}
-              patchUrl={patchUrl}
-              poolOrdinal={poolOrdinals.get(pool.id)}
-              memberOrdinals={memberOrdinals}
-              expanded={expanded.has(pool.id)}
-              focused={pool.id === focusPoolId}
-              onToggle={() => togglePool(pool.id)}
-            />
-          ))}
-          {rows.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={isSuperAdmin ? 8 : 6}>
-                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                  没有匹配的服务池
-                </div>
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      <ListPagination
-        label="服务池"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+        }
+        empty={
+          <TableRow>
+            <TableCell colSpan={isSuperAdmin ? 8 : 6}>
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                没有匹配的服务池
+              </div>
+            </TableCell>
+          </TableRow>
+        }
+        renderRow={(pool) => (
+          <PoolRow
+            key={pool.id}
+            pool={pool}
+            projectCount={
+              primaryPoolProjectCountsLoading
+                ? "loading"
+                : primaryPoolProjectCounts === null
+                  ? null
+                  : (primaryPoolProjectCounts[pool.id] ?? 0)
+            }
+            scope={scope}
+            patchUrl={patchUrl}
+            poolOrdinal={poolOrdinals.get(pool.id)}
+            memberOrdinals={memberOrdinals}
+            expanded={expanded.has(pool.id)}
+            focused={pool.id === focusPoolId}
+            onToggle={() => togglePool(pool.id)}
+          />
+        )}
       />
       <CreatePoolDialog
         open={createOpen}

@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
 } from "react";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useElementStyle } from "@/components/ui/useElementStyle";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import {
   createSafeMeasureElement,
   observeNonZeroElementRect,
@@ -26,11 +28,13 @@ export interface VirtualGridViewportProps<T> {
   estimateRowHeight?: number;
   virtualizeThreshold?: number;
   overscan?: number;
+  ariaLabel?: string;
   className?: string;
   gridClassName?: string;
   footer?: ReactNode;
   sentinelRef?: Ref<HTMLDivElement>;
   scrollElementRef?: RefObject<HTMLDivElement | null>;
+  handleRef?: Ref<VirtualListHandle>;
   onVisibleRangeChange?: (lastVisibleIndex: number, viewportHeight: number) => void;
 }
 
@@ -80,11 +84,13 @@ export function VirtualGridViewport<T>({
   estimateRowHeight = 220,
   virtualizeThreshold = 16,
   overscan = 3,
+  ariaLabel,
   className,
   gridClassName,
   footer,
   sentinelRef,
   scrollElementRef,
+  handleRef,
   onVisibleRangeChange,
 }: VirtualGridViewportProps<T>) {
   const internalRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +141,28 @@ export function VirtualGridViewport<T>({
     initialRect: { width: 800, height: 600 },
   });
 
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      scrollToIndex: (index, align = "auto") => {
+        if (index < 0 || index >= items.length) return;
+        const targetRow = Math.floor(index / columns);
+        if (windowed) {
+          virtualizer.scrollToIndex(targetRow, { align });
+        } else {
+          const node = internalRef.current?.querySelector<HTMLElement>(
+            `[data-index="${targetRow}"]`,
+          );
+          node?.scrollIntoView({ block: align === "auto" ? "nearest" : align });
+        }
+      },
+      scrollToTop: () => {
+        if (internalRef.current) internalRef.current.scrollTop = 0;
+      },
+    }),
+    [columns, items.length, virtualizer, windowed],
+  );
+
   const virtualRows = windowed ? virtualizer.getVirtualItems() : [];
   const lastVisibleRow = virtualizer.range?.endIndex ?? -1;
   const lastVisibleIndex =
@@ -173,6 +201,7 @@ export function VirtualGridViewport<T>({
   return (
     <ScrollArea
       ref={attach}
+      aria-label={ariaLabel}
       className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", className)}
     >
       {items.length > 0 && (

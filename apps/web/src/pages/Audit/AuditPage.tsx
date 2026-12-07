@@ -1,8 +1,9 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { FilterGroup } from "@/components/filters/FilterControls";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -37,7 +38,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
-import { useAuditLogs, useAuditMonthlySummary } from "@/hooks/useAudit";
+import { useAuditLogsInfinite, useAuditMonthlySummary } from "@/hooks/useAudit";
 import { useUsers } from "@/hooks/useUsers";
 import { auditApi } from "@/api/audit";
 import { AUDIT_BUSINESS_ACTIONS, AUDIT_TARGET_TYPES, auditActionLabel } from "@/utils/auditLabels";
@@ -74,8 +75,6 @@ export function AuditPage() {
   const debouncedTargetId = useDebouncedValue(targetIdDraft, 250);
   const debouncedDetailKey = useDebouncedValue(detailKeyDraft, 250);
   const debouncedDetailValue = useDebouncedValue(detailValueDraft, 250);
-  const page = filters.page;
-  const [pageSize, setPageSize] = useState(20);
   const scope = filters.scope;
   const actionFilter = filters.action;
   const targetType = filters.targetType;
@@ -84,6 +83,7 @@ export function AuditPage() {
   const detailKey = filters.detailKey;
   const detailValue = filters.detailValue;
   const [detail, setDetail] = useState<AuditLogResponse | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [exporting, setExporting] = useState(false);
   const pushToast = useToastStore((s) => s.push);
@@ -141,7 +141,7 @@ export function AuditPage() {
     const nextTargetId = debouncedTargetId.trim();
     if (nextTargetId !== targetIdDraft.trim()) return;
     if (nextTargetId === filters.targetId) return;
-    patch({ targetId: nextTargetId, page: 1 }, { replace: true });
+    patch({ targetId: nextTargetId }, { replace: true });
   }, [debouncedTargetId, filters.targetId, patch, targetIdDraft]);
 
   useEffect(() => {
@@ -152,7 +152,7 @@ export function AuditPage() {
     const nextDetailKey = debouncedDetailKey.trim();
     if (nextDetailKey !== detailKeyDraft.trim()) return;
     if (nextDetailKey === filters.detailKey) return;
-    patch({ detailKey: nextDetailKey, page: 1 }, { replace: true });
+    patch({ detailKey: nextDetailKey }, { replace: true });
   }, [debouncedDetailKey, detailKeyDraft, filters.detailKey, patch]);
 
   useEffect(() => {
@@ -163,7 +163,7 @@ export function AuditPage() {
     }
     if (debouncedDetailValue !== detailValueDraft) return;
     if (debouncedDetailValue === filters.detailValue) return;
-    patch({ detailValue: debouncedDetailValue, page: 1 }, { replace: true });
+    patch({ detailValue: debouncedDetailValue }, { replace: true });
   }, [debouncedDetailValue, detailValueDraft, filters.detailValue, patch]);
 
   const focused = !!actorId || !!targetId || !!targetType || !!actionFilter || !!detailKey;
@@ -178,14 +178,13 @@ export function AuditPage() {
         actorId: "",
         detailKey: "",
         detailValue: "",
-        page: 1,
       },
       { replace: false },
     );
   };
 
   const drillDownAction = (action: string) => {
-    patch({ action, page: 1 }, { replace: false });
+    patch({ action }, { replace: false });
   };
 
   const appliedFilters = useMemo(
@@ -200,11 +199,17 @@ export function AuditPage() {
     }),
     [actionFilter, actorId, detailKey, detailValue, scope, targetId, targetType],
   );
-  const params = useMemo(
-    () => ({ ...appliedFilters, page, page_size: pageSize }),
-    [appliedFilters, page, pageSize],
-  );
-  const { data, isLoading, refetch, isFetching } = useAuditLogs(params, {
+  const auditResetKey = useMemo(() => JSON.stringify(appliedFilters), [appliedFilters]);
+  const {
+    data,
+    isLoading,
+    refetch,
+    isFetching,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = useAuditLogsInfinite(appliedFilters, {
     refetchInterval: autoRefresh ? 30_000 : false,
   });
 
@@ -225,14 +230,9 @@ export function AuditPage() {
     }
   };
 
-  const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data?.pages]);
 
-  const total = data?.total ?? 0;
-  useEffect(() => {
-    if (!data || isFetching) return;
-    const lastPage = Math.max(1, Math.ceil(total / pageSize));
-    if (page > lastPage) patch({ page: lastPage }, { replace: true });
-  }, [data, isFetching, total, pageSize, page, patch]);
+  const total = data?.pages[0]?.total ?? 0;
 
   const [expandedReqIds, setExpandedReqIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set();
@@ -296,12 +296,28 @@ export function AuditPage() {
   }, [groups, expandedReqIds]);
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: flatRows.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(hasNextPage),
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+    resetKey: auditResetKey,
+    scrollElementRef: tableContainerRef,
+    enabled: !isLoading,
+  });
   const virtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => tableContainerRef.current,
     estimateSize: () => 44,
     overscan: 8,
   });
+  const lastVisibleIndex = virtualizer.range?.endIndex ?? -1;
+  useEffect(() => {
+    if (lastVisibleIndex < 0) return;
+    handleVisibleRange(lastVisibleIndex, tableContainerRef.current?.clientHeight ?? 0);
+  }, [flatRows.length, handleVisibleRange, lastVisibleIndex]);
 
   const toggleGroup = (id: string) => {
     setExpandedReqIds((prev) => {
@@ -351,140 +367,142 @@ export function AuditPage() {
         }
       />
 
-      <Card>
-        <div className={`${styles.filters} justify-between`}>
+      <Card className="flex flex-col overflow-hidden">
+        <div className={`${styles.filters} shrink-0 justify-between`}>
           <SegmentedControl
             aria-label="审计事件范围"
             value={scope}
             onValueChange={(value) => {
-              patch(
-                { scope: (value ?? "business") as "business" | "all", page: 1 },
-                { replace: false },
-              );
+              patch({ scope: (value ?? "business") as "business" | "all" }, { replace: false });
             }}
           >
             <SegmentedControlItem value="business">仅业务事件</SegmentedControlItem>
             <SegmentedControlItem value="all">全部（含 HTTP 元数据）</SegmentedControlItem>
           </SegmentedControl>
-          <FilterPanel
-            open={filtersOpen}
-            onOpenChange={setFiltersOpen}
-            trigger={
-              <FilterTrigger
-                count={
-                  [actionFilter, targetType, actorId, targetId, detailKey].filter(Boolean).length
-                }
-              />
-            }
-            title="审计筛选"
-            description="详情键值允许为空字符串。"
-            align="end"
-            className="w-80"
-            footer={
-              <div className="flex justify-between gap-2">
-                <Button size="sm" variant="ghost" onClick={clearFocus}>
-                  清除追溯
-                </Button>
-                <Button size="sm" onClick={() => setFiltersOpen(false)}>
-                  完成
-                </Button>
+          <div className="flex items-center gap-2">
+            <span className="text-xs tabular-nums text-muted-foreground">共 {total} 条</span>
+            <Button size="sm" variant="ghost" onClick={() => setSummaryOpen((open) => !open)}>
+              <Icon name={summaryOpen ? "chevUp" : "chevDown"} size={12} />
+              {summaryOpen ? "收起概览" : "月度概览"}
+            </Button>
+            <FilterPanel
+              open={filtersOpen}
+              onOpenChange={setFiltersOpen}
+              trigger={
+                <FilterTrigger
+                  count={
+                    [actionFilter, targetType, actorId, targetId, detailKey].filter(Boolean).length
+                  }
+                />
+              }
+              title="审计筛选"
+              description="详情键值允许为空字符串。"
+              align="end"
+              className="w-80"
+              footer={
+                <div className="flex justify-between gap-2">
+                  <Button size="sm" variant="ghost" onClick={clearFocus}>
+                    清除追溯
+                  </Button>
+                  <Button size="sm" onClick={() => setFiltersOpen(false)}>
+                    完成
+                  </Button>
+                </div>
+              }
+            >
+              <div className="grid gap-3">
+                <FilterCombobox
+                  label="审计动作"
+                  placeholder="筛选审计动作"
+                  options={AUDIT_BUSINESS_ACTIONS.map((a) => ({
+                    value: a,
+                    label: auditActionLabel(a),
+                    keywords: [a],
+                  }))}
+                  value={actionFilter || null}
+                  emptyValue=""
+                  onValueChange={(next) => patch({ action: next ?? "" }, { replace: false })}
+                  className="w-full"
+                />
+                <FilterCombobox
+                  label="审计对象类型"
+                  placeholder="筛选对象类型"
+                  options={AUDIT_TARGET_TYPES.map((t) => ({ value: t, label: t }))}
+                  value={targetType || null}
+                  emptyValue=""
+                  onValueChange={(next) => patch({ targetType: next ?? "" }, { replace: false })}
+                  className="w-full"
+                />
+                <FilterCombobox
+                  label="审计操作人"
+                  placeholder="全部用户（搜索姓名或邮箱）"
+                  options={usersData.map((u) => ({
+                    value: u.id,
+                    label: `${u.name} · ${u.email}`,
+                    keywords: [u.name, u.email],
+                  }))}
+                  value={actorId || null}
+                  emptyValue=""
+                  selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
+                  emptyText="没有匹配的操作人"
+                  clearLabel="清除操作人筛选"
+                  onValueChange={(next) => patch({ actorId: next ?? "" }, { replace: false })}
+                  className="w-full"
+                />
+                <Input
+                  aria-label="对象 ID（精确匹配）"
+                  value={targetIdDraft}
+                  placeholder="对象 ID（精确匹配）"
+                  onChange={(e) => {
+                    syncingTextDrafts.current.targetId = false;
+                    setTargetIdDraft(e.target.value);
+                  }}
+                  className="h-(--sc-ctrl-h-sm)"
+                />
+                <Input
+                  aria-label="detail 键名"
+                  value={detailKeyDraft}
+                  placeholder="detail 键名（如 role）"
+                  title="A.3：detail_json 字段级 GIN 过滤——键名"
+                  onChange={(e) => {
+                    syncingTextDrafts.current.detailKey = false;
+                    setDetailKeyDraft(e.target.value);
+                  }}
+                  className="h-(--sc-ctrl-h-sm)"
+                />
+                <Input
+                  aria-label="detail 键值"
+                  value={detailValueDraft}
+                  placeholder="detail 键值（如 super_admin）"
+                  title="A.3：detail_json 字段级 GIN 过滤——键值（与键名共同生效）"
+                  onChange={(e) => {
+                    syncingTextDrafts.current.detailValue = false;
+                    setDetailValueDraft(e.target.value);
+                  }}
+                  disabled={!detailKey}
+                  className="h-(--sc-ctrl-h-sm)"
+                />
               </div>
-            }
-          >
-            <div className="grid gap-3">
-              <FilterCombobox
-                label="审计动作"
-                placeholder="筛选审计动作"
-                options={AUDIT_BUSINESS_ACTIONS.map((a) => ({
-                  value: a,
-                  label: auditActionLabel(a),
-                  keywords: [a],
-                }))}
-                value={actionFilter || null}
-                emptyValue=""
-                onValueChange={(next) => patch({ action: next ?? "", page: 1 }, { replace: false })}
-                className="w-full"
-              />
-              <FilterCombobox
-                label="审计对象类型"
-                placeholder="筛选对象类型"
-                options={AUDIT_TARGET_TYPES.map((t) => ({ value: t, label: t }))}
-                value={targetType || null}
-                emptyValue=""
-                onValueChange={(next) =>
-                  patch({ targetType: next ?? "", page: 1 }, { replace: false })
-                }
-                className="w-full"
-              />
-              <FilterCombobox
-                label="审计操作人"
-                placeholder="全部用户（搜索姓名或邮箱）"
-                options={usersData.map((u) => ({
-                  value: u.id,
-                  label: `${u.name} · ${u.email}`,
-                  keywords: [u.name, u.email],
-                }))}
-                value={actorId || null}
-                emptyValue=""
-                selectedFallbackLabel={actorId ? "当前指定用户" : undefined}
-                emptyText="没有匹配的操作人"
-                clearLabel="清除操作人筛选"
-                onValueChange={(next) =>
-                  patch({ actorId: next ?? "", page: 1 }, { replace: false })
-                }
-                className="w-full"
-              />
-              <Input
-                aria-label="对象 ID（精确匹配）"
-                value={targetIdDraft}
-                placeholder="对象 ID（精确匹配）"
-                onChange={(e) => {
-                  syncingTextDrafts.current.targetId = false;
-                  setTargetIdDraft(e.target.value);
-                }}
-                className="h-(--sc-ctrl-h-sm)"
-              />
-              <Input
-                aria-label="detail 键名"
-                value={detailKeyDraft}
-                placeholder="detail 键名（如 role）"
-                title="A.3：detail_json 字段级 GIN 过滤——键名"
-                onChange={(e) => {
-                  syncingTextDrafts.current.detailKey = false;
-                  setDetailKeyDraft(e.target.value);
-                }}
-                className="h-(--sc-ctrl-h-sm)"
-              />
-              <Input
-                aria-label="detail 键值"
-                value={detailValueDraft}
-                placeholder="detail 键值（如 super_admin）"
-                title="A.3：detail_json 字段级 GIN 过滤——键值（与键名共同生效）"
-                onChange={(e) => {
-                  syncingTextDrafts.current.detailValue = false;
-                  setDetailValueDraft(e.target.value);
-                }}
-                disabled={!detailKey}
-                className="h-(--sc-ctrl-h-sm)"
-              />
-            </div>
-          </FilterPanel>
+            </FilterPanel>
+          </div>
         </div>
 
-        <AuditMonthlySummaryPanel
-          businessOnly={scope === "business"}
-          onActionDrillDown={drillDownAction}
-        />
+        {summaryOpen && (
+          <AuditMonthlySummaryPanel
+            businessOnly={scope === "business"}
+            onActionDrillDown={drillDownAction}
+          />
+        )}
 
         {focused && (
-          <div className={styles.focusBar}>
+          <div className={`${styles.focusBar} shrink-0`}>
             <FilterGroup label="追溯模式" hideLabel compact className={styles.focusTags}>
               {actorId && (
                 <ActiveFilterChip
                   label="操作人"
                   value={focusedActor ? `${focusedActor.name} · ${focusedActor.email}` : actorId}
                   onClick={() => setFiltersOpen(true)}
-                  onRemove={() => patch({ actorId: "", page: 1 }, { replace: false })}
+                  onRemove={() => patch({ actorId: "" }, { replace: false })}
                 />
               )}
               {targetType && (
@@ -492,7 +510,7 @@ export function AuditPage() {
                   label="对象类型"
                   value={targetType}
                   onClick={() => setFiltersOpen(true)}
-                  onRemove={() => patch({ targetType: "", page: 1 }, { replace: false })}
+                  onRemove={() => patch({ targetType: "" }, { replace: false })}
                 />
               )}
               {targetId && (
@@ -500,7 +518,7 @@ export function AuditPage() {
                   label="对象 ID"
                   value={targetId}
                   onClick={() => setFiltersOpen(true)}
-                  onRemove={() => patch({ targetId: "", page: 1 }, { replace: false })}
+                  onRemove={() => patch({ targetId: "" }, { replace: false })}
                 />
               )}
               {actionFilter && (
@@ -508,7 +526,7 @@ export function AuditPage() {
                   label="动作"
                   value={actionFilter}
                   onClick={() => setFiltersOpen(true)}
-                  onRemove={() => patch({ action: "", page: 1 }, { replace: false })}
+                  onRemove={() => patch({ action: "" }, { replace: false })}
                 />
               )}
               {detailKey && (
@@ -516,9 +534,7 @@ export function AuditPage() {
                   label={`detail.${detailKey}`}
                   value={detailValue === "" ? "（空字符串）" : detailValue}
                   onClick={() => setFiltersOpen(true)}
-                  onRemove={() =>
-                    patch({ detailKey: "", detailValue: "", page: 1 }, { replace: false })
-                  }
+                  onRemove={() => patch({ detailKey: "", detailValue: "" }, { replace: false })}
                 />
               )}
             </FilterGroup>
@@ -529,7 +545,7 @@ export function AuditPage() {
           </div>
         )}
 
-        <div className={styles.tableHeader}>
+        <div className={`${styles.tableHeader} shrink-0`}>
           {["", "时间", "操作人", "动作", "对象", "IP", "状态", ""].map((h, i) => (
             <div
               key={i}
@@ -583,7 +599,7 @@ export function AuditPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              patch({ actorId: it.actor_id!, page: 1 }, { replace: false });
+                              patch({ actorId: it.actor_id! }, { replace: false });
                             }}
                             title="按操作人追溯"
                             className={styles.focusButton}
@@ -615,7 +631,6 @@ export function AuditPage() {
                             {
                               targetType: it.target_type!,
                               targetId: it.target_id!,
-                              page: 1,
                             },
                             { replace: false },
                           );
@@ -645,20 +660,17 @@ export function AuditPage() {
               );
             })}
           </VirtualSizer>
+          <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+          <VirtualListFooter
+            loadedCount={items.length}
+            total={total}
+            hasNextPage={Boolean(hasNextPage)}
+            isFetchingNextPage={isFetchingNextPage}
+            isFetchNextPageError={isFetchNextPageError}
+            onRetryNextPage={() => void fetchNextPage()}
+            onLoadMore={triggerNextPage}
+          />
         </ScrollArea>
-
-        <ListPagination
-          label="审计日志"
-          page={page - 1}
-          pageSize={pageSize}
-          total={total}
-          loading={isLoading}
-          onPageChange={(next) => patch({ page: next + 1 }, { replace: false })}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            patch({ page: 1 }, { replace: false });
-          }}
-        />
       </Card>
 
       <Modal open={!!detail} onClose={() => setDetail(null)} title="审计日志详情" width={620}>
@@ -676,7 +688,6 @@ export function AuditPage() {
                         targetType: "",
                         targetId: "",
                         action: "",
-                        page: 1,
                       },
                       { replace: false },
                     );
@@ -697,7 +708,6 @@ export function AuditPage() {
                         targetId: detail.target_id!,
                         actorId: "",
                         action: "",
-                        page: 1,
                       },
                       { replace: false },
                     );

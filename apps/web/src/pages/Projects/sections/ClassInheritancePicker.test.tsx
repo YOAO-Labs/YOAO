@@ -86,21 +86,18 @@ describe("ClassInheritancePicker", () => {
     },
   );
 
-  it("pages through a large source list and searches classes outside the current page", async () => {
+  it("virtualizes a large source list and searches classes outside the visible window", async () => {
     const classRows = Array.from({ length: 2000 }, (_, i) => ({ name: `Category ${i + 1}` }));
     const { user, dialog, search, onApply } = await openPicker(
       [{ unitId: "region", unitLabel: "区域", classRows }],
       null,
     );
     const list = within(dialog.getByRole("list", { name: "来源类别" }));
-    const firstPage = list.getAllByRole("button");
-    expect(firstPage.length).toBeLessThan(100);
-    expect(firstPage[0]).toHaveTextContent("Category 1");
-    await user.click(dialog.getByRole("button", { name: "下一页" }));
-    expect(list.getAllByRole("button")[0]).toHaveAccessibleName(
-      `Category ${firstPage.length + 1} 区域`,
-    );
-    expect(list.queryByRole("button", { name: "Category 2000 区域" })).not.toBeInTheDocument();
+    const rendered = list.getAllByRole("button");
+    expect(rendered.length).toBeLessThan(100);
+    expect(rendered[0]).toHaveTextContent("Category 1");
+    expect(dialog.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+    expect(list.queryByRole("button", { name: "Category 1000 区域" })).not.toBeInTheDocument();
     await user.type(search, "category 2000");
     expect(list.getByRole("button", { name: "Category 2000 区域" })).toBeInTheDocument();
     await user.keyboard("{Enter}");

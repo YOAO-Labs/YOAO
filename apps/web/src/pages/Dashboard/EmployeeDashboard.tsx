@@ -1,6 +1,5 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Tabs } from "@ui-sdk/react/tabs";
@@ -99,7 +98,6 @@ export function EmployeeDashboard() {
 }
 
 function ViewerProjectsTab({ projects }: { projects: ProjectResponse[] }) {
-  const pagination = useListPagination(projects);
   const navigate = useNavigate();
   const location = useLocation();
   return (
@@ -107,10 +105,16 @@ function ViewerProjectsTab({ projects }: { projects: ProjectResponse[] }) {
       <p className="m-0 text-sm text-muted-foreground">
         你在这些项目中拥有只读访问权限，可浏览项目数据。
       </p>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {pagination.items.map((project) => (
-          <li
-            key={project.id}
+      <VirtualListViewport
+        items={projects}
+        getItemKey={(project) => project.id}
+        estimateSize={64}
+        ariaLabel="只读项目"
+        className="max-h-[min(60dvh,32rem)]"
+        listClassName="m-0 flex list-none flex-col gap-2 p-0"
+      >
+        {(project) => (
+          <div
             className={`flex items-center justify-between gap-3 rounded-lg border border-border bg-card ${listStyles.row}`}
             data-testid="viewer-project-card"
           >
@@ -130,17 +134,9 @@ function ViewerProjectsTab({ projects }: { projects: ProjectResponse[] }) {
             >
               打开
             </Button>
-          </li>
-        ))}
-      </ul>
-      <ListPagination
-        label="只读项目"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
+          </div>
+        )}
+      </VirtualListViewport>
     </div>
   );
 }

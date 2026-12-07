@@ -322,7 +322,7 @@ it("地址栏恢复与切换范围按实际查询取行，后退不混用新范�
   ]);
 });
 
-it("从第二页用方向键切换范围后显示新范围的第一页", async () => {
+it("用方向键切换范围后显示新范围的虚拟网格模板", async () => {
   const rows = Array.from({ length: 21 }, (_, i) =>
     makeTemplate({ id: `port-${i}`, name: `港口 ${i}` }),
   );
@@ -330,16 +330,13 @@ it("从第二页用方向键切换范围后显示新范围的第一页", async (
   const user = userEvent.setup();
   open("/project-templates?scope=all");
   await screen.findByText(rows[0].name);
-  await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(screen.getByText(published.name)).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "项目模板分页" })).not.toBeInTheDocument();
   const all = screen.getByRole("radio", { name: "全部" });
   all.focus();
   await user.keyboard("{ArrowRight}");
   expect(screen.getByRole("radio", { name: "我的模板", checked: true })).toHaveFocus();
   expect(await screen.findByText(rows[0].name)).toBeVisible();
   expect(screen.queryByText(published.name)).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
 });
 
 it("输入即写入地址栏，但防抖到期前不按新名称发请求", async () => {

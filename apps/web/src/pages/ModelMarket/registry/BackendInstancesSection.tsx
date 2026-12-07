@@ -1,8 +1,8 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useFocusedListPagination } from "./useFocusedListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useMemo, useState, type ReactNode } from "react";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -16,14 +16,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/shadcn/ui/table";
+import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -120,12 +113,13 @@ export function BackendInstancesSection({
     });
   }, [backends, url.instanceQ, url.instanceHealth, url.instancePool, registryToPool]);
 
-  const pagination = useFocusedListPagination(
-    rows,
-    `${url.instanceQ}|${url.instanceHealth}|${url.instancePool}`,
-    focusInstanceId,
-    (backend) => backend.id,
-  );
+  const tableHandleRef = useRef<VirtualListHandle>(null);
+
+  useEffect(() => {
+    if (!focusInstanceId) return;
+    const index = rows.findIndex((backend) => backend.id === focusInstanceId);
+    if (index >= 0) tableHandleRef.current?.scrollToIndex(index, "center");
+  }, [focusInstanceId, rows]);
 
   if (loading.backends) {
     return <LoadingState label="加载实例列表…" />;
@@ -145,12 +139,6 @@ export function BackendInstancesSection({
           icon="bot"
           message="尚无注册实例"
           hint={isSuperAdmin && onOpenRegister ? "点击「注册实例」添加。" : undefined}
-        />
-        <ListPagination
-          label="注册实例"
-          {...pagination}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
         />
       </div>
     );
@@ -189,8 +177,17 @@ export function BackendInstancesSection({
           </Button>
         </div>
       )}
-      <Table containerClassName={listStyles.surface}>
-        <TableHeader>
+      <VirtualTableViewport
+        items={rows}
+        getItemKey={(b) => b.id}
+        columnCount={6}
+        estimateSize={64}
+        pinnedKey={focusInstanceId || undefined}
+        handleRef={tableHandleRef}
+        tableAriaLabel="注册实例"
+        className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+        tableClassName={listStyles.table}
+        header={
           <TableRow>
             <TableHead>实例</TableHead>
             <TableHead>所属服务池</TableHead>
@@ -199,40 +196,32 @@ export function BackendInstancesSection({
             <TableHead>最近检查</TableHead>
             <TableHead className="text-right">操作</TableHead>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {pagination.items.map((b) => (
-            <InstanceRow
-              key={b.id}
-              backend={b}
-              scope={scope}
-              poolInfo={registryToPool.get(b.id) ?? null}
-              onOpenDetail={(backend) => {
-                patchUrl({ instanceId: backend.id }, { replace: false });
-              }}
-              onConfirm={setConfirm}
-              onEdit={(target) => {
-                setEditTarget(target);
-                setEditOpen(true);
-              }}
-            />
-          ))}
-          {rows.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={6}>
-                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                  没有匹配的实例
-                </div>
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      <ListPagination
-        label="注册实例"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+        }
+        empty={
+          <TableRow>
+            <TableCell colSpan={6}>
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                没有匹配的实例
+              </div>
+            </TableCell>
+          </TableRow>
+        }
+        renderRow={(b) => (
+          <InstanceRow
+            key={b.id}
+            backend={b}
+            scope={scope}
+            poolInfo={registryToPool.get(b.id) ?? null}
+            onOpenDetail={(backend) => {
+              patchUrl({ instanceId: backend.id }, { replace: false });
+            }}
+            onConfirm={setConfirm}
+            onEdit={(target) => {
+              setEditTarget(target);
+              setEditOpen(true);
+            }}
+          />
+        )}
       />
 
       <InstanceDetailSheet detail={detail} scope={scope} onClose={closeDetail} />

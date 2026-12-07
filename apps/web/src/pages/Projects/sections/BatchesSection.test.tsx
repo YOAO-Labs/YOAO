@@ -136,7 +136,7 @@ describe("BatchesSection (smoke)", () => {
     renderUI();
     expect(screen.queryByText("提交质检")).not.toBeInTheDocument();
   });
-  it("paginates batches and selects only current-page rows while preserving earlier selections", () => {
+  it("virtualizes batches and selects all selectable rows across the full collection", () => {
     mockUseBatches.mockReturnValue({
       data: Array.from({ length: 25 }, (_, index) => ({
         ...baseBatch,
@@ -148,22 +148,12 @@ describe("BatchesSection (smoke)", () => {
     });
     renderUI();
     expect(screen.getByText("批次 1")).toBeInTheDocument();
-    expect(screen.queryByText("批次 21")).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("checkbox")[0]);
-    expect(screen.getByText("20", { selector: "strong" }).parentElement).toHaveTextContent(
-      "已选 20 个批次",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("批次 21")).toBeInTheDocument();
-    expect(screen.queryByText("批次 1")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
+    expect(screen.queryByRole("navigation", { name: "批次分页" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("row").length).toBeLessThan(26);
     fireEvent.click(screen.getAllByRole("checkbox")[0]);
     expect(screen.getByText("25", { selector: "strong" }).parentElement).toHaveTextContent(
       "已选 25 个批次",
     );
-    fireEvent.change(screen.getByLabelText("每页批次数"), { target: { value: "10" } });
-    expect(screen.getByText("批次 1")).toBeInTheDocument();
-    expect(screen.queryByText("批次 11")).not.toBeInTheDocument();
     expect(screen.getAllByRole("checkbox")[0]).toBeChecked();
   });
 

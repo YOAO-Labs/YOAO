@@ -1,6 +1,5 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Server } from "lucide-react";
 
@@ -53,7 +52,6 @@ export function ServicePoolRuntimeTable({
   onWarm,
   warming,
 }: ServicePoolRuntimeTableProps): ReactNode {
-  const pagination = useListPagination(topology.pools);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const toggle = (poolId: string) => {
@@ -79,75 +77,70 @@ export function ServicePoolRuntimeTable({
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-        <ListPagination
-          label="运行时服务池"
-          {...pagination}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
-        />
       </section>
     );
   }
 
   return (
     <section className={listStyles.surface} aria-label="服务池运行时列表">
-      {pagination.items.map((pool) => {
-        const isOpen = expanded.has(pool.id);
-        const residentCount = pool.members.filter((member) => {
-          const { residency, trusted } = resolveMemberResidency(lookup(member.registry_id));
-          return isActiveResidency(residency, trusted);
-        }).length;
-        const residencyKnown = pool.members.some((member) => {
-          const { residency, trusted } = resolveMemberResidency(lookup(member.registry_id));
-          if (!trusted) return false;
-          const parsed = parseResidency(residency);
-          return parsed != null && residencyStateToAxis(parsed.state) !== "unknown";
-        });
-        const cpuFallbackCount = pool.members.filter((member) => {
-          const { backend, observe } = lookup(member.registry_id);
-          const compute = observe?.compute ?? backend?.health_meta?.compute ?? null;
-          return isCpuFallbackInline(compute);
-        }).length;
-        const computeKnown = pool.members.some((member) => {
-          const { backend, observe } = lookup(member.registry_id);
-          return (observe?.compute ?? backend?.health_meta?.compute ?? null) != null;
-        });
-        const trafficSegments: TrafficSegment[] = pool.members.map((member) => ({
-          instance_id: member.registry_id,
-          instance_name: member.name,
-          count: member.runtime?.selection_count_window ?? null,
-        }));
-        const trafficTotal =
-          pool.members.reduce(
-            (sum, member) => sum + (member.runtime?.selection_count_window ?? 0),
-            0,
-          ) || null;
+      <VirtualListViewport
+        items={topology.pools}
+        getItemKey={(pool) => pool.id}
+        estimateSize={96}
+        ariaLabel="服务池运行时列表"
+        className="max-h-[min(65dvh,40rem)]"
+      >
+        {(pool) => {
+          const isOpen = expanded.has(pool.id);
+          const residentCount = pool.members.filter((member) => {
+            const { residency, trusted } = resolveMemberResidency(lookup(member.registry_id));
+            return isActiveResidency(residency, trusted);
+          }).length;
+          const residencyKnown = pool.members.some((member) => {
+            const { residency, trusted } = resolveMemberResidency(lookup(member.registry_id));
+            if (!trusted) return false;
+            const parsed = parseResidency(residency);
+            return parsed != null && residencyStateToAxis(parsed.state) !== "unknown";
+          });
+          const cpuFallbackCount = pool.members.filter((member) => {
+            const { backend, observe } = lookup(member.registry_id);
+            const compute = observe?.compute ?? backend?.health_meta?.compute ?? null;
+            return isCpuFallbackInline(compute);
+          }).length;
+          const computeKnown = pool.members.some((member) => {
+            const { backend, observe } = lookup(member.registry_id);
+            return (observe?.compute ?? backend?.health_meta?.compute ?? null) != null;
+          });
+          const trafficSegments: TrafficSegment[] = pool.members.map((member) => ({
+            instance_id: member.registry_id,
+            instance_name: member.name,
+            count: member.runtime?.selection_count_window ?? null,
+          }));
+          const trafficTotal =
+            pool.members.reduce(
+              (sum, member) => sum + (member.runtime?.selection_count_window ?? 0),
+              0,
+            ) || null;
 
-        return (
-          <PoolRuntimeCard
-            key={pool.id}
-            pool={pool}
-            isOpen={isOpen}
-            onToggle={() => toggle(pool.id)}
-            topology={topology}
-            lookup={lookup}
-            onWarm={onWarm}
-            warming={warming}
-            trafficSegments={trafficSegments}
-            trafficTotal={trafficTotal}
-            residentCount={residentCount}
-            residencyKnown={residencyKnown}
-            cpuFallbackCount={cpuFallbackCount}
-            cpuFallbackKnown={computeKnown}
-          />
-        );
-      })}
-      <ListPagination
-        label="运行时服务池"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
+          return (
+            <PoolRuntimeCard
+              pool={pool}
+              isOpen={isOpen}
+              onToggle={() => toggle(pool.id)}
+              topology={topology}
+              lookup={lookup}
+              onWarm={onWarm}
+              warming={warming}
+              trafficSegments={trafficSegments}
+              trafficTotal={trafficTotal}
+              residentCount={residentCount}
+              residencyKnown={residencyKnown}
+              cpuFallbackCount={cpuFallbackCount}
+              cpuFallbackKnown={computeKnown}
+            />
+          );
+        }}
+      </VirtualListViewport>
     </section>
   );
 }

@@ -349,7 +349,7 @@
 
 .tableViewport {
   position: relative;
-  height: 560px;
+  height: clamp(360px, 68dvh, 720px);
   overflow: auto;
 }
 

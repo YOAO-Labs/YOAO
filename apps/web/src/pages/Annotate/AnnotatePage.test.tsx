@@ -193,7 +193,7 @@ describe("AnnotatePage", () => {
       }),
     );
     renderUI("/annotate?batch=b1");
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     expect(
       screen
         .getAllByRole("status")
@@ -296,7 +296,7 @@ describe("AnnotatePage", () => {
     expect(mockUseTaskList).toHaveBeenLastCalledWith("p1", {
       batch_id: "b1",
       status: "rejected",
-      limit: 20,
+      limit: 50,
     });
     expect(screen.getByText("该批次没有待重做任务")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "全部批次" }));
@@ -314,7 +314,7 @@ describe("AnnotatePage", () => {
     expect(screen.getByTestId("batch-card-grid")).toBeVisible();
   });
 
-  it("cursor 页独立显示，上一页复用历史，切批次与行数返回首页", async () => {
+  it("虚拟无限列表合并多页游标数据并支持加载更多，切换批次后重置", async () => {
     const pages = [
       {
         items: Array.from({ length: 20 }, (_, index) => task(`t-${index + 1}`, `T-${index + 1}`)),
@@ -322,9 +322,8 @@ describe("AnnotatePage", () => {
         next_cursor: "next-20",
       },
       { items: [task("t-21", "T-21")], next_cursor: "next-40" },
-      { items: [task("t-45", "T-45")], next_cursor: null },
     ];
-    const fetchNextPage = vi.fn();
+    const fetchNextPage = vi.fn().mockResolvedValue(undefined);
     mockUseMyBatches.mockReturnValue({
       data: [batch, secondBatch],
       isLoading: false,
@@ -336,24 +335,16 @@ describe("AnnotatePage", () => {
           pages:
             params?.batch_id === "b2" ? [{ items: [task("b2-task", "B2-1")], total: 1 }] : pages,
         },
+        hasNextPage: params?.batch_id !== "b2",
         fetchNextPage,
       }),
     );
     renderUI("/annotate?batch=b1");
     expect(screen.getByText("T-1")).toBeInTheDocument();
-    expect(screen.queryByText("T-21")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("T-21")).toBeInTheDocument();
-    expect(screen.queryByText("T-1")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("T-45")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
-    expect(screen.getByText("T-21")).toBeInTheDocument();
-    expect(fetchNextPage).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("每页任务数"), { target: { value: "50" } });
-    expect(screen.getByText("T-1")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: /分页/ })).not.toBeInTheDocument();
     expect(mockUseTaskList).toHaveBeenLastCalledWith("p1", { batch_id: "b1", limit: 50 });
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    expect(fetchNextPage).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "选择 b2" }));
     expect(screen.getByText("B2-1")).toBeInTheDocument();
     expect(screen.queryByText("T-1")).not.toBeInTheDocument();

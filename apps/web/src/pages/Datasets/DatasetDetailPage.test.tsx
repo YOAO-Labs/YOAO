@@ -493,14 +493,11 @@ describe("Dataset detail workbench", () => {
     expect(screen.getByTestId("location")).not.toHaveTextContent("saved_view=late");
   });
 
-  it("bounds sample, project and version pages after their totals shrink", async () => {
-    mount(
-      "/datasets/dataset-one?tab=versions&page=99&project_page=99&version_page=99&source=src&scan=run",
-    );
+  it("bounds sample and version pages after their totals shrink", async () => {
+    mount("/datasets/dataset-one?tab=versions&page=99&version_page=99&source=src&scan=run");
     await waitFor(() => {
       const params = new URLSearchParams(screen.getByTestId("location").textContent!.split("?")[1]);
       expect(params.get("page")).toBe("3");
-      expect(params.has("project_page")).toBe(false);
       expect(params.get("version_page")).toBe("2");
       expect(params.get("source")).toBe("src");
       expect(params.get("scan")).toBe("run");

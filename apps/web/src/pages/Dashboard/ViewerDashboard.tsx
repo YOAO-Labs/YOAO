@@ -1,7 +1,5 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -59,8 +57,6 @@ export function ViewerDashboard() {
     search: query || undefined,
   });
   const { data: stats } = useProjectStats();
-  const pagination = useListPagination(projects, `${filter}\0${query}`);
-
   return (
     <Page>
       <PageHeader title={NAV.projects.label} description="查看项目进度与数据质量" />
@@ -113,90 +109,77 @@ export function ViewerDashboard() {
           </div>
           <SearchInput placeholder="搜索项目..." value={query} onChange={setQuery} width={220} />
         </div>
-        <ScrollArea className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
-          <table className={`${listStyles.table} min-w-[760px]`}>
-            <thead>
-              <tr>
-                {["项目", "进度", "AI 模型", "状态"].map((h, i) => (
-                  <th key={i} className={TABLE_HEAD_CELL_CLASS}>
-                    {h}
-                  </th>
-                ))}
+        <VirtualTableViewport
+          items={isLoading ? [] : projects}
+          getItemKey={(p) => p.id}
+          columnCount={4}
+          estimateSize={56}
+          tableAriaLabel="项目"
+          className="max-h-[min(65dvh,40rem)]"
+          tableClassName={`${listStyles.table} min-w-[760px]`}
+          header={
+            <tr>
+              {["项目", "进度", "AI 模型", "状态"].map((h, i) => (
+                <th key={i} className={TABLE_HEAD_CELL_CLASS}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          }
+          empty={
+            <tr>
+              <td colSpan={4} className={EMPTY_CELL_CLASS}>
+                {isLoading ? "加载中..." : "没有匹配的项目"}
+              </td>
+            </tr>
+          }
+          renderRow={(p) => {
+            const total = p.total_tasks || 1;
+            const pct = Math.round((p.completed_tasks / total) * 100);
+            return (
+              <tr key={p.id} onClick={() => onOpenProject(p)} className="cursor-pointer">
+                <td className={TABLE_CELL_CLASS}>
+                  <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
+                    {p.name}
+                  </div>
+                  <span className="mono block max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
+                    {p.display_id}
+                  </span>
+                </td>
+                <td className={`${TABLE_CELL_CLASS} min-w-[180px]`}>
+                  <ProgressBar value={pct} />
+                  <span className="mono text-xs text-muted-foreground">{pct}%</span>
+                </td>
+                <td className={TABLE_CELL_CLASS}>
+                  {p.ai_enabled ? (
+                    <Badge variant="ai">
+                      <Icon name="sparkles" size={10} />
+                      {p.ml_backend_id ? "已接入模型" : "未接入模型"}
+                    </Badge>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </td>
+                <td className={TABLE_CELL_CLASS}>
+                  {p.status === "in_progress" && (
+                    <Badge variant="accent" dot>
+                      进行中
+                    </Badge>
+                  )}
+                  {p.status === "completed" && (
+                    <Badge variant="success" dot>
+                      已完成
+                    </Badge>
+                  )}
+                  {p.status === "pending_review" && (
+                    <Badge variant="warning" dot>
+                      待审核
+                    </Badge>
+                  )}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={4} className={EMPTY_CELL_CLASS}>
-                    加载中...
-                  </td>
-                </tr>
-              )}
-              {!isLoading &&
-                pagination.items.map((p) => {
-                  const total = p.total_tasks || 1;
-                  const pct = Math.round((p.completed_tasks / total) * 100);
-                  return (
-                    <tr key={p.id} onClick={() => onOpenProject(p)} className="cursor-pointer">
-                      <td className={TABLE_CELL_CLASS}>
-                        <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
-                          {p.name}
-                        </div>
-                        <span className="mono block max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-                          {p.display_id}
-                        </span>
-                      </td>
-                      <td className={`${TABLE_CELL_CLASS} min-w-[180px]`}>
-                        <ProgressBar value={pct} />
-                        <span className="mono text-xs text-muted-foreground">{pct}%</span>
-                      </td>
-                      <td className={TABLE_CELL_CLASS}>
-                        {p.ai_enabled ? (
-                          <Badge variant="ai">
-                            <Icon name="sparkles" size={10} />
-                            {p.ml_backend_id ? "已接入模型" : "未接入模型"}
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </td>
-                      <td className={TABLE_CELL_CLASS}>
-                        {p.status === "in_progress" && (
-                          <Badge variant="accent" dot>
-                            进行中
-                          </Badge>
-                        )}
-                        {p.status === "completed" && (
-                          <Badge variant="success" dot>
-                            已完成
-                          </Badge>
-                        )}
-                        {p.status === "pending_review" && (
-                          <Badge variant="warning" dot>
-                            待审核
-                          </Badge>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              {!isLoading && projects.length === 0 && (
-                <tr>
-                  <td colSpan={4} className={EMPTY_CELL_CLASS}>
-                    没有匹配的项目
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </ScrollArea>
-        <ListPagination
-          label="项目"
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
+            );
+          }}
         />
       </Card>
     </Page>

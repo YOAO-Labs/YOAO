@@ -178,7 +178,7 @@ describe("ReviewPage", () => {
     fireEvent.click(screen.getByRole("button", { name: clear }));
     expect(screen.getByText("暂无待审核任务")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: clear })).not.toBeInTheDocument();
-    expect(mockUseTaskList).toHaveBeenLastCalledWith(undefined, { status: "review", limit: 20 });
+    expect(mockUseTaskList).toHaveBeenLastCalledWith(undefined, { status: "review", limit: 50 });
   });
 
   it.each([
@@ -643,13 +643,13 @@ describe("ReviewPage", () => {
     expect(screen.getByText("T-1")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("当前内容已保留");
     expect(screen.getByText("共 250 个待审核任务")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     expect(fetchNextPage).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("cursor 页面分别展示并保留首页总数口径", () => {
+  it("cursor 多页合并展示并去重，同时保留首页总数口径", () => {
     mockUseReviewerStats.mockReturnValue({
       data: {
         reviewing_batches: [
@@ -679,14 +679,11 @@ describe("ReviewPage", () => {
     renderUI("/review?project=p1&batch=b1");
     expect(screen.getByText("共 3 个待审核任务")).toBeInTheDocument();
     expect(screen.getAllByText("T-1")).toHaveLength(1);
-    expect(screen.queryByText("T-2")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getAllByText("T-1")).toHaveLength(1);
     expect(screen.getByText("T-2")).toBeInTheDocument();
   });
 
   it.each(["通过", "退回"])(
-    "跨页批量%s只提交选中的任务，而不是当前页可见的任务",
+    "多页批量%s只提交选中的任务，而不是已加载的全部任务",
     async (action) => {
       const reject = vi.fn();
       const approve = vi.fn();
@@ -726,15 +723,10 @@ describe("ReviewPage", () => {
       renderUI("/review?project=p1&batch=b1");
       expect(screen.getByText("cat.jpg")).toBeVisible();
       expect(screen.getByText("共 3 个待审核任务")).toBeVisible();
-      fireEvent.click(screen.getAllByRole("checkbox")[0]);
-      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-      expect(screen.queryByText("T-1")).not.toBeInTheDocument();
-      expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
-      fireEvent.click(screen.getAllByRole("checkbox")[0]);
+      const checkboxes = screen.getAllByRole("checkbox");
+      fireEvent.click(checkboxes[0]);
       expect(screen.getByText("已选 3 个任务")).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "上一页" }));
-      expect(screen.getAllByRole("checkbox")[0]).toBeChecked();
-      fireEvent.click(screen.getAllByRole("checkbox")[0]);
+      fireEvent.click(checkboxes[1]);
       expect(screen.getByText("已选 2 个任务")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: `批量${action} (2)` }));
       if (action === "通过") {
@@ -809,7 +801,7 @@ describe("ReviewPage", () => {
     await waitFor(() => {
       expect(mockUseTaskList).toHaveBeenLastCalledWith("p2", {
         status: "review",
-        limit: 20,
+        limit: 50,
         batch_id: "b2",
       });
     });

@@ -1,7 +1,8 @@
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import {
   projectsApi,
   type ExportOptions,
@@ -261,6 +262,20 @@ function ExportForm({
   const [videoTasks, setVideoTasks] = useState<TaskResponse[]>([]);
   const [taskCursor, setTaskCursor] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState("");
+  const [taskSearch, setTaskSearch] = useState("");
+  const filteredVideoTaskOptions = useMemo(() => {
+    const needle = taskSearch.trim().toLocaleLowerCase();
+    return videoTasks
+      .filter((task) => {
+        if (!needle) return true;
+        return `${task.display_id} ${task.file_name}`.toLocaleLowerCase().includes(needle);
+      })
+      .map((task) => ({
+        value: task.id,
+        label: `${task.display_id} · ${task.file_name}`,
+        keywords: [task.display_id, task.file_name],
+      }));
+  }, [taskSearch, videoTasks]);
   const [segments, setSegments] = useState<VideoSegment[]>([]);
   const [startSegmentId, setStartSegmentId] = useState("");
   const [endSegmentId, setEndSegmentId] = useState("");
@@ -715,43 +730,31 @@ function ExportForm({
           </select>
           {scopeMode === "task" && (
             <div className="flex flex-col gap-2" data-testid="video-export-range-fields">
-              <label htmlFor="video-export-task" className="text-xs text-muted-foreground">
-                视频任务
-              </label>
-              <select
-                id="video-export-task"
-                value={selectedTaskId}
-                onChange={(event) => {
-                  setSelectedTaskId(event.target.value);
+              <FilterCombobox
+                mode="async"
+                label="视频任务"
+                placeholder={videoTasks.length === 0 ? "暂无视频任务" : "搜索并选择视频任务"}
+                options={filteredVideoTaskOptions}
+                value={selectedTaskId || null}
+                clearable={false}
+                disabled={videoTasks.length === 0}
+                search={taskSearch}
+                onSearchChange={setTaskSearch}
+                loading={tasksLoading}
+                loadingMore={loadingMoreTasks}
+                hasMore={Boolean(taskCursor)}
+                onLoadMore={() => void loadMoreTasks()}
+                loadMoreLabel="加载更多视频"
+                onValueChange={(next) => {
+                  if (!next) return;
+                  setSelectedTaskId(next);
                   setSegments([]);
                   setStartSegmentId("");
                   setEndSegmentId("");
                   setFrameTo("");
                 }}
-                className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
-                disabled={videoTasks.length === 0}
-              >
-                {videoTasks.length === 0 && (
-                  <option value="" disabled hidden>
-                    暂无视频任务
-                  </option>
-                )}
-                {videoTasks.map((task) => (
-                  <option key={task.id} value={task.id}>
-                    {task.display_id} · {task.file_name}
-                  </option>
-                ))}
-              </select>
-              {taskCursor && (
-                <button
-                  type="button"
-                  onClick={loadMoreTasks}
-                  disabled={tasksLoading || loadingMoreTasks}
-                  className="self-start cursor-pointer appearance-none border-0 bg-transparent p-0 text-xs font-semibold text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
-                >
-                  {loadingMoreTasks ? "加载中…" : "加载更多视频"}
-                </button>
-              )}
+                className="w-full"
+              />
               <label htmlFor="video-export-range-kind" className="text-xs text-muted-foreground">
                 范围方式
               </label>

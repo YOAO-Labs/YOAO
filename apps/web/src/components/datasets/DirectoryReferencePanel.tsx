@@ -3,11 +3,14 @@ import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { storageLocationLink } from "./storageNavigation";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
-import { useEffect, useId, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { listStyles } from "@/components/ui/listStyles";
 import { Button } from "@/components/ui/Button";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useAuthStore } from "@/stores/authStore";
 import {
   formatVerifiedContentErrorReceipt,
@@ -132,7 +135,6 @@ function DirectoryReferencePanelOwner({
   const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [browseCursor, setBrowseCursor] = useState<string | undefined>();
   const [browsePath, setBrowsePath] = useState<string | null>(null);
   const sources = useQuery({
     queryKey: ["dataset-sources", owner],
@@ -261,10 +263,32 @@ function DirectoryReferencePanelOwner({
     queryFn: ({ signal }) => api.entries(run!.id, offset, signal),
     enabled: !!run?.complete,
   });
-  const dirs = useQuery({
-    queryKey: ["reference-directories", owner, locationId, browsePath, browseCursor],
-    queryFn: ({ signal }) => api.browse(locationId, browsePath!, browseCursor, signal),
+  const dirs = useInfiniteQuery({
+    queryKey: ["reference-directories", owner, locationId, browsePath],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.browse(locationId, browsePath!, pageParam, signal),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: !!locationId && browsePath !== null,
+  });
+  const dirEntries = useMemo(
+    () => dirs.data?.pages.flatMap((page) => page.entries) ?? [],
+    [dirs.data?.pages],
+  );
+  const dirsScrollRef = useRef<HTMLDivElement | null>(null);
+  const {
+    sentinelRef: dirsSentinelRef,
+    handleVisibleRange: handleDirsVisibleRange,
+    triggerNextPage: triggerDirsNextPage,
+  } = useVirtualInfiniteList({
+    itemCount: dirEntries.length,
+    estimateSize: 38,
+    hasNextPage: Boolean(dirs.hasNextPage),
+    isFetchingNextPage: dirs.isFetchingNextPage,
+    isFetchNextPageError: dirs.isFetchNextPageError,
+    fetchNextPage: () => dirs.fetchNextPage(),
+    resetKey: `${locationId}:${browsePath ?? ""}`,
+    scrollElementRef: dirsScrollRef,
+    enabled: Boolean(locationId && browsePath !== null && !dirs.isLoading),
   });
   const act = async (work: (current: () => boolean) => Promise<unknown>) => {
     if (busyRef.current) return;
@@ -499,7 +523,6 @@ function DirectoryReferencePanelOwner({
                 size="sm"
                 disabled={!locationId || busy}
                 onClick={() => {
-                  setBrowseCursor(undefined);
                   setBrowsePath(directory);
                 }}
               >
@@ -646,37 +669,62 @@ function DirectoryReferencePanelOwner({
             </p>
           )}
           {browsePath !== null && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span>目录：{browsePath || "根目录"}</span>
-              {dirs.data?.entries.map((d) => (
+            <div className="mt-2 space-y-2 rounded-md border border-border p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>目录：{browsePath || "根目录"}</span>
                 <Button
                   size="sm"
-                  key={d.relative_path}
                   onClick={() => {
-                    setDirectory(d.relative_path);
-                    setBrowsePath(d.relative_path);
-                    setBrowseCursor(undefined);
+                    setDirectory("");
+                    setBrowsePath("");
                   }}
                 >
-                  {d.name}
+                  返回位置根
                 </Button>
-              ))}
-              {dirs.data?.next_cursor && (
-                <Button size="sm" onClick={() => setBrowseCursor(dirs.data!.next_cursor!)}>
-                  下一页目录
-                </Button>
-              )}
-              <Button
-                size="sm"
-                onClick={() => {
-                  setDirectory("");
-                  setBrowsePath("");
-                  setBrowseCursor(undefined);
-                }}
-              >
-                返回位置根
-              </Button>
+              </div>
+              {dirs.isLoading && <p className="text-xs text-muted-foreground">正在读取目录…</p>}
               {dirs.error && <span role="alert">{verifiedContentError(dirs.error)}</span>}
+              {!dirs.isLoading && !dirs.error && dirEntries.length === 0 && (
+                <p className="text-xs text-muted-foreground">该目录下没有子目录。</p>
+              )}
+              {dirEntries.length > 0 && (
+                <VirtualListViewport
+                  items={dirEntries}
+                  getItemKey={(d) => d.relative_path}
+                  estimateSize={38}
+                  ariaLabel="子目录列表"
+                  className="max-h-60"
+                  scrollElementRef={dirsScrollRef}
+                  sentinelRef={dirsSentinelRef}
+                  onVisibleRangeChange={handleDirsVisibleRange}
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={dirEntries.length}
+                      hasNextPage={Boolean(dirs.hasNextPage)}
+                      isFetchingNextPage={dirs.isFetchingNextPage}
+                      isFetchNextPageError={dirs.isFetchNextPageError}
+                      onRetryNextPage={() => void dirs.fetchNextPage()}
+                      onLoadMore={triggerDirsNextPage}
+                    />
+                  }
+                >
+                  {(d) => (
+                    <div className="py-0.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="w-full justify-start"
+                        onClick={() => {
+                          setDirectory(d.relative_path);
+                          setBrowsePath(d.relative_path);
+                        }}
+                      >
+                        {d.name}
+                      </Button>
+                    </div>
+                  )}
+                </VirtualListViewport>
+              )}
             </div>
           )}
         </details>

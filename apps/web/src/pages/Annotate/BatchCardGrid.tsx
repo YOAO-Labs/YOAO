@@ -1,7 +1,5 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
 import { useMemo } from "react";
 import type { CSSProperties } from "react";
 import { Badge } from "@/components/ui/Badge";
@@ -97,93 +95,73 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
     return arr;
   }, [batches]);
 
-  const pagination = useListPagination(
-    groups.flatMap((group) => group.items),
-    batches.map((batch) => batch.batch_id).join(","),
-  );
-  const visibleIds = new Set(pagination.items.map((batch) => batch.batch_id));
+  const orderedBatches = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   return (
     <section aria-label="标注批次列表" className={listStyles.pane}>
-      <ScrollArea className={`${styles.root} ${listStyles.viewport} p-4`}>
-        {groups
-          .filter((group) => group.items.some((batch) => visibleIds.has(batch.batch_id)))
-          .map((g) => (
-            <div key={g.project_id} className={styles.projectSection}>
-              <div className={styles.projectHeader}>
-                <h3 className={styles.projectName}>{g.project_name}</h3>
-                {g.remaining > 0 && <Badge>待标 {g.remaining}</Badge>}
+      <VirtualGridViewport
+        items={orderedBatches}
+        getItemKey={(b) => b.batch_id}
+        minColumnWidth={300}
+        gap={12}
+        estimateRowHeight={290}
+        ariaLabel="标注批次卡片"
+        className={`${styles.root} ${listStyles.viewport} p-4`}
+        renderItem={(b) => {
+          const total = b.total_tasks;
+          const startedDone = (b.in_progress_tasks ?? 0) + b.review_tasks + b.completed_tasks;
+          const reviewDone = b.review_tasks + b.completed_tasks;
+          const approvedDone = b.completed_tasks;
+          const pctOf = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+          const s = STATUS[b.status] ?? { label: b.status, variant: "outline" as const };
+          return (
+            <button
+              type="button"
+              className={`${styles.card} h-full w-full`}
+              onClick={() => onSelect(b)}
+            >
+              <div className={styles.cover}>
+                <Thumbnail
+                  src={b.thumbnail_url ?? undefined}
+                  blurhash={b.cover_blurhash ?? undefined}
+                  fillContainer
+                />
               </div>
-              <div className={styles.grid}>
-                {g.items
-                  .filter((batch) => visibleIds.has(batch.batch_id))
-                  .map((b) => {
-                    const total = b.total_tasks;
-                    const startedDone =
-                      (b.in_progress_tasks ?? 0) + b.review_tasks + b.completed_tasks;
-                    const reviewDone = b.review_tasks + b.completed_tasks;
-                    const approvedDone = b.completed_tasks;
-                    const pctOf = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
-                    const s = STATUS[b.status] ?? { label: b.status, variant: "outline" as const };
-                    return (
-                      <button
-                        key={b.batch_id}
-                        type="button"
-                        className={styles.card}
-                        onClick={() => onSelect(b)}
-                      >
-                        <div className={styles.cover}>
-                          <Thumbnail
-                            src={b.thumbnail_url ?? undefined}
-                            blurhash={b.cover_blurhash ?? undefined}
-                            fillContainer
-                          />
-                        </div>
-                        <div className={styles.body}>
-                          <div className={styles.cardTop}>
-                            <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                            <Badge variant={s.variant} dot className="ms-auto">
-                              {s.label}
-                            </Badge>
-                          </div>
-                          <div className={styles.cardName}>{b.batch_name}</div>
-                          <div className={styles.progress}>
-                            <ProgressRow
-                              label="已开始"
-                              count={startedDone}
-                              total={total}
-                              pct={pctOf(startedDone)}
-                              color="var(--sc-chart-1)"
-                            />
-                            <ProgressRow
-                              label="已送审"
-                              count={reviewDone}
-                              total={total}
-                              pct={pctOf(reviewDone)}
-                              color="var(--sc-status-caution)"
-                            />
-                            <ProgressRow
-                              label="已通过"
-                              count={approvedDone}
-                              total={total}
-                              pct={pctOf(approvedDone)}
-                              color="var(--sc-status-positive)"
-                            />
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+              <div className={styles.body}>
+                <div className={styles.cardTop}>
+                  <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
+                  <Badge variant={s.variant} dot className="ms-auto">
+                    {s.label}
+                  </Badge>
+                </div>
+                <div className={styles.cardName}>{b.batch_name}</div>
+                <div className="truncate text-xs text-muted-foreground">{b.project_name}</div>
+                <div className={styles.progress}>
+                  <ProgressRow
+                    label="已开始"
+                    count={startedDone}
+                    total={total}
+                    pct={pctOf(startedDone)}
+                    color="var(--sc-chart-1)"
+                  />
+                  <ProgressRow
+                    label="已送审"
+                    count={reviewDone}
+                    total={total}
+                    pct={pctOf(reviewDone)}
+                    color="var(--sc-status-caution)"
+                  />
+                  <ProgressRow
+                    label="已通过"
+                    count={approvedDone}
+                    total={total}
+                    pct={pctOf(approvedDone)}
+                    color="var(--sc-status-positive)"
+                  />
+                </div>
               </div>
-            </div>
-          ))}
-      </ScrollArea>
-      <ListPagination
-        label="批次"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+            </button>
+          );
+        }}
       />
     </section>
   );

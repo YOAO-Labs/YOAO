@@ -1,7 +1,7 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useListPagination } from "@/hooks/useListPagination";
 import { useOffsetListPagination } from "@/hooks/useOffsetListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
@@ -124,7 +124,6 @@ export function BugsPage() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [detail, setDetail] = useState<BugReportDetail | null>(null);
   const downloads = useBugAttachmentDownload(detail?.id ?? null);
-  const comments = useListPagination(detail?.comments ?? [], detailId ?? "");
   const [commentText, setCommentText] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const detailRequestRef = useRef(0);
@@ -499,27 +498,29 @@ export function BugsPage() {
 
             <div className={styles.commentsSection}>
               <div className={styles.sectionTitle}>评论 ({detail.comments?.length ?? 0})</div>
-              {comments.items.map((c) => (
-                <div key={c.id} className={styles.comment}>
-                  <div className={styles.commentMeta}>
-                    <span className={styles.commentAuthor}>{c.author_name || "未知"}</span>
-                    {c.author_role && <span className={styles.rolePill}>{c.author_role}</span>}
-                    <span className={styles.commentTime}>
-                      {new Date(c.created_at).toLocaleString("zh-CN")}
-                    </span>
-                  </div>
-                  <MarkdownBlock compact>{c.body}</MarkdownBlock>
-                </div>
-              ))}
+              {(detail.comments?.length ?? 0) > 0 && (
+                <VirtualListViewport
+                  items={detail.comments ?? []}
+                  getItemKey={(c) => c.id}
+                  estimateSize={72}
+                  ariaLabel="反馈评论"
+                  className="max-h-96"
+                >
+                  {(c) => (
+                    <div className={styles.comment}>
+                      <div className={styles.commentMeta}>
+                        <span className={styles.commentAuthor}>{c.author_name || "未知"}</span>
+                        {c.author_role && <span className={styles.rolePill}>{c.author_role}</span>}
+                        <span className={styles.commentTime}>
+                          {new Date(c.created_at).toLocaleString("zh-CN")}
+                        </span>
+                      </div>
+                      <MarkdownBlock compact>{c.body}</MarkdownBlock>
+                    </div>
+                  )}
+                </VirtualListViewport>
+              )}
             </div>
-            <ListPagination
-              label="反馈评论"
-              page={comments.page}
-              pageSize={comments.pageSize}
-              total={comments.total}
-              onPageChange={comments.setPage}
-              onPageSizeChange={comments.setPageSize}
-            />
             <div className={styles.commentForm}>
               <div>
                 <CompactMarkdownEditor

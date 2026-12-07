@@ -11,9 +11,8 @@ import { ApiError } from "@/api/client";
 import { PageSection } from "@/components/layout/PageSection";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { usePageVisible } from "@/hooks/usePageVisible";
 
 const STATUS = {
@@ -37,44 +36,35 @@ function CelerySections({
   celery: SystemHealthResponse["celery"];
   probeFailed: boolean;
 }) {
-  const queues = useListPagination(celery.queues);
-  const workers = useListPagination(celery.workers);
   return (
     <>
       <PageSection title="Celery 队列" description="按队列查看等待执行的任务。">
-        {queues.total > 0 ? (
-          <>
-            <ScrollArea className={listStyles.scroll}>
-              <table className={TABLE} aria-label="队列积压">
-                <thead>
-                  <tr>
-                    <th>队列</th>
-                    <th>积压任务</th>
-                    <th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queues.items.map((q) => (
-                    <tr key={q.name}>
-                      <td className="font-mono">{q.name}</td>
-                      <td>{q.length}</td>
-                      <td>
-                        <Status value={q.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
-            <ListPagination
-              label="队列"
-              page={queues.page}
-              pageSize={queues.pageSize}
-              total={queues.total}
-              onPageChange={queues.setPage}
-              onPageSizeChange={queues.setPageSize}
-            />
-          </>
+        {celery.queues.length > 0 ? (
+          <VirtualTableViewport
+            items={celery.queues}
+            getItemKey={(q) => q.name}
+            columnCount={3}
+            estimateSize={42}
+            tableAriaLabel="队列积压"
+            className={`${listStyles.scroll} max-h-80`}
+            tableClassName={TABLE}
+            header={
+              <tr>
+                <th>队列</th>
+                <th>积压任务</th>
+                <th>状态</th>
+              </tr>
+            }
+            renderRow={(q) => (
+              <tr key={q.name}>
+                <td className="font-mono">{q.name}</td>
+                <td>{q.length}</td>
+                <td>
+                  <Status value={q.status} />
+                </td>
+              </tr>
+            )}
+          />
         ) : (
           <p className="text-sm text-muted-foreground">
             {probeFailed ? "Celery 探测失败，积压数量未知。" : "本次探测未报告积压任务。"}
@@ -85,45 +75,38 @@ function CelerySections({
         title="Celery Worker"
         description={!probeFailed && `本次有 ${celery.active_count} 个 Worker 响应。`}
       >
-        {workers.total > 0 ? (
-          <>
-            <ScrollArea className={listStyles.scroll}>
-              <table className={TABLE} aria-label="Worker 心跳">
-                <thead>
-                  <tr>
-                    <th>Worker</th>
-                    <th>最近心跳</th>
-                    <th>并发</th>
-                    <th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {workers.items.map((w) => (
-                    <tr key={w.name}>
-                      <td className="font-mono">{w.name}</td>
-                      <td>
-                        {w.last_heartbeat_seconds_ago == null
-                          ? "未知"
-                          : `${Math.round(w.last_heartbeat_seconds_ago)} 秒前`}
-                      </td>
-                      <td>{w.pool_max ?? "—"}</td>
-                      <td>
-                        <Status value={w.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
-            <ListPagination
-              label="Worker"
-              page={workers.page}
-              pageSize={workers.pageSize}
-              total={workers.total}
-              onPageChange={workers.setPage}
-              onPageSizeChange={workers.setPageSize}
-            />
-          </>
+        {celery.workers.length > 0 ? (
+          <VirtualTableViewport
+            items={celery.workers}
+            getItemKey={(w) => w.name}
+            columnCount={4}
+            estimateSize={42}
+            tableAriaLabel="Worker 心跳"
+            className={`${listStyles.scroll} max-h-80`}
+            tableClassName={TABLE}
+            header={
+              <tr>
+                <th>Worker</th>
+                <th>最近心跳</th>
+                <th>并发</th>
+                <th>状态</th>
+              </tr>
+            }
+            renderRow={(w) => (
+              <tr key={w.name}>
+                <td className="font-mono">{w.name}</td>
+                <td>
+                  {w.last_heartbeat_seconds_ago == null
+                    ? "未知"
+                    : `${Math.round(w.last_heartbeat_seconds_ago)} 秒前`}
+                </td>
+                <td>{w.pool_max ?? "—"}</td>
+                <td>
+                  <Status value={w.status} />
+                </td>
+              </tr>
+            )}
+          />
         ) : (
           <p className="text-sm text-status-danger">
             未取得 Worker 心跳。请检查 Worker 与消息代理的连接后重试。

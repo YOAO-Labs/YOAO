@@ -7,9 +7,8 @@ import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { SearchInput } from "@/components/ui/SearchInput";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import {
@@ -41,7 +40,6 @@ export function ProtocolCatalogPanel() {
           .toLowerCase()
           .includes(q.trim().toLowerCase()),
     ) ?? [];
-  const pagination = useListPagination(tasks, `${q}|${task}`);
   const modelUrl = (id: string) => `/model-market?model_task=${encodeURIComponent(id)}`;
   function update(key: string, value: string) {
     setSearch(
@@ -65,58 +63,58 @@ export function ProtocolCatalogPanel() {
     );
   }
   return (
-    <section aria-label="协议能力目录" className={listStyles.pane}>
-      <ScrollArea className={`${listStyles.viewport} space-y-3`}>
-        <p className="text-sm text-muted-foreground">
-          先按任务了解输入与输出，再到模型目录选择具体型号。协议支持范围不代表已有可运行的模型。
-        </p>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <SearchInput
-            ariaLabel="搜索协议能力"
-            placeholder="任务名称、协议标识或参考模型"
-            value={q}
-            onChange={(value) => update("protocol_q", value)}
-            width={280}
+    <section aria-label="协议能力目录" className={`${listStyles.pane} gap-3`}>
+      <p className="text-sm text-muted-foreground">
+        先按任务了解输入与输出，再到模型目录选择具体型号。协议支持范围不代表已有可运行的模型。
+      </p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchInput
+          ariaLabel="搜索协议能力"
+          placeholder="任务名称、协议标识或参考模型"
+          value={q}
+          onChange={(value) => update("protocol_q", value)}
+          width={280}
+        />
+        <FilterPanel
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          trigger={<FilterTrigger count={task ? 1 : 0} />}
+          title="筛选协议能力"
+          className="w-72"
+        >
+          <FilterCombobox
+            label="任务"
+            placeholder="全部任务"
+            options={taskOptions}
+            value={task || null}
+            emptyValue=""
+            onValueChange={(next) => update("protocol_task", next ?? "")}
+            className="w-full"
           />
-          <FilterPanel
-            open={filterOpen}
-            onOpenChange={setFilterOpen}
-            trigger={<FilterTrigger count={task ? 1 : 0} />}
-            title="筛选协议能力"
-            className="w-72"
-          >
-            <FilterCombobox
-              label="任务"
-              placeholder="全部任务"
-              options={taskOptions}
-              value={task || null}
-              emptyValue=""
-              onValueChange={(next) => update("protocol_task", next ?? "")}
-              className="w-full"
-            />
-          </FilterPanel>
+        </FilterPanel>
+      </div>
+      {protocol.isPending && (
+        <p
+          role="status"
+          className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
+        >
+          正在读取协议能力…
+        </p>
+      )}
+      {protocol.isError && (
+        <div role="alert" className="rounded-md border border-border p-4">
+          <p className="mb-2 text-sm">协议能力读取失败</p>
+          <Button size="sm" onClick={() => void protocol.refetch()}>
+            重试
+          </Button>
         </div>
-        {protocol.isPending && (
-          <p
-            role="status"
-            className="py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
-          >
-            正在读取协议能力…
+      )}
+      {protocol.isSuccess && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {tasks.length} 类任务 · 目录数量按具体规格 / 版本统计，可用状态以模型目录为准
           </p>
-        )}
-        {protocol.isError && (
-          <div role="alert" className="rounded-md border border-border p-4">
-            <p className="mb-2 text-sm">协议能力读取失败</p>
-            <Button size="sm" onClick={() => void protocol.refetch()}>
-              重试
-            </Button>
-          </div>
-        )}
-        {protocol.isSuccess && (
-          <>
-            <p className="text-xs text-muted-foreground">
-              {tasks.length} 类任务 · 目录数量按具体规格 / 版本统计，可用状态以模型目录为准
-            </p>
+          {!tasks.length ? (
             <div className={listStyles.surface}>
               <div
                 aria-hidden="true"
@@ -127,11 +125,31 @@ export function ProtocolCatalogPanel() {
                 <span className="col-span-3">标注输出</span>
                 <span className="col-span-2">目录与协议</span>
               </div>
-              {pagination.items.map((item) => (
-                <article
-                  key={item.id}
-                  className={`${listStyles.row} grid gap-3 md:grid-cols-12 md:gap-4`}
+              <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                没有匹配的协议能力。
+              </p>
+            </div>
+          ) : (
+            <VirtualListViewport
+              items={tasks}
+              getItemKey={(item) => item.id}
+              estimateSize={108}
+              ariaLabel="协议能力列表"
+              className={`${listStyles.surface} ${listStyles.viewport}`}
+              header={
+                <div
+                  aria-hidden="true"
+                  className="sticky top-0 z-local-1 hidden gap-4 bg-muted px-4 py-3 text-xs text-muted-foreground md:grid md:grid-cols-12"
                 >
+                  <span className="col-span-5">任务与用途</span>
+                  <span className="col-span-2">适用输入</span>
+                  <span className="col-span-3">标注输出</span>
+                  <span className="col-span-2">目录与协议</span>
+                </div>
+              }
+            >
+              {(item) => (
+                <article className={`${listStyles.row} grid gap-3 md:grid-cols-12 md:gap-4`}>
                   <div className="min-w-0 md:col-span-5">
                     <h2 className="text-sm font-semibold">
                       {item.label}
@@ -192,24 +210,11 @@ export function ProtocolCatalogPanel() {
                     )}
                   </div>
                 </article>
-              ))}
-              {!tasks.length && (
-                <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                  没有匹配的协议能力。
-                </p>
               )}
-            </div>
-          </>
-        )}
-      </ScrollArea>
-      <ListPagination
-        label="协议能力"
-        {...pagination}
-        loading={protocol.isPending}
-        total={protocol.data ? pagination.total : undefined}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
+            </VirtualListViewport>
+          )}
+        </>
+      )}
 
       <Sheet
         open={!!detail}

@@ -1,20 +1,19 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { listStyles } from "@/components/ui/listStyles";
 import { useAuthStore } from "@/stores/authStore";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPageState } from "@/hooks/useListPageState";
-import { useInfiniteListPagination } from "@/hooks/useInfiniteListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
-import { useTaskList } from "@/hooks/useTasks";
+import { flattenTaskPages, useTaskList } from "@/hooks/useTasks";
 import { useMyBatches } from "@/hooks/useDashboard";
 import { useSubmitBatch } from "@/hooks/useBatches";
 import type { MyBatchItem } from "@/api/dashboard";
@@ -127,17 +126,16 @@ export function AnnotatePage() {
     (state) => `${state.user?.id ?? "anonymous"}:${state.token ?? "none"}`,
   );
   const paginationScope = JSON.stringify([authOwnerKey, projectId, selectedBatchId, rejectedOnly]);
-  const pageState = useListPageState(paginationScope);
   const taskListParams = useMemo(
     () =>
       selectedBatchId
         ? {
             batch_id: selectedBatchId,
-            limit: pageState.pageSize,
+            limit: 50,
             ...(rejectedOnly ? { status: "rejected" } : {}),
           }
         : undefined,
-    [selectedBatchId, rejectedOnly, pageState.pageSize],
+    [selectedBatchId, rejectedOnly],
   );
   const taskListQuery = useTaskList(projectId, taskListParams);
   const taskListData = taskListQuery.data;
@@ -152,9 +150,23 @@ export function AnnotatePage() {
       setLoadMoreRequested(false);
     }
   }, [taskListPaused, taskListQuery.isFetchingNextPage]);
-  const pagination = useInfiniteListPagination(paginationScope, taskListQuery, pageState);
-  const tasks = pagination.items;
+  const tasks = useMemo(() => flattenTaskPages(taskListData?.pages), [taskListData?.pages]);
   const total = taskListData?.pages[0]?.total ?? tasks.length;
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: tasks.length,
+    estimateSize: 64,
+    hasNextPage: Boolean(taskListQuery.hasNextPage),
+    isFetchingNextPage: taskListQuery.isFetchingNextPage,
+    isFetchNextPageError: taskListQuery.isFetchNextPageError,
+    fetchNextPage: () => {
+      setLoadMoreRequested(true);
+      return taskListQuery.fetchNextPage();
+    },
+    resetKey: paginationScope,
+    scrollElementRef: listScrollRef,
+    enabled: Boolean(selectedBatch && !tasksLoading),
+  });
 
   const submitBatchMut = useSubmitBatch(projectId ?? "");
   const submitBatch = submitBatchMut.mutate;
@@ -378,52 +390,47 @@ export function AnnotatePage() {
             onRetry={() => void taskListQuery.refetch()}
           />
         ) : tasks.length === 0 ? (
-          <>
-            <BatchQueueEmpty
-              icon={NAV.annotate.icon}
-              title={rejectedOnly ? "该批次没有待重做任务" : "该批次暂无任务"}
-            >
-              {rejectedOnly && (
-                <Button type="button" size="sm" onClick={() => setRejectedOnly(false)}>
-                  查看全部任务
-                </Button>
-              )}
-            </BatchQueueEmpty>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={0}
-              hasNext={pagination.hasNext}
-              onPageChange={pagination.onPageChange}
-              onPageSizeChange={pagination.setPageSize}
-            />
-          </>
+          <BatchQueueEmpty
+            icon={NAV.annotate.icon}
+            title={rejectedOnly ? "该批次没有待重做任务" : "该批次暂无任务"}
+          >
+            {rejectedOnly && (
+              <Button type="button" size="sm" onClick={() => setRejectedOnly(false)}>
+                查看全部任务
+              </Button>
+            )}
+          </BatchQueueEmpty>
         ) : (
           <>
             <div className={`${listStyles.header} flex min-h-10 items-center`}>
               <span className="tabular-nums">共 {total} 个任务</span>
             </div>
-            <ScrollArea className={listStyles.viewport}>
-              {tasks.map((t) => (
-                <TaskRow key={t.id} task={t} onOpen={() => openWorkbench(t.id)} />
-              ))}
-            </ScrollArea>
-            <ListPagination
-              label="任务"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={pagination.total}
-              count={tasks.length}
-              hasNext={pagination.hasNext}
-              loading={taskListQuery.isFetchingNextPage || tasksLoading}
-              onPageChange={(page) => {
-                setLoadMoreRequested(page > pagination.page);
-                void pagination.onPageChange(page);
-              }}
-              onPageSizeChange={pagination.setPageSize}
-            />
+            <VirtualListViewport
+              items={tasks}
+              getItemKey={(t) => t.id}
+              estimateSize={64}
+              ariaLabel="标注任务列表"
+              className={listStyles.viewport}
+              scrollElementRef={listScrollRef}
+              sentinelRef={sentinelRef}
+              onVisibleRangeChange={handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={tasks.length}
+                  total={total}
+                  hasNextPage={Boolean(taskListQuery.hasNextPage)}
+                  isFetchingNextPage={taskListQuery.isFetchingNextPage}
+                  isFetchNextPageError={taskListQuery.isFetchNextPageError}
+                  onRetryNextPage={() => {
+                    setLoadMoreRequested(true);
+                    void taskListQuery.fetchNextPage();
+                  }}
+                  onLoadMore={triggerNextPage}
+                />
+              }
+            >
+              {(t) => <TaskRow task={t} onOpen={() => openWorkbench(t.id)} />}
+            </VirtualListViewport>
           </>
         )}
       </BatchQueueLayout>

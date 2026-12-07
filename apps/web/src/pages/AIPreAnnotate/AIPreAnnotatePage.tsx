@@ -1,7 +1,4 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -42,8 +39,6 @@ export default function AIPreAnnotatePage() {
         )
       : items;
   }, [items, search]);
-
-  const pagination = useListPagination(filteredItems, search);
 
   if (selectedProjectId)
     return (
@@ -112,8 +107,8 @@ export default function AIPreAnnotatePage() {
             : `共 ${items.length} 个项目`}
         </p>
       )}
-      <ScrollArea className={listStyles.viewport}>
-        {items.length > 0 && filteredItems.length === 0 ? (
+      {items.length > 0 && filteredItems.length === 0 ? (
+        <div className={listStyles.viewport}>
           <div className="space-y-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
             <p className="text-sm font-medium">没有匹配的项目</p>
             <p className="text-xs text-muted-foreground">
@@ -123,23 +118,16 @@ export default function AIPreAnnotatePage() {
               清除搜索
             </Button>
           </div>
-        ) : (
-          (!summaryQ.isError || items.length > 0) && (
-            <ProjectCardGrid
-              items={pagination.items}
-              isLoading={summaryQ.isLoading}
-              onSelect={setSelectedProjectId}
-            />
-          )
-        )}
-      </ScrollArea>
-      <ListPagination
-        label="预标项目"
-        {...pagination}
-        loading={summaryQ.isLoading}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
+        </div>
+      ) : (
+        (!summaryQ.isError || items.length > 0) && (
+          <ProjectCardGrid
+            items={filteredItems}
+            isLoading={summaryQ.isLoading}
+            onSelect={setSelectedProjectId}
+          />
+        )
+      )}
     </section>
   );
 }

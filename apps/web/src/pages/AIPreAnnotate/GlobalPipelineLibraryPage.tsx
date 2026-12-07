@@ -1,6 +1,5 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useCapabilityInstances } from "@/api/mlCapabilities";
@@ -332,8 +331,6 @@ export default function GlobalPipelineLibraryPage() {
     [projectPipelinesQ.data],
   );
 
-  const libraryPagination = useListPagination(libraryPipelines);
-
   const loadFromPipeline = useCallback(
     (p: ProjectPipeline) => {
       resetComposer();
@@ -568,10 +565,15 @@ export default function GlobalPipelineLibraryPage() {
             暂无命名编排。保存一条上方画布后会出现在这里。
           </div>
         ) : (
-          <ul className={listStyles.surface}>
-            {libraryPagination.items.map((p) => (
-              <li
-                key={p.id}
+          <VirtualListViewport
+            items={libraryPipelines}
+            getItemKey={(p) => p.id}
+            estimateSize={56}
+            ariaLabel="命名编排库"
+            className={`${listStyles.surface} max-h-96`}
+          >
+            {(p) => (
+              <div
                 className={`${listStyles.row} flex flex-wrap items-center justify-between gap-3`}
               >
                 <div className={styles.libraryRowMain}>
@@ -602,17 +604,10 @@ export default function GlobalPipelineLibraryPage() {
                     删除
                   </Button>
                 </div>
-              </li>
-            ))}
-          </ul>
+              </div>
+            )}
+          </VirtualListViewport>
         )}
-        <ListPagination
-          label="命名编排"
-          {...libraryPagination}
-          loading={projectPipelinesQ.isLoading}
-          onPageChange={libraryPagination.setPage}
-          onPageSizeChange={libraryPagination.setPageSize}
-        />
       </section>
     </div>
   );

@@ -10,7 +10,6 @@ export interface AuditUrlState {
   detailKey: string;
   detailValue: string;
   scope: AuditScope;
-  page: number;
 }
 
 export const AUDIT_URL_DEFAULTS: AuditUrlState = {
@@ -21,7 +20,6 @@ export const AUDIT_URL_DEFAULTS: AuditUrlState = {
   detailKey: "",
   detailValue: "",
   scope: "business",
-  page: 1,
 };
 
 export const AUDIT_URL_KEYS = [
@@ -32,17 +30,7 @@ export const AUDIT_URL_KEYS = [
   "detail_key",
   "detail_value",
   "scope",
-  "page",
 ] as const;
-
-function parsePage(params: URLSearchParams, issues: UrlStateIssue[]) {
-  const raw = params.get("page");
-  if (raw === null || raw === "") return 1;
-  const value = Number(raw);
-  if (Number.isInteger(value) && value >= 1) return value;
-  issues.push({ key: "page", message: "页码无效，已使用第 1 页" });
-  return 1;
-}
 
 export function parseAuditUrl(search: string | URLSearchParams) {
   const params = new URLSearchParams(search);
@@ -61,7 +49,6 @@ export function parseAuditUrl(search: string | URLSearchParams) {
       detailKey: params.get("detail_key")?.trim() ?? "",
       detailValue: params.get("detail_value") ?? "",
       scope,
-      page: parsePage(params, issues),
     },
     issues,
   };
@@ -89,8 +76,7 @@ export const auditUrlCodec: UrlStateCodec<AuditUrlState> = {
     else params.delete("detail_value");
     if (state.scope === "business") params.delete("scope");
     else params.set("scope", state.scope);
-    if (state.page === 1) params.delete("page");
-    else params.set("page", String(state.page));
+    params.delete("page");
     return params;
   },
 };

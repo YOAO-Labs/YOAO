@@ -117,7 +117,7 @@ describe("Datasets URL state", () => {
     ).toBeUndefined();
     expect(
       parseDatasetDetailUrl(new URLSearchParams("tab=projects&stats_project=p-two&project_page=2")),
-    ).toMatchObject({ tab: "projects", statsProjectId: "p-two", projectPage: 1 });
+    ).toMatchObject({ tab: "projects", statsProjectId: "p-two" });
     expect(parseDatasetDetailUrl(new URLSearchParams("stats_project=")).statsProjectId).toBe("");
     expect(parseDatasetDetailUrl(new URLSearchParams("stats_project=unknown")).statsProjectId).toBe(
       "unknown",

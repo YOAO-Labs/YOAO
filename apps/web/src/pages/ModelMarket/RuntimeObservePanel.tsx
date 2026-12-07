@@ -1,7 +1,6 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
@@ -435,7 +434,6 @@ function EnvOnlySection({
   onRegister: (url: string) => void;
 }): React.ReactElement {
   const [collapsed, setCollapsed] = useState(true);
-  const pagination = useListPagination(targets);
   return (
     <section className="flex flex-col gap-2.5">
       <button
@@ -453,19 +451,19 @@ function EnvOnlySection({
         <span className="text-xs font-normal">来自 ML_BACKEND_OBSERVE_URLS，未注册到全局表</span>
       </button>
       {!collapsed && (
-        <div className={listStyles.surface}>
-          {pagination.items.map((t) => (
-            <div key={t.url} className={listStyles.row}>
+        <VirtualListViewport
+          items={targets}
+          getItemKey={(t) => t.url}
+          estimateSize={96}
+          ariaLabel="未纳管容器"
+          className={`${listStyles.surface} max-h-96`}
+        >
+          {(t) => (
+            <div className={listStyles.row}>
               <EnvOnlyContainerCard target={t} onRegister={onRegister} />
             </div>
-          ))}
-          <ListPagination
-            label="未纳管容器"
-            {...pagination}
-            onPageChange={pagination.setPage}
-            onPageSizeChange={pagination.setPageSize}
-          />
-        </div>
+          )}
+        </VirtualListViewport>
       )}
     </section>
   );

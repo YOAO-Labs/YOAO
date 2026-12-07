@@ -1,7 +1,8 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   type ReactNode,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useElementStyle } from "@/components/ui/useElementStyle";
+import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { observeNonZeroElementRect } from "@/components/ui/virtualViewportHelpers";
 import { cn } from "@/lib/utils";
 
@@ -22,12 +24,15 @@ export interface VirtualTableViewportProps<T> {
   estimateSize?: number;
   virtualizeThreshold?: number;
   overscan?: number;
+  pinnedKey?: string | number;
+  tableAriaLabel?: string;
   className?: string;
   tableClassName?: string;
   footer?: ReactNode;
   empty?: ReactNode;
   sentinelRef?: Ref<HTMLDivElement>;
   scrollElementRef?: RefObject<HTMLDivElement | null>;
+  handleRef?: Ref<VirtualListHandle>;
   onVisibleRangeChange?: (lastVisibleIndex: number, viewportHeight: number) => void;
 }
 
@@ -52,12 +57,15 @@ export function VirtualTableViewport<T>({
   estimateSize = 48,
   virtualizeThreshold = 16,
   overscan = 6,
+  pinnedKey,
+  tableAriaLabel,
   className,
   tableClassName,
   footer,
   empty,
   sentinelRef,
   scrollElementRef,
+  handleRef,
   onVisibleRangeChange,
 }: VirtualTableViewportProps<T>) {
   const internalRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +85,22 @@ export function VirtualTableViewport<T>({
     [getItemKey, items],
   );
 
+  const rangeExtractor = useMemo(() => {
+    const pinnedIndex =
+      pinnedKey === undefined
+        ? -1
+        : items.findIndex((item, index) => getItemKey(item, index) === pinnedKey);
+    if (pinnedIndex < 0) return defaultRangeExtractor;
+    return (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      if (pinnedIndex >= 0 && pinnedIndex < range.count && !indexes.includes(pinnedIndex)) {
+        indexes.push(pinnedIndex);
+        indexes.sort((a, b) => a - b);
+      }
+      return indexes;
+    };
+  }, [getItemKey, items, pinnedKey]);
+
   const virtualizer = useVirtualizer({
     count: windowed ? items.length : 0,
     getScrollElement: () => internalRef.current,
@@ -85,7 +109,27 @@ export function VirtualTableViewport<T>({
     observeElementRect: observeNonZeroElementRect,
     overscan,
     initialRect: { width: 800, height: 600 },
+    rangeExtractor,
   });
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      scrollToIndex: (index, align = "auto") => {
+        if (index < 0 || index >= items.length) return;
+        if (windowed) {
+          virtualizer.scrollToIndex(index, { align });
+        } else {
+          const rows = internalRef.current?.querySelectorAll<HTMLElement>("tbody > tr");
+          rows?.[index]?.scrollIntoView({ block: align === "auto" ? "nearest" : align });
+        }
+      },
+      scrollToTop: () => {
+        if (internalRef.current) internalRef.current.scrollTop = 0;
+      },
+    }),
+    [items.length, virtualizer, windowed],
+  );
 
   const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
   const paddingTop = windowed && virtualItems.length > 0 ? virtualItems[0].start : 0;
@@ -105,7 +149,10 @@ export function VirtualTableViewport<T>({
       ref={attach}
       className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", className)}
     >
-      <table className={cn("w-full border-collapse text-sm", tableClassName)}>
+      <table
+        aria-label={tableAriaLabel}
+        className={cn("w-full border-collapse text-sm", tableClassName)}
+      >
         <thead className="sticky top-0 z-local-1 bg-card">{header}</thead>
         <tbody>
           {items.length === 0 ? (

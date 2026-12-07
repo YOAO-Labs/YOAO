@@ -1,7 +1,5 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, type MouseEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -136,7 +134,6 @@ export function AnnotatorDashboard() {
       }),
     [myProjects],
   );
-  const projectPagination = useListPagination(sortedProjects);
   const myBatches = useMemo(() => batchesQuery.data ?? [], [batchesQuery.data]);
   const checklistProject = useMemo(
     () =>
@@ -226,73 +223,66 @@ export function AnnotatorDashboard() {
               <div className="mt-1 text-xs">请联系项目管理员将你加入项目成员</div>
             </div>
           ) : (
-            <ScrollArea className="w-full overflow-x-auto [overscroll-behavior-x:contain]">
-              <table className={`${listStyles.table} ${TABLE_CLASS}`}>
-                <thead>
-                  <tr>
-                    {["项目", "类型", "进度", "待标", ""].map((h, i) => (
-                      <th key={i}>{h}</th>
-                    ))}
+            <VirtualTableViewport
+              items={sortedProjects}
+              getItemKey={(p) => p.id}
+              columnCount={5}
+              estimateSize={56}
+              tableAriaLabel="我的项目"
+              className="max-h-[min(60dvh,32rem)]"
+              tableClassName={`${listStyles.table} ${TABLE_CLASS}`}
+              header={
+                <tr>
+                  {["项目", "类型", "进度", "待标", ""].map((h, i) => (
+                    <th key={i}>{h}</th>
+                  ))}
+                </tr>
+              }
+              renderRow={(p) => {
+                const remaining = Math.max(0, (p.total_tasks ?? 0) - (p.completed_tasks ?? 0));
+                const pct = p.total_tasks
+                  ? Math.round(((p.completed_tasks ?? 0) / p.total_tasks) * 100)
+                  : 0;
+                return (
+                  <tr key={p.id} className="cursor-pointer" onClick={() => openWorkbench(p.id)}>
+                    <td>
+                      <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
+                        {p.name}
+                      </div>
+                      <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
+                        <span className="mono">{p.display_id}</span>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {projectDisplayType(p)}
+                    </td>
+                    <td className="whitespace-nowrap text-xs text-muted-foreground">
+                      {p.completed_tasks ?? 0} / {p.total_tasks ?? 0}{" "}
+                      <span className="mono">({pct}%)</span>
+                    </td>
+                    <td>
+                      <span className="[&_span]:text-xs">
+                        <Badge variant={remaining > 0 ? "default" : "outline"}>{remaining}</Badge>
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={(e: MouseEvent<HTMLButtonElement>) => {
+                          e.stopPropagation();
+                          openWorkbench(p.id);
+                        }}
+                      >
+                        <Icon name="target" size={11} />
+                        打开
+                      </Button>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {projectPagination.items.map((p) => {
-                    const remaining = Math.max(0, (p.total_tasks ?? 0) - (p.completed_tasks ?? 0));
-                    const pct = p.total_tasks
-                      ? Math.round(((p.completed_tasks ?? 0) / p.total_tasks) * 100)
-                      : 0;
-                    return (
-                      <tr key={p.id} className="cursor-pointer" onClick={() => openWorkbench(p.id)}>
-                        <td>
-                          <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
-                            {p.name}
-                          </div>
-                          <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-                            <span className="mono">{p.display_id}</span>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap text-xs text-muted-foreground">
-                          {projectDisplayType(p)}
-                        </td>
-                        <td className="whitespace-nowrap text-xs text-muted-foreground">
-                          {p.completed_tasks ?? 0} / {p.total_tasks ?? 0}{" "}
-                          <span className="mono">({pct}%)</span>
-                        </td>
-                        <td>
-                          <span className="[&_span]:text-xs">
-                            <Badge variant={remaining > 0 ? "default" : "outline"}>
-                              {remaining}
-                            </Badge>
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap text-right">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={(e: MouseEvent<HTMLButtonElement>) => {
-                              e.stopPropagation();
-                              openWorkbench(p.id);
-                            }}
-                          >
-                            <Icon name="target" size={11} />
-                            打开
-                          </Button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </ScrollArea>
+                );
+              }}
+            />
           )}
-          <ListPagination
-            label="我的项目"
-            page={projectPagination.page}
-            pageSize={projectPagination.pageSize}
-            total={projectPagination.total}
-            onPageChange={projectPagination.setPage}
-            onPageSizeChange={projectPagination.setPageSize}
-          />
         </Card>
       </div>
       <details className="mt-4">

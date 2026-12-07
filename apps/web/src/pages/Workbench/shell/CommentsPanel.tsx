@@ -1,6 +1,9 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { DeferredFilterCombobox } from "@/components/filters/DeferredFilterCombobox";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport, type VirtualListHandle } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import {
   useCallback,
   useEffect,
@@ -410,6 +413,21 @@ export function CommentsPanel({
   }, [currentUserId, legacyAnnotationQuery.data, taskContext, taskDiscussionQuery.data]);
 
   const activeQuery = taskContext ? taskDiscussionQuery : legacyAnnotationQuery;
+  const listHandleRef = useRef<VirtualListHandle | null>(null);
+  const focusedCommentKey = commentFocus
+    ? `${commentFocus.source === "feedback" ? "feedback" : "annotation_comment"}:${commentFocus.commentId}`
+    : undefined;
+  const commentsInfinite = useVirtualInfiniteList({
+    itemCount: discussionItems.length,
+    estimateSize: 96,
+    hasNextPage: Boolean(activeQuery.hasNextPage),
+    isFetchingNextPage: activeQuery.isFetchingNextPage,
+    isFetchNextPageError: activeQuery.isFetchNextPageError,
+    fetchNextPage: () => activeQuery.fetchNextPage(),
+    resetKey: `${taskId ?? ""}:${effectiveScope}:${readAnnotationId ?? ""}`,
+    scrollElementRef: contentRef,
+    enabled: tab === "comments" && !activeQuery.isPending,
+  });
   useLayoutEffect(() => {
     const taskCommentFocus = commentFocus?.source === "feedback";
     if (
@@ -424,16 +442,15 @@ export function CommentsPanel({
       activeQuery.isError
     )
       return;
+    const targetKey = `${taskCommentFocus ? "feedback" : "annotation_comment"}:${commentFocus.commentId}`;
+    const targetIndex = discussionItems.findIndex((item) => discussionItemKey(item) === targetKey);
+    if (targetIndex < 0) return;
+    listHandleRef.current?.scrollToIndex(targetIndex, "start");
     const container = contentRef.current;
-    const row = container?.querySelector<HTMLElement>(
-      `[data-comment-key="${taskCommentFocus ? "feedback" : "annotation_comment"}:${commentFocus.commentId}"]`,
-    );
+    const row = container?.querySelector<HTMLElement>(`[data-comment-key="${targetKey}"]`);
     if (!container || !row) return;
     focusedRequestRef.current = commentFocus.requestId;
-    setHighlightedComment(
-      `${taskCommentFocus ? "feedback" : "annotation_comment"}:${commentFocus.commentId}`,
-    );
-    container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    setHighlightedComment(targetKey);
     row.focus({ preventScroll: true });
     onCommentFocusHandled?.(commentFocus.requestId);
   }, [
@@ -978,17 +995,15 @@ export function CommentsPanel({
         </div>
       )}
 
-      <ScrollArea
-        ref={contentRef}
-        id={contentPanelId}
-        role={hideTabs ? "region" : "tabpanel"}
-        aria-label={tab === "comments" ? "评论列表" : "历史"}
-        {...(!hideTabs && {
-          "aria-labelledby": tab === "comments" ? commentsTabId : historyTabId,
-        })}
-        className={commentsContentClass}
-      >
-        {tab === "history" ? (
+      {tab === "history" ? (
+        <ScrollArea
+          ref={contentRef}
+          id={contentPanelId}
+          role={hideTabs ? "region" : "tabpanel"}
+          aria-label="历史"
+          {...(!hideTabs && { "aria-labelledby": historyTabId })}
+          className={commentsContentClass}
+        >
           <AnnotationHistoryTimeline
             key={history?.annotation_id ?? history?.task_id}
             entries={history?.entries ?? []}
@@ -998,38 +1013,84 @@ export function CommentsPanel({
             presentation={taskContext ? "fill" : "bounded"}
             scopeLabel={annotationEligible ? "当前标注历史" : "本任务历史"}
           />
-        ) : activeQuery.isPending ? (
-          <div
-            className="flex min-h-24 items-center justify-center text-sm text-muted-foreground"
-            role="status"
-          >
-            正在加载讨论…
-          </div>
-        ) : activeQuery.isError ? (
-          <div
-            className="flex min-h-24 flex-col items-center justify-center gap-2 px-2 text-center text-sm text-status-danger"
-            role="alert"
-          >
-            <span>无法加载讨论，请重试。</span>
-            <button
-              type="button"
-              onClick={() => void activeQuery.refetch()}
-              className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-sm text-secondary-foreground active:scale-[0.96]"
+        </ScrollArea>
+      ) : activeQuery.isPending ||
+        activeQuery.isError ||
+        (!taskContext && !annotationEligible) ||
+        discussionItems.length === 0 ? (
+        <ScrollArea
+          ref={contentRef}
+          id={contentPanelId}
+          role={hideTabs ? "region" : "tabpanel"}
+          aria-label="评论列表"
+          {...(!hideTabs && { "aria-labelledby": commentsTabId })}
+          className={commentsContentClass}
+        >
+          {activeQuery.isPending ? (
+            <div
+              className="flex min-h-24 items-center justify-center text-sm text-muted-foreground"
+              role="status"
             >
-              重试
-            </button>
-          </div>
-        ) : !taskContext && !annotationEligible ? (
-          <div className="px-2 py-3 text-sm text-muted-foreground" role="status">
-            当前选择不是可评论的已保存标注。
-          </div>
-        ) : discussionItems.length === 0 ? (
-          <div className="px-2 py-3 text-sm text-muted-foreground/80" role="status">
-            暂无讨论
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1.5 px-0.5">
-            {discussionItems.map((item) => {
+              正在加载讨论…
+            </div>
+          ) : activeQuery.isError ? (
+            <div
+              className="flex min-h-24 flex-col items-center justify-center gap-2 px-2 text-center text-sm text-status-danger"
+              role="alert"
+            >
+              <span>无法加载讨论，请重试。</span>
+              <button
+                type="button"
+                onClick={() => void activeQuery.refetch()}
+                className="min-h-8 cursor-pointer rounded border border-border bg-transparent px-2.5 text-sm text-secondary-foreground active:scale-[0.96]"
+              >
+                重试
+              </button>
+            </div>
+          ) : !taskContext && !annotationEligible ? (
+            <div className="px-2 py-3 text-sm text-muted-foreground" role="status">
+              当前选择不是可评论的已保存标注。
+            </div>
+          ) : (
+            <div className="px-2 py-3 text-sm text-muted-foreground/80" role="status">
+              暂无讨论
+            </div>
+          )}
+        </ScrollArea>
+      ) : (
+        <div
+          id={contentPanelId}
+          role={hideTabs ? "region" : "tabpanel"}
+          aria-label="评论列表"
+          {...(!hideTabs && { "aria-labelledby": commentsTabId })}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <VirtualListViewport
+            items={discussionItems}
+            getItemKey={(item) => discussionItemKey(item)}
+            estimateSize={96}
+            pinnedKey={focusedCommentKey ?? highlightedComment ?? undefined}
+            ariaLabel="讨论列表"
+            className={commentsContentClass}
+            listClassName="flex flex-col gap-1.5 px-0.5"
+            scrollElementRef={contentRef}
+            handleRef={listHandleRef}
+            sentinelRef={commentsInfinite.sentinelRef}
+            onVisibleRangeChange={commentsInfinite.handleVisibleRange}
+            footer={
+              <VirtualListFooter
+                loadedCount={discussionItems.length}
+                total={total}
+                hasNextPage={Boolean(activeQuery.hasNextPage)}
+                isFetchingNextPage={activeQuery.isFetchingNextPage}
+                isFetchNextPageError={activeQuery.isFetchNextPageError}
+                loadMoreLabel="加载更早评论"
+                onRetryNextPage={() => void activeQuery.fetchNextPage()}
+                onLoadMore={commentsInfinite.triggerNextPage}
+              />
+            }
+          >
+            {(item) => {
               const annotationData = isAnnotationDiscussionItem(item) ? item.data : undefined;
               const feedbackData = isFeedbackDiscussionItem(item) ? item.data : undefined;
               const isAnnotation = annotationData !== undefined;
@@ -1059,7 +1120,6 @@ export function CommentsPanel({
               const attachments = data.attachments ?? [];
               return (
                 <div
-                  key={itemKey}
                   data-testid="discussion-comment-row"
                   data-comment-key={itemKey}
                   aria-current={highlightedComment === itemKey ? true : undefined}
@@ -1302,21 +1362,10 @@ export function CommentsPanel({
                   </div>
                 </div>
               );
-            })}
-            {activeQuery.hasNextPage && (
-              <button
-                type="button"
-                onClick={() => void activeQuery.fetchNextPage()}
-                disabled={activeQuery.isFetchingNextPage}
-                data-testid="comments-load-more"
-                className="mt-1 min-h-8 cursor-pointer appearance-none self-center rounded-[3px] border border-border bg-transparent px-2.5 py-1 text-sm text-muted-foreground active:scale-[0.96]"
-              >
-                {activeQuery.isFetchingNextPage ? "加载中…" : "加载更早评论"}
-              </button>
-            )}
-          </div>
-        )}
-      </ScrollArea>
+            }}
+          </VirtualListViewport>
+        </div>
+      )}
 
       {tab === "comments" && (taskContext || annotationId) && (
         <div className="flex shrink-0 flex-col gap-1.5 border-t border-border pt-2">

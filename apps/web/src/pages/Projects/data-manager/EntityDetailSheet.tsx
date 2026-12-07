@@ -1,7 +1,6 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { Suspense, lazy } from "react";
 import { useNavigate } from "react-router-dom";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 
 import type { DataManagerEntityScope } from "@/api/taskViews";
 import { Badge } from "@/components/ui/Badge";
@@ -77,10 +76,7 @@ export function EntityDetailSheet({
     );
   };
 
-  const membersPagination = useListPagination(
-    trackQ.data?.members ?? [],
-    `${projectId}:${selected}`,
-  );
+  const trackMembers = trackQ.data?.members ?? [];
   return (
     <Sheet open={Boolean(selected)} onOpenChange={onOpenChange}>
       <SheetContent className={scope === "tracks" ? "sm:max-w-2xl" : "sm:max-w-xl"}>
@@ -194,12 +190,20 @@ export function EntityDetailSheet({
               <Separator />
               <div>
                 <h3 className="mb-2 text-sm font-medium">可见成员</h3>
-                <div className="flex flex-col gap-1">
-                  {membersPagination.items.map((member, index) => (
+                <VirtualListViewport
+                  items={trackMembers}
+                  getItemKey={(member, index) =>
+                    `${member.annotation_id}-${member.frame_index ?? index}`
+                  }
+                  estimateSize={40}
+                  ariaLabel="可见成员"
+                  className="max-h-80"
+                  listClassName="flex flex-col gap-1"
+                >
+                  {(member) => (
                     <button
-                      key={`${member.annotation_id}-${member.frame_index ?? index}`}
                       type="button"
-                      className="flex min-h-10 items-center justify-between gap-3 rounded-sm px-2 text-left text-xs hover:bg-muted"
+                      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-xs hover:bg-muted"
                       onClick={() => {
                         navigate(
                           buildWorkbenchUrl(projectId, {
@@ -219,17 +223,8 @@ export function EntityDetailSheet({
                         {member.keyframe_source ? ` / ${member.keyframe_source}` : ""}
                       </span>
                     </button>
-                  ))}
-                </div>
-                <ListPagination
-                  label="轨迹成员"
-                  page={membersPagination.page}
-                  pageSize={membersPagination.pageSize}
-                  total={membersPagination.total}
-                  loading={trackQ.isFetching}
-                  onPageChange={membersPagination.setPage}
-                  onPageSizeChange={membersPagination.setPageSize}
-                />
+                  )}
+                </VirtualListViewport>
               </div>
             </div>
           )}

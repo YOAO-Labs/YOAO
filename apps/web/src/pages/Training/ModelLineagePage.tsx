@@ -1,10 +1,12 @@
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { ListPagination, listPageSize } from "@/components/ui/ListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { LineageOriginLink } from "./LineageOriginLink";
 import {
@@ -21,17 +23,6 @@ import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "./trainingViewOwner";
 import { trainingInputClass } from "./TrainingParameterField";
 import { trainingRecordPath } from "./TrainingListControls";
-
-function pageTrail(raw: string | null): string[] {
-  try {
-    const value: unknown = JSON.parse(raw ?? "[]");
-    return Array.isArray(value) && value.every((item) => typeof item === "string")
-      ? value.slice(-100)
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 const kindNames: Record<NodeKind, string> = {
   dataset: "数据版本",
@@ -251,12 +242,6 @@ function LineageContent({
   const view = useRef(viewKey);
   view.current = viewKey;
   const relation = contentView === "notes" ? undefined : params.get("relation") || undefined;
-  const cursor = contentView === "notes" ? undefined : params.get("cursor") || undefined;
-  const before = Number(params.get("before")) > 0 ? Number(params.get("before")) : undefined;
-  const recordsTrail = pageTrail(params.get("record_pages"));
-  const notesTrail = pageTrail(params.get("note_pages"));
-  const recordsPageSize = listPageSize(params.get("record_page_size"));
-  const notesPageSize = listPageSize(params.get("note_page_size"));
   const back = embedded
     ? location.pathname + location.search
     : lineageReturn(projectId, params.get("returnTo"));
@@ -269,42 +254,42 @@ function LineageContent({
       Object.entries(values).forEach(([key, value]) =>
         value === undefined ? next.delete(key) : next.set(key, value),
       );
-      if ("relation" in values) next.delete("record_pages");
-      if ("before" in values && values.before === undefined && !("note_pages" in values))
-        next.delete("note_pages");
+      next.delete("cursor");
+      next.delete("record_pages");
+      next.delete("record_page_size");
+      next.delete("before");
+      next.delete("note_pages");
+      next.delete("note_page_size");
       return next;
     });
-  const query = useQuery({
-    queryKey: ["model-lineage", projectId, scope, kind, nodeId, relation, cursor, recordsPageSize],
-    queryFn: async ({ signal }) => {
+  const query = useInfiniteQuery({
+    queryKey: ["model-lineage", projectId, scope, kind, nodeId, relation],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       session.assert(signal);
       const result = await modelLineageApi.get(
         projectId,
         kind,
         nodeId,
         relation,
-        cursor,
+        pageParam,
         { signal },
-        recordsPageSize,
+        50,
       );
       session.assert(signal);
       if (result.node.id !== nodeId || result.node.kind !== kind)
         throw new Error("返回的来源记录与当前页面不一致，请重新打开");
       return result;
     },
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     retry: false,
   });
-  const history = useQuery({
-    queryKey: ["model-decisions", projectId, scope, nodeId, before, notesPageSize],
-    queryFn: async ({ signal }) => {
+  const history = useInfiniteQuery({
+    queryKey: ["model-decisions", projectId, scope, nodeId],
+    initialPageParam: undefined as number | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       session.assert(signal);
-      const result = await modelLineageApi.decisions(
-        projectId,
-        nodeId,
-        before,
-        { signal },
-        notesPageSize,
-      );
+      const result = await modelLineageApi.decisions(projectId, nodeId, pageParam, { signal }, 50);
       session.assert(signal);
       if (
         result.items.some(
@@ -314,8 +299,42 @@ function LineageContent({
         throw new Error("备注记录与当前模型不一致，请重新打开");
       return result;
     },
+    getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
     enabled: kind === "model" && contentView !== "records",
     retry: false,
+  });
+  const firstPage = query.data?.pages[0];
+  const relatedItems = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
+    [query.data?.pages],
+  );
+  const decisionItems = useMemo(
+    () => history.data?.pages.flatMap((page) => page.items) ?? [],
+    [history.data?.pages],
+  );
+  const relatedScrollRef = useRef<HTMLDivElement | null>(null);
+  const relatedInfinite = useVirtualInfiniteList({
+    itemCount: relatedItems.length,
+    estimateSize: 44,
+    hasNextPage: Boolean(query.hasNextPage),
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey: `${kind}:${nodeId}:${relation ?? ""}`,
+    scrollElementRef: relatedScrollRef,
+    enabled: Boolean(relation && !query.isPending),
+  });
+  const decisionsScrollRef = useRef<HTMLDivElement | null>(null);
+  const decisionsInfinite = useVirtualInfiniteList({
+    itemCount: decisionItems.length,
+    estimateSize: 80,
+    hasNextPage: Boolean(history.hasNextPage),
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    resetKey: `${projectId}:${nodeId}`,
+    scrollElementRef: decisionsScrollRef,
+    enabled: kind === "model" && contentView !== "records" && !history.isPending,
   });
   const [disposition, setDisposition] = useState<ModelDecisionCreate["disposition"]>("research");
   const [note, setNote] = useState("");
@@ -333,7 +352,6 @@ function LineageContent({
       setNote("");
       setNotice("标记与说明已保存。默认预标选择未改变。");
       request.current = { signature: "", id: randomId() };
-      update({ before: undefined });
       void client.invalidateQueries({ queryKey: ["model-decisions", projectId] });
       void client.invalidateQueries({ queryKey: ["trained-models", projectId] });
       void client.invalidateQueries({ queryKey: ["trained-model", projectId] });
@@ -361,7 +379,7 @@ function LineageContent({
       {node.name} <span className="font-normal text-muted-foreground">{kindNames[node.kind]}</span>
     </Link>
   );
-  const node = query.data?.node;
+  const node = firstPage?.node;
   const detailUrl = node ? existingDetail(projectId, node) : undefined;
   const Container = embedded ? "div" : Page;
   return (
@@ -465,7 +483,7 @@ function LineageContent({
               来源记录
             </h2>
             <ul className="mt-3 divide-y divide-border">
-              {query.data?.inputs.map((input, index) => (
+              {firstPage?.inputs.map((input, index) => (
                 <li
                   key={`${input.relation}-${index}`}
                   className="grid gap-1 py-3 text-xs sm:grid-cols-[180px_minmax(0,1fr)]"
@@ -481,11 +499,11 @@ function LineageContent({
                 </li>
               ))}
             </ul>
-            {query.data?.inputs.length === 0 && (
+            {firstPage?.inputs.length === 0 && (
               <p className="mt-3 text-xs text-muted-foreground">没有保存来源记录。</p>
             )}
           </section>
-          {!!query.data?.sections.length && (
+          {!!firstPage?.sections.length && (
             <section className="mt-6" aria-labelledby="lineage-related">
               <h2 id="lineage-related" className="text-sm font-semibold">
                 相关记录
@@ -494,11 +512,11 @@ function LineageContent({
                 aria-labelledby="lineage-related"
                 value={relation ?? null}
                 onValueChange={(next) => {
-                  if (next !== null) update({ relation: next, cursor: undefined });
+                  if (next !== null) update({ relation: next });
                 }}
                 className="mt-3 flex-wrap"
               >
-                {query.data.sections.map((section) => (
+                {firstPage.sections.map((section) => (
                   <SegmentedControlItem key={section} value={section}>
                     {relationNames[section] ?? section}
                   </SegmentedControlItem>
@@ -506,73 +524,59 @@ function LineageContent({
               </SegmentedControl>
               {!relation && (
                 <p className="mt-3 text-xs text-muted-foreground">
-                  选择一类记录，按页查看来源和使用记录。
+                  选择一类记录，查看来源和使用记录。
                 </p>
               )}
               {relation && (
                 <>
-                  <ul className="mt-3 divide-y divide-border">
-                    {query.data.items?.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
-                      >
-                        {nodeLink(item)}
-                        <time className="tabular-nums text-muted-foreground">
-                          {new Date(item.created_at).toLocaleString("zh-CN")}
-                        </time>
-                      </li>
-                    ))}
-                  </ul>
-                  {query.data.usage ? (
+                  {relatedItems.length > 0 && (
+                    <VirtualListViewport
+                      items={relatedItems}
+                      getItemKey={(item) => item.id}
+                      estimateSize={44}
+                      ariaLabel="相关记录"
+                      className="mt-3 max-h-[min(60dvh,36rem)]"
+                      listClassName="divide-y divide-border"
+                      scrollElementRef={relatedScrollRef}
+                      sentinelRef={relatedInfinite.sentinelRef}
+                      onVisibleRangeChange={relatedInfinite.handleVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={relatedItems.length}
+                          hasNextPage={Boolean(query.hasNextPage)}
+                          isFetchingNextPage={query.isFetchingNextPage}
+                          isFetchNextPageError={query.isFetchNextPageError}
+                          onRetryNextPage={() => void query.fetchNextPage()}
+                          onLoadMore={relatedInfinite.triggerNextPage}
+                        />
+                      }
+                    >
+                      {(item) => (
+                        <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+                          {nodeLink(item)}
+                          <time className="tabular-nums text-muted-foreground">
+                            {new Date(item.created_at).toLocaleString("zh-CN")}
+                          </time>
+                        </div>
+                      )}
+                    </VirtualListViewport>
+                  )}
+                  {firstPage.usage ? (
                     <p className="mt-3 text-xs leading-relaxed">
-                      {query.data.usage.unavailable_reason
+                      {firstPage.usage.unavailable_reason
                         ? "缺少权重或类别绑定信息，无法核对预标注记录"
                         : "可核对的预标注记录："}
-                      {query.data.usage.truncated ? "至少 " : ""}
-                      {query.data.usage.retained_count}
+                      {firstPage.usage.truncated ? "至少 " : ""}
+                      {firstPage.usage.retained_count}
                       。仅统计仍保留、且能核对为此模型生成的结果；不含已删除或无法核对的历史结果。0
                       条记录不代表从未使用过这个模型。
-                      {query.data.usage.truncated && "已达到本次读取上限。"}
+                      {firstPage.usage.truncated && "已达到本次读取上限。"}
                     </p>
                   ) : (
-                    query.data.items?.length === 0 && (
+                    relatedItems.length === 0 && (
                       <p className="mt-3 text-xs text-muted-foreground">没有可用相关记录。</p>
                     )
                   )}
-                  <ListPagination
-                    label="相关记录"
-                    page={recordsTrail.length || (cursor ? 1 : 0)}
-                    pageSize={recordsPageSize}
-                    count={query.data.items?.length ?? 0}
-                    hasNext={!!query.data.next_cursor}
-                    loading={query.isFetching}
-                    previousLabel="上一页相关记录"
-                    nextLabel="下一页相关记录"
-                    onPageChange={(nextPage) => {
-                      const currentPage = recordsTrail.length || (cursor ? 1 : 0);
-                      if (nextPage < currentPage)
-                        update({
-                          cursor: recordsTrail[recordsTrail.length - 1] || undefined,
-                          record_pages: JSON.stringify(recordsTrail.slice(0, -1)),
-                        });
-                      else
-                        update({
-                          cursor: query.data?.next_cursor ?? undefined,
-                          record_pages: JSON.stringify([
-                            ...(recordsTrail.length ? recordsTrail : cursor ? [""] : []),
-                            cursor ?? "",
-                          ]),
-                        });
-                    }}
-                    onPageSizeChange={(size) =>
-                      update({
-                        record_page_size: String(size),
-                        cursor: undefined,
-                        record_pages: undefined,
-                      })
-                    }
-                  />
                 </>
               )}
             </section>
@@ -656,54 +660,50 @@ function LineageContent({
               正在加载标记记录…
             </p>
           )}
-          <ol className="mt-4 divide-y divide-border">
-            {history.data?.items.map((item) => (
-              <li key={item.id} className="py-4 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge>{dispositions[item.disposition]}</Badge>
-                  <span>
-                    #{item.sequence} · {item.creator_label}
-                  </span>
-                  <time className="tabular-nums text-muted-foreground">
-                    {new Date(item.created_at).toLocaleString("zh-CN")}
-                  </time>
+          {decisionItems.length > 0 ? (
+            <VirtualListViewport
+              items={decisionItems}
+              getItemKey={(item) => item.id}
+              estimateSize={80}
+              ariaLabel="模型标记"
+              className="mt-4 max-h-[min(60dvh,36rem)]"
+              listClassName="divide-y divide-border"
+              scrollElementRef={decisionsScrollRef}
+              sentinelRef={decisionsInfinite.sentinelRef}
+              onVisibleRangeChange={decisionsInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={decisionItems.length}
+                  hasNextPage={Boolean(history.hasNextPage)}
+                  isFetchingNextPage={history.isFetchingNextPage}
+                  isFetchNextPageError={history.isFetchNextPageError}
+                  onRetryNextPage={() => void history.fetchNextPage()}
+                  onLoadMore={decisionsInfinite.triggerNextPage}
+                />
+              }
+            >
+              {(item) => (
+                <div className="py-4 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge>{dispositions[item.disposition]}</Badge>
+                    <span>
+                      #{item.sequence} · {item.creator_label}
+                    </span>
+                    <time className="tabular-nums text-muted-foreground">
+                      {new Date(item.created_at).toLocaleString("zh-CN")}
+                    </time>
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed">
+                    {item.note}
+                  </p>
                 </div>
-                <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed">{item.note}</p>
-              </li>
-            ))}
-          </ol>
-          {history.data?.items.length === 0 && (
-            <p className="mt-3 text-xs text-muted-foreground">还没有模型标记或备注。</p>
+              )}
+            </VirtualListViewport>
+          ) : (
+            !history.isPending && (
+              <p className="mt-3 text-xs text-muted-foreground">还没有模型标记或备注。</p>
+            )
           )}
-          <ListPagination
-            label="模型标记"
-            page={notesTrail.length || (before ? 1 : 0)}
-            pageSize={notesPageSize}
-            count={history.data?.items.length ?? 0}
-            hasNext={!!history.data?.next_before}
-            loading={history.isFetching}
-            previousLabel="上一页标记"
-            nextLabel="下一页标记"
-            onPageChange={(nextPage) => {
-              const currentPage = notesTrail.length || (before ? 1 : 0);
-              if (nextPage < currentPage)
-                update({
-                  before: notesTrail[notesTrail.length - 1] || undefined,
-                  note_pages: JSON.stringify(notesTrail.slice(0, -1)),
-                });
-              else
-                update({
-                  before: String(history.data?.next_before),
-                  note_pages: JSON.stringify([
-                    ...(notesTrail.length ? notesTrail : before ? [""] : []),
-                    before ? String(before) : "",
-                  ]),
-                });
-            }}
-            onPageSizeChange={(size) =>
-              update({ note_page_size: String(size), before: undefined, note_pages: undefined })
-            }
-          />
         </section>
       )}
     </Container>

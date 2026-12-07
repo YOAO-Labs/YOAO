@@ -1,7 +1,9 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { DiscussionIssueBadges } from "./DiscussionIssueBadges";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport, type VirtualListHandle } from "@/components/ui/VirtualListViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -147,6 +149,7 @@ export function DiscussionIssuesTab({
       setActiveDetail(null);
       return;
     }
+    if (listScrollRef.current) listScrollTopRef.current = listScrollRef.current.scrollTop;
     setActiveDetail({
       rootId: detailTargetId,
       snapshot: detailTarget ? structuredClone(detailTarget) : null,
@@ -192,6 +195,25 @@ export function DiscussionIssuesTab({
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data?.pages],
   );
+  const listHandleRef = useRef<VirtualListHandle | null>(null);
+  const issuesInfinite = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 96,
+    hasNextPage: Boolean(query.hasNextPage),
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: () => query.fetchNextPage(),
+    resetKey: `${ownerKey}:${scope}:${statusFilter}`,
+    scrollElementRef: listScrollRef,
+    enabled: !activeDetail && !query.isLoading,
+  });
+  useLayoutEffect(() => {
+    if (!highlightId || activeDetail) return;
+    const targetIndex = items.findIndex((item) => item.id === highlightId);
+    if (targetIndex >= 0) {
+      listHandleRef.current?.scrollToIndex(targetIndex, "auto");
+    }
+  }, [activeDetail, highlightId, items]);
   const openIssueCount = query.data?.pages[0]?.status_counts?.open;
   const countState = query.isError
     ? "error"
@@ -272,292 +294,306 @@ export function DiscussionIssuesTab({
           onRequestProjectScope={allowProjectScope ? () => setScope("project") : undefined}
         />
       ) : (
-        <ScrollArea
-          ref={listScrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5"
-          data-testid="discussion-issue-list-scroll"
-          onScroll={() => {
-            if (listScrollRef.current) listScrollTopRef.current = listScrollRef.current.scrollTop;
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            {allowProjectScope && (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 flex-col gap-2 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {allowProjectScope && (
+                <SegmentedControl
+                  aria-label="问题列表范围"
+                  data-testid="issue-list-scope"
+                  value={scope}
+                  onValueChange={(next) => {
+                    if (next !== null) setScope(next as "task" | "project");
+                  }}
+                >
+                  <SegmentedControlItem value="task">当前任务</SegmentedControlItem>
+                  <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
+                </SegmentedControl>
+              )}
               <SegmentedControl
-                aria-label="问题列表范围"
-                data-testid="issue-list-scope"
-                value={scope}
+                aria-label="问题状态"
+                value={statusFilter}
                 onValueChange={(next) => {
-                  if (next !== null) setScope(next as "task" | "project");
+                  if (next !== null) setStatusFilter(next);
                 }}
+                className="flex-wrap"
               >
-                <SegmentedControlItem value="task">当前任务</SegmentedControlItem>
-                <SegmentedControlItem value="project">整个项目</SegmentedControlItem>
+                {STATUS_FILTERS.map((f) => (
+                  <SegmentedControlItem
+                    key={f.key}
+                    value={f.key}
+                    data-testid={`issue-status-${f.key}`}
+                  >
+                    {f.label}
+                  </SegmentedControlItem>
+                ))}
               </SegmentedControl>
-            )}
-            <SegmentedControl
-              aria-label="问题状态"
-              value={statusFilter}
-              onValueChange={(next) => {
-                if (next !== null) setStatusFilter(next);
-              }}
-              className="flex-wrap"
-            >
-              {STATUS_FILTERS.map((f) => (
-                <SegmentedControlItem
-                  key={f.key}
-                  value={f.key}
-                  data-testid={`issue-status-${f.key}`}
+              <span
+                className="ml-auto text-xs text-muted-foreground"
+                aria-label={`${!allowProjectScope || scope === "task" ? "当前任务" : "整个项目"}已加载问题数量`}
+              >
+                已加载 {items.length}
+              </span>
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="issue-open-count"
+                data-state={countState}
+              >
+                {countState === "exact"
+                  ? `待处理 ${openIssueCount}`
+                  : countState === "loading"
+                    ? "待处理 …"
+                    : "待处理 —"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {onCreateTaskIssue && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onCreateTaskIssue}
+                  data-testid="issue-create-task"
+                  data-workbench-issue-navigation
                 >
-                  {f.label}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            <span
-              className="ml-auto text-xs text-muted-foreground"
-              aria-label={`${!allowProjectScope || scope === "task" ? "当前任务" : "整个项目"}已加载问题数量`}
-            >
-              已加载 {items.length}
-            </span>
-            <span
-              className="text-xs text-muted-foreground"
-              data-testid="issue-open-count"
-              data-state={countState}
-            >
-              {countState === "exact"
-                ? `待处理 ${openIssueCount}`
-                : countState === "loading"
-                  ? "待处理 …"
-                  : "待处理 —"}
-            </span>
-          </div>
+                  <Icon name="plus" size={12} /> 任务问题
+                </Button>
+              )}
+              {onCreatePixelIssue && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onCreatePixelIssue}
+                  data-testid="issue-create-pixel"
+                  data-workbench-issue-navigation
+                >
+                  <Icon name="crosshair" size={12} /> 在画布选点
+                </Button>
+              )}
+            </div>
 
-          <div className="flex flex-wrap gap-1">
-            {onCreateTaskIssue && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={onCreateTaskIssue}
-                data-testid="issue-create-task"
-                data-workbench-issue-navigation
-              >
-                <Icon name="plus" size={12} /> 任务问题
-              </Button>
+            {query.isLoading && (
+              <div className="px-1 py-2 text-sm text-muted-foreground">加载中…</div>
             )}
-            {onCreatePixelIssue && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={onCreatePixelIssue}
-                data-testid="issue-create-pixel"
-                data-workbench-issue-navigation
-              >
-                <Icon name="crosshair" size={12} /> 在画布选点
-              </Button>
+            {query.isError && (
+              <div className="flex items-center justify-between gap-2 px-1 py-2 text-sm text-status-danger">
+                <span>
+                  加载失败：
+                  <CopyableError message={errorMessage(query.error, "请重试")} />
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>
+                  重试
+                </Button>
+              </div>
             )}
-          </div>
-
-          {query.isLoading && (
-            <div className="px-1 py-2 text-sm text-muted-foreground">加载中…</div>
-          )}
-          {query.isError && (
-            <div className="flex items-center justify-between gap-2 px-1 py-2 text-sm text-status-danger">
-              <span>
-                加载失败：
-                <CopyableError message={errorMessage(query.error, "请重试")} />
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>
-                重试
-              </Button>
-            </div>
-          )}
-          {mutationError && (
-            <div
-              className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-sm text-status-danger"
-              role="alert"
-              data-testid="issue-mutation-error"
-            >
-              <span>
-                <CopyableError message={mutationError} />
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => setMutationError(null)}>
-                关闭
-              </Button>
-            </div>
-          )}
-          {!query.isLoading && !query.isError && items.length === 0 && (
-            <div className="px-1 py-2 text-sm text-muted-foreground">
-              {scope === "task" ? "当前任务" : "当前项目"}暂无 Issue。
-            </div>
-          )}
-
-          {items.map((it) => {
-            const pixelAnchor = hasPixelAnchor(it) ? it.anchor_position : null;
-            const hasPin = pixelAnchor !== null;
-            const videoContext = readVideoIssueContext(it);
-            const actions = feedbackActions(it);
-            const pending = pendingMutation !== null;
-            const isDeleteCandidate = deleteCandidate === it.id;
-            const openLabel = `打开问题：${it.title?.trim() || it.body}`;
-            return (
+            {mutationError && (
               <div
-                key={it.id}
-                ref={(node) => {
-                  if (highlightId === it.id && node) node.scrollIntoView?.({ block: "nearest" });
-                }}
-                className={cn(
-                  "flex flex-col gap-1 rounded-md border border-border bg-muted px-2.5 py-2",
-                  STATUS_CARD_DIM[it.status],
-                  highlightId === it.id &&
-                    "border-status-caution shadow-[0_0_0_1px_var(--sc-caution)]",
-                )}
-                data-testid={`discussion-issue-card-${it.id}`}
+                className="flex items-center justify-between gap-2 rounded border border-status-danger/40 bg-status-danger-soft px-2 py-1.5 text-sm text-status-danger"
+                role="alert"
+                data-testid="issue-mutation-error"
               >
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <DiscussionIssueBadges issue={it} />
-                  {hasPin && (
-                    <span className="text-xs text-muted-foreground" title="像素锚点">
-                      <Icon name="crosshair" size={11} /> ({pixelAnchor.x.toFixed(2)},{" "}
-                      {pixelAnchor.y.toFixed(2)})
-                    </span>
-                  )}
-                  {pixelAnchor && typeof pixelAnchor.frame === "number" && (
-                    <span className="text-xs text-muted-foreground" title="所属帧">
-                      {videoContext?.frame_range
-                        ? `F${videoContext.frame_range.from_frame}–F${videoContext.frame_range.to_frame}`
-                        : `F${pixelAnchor.frame}`}
-                    </span>
-                  )}
-                  {it.annotation_id && (
-                    <span
-                      className="text-xs text-muted-foreground"
-                      title={it.annotation_id}
-                      aria-label={`关联对象：${issueObjectLabel(it.annotation_id)}`}
-                      data-testid={`discussion-issue-object-${it.id}`}
+                <span>
+                  <CopyableError message={mutationError} />
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => setMutationError(null)}>
+                  关闭
+                </Button>
+              </div>
+            )}
+            {!query.isLoading && !query.isError && items.length === 0 && (
+              <div className="px-1 py-2 text-sm text-muted-foreground">
+                {scope === "task" ? "当前任务" : "当前项目"}暂无 Issue。
+              </div>
+            )}
+          </div>
+
+          {items.length > 0 && (
+            <VirtualListViewport
+              items={items}
+              getItemKey={(it) => it.id}
+              estimateSize={96}
+              pinnedKey={highlightId ?? undefined}
+              ariaLabel="问题列表"
+              className="min-h-0 flex-1 px-3 pb-2.5"
+              listClassName="flex flex-col gap-2"
+              scrollElementRef={listScrollRef}
+              scrollTestId="discussion-issue-list-scroll"
+              onScroll={(e) => {
+                listScrollTopRef.current = e.currentTarget.scrollTop;
+              }}
+              handleRef={listHandleRef}
+              sentinelRef={issuesInfinite.sentinelRef}
+              onVisibleRangeChange={issuesInfinite.handleVisibleRange}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  hasNextPage={Boolean(query.hasNextPage)}
+                  isFetchingNextPage={query.isFetchingNextPage}
+                  isFetchNextPageError={query.isFetchNextPageError}
+                  loadMoreLabel="加载更多问题"
+                  onRetryNextPage={() => void query.fetchNextPage()}
+                  onLoadMore={issuesInfinite.triggerNextPage}
+                />
+              }
+            >
+              {(it) => {
+                const pixelAnchor = hasPixelAnchor(it) ? it.anchor_position : null;
+                const hasPin = pixelAnchor !== null;
+                const videoContext = readVideoIssueContext(it);
+                const actions = feedbackActions(it);
+                const pending = pendingMutation !== null;
+                const isDeleteCandidate = deleteCandidate === it.id;
+                const openLabel = `打开问题：${it.title?.trim() || it.body}`;
+                return (
+                  <div
+                    className={cn(
+                      "flex flex-col gap-1 rounded-md border border-border bg-muted px-2.5 py-2",
+                      STATUS_CARD_DIM[it.status],
+                      highlightId === it.id &&
+                        "border-status-caution shadow-[0_0_0_1px_var(--sc-caution)]",
+                    )}
+                    data-testid={`discussion-issue-card-${it.id}`}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <DiscussionIssueBadges issue={it} />
+                      {hasPin && (
+                        <span className="text-xs text-muted-foreground" title="像素锚点">
+                          <Icon name="crosshair" size={11} /> ({pixelAnchor.x.toFixed(2)},{" "}
+                          {pixelAnchor.y.toFixed(2)})
+                        </span>
+                      )}
+                      {pixelAnchor && typeof pixelAnchor.frame === "number" && (
+                        <span className="text-xs text-muted-foreground" title="所属帧">
+                          {videoContext?.frame_range
+                            ? `F${videoContext.frame_range.from_frame}–F${videoContext.frame_range.to_frame}`
+                            : `F${pixelAnchor.frame}`}
+                        </span>
+                      )}
+                      {it.annotation_id && (
+                        <span
+                          className="text-xs text-muted-foreground"
+                          title={it.annotation_id}
+                          aria-label={`关联对象：${issueObjectLabel(it.annotation_id)}`}
+                          data-testid={`discussion-issue-object-${it.id}`}
+                        >
+                          <Icon name="target" size={11} /> {issueObjectLabel(it.annotation_id)}
+                        </span>
+                      )}
+                      {scope === "project" && it.task_id && it.task_id !== taskId && (
+                        <span className="text-xs text-muted-foreground" title={it.task_id}>
+                          其他任务
+                        </span>
+                      )}
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        {it.author_name ?? "—"} · {new Date(it.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      onClick={() => activateDetail(it)}
+                      data-testid={`discussion-issue-open-${it.id}`}
+                      aria-label={openLabel}
                     >
-                      <Icon name="target" size={11} /> {issueObjectLabel(it.annotation_id)}
-                    </span>
-                  )}
-                  {scope === "project" && it.task_id && it.task_id !== taskId && (
-                    <span className="text-xs text-muted-foreground" title={it.task_id}>
-                      其他任务
-                    </span>
-                  )}
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {it.author_name ?? "—"} · {new Date(it.created_at).toLocaleString()}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  onClick={() => activateDetail(it)}
-                  data-testid={`discussion-issue-open-${it.id}`}
-                  aria-label={openLabel}
-                >
-                  {it.title?.trim() || "查看问题详情"}
-                </button>
-                <div className="whitespace-pre-wrap text-sm text-foreground">{it.body}</div>
-                <div className="mt-1 flex flex-wrap justify-end gap-1">
-                  {hasPin && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => focusIssue(it)}
-                      data-testid={`discussion-issue-locate-${it.id}`}
-                      data-workbench-issue-navigation
-                      aria-label={`定位问题：${it.title?.trim() || it.body}`}
-                    >
-                      <Icon name="crosshair" size={11} /> 定位
-                    </Button>
-                  )}
-                  {(actions.changeStatus || actions.delete) && (
-                    <>
-                      {actions.changeStatus && it.status !== "resolved" && (
+                      {it.title?.trim() || "查看问题详情"}
+                    </button>
+                    <div className="whitespace-pre-wrap text-sm text-foreground">{it.body}</div>
+                    <div className="mt-1 flex flex-wrap justify-end gap-1">
+                      {hasPin && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={pending}
-                          onClick={() => setStatus(it.id, "resolved")}
-                          title="标为已解决"
+                          onClick={() => focusIssue(it)}
+                          data-testid={`discussion-issue-locate-${it.id}`}
+                          data-workbench-issue-navigation
+                          aria-label={`定位问题：${it.title?.trim() || it.body}`}
                         >
-                          <Icon name="check" size={11} /> 解决
+                          <Icon name="crosshair" size={11} /> 定位
                         </Button>
                       )}
-                      {actions.changeStatus && it.status !== "wont_fix" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={pending}
-                          onClick={() => setStatus(it.id, "wont_fix")}
-                          title="搁置"
-                        >
-                          搁置
-                        </Button>
-                      )}
-                      {actions.changeStatus && it.status !== "open" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={pending}
-                          onClick={() => setStatus(it.id, "open")}
-                          title="重开"
-                        >
-                          重开
-                        </Button>
-                      )}
-                      {actions.delete && !isDeleteCandidate && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={pending}
-                          onClick={() => {
-                            setMutationError(null);
-                            setDeleteCandidate(it.id);
-                          }}
-                          title="删除"
-                          data-testid={`issue-delete-${it.id}`}
-                        >
-                          <Icon name="trash" size={11} />
-                        </Button>
-                      )}
-                      {actions.delete && isDeleteCandidate && (
+                      {(actions.changeStatus || actions.delete) && (
                         <>
-                          <span className="self-center text-sm text-status-danger">确认删除？</span>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={pending}
-                            onClick={() => deleteIssue(it.id)}
-                            data-testid={`issue-delete-confirm-${it.id}`}
-                          >
-                            确认
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={pending}
-                            onClick={() => setDeleteCandidate(null)}
-                          >
-                            取消
-                          </Button>
+                          {actions.changeStatus && it.status !== "resolved" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => setStatus(it.id, "resolved")}
+                              title="标为已解决"
+                            >
+                              <Icon name="check" size={11} /> 解决
+                            </Button>
+                          )}
+                          {actions.changeStatus && it.status !== "wont_fix" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => setStatus(it.id, "wont_fix")}
+                              title="搁置"
+                            >
+                              搁置
+                            </Button>
+                          )}
+                          {actions.changeStatus && it.status !== "open" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => setStatus(it.id, "open")}
+                              title="重开"
+                            >
+                              重开
+                            </Button>
+                          )}
+                          {actions.delete && !isDeleteCandidate && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => {
+                                setMutationError(null);
+                                setDeleteCandidate(it.id);
+                              }}
+                              title="删除"
+                              data-testid={`issue-delete-${it.id}`}
+                            >
+                              <Icon name="trash" size={11} />
+                            </Button>
+                          )}
+                          {actions.delete && isDeleteCandidate && (
+                            <>
+                              <span className="self-center text-sm text-status-danger">
+                                确认删除？
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={pending}
+                                onClick={() => deleteIssue(it.id)}
+                                data-testid={`issue-delete-confirm-${it.id}`}
+                              >
+                                确认
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={pending}
+                                onClick={() => setDeleteCandidate(null)}
+                              >
+                                取消
+                              </Button>
+                            </>
+                          )}
                         </>
                       )}
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {query.hasNextPage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
-            >
-              {query.isFetchingNextPage ? "加载中…" : "加载更多问题"}
-            </Button>
+                    </div>
+                  </div>
+                );
+              }}
+            </VirtualListViewport>
           )}
-        </ScrollArea>
+        </div>
       )}
     </div>
   );

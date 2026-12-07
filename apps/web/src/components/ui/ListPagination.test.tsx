@@ -1,31 +1,42 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ListPagination, listPageSize } from "./ListPagination";
 import { listStyles } from "./listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
 
 afterEach(cleanup);
 
 function Collection({ count = 65, filter = "" }: { count?: number; filter?: string }) {
-  const pagination = useListPagination(
-    Array.from({ length: count }, (_, index) => index),
-    filter,
-  );
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(20);
+  const [prevFilter, setPrevFilter] = useState(filter);
+  const effectivePage = prevFilter !== filter ? 0 : page;
+  if (prevFilter !== filter) {
+    setPrevFilter(filter);
+    if (page !== 0) setPage(0);
+  }
+  const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
+  const clampedPage = Math.min(effectivePage, lastPage);
+  const all = Array.from({ length: count }, (_, index) => index);
+  const items = all.slice(clampedPage * pageSize, (clampedPage + 1) * pageSize);
   return (
     <>
       <ul aria-label="当前页记录">
-        {pagination.items.map((item) => (
+        {items.map((item) => (
           <li key={item}>记录 {item + 1}</li>
         ))}
       </ul>
       <ListPagination
         label="记录"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+        page={clampedPage}
+        pageSize={pageSize}
+        total={count}
+        onPageChange={setPage}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setPage(0);
+        }}
       />
     </>
   );

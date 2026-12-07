@@ -1,8 +1,6 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -64,7 +62,6 @@ function expiryToDays(mode: ExpiryMode, customDays: number): number | null | und
 
 export function ApiKeysPanel({ active }: { active: boolean }) {
   const { data: keys = [], isLoading } = useApiKeys(active);
-  const pagination = useListPagination(keys, String(active));
   const createKey = useCreateApiKey();
   const updateKey = useUpdateApiKey();
   const rotateKey = useRotateApiKey();
@@ -334,124 +331,108 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
         ) : null}
       </Modal>
 
-      <ScrollArea className={listStyles.viewport}>
-        <table className={`${styles.table} ${listStyles.table}`}>
-          <thead>
-            <tr>
-              {["名称", "前缀", "权限", "有效期", "最后使用", "创建", ""].map((h, i) => (
-                <th key={i} className={styles.th}>
-                  {h}
-                </th>
-              ))}
+      <VirtualTableViewport
+        items={isLoading ? [] : keys}
+        getItemKey={(k) => k.id}
+        columnCount={7}
+        estimateSize={48}
+        tableAriaLabel="API 密钥"
+        className={listStyles.viewport}
+        tableClassName={`${styles.table} ${listStyles.table}`}
+        header={
+          <tr>
+            {["名称", "前缀", "权限", "有效期", "最后使用", "创建", ""].map((h, i) => (
+              <th key={i} className={styles.th}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        }
+        empty={
+          <tr>
+            <td colSpan={7} className={styles.emptyCell}>
+              {isLoading ? "加载中…" : "尚未创建任何密钥"}
+            </td>
+          </tr>
+        }
+        renderRow={(k) => {
+          const revoked = !!k.revoked_at;
+          const expired = !revoked && isExpired(k.expires_at);
+          return (
+            <tr key={k.id} className={revoked ? styles.revokedRow : undefined}>
+              <td className={`${styles.cell} ${styles.nameCell}`} title={k.name}>
+                {k.name}
+                {revoked && (
+                  <span className={styles.revokedBadge}>
+                    <Badge variant="outline">已吊销</Badge>
+                  </span>
+                )}
+              </td>
+              <td className={`${styles.cell} mono ${styles.keyPrefix}`}>{k.key_prefix}…</td>
+              <td className={styles.cell}>
+                {k.scopes.length === 0 ? (
+                  <span className={styles.subtle}>—</span>
+                ) : k.scopes.includes(FULL_ACCESS) ? (
+                  <Badge variant="outline">完全访问</Badge>
+                ) : (
+                  <Tooltip
+                    side="top"
+                    name="权限范围"
+                    desc={
+                      <div className={styles.scopeTipList}>
+                        {k.scopes.map((s) => (
+                          <code key={s}>{s}</code>
+                        ))}
+                      </div>
+                    }
+                  >
+                    <span className={styles.scopeSummary} tabIndex={0}>
+                      {k.scopes.length} 项权限
+                    </span>
+                  </Tooltip>
+                )}
+              </td>
+              <td className={`${styles.cell} ${styles.dateCell}`}>
+                {k.expires_at === null ? (
+                  <span className={styles.subtle}>永不</span>
+                ) : expired ? (
+                  <Badge variant="outline">已过期</Badge>
+                ) : (
+                  formatDate(k.expires_at)
+                )}
+              </td>
+              <td className={`${styles.cell} ${styles.dateCell}`}>{formatDate(k.last_used_at)}</td>
+              <td className={`${styles.cell} ${styles.dateCell}`}>{formatDate(k.created_at)}</td>
+              <td className={`${styles.cell} ${styles.actionsCell}`}>
+                {!revoked && (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={() => openEdit(k)} title="编辑">
+                      <Icon name="edit" size={11} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onRotate(k)}
+                      disabled={rotateKey.isPending}
+                      title="轮换（生成新密钥，旧的失效）"
+                    >
+                      <Icon name="refresh" size={11} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onRevoke(k)}
+                      disabled={revokeKey.isPending}
+                      title="吊销密钥"
+                    >
+                      <Icon name="trash" size={11} className={styles.dangerIcon} />
+                    </Button>
+                  </>
+                )}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {isLoading && (
-              <tr>
-                <td colSpan={7} className={styles.emptyCell}>
-                  加载中…
-                </td>
-              </tr>
-            )}
-            {!isLoading && keys.length === 0 && (
-              <tr>
-                <td colSpan={7} className={styles.emptyCell}>
-                  尚未创建任何密钥
-                </td>
-              </tr>
-            )}
-            {pagination.items.map((k) => {
-              const revoked = !!k.revoked_at;
-              const expired = !revoked && isExpired(k.expires_at);
-              return (
-                <tr key={k.id} className={revoked ? styles.revokedRow : undefined}>
-                  <td className={`${styles.cell} ${styles.nameCell}`} title={k.name}>
-                    {k.name}
-                    {revoked && (
-                      <span className={styles.revokedBadge}>
-                        <Badge variant="outline">已吊销</Badge>
-                      </span>
-                    )}
-                  </td>
-                  <td className={`${styles.cell} mono ${styles.keyPrefix}`}>{k.key_prefix}…</td>
-                  <td className={styles.cell}>
-                    {k.scopes.length === 0 ? (
-                      <span className={styles.subtle}>—</span>
-                    ) : k.scopes.includes(FULL_ACCESS) ? (
-                      <Badge variant="outline">完全访问</Badge>
-                    ) : (
-                      <Tooltip
-                        side="top"
-                        name="权限范围"
-                        desc={
-                          <div className={styles.scopeTipList}>
-                            {k.scopes.map((s) => (
-                              <code key={s}>{s}</code>
-                            ))}
-                          </div>
-                        }
-                      >
-                        <span className={styles.scopeSummary} tabIndex={0}>
-                          {k.scopes.length} 项权限
-                        </span>
-                      </Tooltip>
-                    )}
-                  </td>
-                  <td className={`${styles.cell} ${styles.dateCell}`}>
-                    {k.expires_at === null ? (
-                      <span className={styles.subtle}>永不</span>
-                    ) : expired ? (
-                      <Badge variant="outline">已过期</Badge>
-                    ) : (
-                      formatDate(k.expires_at)
-                    )}
-                  </td>
-                  <td className={`${styles.cell} ${styles.dateCell}`}>
-                    {formatDate(k.last_used_at)}
-                  </td>
-                  <td className={`${styles.cell} ${styles.dateCell}`}>
-                    {formatDate(k.created_at)}
-                  </td>
-                  <td className={`${styles.cell} ${styles.actionsCell}`}>
-                    {!revoked && (
-                      <>
-                        <Button variant="ghost" size="sm" onClick={() => openEdit(k)} title="编辑">
-                          <Icon name="edit" size={11} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onRotate(k)}
-                          disabled={rotateKey.isPending}
-                          title="轮换（生成新密钥，旧的失效）"
-                        >
-                          <Icon name="refresh" size={11} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onRevoke(k)}
-                          disabled={revokeKey.isPending}
-                          title="吊销密钥"
-                        >
-                          <Icon name="trash" size={11} className={styles.dangerIcon} />
-                        </Button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </ScrollArea>
-      <ListPagination
-        label="API 密钥"
-        page={pagination.page}
-        pageSize={pagination.pageSize}
-        total={pagination.total}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
+          );
+        }}
       />
     </div>
   );

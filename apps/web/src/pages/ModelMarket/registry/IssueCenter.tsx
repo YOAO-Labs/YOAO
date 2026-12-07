@@ -1,7 +1,6 @@
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
@@ -47,11 +46,6 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
       ? withConditions
       : withConditions.filter((d) => d.severity === url.issueSeverity);
   }, [sorted, filter, url.issueQ, url.issueSeverity]);
-
-  const pagination = useListPagination(
-    filtered,
-    `${url.issueQ}|${url.issueSeverity}|${JSON.stringify(filter)}`,
-  );
 
   const codes = useMemo(() => Array.from(new Set(sorted.map((d) => d.code))).sort(), [sorted]);
   const poolIds = useMemo(
@@ -235,18 +229,16 @@ export function IssueCenter({ scope, url, patchUrl, urlIssues }: RegistrySection
           }
         />
       ) : (
-        <ul className={`${listStyles.surface} m-0 list-none p-0`}>
-          {pagination.items.map((d) => (
-            <DiagnosticRow key={d.id} diagnostic={d} scope={scope} patchUrl={patchUrl} />
-          ))}
-        </ul>
+        <VirtualListViewport
+          items={filtered}
+          getItemKey={(d) => d.id}
+          estimateSize={112}
+          ariaLabel="诊断问题"
+          className={`${listStyles.surface} max-h-96`}
+        >
+          {(d) => <DiagnosticRow diagnostic={d} scope={scope} patchUrl={patchUrl} />}
+        </VirtualListViewport>
       )}
-      <ListPagination
-        label="诊断问题"
-        {...pagination}
-        onPageChange={pagination.setPage}
-        onPageSizeChange={pagination.setPageSize}
-      />
     </div>
   );
 }
@@ -335,7 +327,7 @@ function DiagnosticRow({
     patchUrl(focusPatchFor(kind, id), { replace: false });
 
   return (
-    <li className={`${listStyles.row} flex flex-col gap-1.5`}>
+    <div className={`${listStyles.row} flex flex-col gap-1.5`}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={sevToken.variant}>
           <Icon name={sevToken.icon} size={11} />
@@ -394,7 +386,7 @@ function DiagnosticRow({
           />
         )}
       </div>
-    </li>
+    </div>
   );
 }
 

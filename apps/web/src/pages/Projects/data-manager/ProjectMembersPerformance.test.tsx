@@ -18,8 +18,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useProjectPerformance", () => ({
   useProjectMembersPerformance: mocks.list,
+  useProjectMembersPerformanceInfinite: mocks.list,
   useProjectMemberPerformance: mocks.detail,
   useProjectMemberPerformanceEvents: mocks.events,
+  useProjectMemberPerformanceEventsInfinite: mocks.events,
 }));
 
 vi.mock("@/api/projectPerformance", async () => {
@@ -195,14 +197,28 @@ describe("ProjectMembersPerformance", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-09-14T12:00:00Z"));
     mocks.list.mockReturnValue({
-      data: listData,
+      data: { pages: [listData] },
       isLoading: false,
       isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       isError: false,
       refetch: vi.fn(),
     });
     mocks.detail.mockReturnValue({ data: detailData, isLoading: false, isError: false });
-    mocks.events.mockReturnValue({ data: eventsData, isLoading: false, isError: false });
+    mocks.events.mockReturnValue({
+      data: { pages: [eventsData] },
+      isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      isError: false,
+      refetch: vi.fn(),
+    });
     mocks.exportMembers.mockResolvedValue({ blob: new Blob(["ok"]), filename: "members.csv" });
   });
   afterEach(() => vi.useRealTimers());
@@ -242,9 +258,15 @@ describe("ProjectMembersPerformance", () => {
       items: [{ id: "event-1", at: "2026-09-08T12:00:00Z", action: "提交任务", task_id: "task-1" }],
     };
     mocks.events.mockImplementation((_projectId: string, memberId: string | null) => ({
-      data: memberId ? response : undefined,
+      data: memberId ? { pages: [response] } : undefined,
       isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       isError: false,
+      refetch: vi.fn(),
     }));
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
@@ -262,9 +284,15 @@ describe("ProjectMembersPerformance", () => {
       items: [{ id: "event-1", at: "2026-09-08T12:00:00Z", action: "审核通过", task_id: "task-1" }],
     };
     mocks.events.mockImplementation((_projectId: string, memberId: string | null) => ({
-      data: memberId ? response : undefined,
+      data: memberId ? { pages: [response] } : undefined,
       isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
       isError: false,
+      refetch: vi.fn(),
     }));
     renderPage("/projects/p1/data-manager?section=members&members_work_type=review");
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
@@ -356,31 +384,39 @@ describe("ProjectMembersPerformance", () => {
   it.each(["account status", "historical roster", "search enter", "search debounce"])(
     "closes selected details and resets evidence when changing %s",
     async (filter) => {
-      mocks.events.mockImplementation(
-        (_projectId: string, memberId: string | null, query: { cursor: string | null }) => ({
-          data: memberId
-            ? {
-                ...eventsData,
-                items: [
-                  {
-                    id: query.cursor ?? "first",
-                    at: "2026-09-09T01:00:00Z",
-                    action: "提交任务",
-                    detail: query.cursor ?? "first evidence",
-                  },
-                ],
-                next_cursor: query.cursor ? null : "next-events",
-              }
-            : undefined,
-          isLoading: false,
-          isFetching: false,
-          isError: false,
-        }),
-      );
+      const fetchNextPage = vi.fn().mockResolvedValue(undefined);
+      mocks.events.mockImplementation((_projectId: string, memberId: string | null) => ({
+        data: memberId
+          ? {
+              pages: [
+                {
+                  ...eventsData,
+                  items: [
+                    {
+                      id: "first",
+                      at: "2026-09-09T01:00:00Z",
+                      action: "提交任务",
+                      detail: "first evidence",
+                    },
+                  ],
+                  next_cursor: "next-events",
+                },
+              ],
+            }
+          : undefined,
+        isLoading: false,
+        isFetching: false,
+        isFetchingNextPage: false,
+        isFetchNextPageError: false,
+        hasNextPage: Boolean(memberId),
+        fetchNextPage,
+        isError: false,
+        refetch: vi.fn(),
+      }));
       renderPage();
       fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
-      fireEvent.click(screen.getByRole("button", { name: "下一页活动依据" }));
-      expect(screen.getByText("next-events")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+      expect(fetchNextPage).toHaveBeenCalledOnce();
       if (filter === "account status") {
         fireEvent.click(screen.getByRole("button", { name: "筛选", hidden: true }));
         fireEvent.click(screen.getByRole("combobox", { name: "账号状态", hidden: true }));
@@ -405,19 +441,19 @@ describe("ProjectMembersPerformance", () => {
         expect(mocks.events).toHaveBeenLastCalledWith(
           "p1",
           null,
-          expect.objectContaining({ cursor: null }),
+          expect.objectContaining({ limit: 50 }),
           false,
         ),
       );
     },
   );
 
-  it("shows loading for the requested evidence page without presenting previous rows as current", () => {
-    mocks.events.mockImplementation(
-      (_projectId: string, memberId: string | null, query: { cursor: string | null }) => ({
-        data:
-          memberId && !query.cursor
-            ? {
+  it("shows next-page loading skeleton while preserving loaded evidence rows", () => {
+    mocks.events.mockImplementation((_projectId: string, memberId: string | null) => ({
+      data: memberId
+        ? {
+            pages: [
+              {
                 ...eventsData,
                 items: [
                   {
@@ -428,26 +464,26 @@ describe("ProjectMembersPerformance", () => {
                   },
                 ],
                 next_cursor: "next-events",
-              }
-            : undefined,
-        isLoading: Boolean(query.cursor),
-        isFetching: Boolean(query.cursor),
-        isError: false,
-      }),
-    );
+              },
+            ],
+          }
+        : undefined,
+      isLoading: false,
+      isFetching: true,
+      isFetchingNextPage: true,
+      isFetchNextPageError: false,
+      hasNextPage: true,
+      fetchNextPage: vi.fn(),
+      isError: false,
+      refetch: vi.fn(),
+    }));
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
     expect(screen.getByText("visible evidence")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页活动依据" }));
-    expect(screen.queryByText("visible evidence")).not.toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "活动依据分页" })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "下一页活动依据" })).toBeDisabled();
+    expect(screen.getByRole("status", { name: "正在加载更多" })).toBeInTheDocument();
   });
 
-  it("replaces evidence rows with the requested cursor page and restores previous history", () => {
+  it("appends evidence pages via infinite load more", () => {
     const first = {
       id: "event-1",
       at: "2026-09-09T01:00:00Z",
@@ -464,29 +500,31 @@ describe("ProjectMembersPerformance", () => {
       task_display_id: "T-2",
       detail: "second",
     };
-    mocks.events.mockImplementation(
-      (_projectId: string, _userId: string | null, query: { cursor: string | null }) => ({
-        data: query.cursor
-          ? { ...eventsData, items: [second], next_cursor: null }
-          : { ...eventsData, items: [first], next_cursor: "next-events" },
-        isLoading: false,
-        isFetching: false,
-        isError: false,
-        refetch: vi.fn(),
-      }),
-    );
+    const fetchNextPage = vi.fn().mockResolvedValue(undefined);
+    mocks.events.mockReturnValue({
+      data: {
+        pages: [
+          { ...eventsData, items: [first], next_cursor: "next-events" },
+          { ...eventsData, items: [second], next_cursor: null },
+        ],
+      },
+      isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isFetchNextPageError: false,
+      hasNextPage: false,
+      fetchNextPage,
+      isError: false,
+      refetch: vi.fn(),
+    });
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
     expect(screen.getByText("first")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页活动依据" }));
     expect(screen.getByText("second")).toBeInTheDocument();
-    expect(screen.queryByText("first")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "上一页活动依据" }));
-    expect(screen.getByText("first")).toBeInTheDocument();
-    expect(screen.queryByText("second")).not.toBeInTheDocument();
+    expect(screen.getAllByText("已加载全部").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("starts evidence pagination over when the member sort changes", async () => {
+  it("restarts evidence infinite query when the member sort changes", async () => {
     const first = {
       id: "event-first",
       at: "2026-09-09T01:00:00Z",
@@ -494,14 +532,6 @@ describe("ProjectMembersPerformance", () => {
       task_id: null,
       task_display_id: "T-first",
       detail: "first sort",
-    };
-    const second = {
-      id: "event-second",
-      at: "2026-09-10T01:00:00Z",
-      action: "审核通过",
-      task_id: null,
-      task_display_id: "T-second",
-      detail: "second sort",
     };
     const sortedFirst = {
       id: "event-sorted-first",
@@ -512,20 +542,22 @@ describe("ProjectMembersPerformance", () => {
       detail: "sorted first",
     };
     mocks.events.mockImplementation(
-      (
-        _projectId: string,
-        _userId: string | null,
-        query: { cursor: string | null; sort?: string },
-      ) => ({
-        data: query.cursor
-          ? { ...eventsData, items: [second], next_cursor: null }
-          : {
+      (_projectId: string, _userId: string | null, query: { sort?: string }) => ({
+        data: {
+          pages: [
+            {
               ...eventsData,
               items: [query.sort === "-submitted_tasks" ? sortedFirst : first],
               next_cursor: "next-events",
             },
+          ],
+        },
         isLoading: false,
         isFetching: false,
+        isFetchingNextPage: false,
+        isFetchNextPageError: false,
+        hasNextPage: true,
+        fetchNextPage: vi.fn(),
         isError: false,
         refetch: vi.fn(),
       }),
@@ -539,12 +571,9 @@ describe("ProjectMembersPerformance", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Ada Lovelace/ }));
     expect(screen.getByText("first sort")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页活动依据" }));
-    expect(screen.getByText("second sort")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("sort-navigation"));
     await waitFor(() => expect(screen.getByText("sorted first")).toBeInTheDocument());
     expect(screen.queryByText("first sort")).not.toBeInTheDocument();
-    expect(screen.queryByText("second sort")).not.toBeInTheDocument();
   });
 });

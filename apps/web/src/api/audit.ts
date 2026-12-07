@@ -8,6 +8,8 @@ export type AuditLogList = AuditLogListGen;
 export interface AuditQuery {
   page?: number;
   page_size?: number;
+  cursor?: string;
+  limit?: number;
   action?: string;
   target_type?: string;
   target_id?: string;

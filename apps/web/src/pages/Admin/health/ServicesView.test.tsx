@@ -92,35 +92,32 @@ describe("service health", () => {
     expect(screen.queryByRole("navigation", { name: /分页/ })).not.toBeInTheDocument();
   });
 
-  it("paginates the worker and queue tables independently", async () => {
+  it("virtualizes large worker and queue tables without legacy pagination controls", async () => {
     get.mockResolvedValueOnce({
       ...sample,
       celery: {
-        queues: Array.from({ length: 21 }, (_, i) => ({
+        queues: Array.from({ length: 60 }, (_, i) => ({
           name: `queue-${i + 1}`,
           status: "ok",
           length: i + 1,
         })),
-        workers: Array.from({ length: 21 }, (_, i) => ({
+        workers: Array.from({ length: 60 }, (_, i) => ({
           name: `worker-${i + 1}`,
           status: "ok",
           pool_max: 1,
           last_heartbeat_seconds_ago: 0,
         })),
-        active_count: 21,
+        active_count: 60,
       },
     });
     mount();
-    const queuePagination = within(await screen.findByRole("navigation", { name: "队列分页" }));
-    const workerPagination = within(screen.getByRole("navigation", { name: "Worker分页" }));
-    fireEvent.click(queuePagination.getByText("下一页"));
-    expect(screen.getByText("queue-21")).toBeVisible();
-    expect(screen.queryByText("queue-1")).not.toBeInTheDocument();
-    expect(screen.getByText("worker-1")).toBeVisible();
-    fireEvent.click(workerPagination.getByText("下一页"));
-    fireEvent.click(queuePagination.getByText("上一页"));
-    expect(screen.getByText("queue-1")).toBeVisible();
-    expect(screen.getByText("worker-21")).toBeVisible();
+    const queueTable = await screen.findByRole("table", { name: "队列积压" });
+    const workerTable = screen.getByRole("table", { name: "Worker 心跳" });
+    expect(screen.queryByRole("navigation", { name: /分页/ })).not.toBeInTheDocument();
+    expect(within(queueTable).getByText("queue-1")).toBeVisible();
+    expect(within(workerTable).getByText("worker-1")).toBeVisible();
+    expect(within(queueTable).getAllByRole("row").length).toBeLessThan(40);
+    expect(within(workerTable).getAllByRole("row").length).toBeLessThan(40);
   });
 
   it("polls every 12 seconds only in the foreground and aborts probes on hide or exit", async () => {

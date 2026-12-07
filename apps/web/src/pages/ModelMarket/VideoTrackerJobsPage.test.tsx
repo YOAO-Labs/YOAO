@@ -145,7 +145,7 @@ describe("VideoTrackerJobsPanel", () => {
     expect(screen.getAllByText(/待审阅/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/已采纳/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/已丢弃/).length).toBeGreaterThan(0);
-    expect(mockListVideoJobs).toHaveBeenCalledWith(expect.objectContaining({ limit: 20 }), {
+    expect(mockListVideoJobs).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }), {
       signal: expect.any(AbortSignal),
     });
   });
@@ -331,7 +331,7 @@ describe("VideoTrackerJobsPanel", () => {
     renderPanel();
     await screen.findByText("视频追踪任务 (1)");
 
-    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() =>
       expect(mockListVideoJobs).toHaveBeenCalledWith(
         expect.objectContaining({ cursor: "cursor-1" }),
@@ -363,7 +363,7 @@ describe("VideoTrackerJobsPanel", () => {
     renderPanel();
     await screen.findByText("视频追踪任务 (1)");
 
-    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() =>
       expect(mockListVideoJobs).toHaveBeenCalledWith(
         expect.objectContaining({ cursor: "cursor-1" }),
@@ -394,32 +394,23 @@ describe("VideoTrackerJobsPanel", () => {
       }),
     );
   });
-  it("切换页容量清空游标历史，并将新 limit 与独立 URL 键一起应用", async () => {
+  it("点击加载更多使用 next_cursor 追加结果并显示已加载全部", async () => {
     mockListVideoJobs.mockImplementation(async (params) =>
-      response([makeJob("running", 1)], params.cursor ? null : "next-page"),
+      response(
+        [makeJob(params.cursor ? "completed" : "running", params.cursor ? 2 : 1)],
+        params.cursor ? null : "next-page",
+      ),
     );
     renderPanel();
-    await waitFor(() => expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    const loadMore = await screen.findByRole("button", { name: "加载更多" });
+    fireEvent.click(loadMore);
     await waitFor(() =>
       expect(mockListVideoJobs).toHaveBeenLastCalledWith(
-        expect.objectContaining({ cursor: "next-page", limit: 20 }),
+        expect.objectContaining({ cursor: "next-page", limit: 50 }),
         expect.anything(),
       ),
     );
-    await waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "每页视频追踪任务数" })).toBeEnabled(),
-    );
-    fireEvent.change(screen.getByRole("combobox", { name: "每页视频追踪任务数" }), {
-      target: { value: "50" },
-    });
-    await waitFor(() =>
-      expect(mockListVideoJobs).toHaveBeenLastCalledWith(
-        expect.objectContaining({ cursor: undefined, limit: 50 }),
-        expect.anything(),
-      ),
-    );
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
-    expect(screen.getByTestId("location-search").textContent).toContain("video_page_size=50");
+    expect(await screen.findByText("已加载全部")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
   });
 });

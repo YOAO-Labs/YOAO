@@ -1,5 +1,4 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { DatasetWorkbenchProject } from "@/api/datasets";
@@ -8,8 +7,8 @@ import { useDatasetOwner } from "@/hooks/useDatasets";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { datasetDataManagerPath, datasetTaskFilter } from "../Projects/data-manager/datasetScope";
 
 export function DatasetProjectStatistics({
@@ -126,12 +125,9 @@ function StatisticsResult({
   projectId: string;
   summary: DataManagerSummary;
 }) {
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const labels = Object.entries(summary.annotations.by_class).sort(
     ([a, left], [b, right]) => right - left || a.localeCompare(b),
   );
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(labels.length / pageSize) - 1));
   return (
     <div className="mt-4 space-y-3">
       <dl className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
@@ -150,54 +146,40 @@ function StatisticsResult({
       {labels.length === 0 ? (
         <p className="py-4 text-sm text-muted-foreground">当前范围暂无已保存的标签标注。</p>
       ) : (
-        <>
-          <ScrollArea className={listStyles.scroll}>
-            <table className={listStyles.table} aria-label="项目标签数量">
-              <thead>
-                <tr>
-                  <th scope="col">标签</th>
-                  <th scope="col">标注对象数</th>
-                  <th scope="col">任务入口</th>
-                </tr>
-              </thead>
-              <tbody>
-                {labels
-                  .slice(currentPage * pageSize, (currentPage + 1) * pageSize)
-                  .map(([name, count]) => (
-                    <tr key={name}>
-                      <td className="max-w-xs break-words">{name || "（空标签）"}</td>
-                      <td className="tabular-nums">{count}</td>
-                      <td>
-                        <Link
-                          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                          to={datasetDataManagerPath(projectId, datasetId, {
-                            field: "annotation.class_name",
-                            op: "eq",
-                            value: name,
-                          })}
-                        >
-                          查看含该标签的任务
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          {labels.length > 20 && (
-            <ListPagination
-              label="项目标签"
-              page={currentPage}
-              pageSize={pageSize}
-              total={labels.length}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
+        <VirtualTableViewport
+          items={labels}
+          getItemKey={([name]) => name}
+          columnCount={3}
+          estimateSize={44}
+          tableAriaLabel="项目标签数量"
+          className="max-h-96"
+          tableClassName={listStyles.table}
+          header={
+            <tr>
+              <th scope="col">标签</th>
+              <th scope="col">标注对象数</th>
+              <th scope="col">任务入口</th>
+            </tr>
+          }
+          renderRow={([name, count]) => (
+            <tr key={name}>
+              <td className="max-w-xs break-words">{name || "（空标签）"}</td>
+              <td className="tabular-nums">{count}</td>
+              <td>
+                <Link
+                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                  to={datasetDataManagerPath(projectId, datasetId, {
+                    field: "annotation.class_name",
+                    op: "eq",
+                    value: name,
+                  })}
+                >
+                  查看含该标签的任务
+                </Link>
+              </td>
+            </tr>
           )}
-        </>
+        />
       )}
     </div>
   );

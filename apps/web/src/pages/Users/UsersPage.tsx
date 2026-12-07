@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useListPagination } from "@/hooks/useListPagination";
 import { ListPagination } from "@/components/ui/ListPagination";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { CopyableError } from "@/components/ui/CopyableError";
@@ -238,7 +238,6 @@ function UsersPageContent() {
     page_size: pageSize,
   });
   const { data: groupsData = [] } = useGroups();
-  const groupPagination = useListPagination(groupsData);
   const { data: usersStats } = useUsersStats(memberParams);
   const usersPaused = usersFetchStatus === "paused";
 
@@ -953,8 +952,8 @@ function UsersPageContent() {
 
         {tab === "groups" && (
           <section aria-label="数据组列表" className={listStyles.pane}>
-            <ScrollArea className={`${listStyles.viewport} px-4`}>
-              {groupsData.length === 0 && (
+            {groupsData.length === 0 ? (
+              <div className={`${listStyles.viewport} px-4`}>
                 <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   暂无数据组。
                   <Can permission="group.manage">
@@ -967,10 +966,17 @@ function UsersPageContent() {
                     </button>
                   </Can>
                 </div>
-              )}
-              {groupPagination.items.map((g) => {
-                return (
-                  <div key={g.id} className="flex items-center justify-between gap-3 py-3">
+              </div>
+            ) : (
+              <VirtualListViewport
+                items={groupsData}
+                getItemKey={(g) => g.id}
+                estimateSize={60}
+                ariaLabel="数据组列表"
+                className={`${listStyles.viewport} px-4`}
+              >
+                {(g) => (
+                  <div className="flex items-center justify-between gap-3 py-3">
                     <div className="flex items-center gap-3">
                       <Icon name="folder" size={18} className="text-muted-foreground" />
                       <div>
@@ -992,17 +998,9 @@ function UsersPageContent() {
                       查看成员
                     </Button>
                   </div>
-                );
-              })}
-            </ScrollArea>
-            <ListPagination
-              label="数据组"
-              page={groupPagination.page}
-              pageSize={groupPagination.pageSize}
-              total={groupPagination.total}
-              onPageChange={groupPagination.setPage}
-              onPageSizeChange={groupPagination.setPageSize}
-            />
+                )}
+              </VirtualListViewport>
+            )}
           </section>
         )}
 

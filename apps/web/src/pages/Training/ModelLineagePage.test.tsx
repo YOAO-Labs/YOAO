@@ -124,7 +124,7 @@ describe("Model lineage", () => {
         undefined,
         undefined,
         expect.anything(),
-        20,
+        50,
       ),
     );
     expect(await screen.findByRole("link", { name: /查看详情/ })).toHaveAttribute(
@@ -187,16 +187,8 @@ describe("Model lineage", () => {
     mount("/projects/project/learning/models/candidate?model_view=notes");
     await user.type(await screen.findByLabelText("标记说明"), "旧查看位置的说明");
     await user.click(screen.getByRole("button", { name: "保存标记与说明" }));
-    await act(async () => navigate("?model_view=notes&before=2"));
-    await waitFor(() =>
-      expect(modelLineageApi.decisions).toHaveBeenCalledWith(
-        "project",
-        "candidate",
-        2,
-        expect.anything(),
-        20,
-      ),
-    );
+    await act(async () => navigate("?model_view=records"));
+    await waitFor(() => expect(modelLineageApi.get).toHaveBeenCalled());
     await act(async () => navigate(-1));
     const invalidation = vi.spyOn(clients[0], "invalidateQueries");
     await act(async () => resolve({ id: "late" } as never));
@@ -235,9 +227,9 @@ describe("Model lineage", () => {
       "predictions",
       undefined,
       expect.anything(),
-      20,
+      50,
     );
-    expect(screen.getByRole("button", { name: "下一页相关记录" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
   });
   it("accepts only same-project learning return routes", () => {
     for (const target of [
@@ -252,20 +244,30 @@ describe("Model lineage", () => {
       "/projects/project/learning?tab=data&dataset=frozen",
     );
   });
-  it("restores cursor history on the previous page and resets it when changing row count", async () => {
+  it("appends cursor pages via load more without writing cursor into the URL", async () => {
     vi.mocked(modelLineageApi.get).mockImplementation(
       async (_project, kind, id, relation, cursor) => ({
         ...result,
         node: { ...node, kind, id },
         relation,
+        items: [
+          {
+            kind: "evaluation",
+            id: cursor ? "eval-2" : "eval-1",
+            name: cursor ? "第二页评估" : "第一页评估",
+            status: "succeeded",
+            created_at: "2026-06-01T00:00:00Z",
+            facts: {},
+          },
+        ],
         next_cursor: cursor ? undefined : "second-page",
       }),
     );
     const user = userEvent.setup();
     mount("/projects/project/learning/models/candidate?model_view=records&relation=evaluations");
-    const next = await screen.findByRole("button", { name: "下一页相关记录" });
-    await waitFor(() => expect(next).toBeEnabled());
-    await user.click(next);
+    expect(await screen.findByText("第一页评估")).toBeInTheDocument();
+    const loadMore = await screen.findByRole("button", { name: "加载更多" });
+    await user.click(loadMore);
     await waitFor(() =>
       expect(modelLineageApi.get).toHaveBeenLastCalledWith(
         "project",
@@ -274,26 +276,12 @@ describe("Model lineage", () => {
         "evaluations",
         "second-page",
         expect.anything(),
-        20,
+        50,
       ),
     );
-    const previous = screen.getByRole("button", { name: "上一页相关记录" });
-    await waitFor(() => expect(previous).toBeEnabled());
-    await user.click(previous);
-    await waitFor(() => expect(previous).toBeDisabled());
-    await user.selectOptions(screen.getByLabelText("每页相关记录数"), "100");
-    await waitFor(() =>
-      expect(modelLineageApi.get).toHaveBeenLastCalledWith(
-        "project",
-        "model",
-        "candidate",
-        "evaluations",
-        undefined,
-        expect.anything(),
-        100,
-      ),
-    );
-    expect(previous).toBeDisabled();
+    expect(await screen.findByText("第二页评估")).toBeInTheDocument();
+    expect(screen.getByText("第一页评估")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
     expect(screen.getByTestId("location")).not.toHaveTextContent("cursor=");
   });
 });

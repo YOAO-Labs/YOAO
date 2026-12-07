@@ -944,7 +944,7 @@ it("unifies row details, publication, usage records and model notes without leav
       "releases",
       undefined,
       expect.anything(),
-      20,
+      50,
     ),
   );
   await user.click(screen.getByRole("tab", { name: "标记与备注" }));
@@ -980,7 +980,7 @@ it("opens an old model lineage link in the unified page and preserves its return
     "releases",
     undefined,
     expect.anything(),
-    20,
+    50,
   );
 });
 

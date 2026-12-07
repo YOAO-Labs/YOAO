@@ -50,10 +50,10 @@ describe("HistoryTable 多选", () => {
     mockBulkClear.mockReset();
   });
 
-  it("逐行选择与当前页全选、取消更新批量操作计数", () => {
+  it("逐行选择与全选、取消更新批量操作计数", () => {
     renderUI([makeItem({ batch_id: "b1" }), makeItem({ batch_id: "b2", batch_name: "B2" })]);
     expect(screen.queryByRole("region", { name: "已就绪批次批量操作" })).toBeNull();
-    const headerCheck = screen.getByRole("checkbox", { name: "全选当前页" });
+    const headerCheck = screen.getByRole("checkbox", { name: "全选" });
     if (!(headerCheck instanceof HTMLInputElement)) {
       throw new Error("expected header checkbox input");
     }
@@ -147,15 +147,13 @@ describe("HistoryTable 多选", () => {
     expect(resultView.textContent ?? "").toContain("RuntimeError: boom");
   });
 
-  it("数据缩小时回到有效页，同时保留累计选择并显示明确计数", async () => {
+  it("数据缩小时保留累计选择并显示明确计数", async () => {
     const items = Array.from({ length: 41 }, (_, index) =>
       makeItem({ batch_id: `b${index}`, batch_name: `B${index}` }),
     );
     const view = renderUI(items);
+    expect(screen.queryByRole("navigation", { name: /分页/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 B0" }));
-    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
-    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
-    expect(screen.getByText(/第 3 \/ 3 页/)).toBeInTheDocument();
 
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -164,7 +162,6 @@ describe("HistoryTable 多选", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(screen.queryByText(/第 3 \/ 3 页/)).toBeNull());
     expect(screen.getByText("B0")).toBeInTheDocument();
     expect(screen.getByText("已选 1 项")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("搜索批次/项目..."), {
@@ -172,26 +169,20 @@ describe("HistoryTable 多选", () => {
     });
     expect(screen.getByText("已选 1 项")).toBeInTheDocument();
   });
-  it("切换页容量回到首页，并保留跨页选择和当前页全选语义", () => {
+
+  it("虚拟列表中全选会选中全部已过滤批次，并支持取消", () => {
     const items = Array.from({ length: 41 }, (_, index) =>
       makeItem({ batch_id: `b${index}`, batch_name: `B${index}` }),
     );
     renderUI(items);
-    fireEvent.click(screen.getByRole("checkbox", { name: "选择 B0" }));
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "选择 B20" }));
-    expect(screen.getByText("已选 2 项")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "每页已就绪批次数" }), {
-      target: { value: "10" },
-    });
-    expect(screen.getByRole("checkbox", { name: "选择 B0" })).toBeChecked();
-    expect(screen.queryByRole("checkbox", { name: "选择 B20" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "全选当前页" }));
-    expect(screen.getByText("已选 11 项")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
+    expect(screen.getAllByRole("row").length).toBeLessThan(43);
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选" }));
+    expect(screen.getByText("已选 41 项")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选" }));
+    expect(screen.queryByRole("region", { name: "已就绪批次批量操作" })).toBeNull();
   });
 
-  it("100 行页面的批量操作仍遵守每次 50 个批次的接口约束", async () => {
+  it("大批量选择的操作仍遵守每次 50 个批次的接口约束", async () => {
     const items = Array.from({ length: 61 }, (_, index) =>
       makeItem({ batch_id: `b${index}`, batch_name: `B${index}` }),
     );
@@ -201,10 +192,7 @@ describe("HistoryTable 多选", () => {
       failed: [],
     }));
     renderUI(items);
-    fireEvent.change(screen.getByRole("combobox", { name: "每页已就绪批次数" }), {
-      target: { value: "100" },
-    });
-    fireEvent.click(screen.getByRole("checkbox", { name: "全选当前页" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选" }));
     fireEvent.click(screen.getByRole("button", { name: /批量重激活/ }));
     fireEvent.change(screen.getByPlaceholderText(/批次配置错误/), {
       target: { value: "批量修正预标任务配置的原因" },

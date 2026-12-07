@@ -10,9 +10,7 @@ export const WEB_ROOT = resolve(SCRIPT_PATH, "../..");
 export const SRC_ROOT = resolve(WEB_ROOT, "src");
 
 export const LEGACY_ALLOWLIST = new Map([
-  ["hooks/useCursorListPagination.ts::render-phase-set-state::useCursorListPagination:setState", 1],
   ["hooks/useListPageState.ts::render-phase-set-state::useListPageState:setState", 1],
-  ["hooks/useListPagination.ts::render-phase-set-state::useListPagination:setState", 1],
   ["hooks/useOffsetListPagination.ts::render-phase-set-state::useOffsetListPagination:setState", 1],
 ]);
 

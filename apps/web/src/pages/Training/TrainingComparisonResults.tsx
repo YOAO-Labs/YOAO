@@ -2,7 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useState } from "react";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -363,8 +363,6 @@ function ComparisonCurves({
   smoothed: boolean;
   onChange: (key: string, value: string) => void;
 }) {
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
   const available = [
     ...new Set(
       experiments.flatMap((e) =>
@@ -380,7 +378,6 @@ function ComparisonCurves({
   }
   const raw = experiments.map((e) => new Map(comparisonPoints(e).map((p) => [p.epoch, p[metric]])));
   const epochs = [...new Set(raw.flatMap((map) => [...map.keys()]))].sort((a, b) => a - b);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(epochs.length / pageSize) - 1));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -390,7 +387,6 @@ function ComparisonCurves({
             className={`${trainingInputClass} mt-1 max-w-sm`}
             value={metric}
             onChange={(event) => {
-              setPage(0);
               onChange("metric", event.target.value);
             }}
           >
@@ -460,17 +456,19 @@ function ComparisonCurves({
           />
         </p>
       )}
-      <ScrollArea
-        role="region"
-        aria-label="原始轮次指标表"
-        tabIndex={0}
-        className="max-h-[65vh] overflow-auto rounded-lg border border-border bg-card"
-      >
-        <table className={`${tableClass} min-w-xl`}>
-          <caption className="px-3 py-3 text-left text-sm font-medium">
-            原始轮次指标 · {metricLabel(metric)}
-          </caption>
-          <thead className="sticky top-0 z-10 bg-muted">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="border-b border-border px-3 py-2.5 text-sm font-medium">
+          原始轮次指标 · {metricLabel(metric)}
+        </div>
+        <VirtualTableViewport
+          items={epochs}
+          getItemKey={(epoch) => epoch}
+          columnCount={experiments.length + 1}
+          estimateSize={38}
+          tableAriaLabel="原始轮次指标表"
+          className="max-h-[65vh]"
+          tableClassName={`${tableClass} min-w-xl`}
+          header={
             <tr>
               <th scope="col">轮次</th>
               {experiments.map((e) => (
@@ -479,39 +477,24 @@ function ComparisonCurves({
                 </th>
               ))}
             </tr>
-          </thead>
-          <tbody>
-            {epochs.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((epoch) => (
-              <tr key={epoch}>
-                <th scope="row">{epoch}</th>
-                {raw.map((map, index) => (
-                  <td key={experiments[index].selection.runId} className="tabular-nums">
-                    {valueLabel(map.get(epoch))}
-                  </td>
-                ))}
-              </tr>
-            ))}
-            {!epochs.length && (
-              <tr>
-                <td colSpan={experiments.length + 1}>暂无轮次事件。</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ScrollArea>
-      <ListPagination
-        label="轮次"
-        page={currentPage}
-        pageSize={pageSize}
-        total={epochs.length}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
-        previousLabel="上一页轮次"
-        nextLabel="下一页轮次"
-      />
+          }
+          empty={
+            <tr>
+              <td colSpan={experiments.length + 1}>暂无轮次事件。</td>
+            </tr>
+          }
+          renderRow={(epoch) => (
+            <tr key={epoch}>
+              <th scope="row">{epoch}</th>
+              {raw.map((map, index) => (
+                <td key={experiments[index].selection.runId} className="tabular-nums">
+                  {valueLabel(map.get(epoch))}
+                </td>
+              ))}
+            </tr>
+          )}
+        />
+      </div>
     </div>
   );
 }

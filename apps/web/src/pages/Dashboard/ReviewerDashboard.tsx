@@ -1,6 +1,5 @@
-import { ListPagination } from "@/components/ui/ListPagination";
-import { useListPagination } from "@/hooks/useListPagination";
 import { listStyles } from "@/components/ui/listStyles";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
@@ -97,7 +96,7 @@ function RefreshNotice({
 export function ReviewerDashboard() {
   const statsQuery = useReviewerStats();
   const stats = statsQuery.data;
-  const batchPagination = useListPagination(stats?.reviewing_batches ?? []);
+  const reviewingBatches = stats?.reviewing_batches ?? [];
   const hasStatsData = statsQuery.data !== undefined;
   const statsLoading = statsQuery.isLoading && !hasStatsData;
   const statsInitialPaused = isInitialQueryPaused(statsQuery, hasStatsData);
@@ -331,15 +330,21 @@ export function ReviewerDashboard() {
                 </span>
               </h3>
             </div>
-            <div className="py-2">
-              {batchPagination.items.map((b) => {
+            <VirtualListViewport
+              items={reviewingBatches}
+              getItemKey={(b) => b.batch_id}
+              estimateSize={84}
+              ariaLabel="审核中批次"
+              className="max-h-[min(60dvh,32rem)]"
+              listClassName="py-2"
+            >
+              {(b) => {
                 const remaining = Math.max(0, b.total_tasks - b.completed_tasks - b.review_tasks);
                 const reviewPct = b.total_tasks
                   ? Math.round((b.completed_tasks / b.total_tasks) * 100)
                   : 0;
                 return (
                   <button
-                    key={b.batch_id}
                     type="button"
                     onClick={() => navigate(`/review?project=${b.project_id}&batch=${b.batch_id}`)}
                     className={`flex w-full cursor-pointer appearance-none items-center justify-between gap-3 border-0 bg-transparent text-left [font:inherit] text-inherit ${listStyles.row}`}
@@ -365,16 +370,8 @@ export function ReviewerDashboard() {
                     </div>
                   </button>
                 );
-              })}
-            </div>
-            <ListPagination
-              label="审核中批次"
-              page={batchPagination.page}
-              pageSize={batchPagination.pageSize}
-              total={batchPagination.total}
-              onPageChange={batchPagination.setPage}
-              onPageSizeChange={batchPagination.setPageSize}
-            />
+              }}
+            </VirtualListViewport>
           </Card>
         </div>
       )}

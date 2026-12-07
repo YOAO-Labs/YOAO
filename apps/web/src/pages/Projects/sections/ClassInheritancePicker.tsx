@@ -1,12 +1,10 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Input } from "@/components/shadcn/ui/input";
 import { Button } from "@/components/ui/Button";
-import { ListPagination } from "@/components/ui/ListPagination";
 import { Modal } from "@/components/ui/Modal";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { LABEL_CLASS } from "./formClasses";
 import type { ClassRefLite } from "./resolveClassVisual";
-
-const INITIAL_PAGE_SIZE = 10;
 
 export type ClassLinkTargetGroup = {
   unitId: string;
@@ -33,40 +31,33 @@ export function ClassInheritancePicker({
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
-  const [requestedPage, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(INITIAL_PAGE_SIZE);
   const query = search.trim().toLowerCase();
-  const groups = useMemo(() => {
-    if (!query) return targets;
-    return targets.map((group) => {
-      if (
-        group.unitLabel.toLowerCase().includes(query) ||
-        group.unitId.toLowerCase().includes(query)
-      ) {
-        return group;
-      }
-      return {
-        ...group,
-        classRows: group.classRows.filter(({ name }) => name.toLowerCase().includes(query)),
-      };
-    });
+  const options = useMemo(() => {
+    const groups = !query
+      ? targets
+      : targets.map((group) => {
+          if (
+            group.unitLabel.toLowerCase().includes(query) ||
+            group.unitId.toLowerCase().includes(query)
+          ) {
+            return group;
+          }
+          return {
+            ...group,
+            classRows: group.classRows.filter(({ name }) => name.toLowerCase().includes(query)),
+          };
+        });
+    return groups.flatMap(({ unitId, unitLabel, classRows }) =>
+      classRows.map(({ name }) => ({
+        unitLabel,
+        ref: { tool_unit_id: unitId, class_name: name },
+      })),
+    );
   }, [targets, query]);
-  const total = groups.reduce((count, group) => count + group.classRows.length, 0);
-  const page = Math.min(requestedPage, Math.max(0, Math.ceil(total / pageSize) - 1));
-  const start = page * pageSize;
+  const total = options.length;
   const currentUnit =
     value &&
     (targets.find((unit) => unit.unitId === value.tool_unit_id)?.unitLabel ?? value.tool_unit_id);
-  let groupStart = 0;
-  const options = groups.flatMap(({ unitId, unitLabel, classRows }) => {
-    const from = Math.max(0, start - groupStart);
-    const to = Math.max(0, start + pageSize - groupStart);
-    groupStart += classRows.length;
-    return classRows.slice(from, to).map(({ name }) => ({
-      unitLabel,
-      ref: { tool_unit_id: unitId, class_name: name },
-    }));
-  });
 
   return (
     <Modal
@@ -98,10 +89,7 @@ export function ClassInheritancePicker({
           ref={input}
           type="search"
           value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(0);
-          }}
+          onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing && total === 1) {
               event.preventDefault();
@@ -110,12 +98,20 @@ export function ClassInheritancePicker({
           }}
         />
       </label>
-      <ul aria-label="来源类别" className="mt-2 divide-y divide-border">
-        {options.map(({ unitLabel, ref }) => {
-          const current =
-            value?.tool_unit_id === ref.tool_unit_id && value.class_name === ref.class_name;
-          return (
-            <li key={JSON.stringify([ref.tool_unit_id, ref.class_name])}>
+      {total > 0 ? (
+        <VirtualListViewport
+          items={options}
+          getItemKey={({ ref }) => JSON.stringify([ref.tool_unit_id, ref.class_name])}
+          estimateSize={40}
+          pinnedKey={value ? JSON.stringify([value.tool_unit_id, value.class_name]) : undefined}
+          ariaLabel="来源类别"
+          className="mt-2 max-h-80"
+          listClassName="divide-y divide-border"
+        >
+          {({ unitLabel, ref }) => {
+            const current =
+              value?.tool_unit_id === ref.tool_unit_id && value.class_name === ref.class_name;
+            return (
               <button
                 type="button"
                 aria-current={current || undefined}
@@ -128,27 +124,13 @@ export function ClassInheritancePicker({
                   {current && " · 当前来源"}
                 </span>
               </button>
-            </li>
-          );
-        })}
-      </ul>
-      {total === 0 && (
+            );
+          }}
+        </VirtualListViewport>
+      ) : (
         <p role="status" className="py-3 text-sm text-muted-foreground">
           {query ? "没有匹配的类别，请更换关键词。" : "其他工具暂无可继承的类别。"}
         </p>
-      )}
-      {total > INITIAL_PAGE_SIZE && (
-        <ListPagination
-          label="来源类别"
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(0);
-          }}
-        />
       )}
     </Modal>
   );

@@ -164,6 +164,7 @@ export function DiscussionIssueDetail({
   }, [ownerKey, replyCount]);
 
   const requestEarlierReplies = useCallback(() => {
+    if (!thread.hasNextPage || thread.isFetchingNextPage) return;
     const element = threadScrollRef.current;
     if (element) {
       restoreDistanceRef.current = {
@@ -173,6 +174,30 @@ export function DiscussionIssueDetail({
     }
     void thread.loadEarlierReplies();
   }, [ownerKey, thread]);
+
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const sentinel = topSentinelRef.current;
+    const root = threadScrollRef.current;
+    if (
+      !sentinel ||
+      !thread.hasNextPage ||
+      thread.isFetchingNextPage ||
+      thread.replies.length === 0
+    )
+      return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          requestEarlierReplies();
+        }
+      },
+      { root, rootMargin: "120px 0px 0px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [requestEarlierReplies, thread.hasNextPage, thread.isFetchingNextPage, thread.replies.length]);
 
   const runAction = useCallback(
     async (action: PendingAction) => {
@@ -522,6 +547,7 @@ export function DiscussionIssueDetail({
             </article>
 
             <section className="flex flex-col gap-2 pt-3" aria-label="问题回复">
+              <div ref={topSentinelRef} aria-hidden="true" className="h-px w-full" />
               <div className="flex items-center justify-between text-sm font-semibold text-foreground">
                 <span>回复</span>
                 {thread.hasNextPage && (

@@ -1,12 +1,15 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { ListPagination } from "@/components/ui/ListPagination";
 import { listStyles } from "@/components/ui/listStyles";
-import { useListPagination } from "@/hooks/useListPagination";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/api/client";
 import { asyncJobsApi } from "@/api/asyncJobs";
 import {
@@ -67,7 +70,6 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
   const perClass = Array.isArray(model.evaluation.per_class)
     ? model.evaluation.per_class.map(record)
     : [];
-  const classPage = useListPagination(perClass, model.id);
   const detectionColumns = [
     { key: "precision", label: "Precision" },
     { key: "recall", label: "Recall" },
@@ -112,39 +114,34 @@ function Evaluation({ model }: { model: TrainedModelOut }) {
           <summary className="cursor-pointer rounded-sm">
             分类别结果（仅列出验证集中出现的类别）
           </summary>
-          <ScrollArea className="mt-2 overflow-x-auto">
-            <table className={listStyles.table}>
-              <thead>
-                <tr>
-                  <th className="px-4 py-3">类别</th>
-                  {perClassColumns.map((column) => (
-                    <th key={column.key} className="px-4 py-3">
-                      {column.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {classPage.items.map((item, index) => (
-                  <tr key={index} className="border-t border-border">
-                    <td className="px-4 py-3">{String(item.name ?? item.index)}</td>
-                    {perClassColumns.map((column) => (
-                      <td key={column.key} className="p-2 font-mono">
-                        {numeric(item[column.key])}
-                      </td>
-                    ))}
-                  </tr>
+          <VirtualTableViewport
+            items={perClass}
+            getItemKey={(item, index) => String(item.index ?? item.name ?? index)}
+            columnCount={perClassColumns.length + 1}
+            estimateSize={40}
+            tableAriaLabel="模型类别评估结果"
+            className="mt-2 max-h-80"
+            tableClassName={listStyles.table}
+            header={
+              <tr>
+                <th className="px-4 py-3">类别</th>
+                {perClassColumns.map((column) => (
+                  <th key={column.key} className="px-4 py-3">
+                    {column.label}
+                  </th>
                 ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-          <ListPagination
-            label="模型类别"
-            page={classPage.page}
-            pageSize={classPage.pageSize}
-            total={classPage.total}
-            onPageChange={classPage.setPage}
-            onPageSizeChange={classPage.setPageSize}
+              </tr>
+            }
+            renderRow={(item, index) => (
+              <tr key={String(item.index ?? item.name ?? index)} className="border-t border-border">
+                <td className="px-4 py-3">{String(item.name ?? item.index)}</td>
+                {perClassColumns.map((column) => (
+                  <td key={column.key} className="p-2 font-mono">
+                    {numeric(item[column.key])}
+                  </td>
+                ))}
+              </tr>
+            )}
           />
         </details>
       )}
@@ -363,7 +360,6 @@ function ModelsContent({
   const [trialReady, setTrialReady] = useState<Record<string, boolean>>({});
   const [compareId, setCompareId] = useState("");
   const [error, setError] = useState("");
-  const [taskPage, setTaskPage] = useState(0);
   const [selectedTasks, setSelectedTasks] = useState<string[]>([]);
   const [predictMode, setPredictMode] = useState<"skip_predicted" | "overwrite">("skip_predicted");
   const [confidence, setConfidence] = useState("0.25");
@@ -470,13 +466,35 @@ function ModelsContent({
     enabled: !!modelTask,
     refetchInterval: 5000,
   });
-  const pendingTasks = useQuery({
-    queryKey: ["learning-pending-tasks", projectId, scope, taskPage],
+  const pendingTasks = useInfiniteQuery({
+    queryKey: ["learning-pending-tasks", projectId, scope],
+    initialPageParam: undefined as string | undefined,
     enabled: mode === "list",
-    queryFn: ({ signal }) =>
+    queryFn: ({ pageParam, signal }) =>
       read(signal, () =>
-        tasksApi.listByProject(projectId, { status: "pending", limit: 25, offset: taskPage * 25 }),
+        tasksApi.listByProject(projectId, {
+          status: "pending",
+          limit: 50,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        }),
       ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+  });
+  const pendingTaskItems = useMemo(
+    () => pendingTasks.data?.pages.flatMap((page) => page.items) ?? [],
+    [pendingTasks.data?.pages],
+  );
+  const pendingTasksScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingTasksInfinite = useVirtualInfiniteList({
+    itemCount: pendingTaskItems.length,
+    estimateSize: 28,
+    hasNextPage: Boolean(pendingTasks.hasNextPage),
+    isFetchingNextPage: pendingTasks.isFetchingNextPage,
+    isFetchNextPageError: pendingTasks.isFetchNextPageError,
+    fetchNextPage: () => pendingTasks.fetchNextPage(),
+    resetKey: `${projectId}:${scope}`,
+    scrollElementRef: pendingTasksScrollRef,
+    enabled: mode === "list" && !pendingTasks.isLoading,
   });
   const job = useQuery({
     queryKey: ["learning-prediction-job", projectId, scope, jobId],
@@ -884,32 +902,55 @@ function ModelsContent({
                       逐实例掩码保留孔洞与多部件；当前仅支持整图预标注。人工修正与审核后，可选择原生实例掩码训练桥接，冻结时仍须通过训练资格预检。
                     </p>
                   )}
-                  <ScrollArea className="mt-3 max-h-52 space-y-2 overflow-y-auto">
-                    {pendingTasks.data?.items.map((task) => (
-                      <label key={task.id} className="flex items-center gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={selectedTasks.includes(task.id)}
-                          disabled={
-                            predictionRunning ||
-                            (selectedTasks.length >= 200 && !selectedTasks.includes(task.id))
-                          }
-                          onChange={(event) => {
-                            resetPrediction();
-                            setSelectedTasks((value) =>
-                              event.target.checked
-                                ? [...value, task.id]
-                                : value.filter((id) => id !== task.id),
-                            );
-                          }}
+                  {pendingTaskItems.length > 0 && (
+                    <VirtualListViewport
+                      items={pendingTaskItems}
+                      getItemKey={(task) => task.id}
+                      estimateSize={28}
+                      ariaLabel="待标图片任务"
+                      className="mt-3 max-h-52"
+                      listClassName="space-y-2"
+                      scrollElementRef={pendingTasksScrollRef}
+                      sentinelRef={pendingTasksInfinite.sentinelRef}
+                      onVisibleRangeChange={pendingTasksInfinite.handleVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={pendingTaskItems.length}
+                          total={pendingTasks.data?.pages[0]?.total ?? undefined}
+                          hasNextPage={Boolean(pendingTasks.hasNextPage)}
+                          isFetchingNextPage={pendingTasks.isFetchingNextPage}
+                          isFetchNextPageError={pendingTasks.isFetchNextPageError}
+                          onRetryNextPage={() => void pendingTasks.fetchNextPage()}
+                          onLoadMore={pendingTasksInfinite.triggerNextPage}
                         />
-                        <span className="min-w-0 break-all">
-                          {task.display_id} · {task.file_name}
-                        </span>
-                      </label>
-                    ))}
-                  </ScrollArea>
-                  {pendingTasks.data?.items.length === 0 && (
+                      }
+                    >
+                      {(task) => (
+                        <label className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={selectedTasks.includes(task.id)}
+                            disabled={
+                              predictionRunning ||
+                              (selectedTasks.length >= 200 && !selectedTasks.includes(task.id))
+                            }
+                            onChange={(event) => {
+                              resetPrediction();
+                              setSelectedTasks((value) =>
+                                event.target.checked
+                                  ? [...value, task.id]
+                                  : value.filter((id) => id !== task.id),
+                              );
+                            }}
+                          />
+                          <span className="min-w-0 break-all">
+                            {task.display_id} · {task.file_name}
+                          </span>
+                        </label>
+                      )}
+                    </VirtualListViewport>
+                  )}
+                  {!pendingTasks.isLoading && pendingTaskItems.length === 0 && (
                     <p className="mt-2 text-xs text-muted-foreground">暂无待标图片。</p>
                   )}
                   {pendingTasks.error && (
@@ -918,20 +959,6 @@ function ModelsContent({
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      disabled={!taskPage}
-                      onClick={() => setTaskPage((p) => p - 1)}
-                    >
-                      上一页任务
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={(taskPage + 1) * 25 >= (pendingTasks.data?.total ?? 0)}
-                      onClick={() => setTaskPage((p) => p + 1)}
-                    >
-                      下一页任务
-                    </Button>
                     <span className="text-xs text-muted-foreground">
                       已选 {selectedTasks.length} / 200
                     </span>

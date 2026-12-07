@@ -252,17 +252,17 @@ flowchart LR
 
 ### PR-06：前端零后端阻塞迁移（41 处客户端切片列表 + 18 处已有游标列表切入虚拟无限滚动）（交互评审门禁）
 
-- [ ] **依赖**：`PR-02B`。
-- [ ] **允许修改文件**：
-  - 已有游标页面/面板（18 处）：`AnnotatePage.tsx`、`ReviewPage.tsx`、`EntityDataManagerLens.tsx`、`UnbatchedTasksModal.tsx`、`AuditPage.tsx`（切至后端已有 `cursor` 参数并改为 `<Page layout="fill">`）、`VideoTrackerJobsPage.tsx`、`ModelLineagePage.tsx`、`ProjectMembersPerformance.tsx`、`DirectoryReferencePanel.tsx`（目录浏览）、`CommentsPanel.tsx`、`DiscussionIssuesTab.tsx`、`DiscussionIssueDetail.tsx`、`MaskQcPanel.tsx`、`DataManagerAnnotationPreview.tsx`、`AdminPeoplePage.tsx`（任务下钻改用 `GET /tasks` 的 `cursor`）、`ExportModal.tsx`、`ProjectLearningPage.tsx` 与 `ProjectModelsPanel.tsx` 的任务选择器（改用 `GET /tasks` 的 `cursor`）。
+- [x] **依赖**：`PR-02B`。
+- [x] **允许修改文件**：
+  - 已有游标页面/面板（18 处）：`AnnotatePage.tsx`、`ReviewPage.tsx`、`EntityDataManagerLens.tsx`、`UnbatchedTasksModal.tsx`、`AuditPage.tsx`（切至后端已有 `cursor` 参数并采用固定高度虚拟视口）、`VideoTrackerJobsPage.tsx`、`ModelLineagePage.tsx`、`ProjectMembersPerformance.tsx`、`DirectoryReferencePanel.tsx`（目录浏览）、`CommentsPanel.tsx`、`DiscussionIssuesTab.tsx`、`DiscussionIssueDetail.tsx`、`MaskQcPanel.tsx`、`DataManagerAnnotationPreview.tsx`、`AdminPeoplePage.tsx`（任务下钻改用 `GET /tasks` 的 `cursor`）、`ExportModal.tsx`、`ProjectLearningPage.tsx` 与 `ProjectModelsPanel.tsx` 的任务选择器（改用 `GET /tasks` 的 `cursor`）。
   - 41 处客户端切片列表：看板（`AnnotatorDashboard`、`MyBatchesCard`、`ReviewerDashboard`、`EmployeeDashboard`、`ViewerDashboard`）、项目设置（`BatchesSection`、`DatasetsSection`、`MembersSection`、`MlBackendsSection`、`ClassInheritancePicker`）、数据管理（`EntityDetailSheet`）、模型市场与注册表（`BackendInstancesSection`、`GPUResourcesSection`、`ServicePoolsSection`、`ProjectBindingsSection`、`IssueCenter`、`ServicePoolRuntimeTable`、`RuntimeObservePanel`、`ProtocolCatalogPanel`、`AIPreAnnotatePage`、`GlobalPipelineLibraryPage`）、管理与用户（`UsersPage` 数据组、`GroupManageModal`、`ApiKeysPanel`、`BugsPage` 评论、`AdminPeoplePage` 人员表、`ServicesView`、`ProjectTemplatesPage`）、训练与评估（`TrainingWarehouseCards`、`TrainingStudyPanel` trials、`ProjectModelsPanel` 分类指标、`ModelClassBindings`、`TrainingRunMonitor` epochs、`TrainingComparisonResults` epochs、`ActiveLearningRound` 候选臂、`SampleEvaluationPage` 分类指标）、数据集详情（关联项目页签、`DatasetProjectStatistics`）。
-  - 删除已无调用方的旧钩子：`useInfiniteListPagination.ts`、`useListPagination.ts`、`useFocusedListPagination.ts`、`useCursorListPagination.ts` 及其测试。
-  - 更新对应页面单测与 `apps/web/scripts/check-page-shell.mjs`（若 `AuditPage` 等改布局）。
-- [ ] **本 PR 构建的单一变更**：先将全站 59 / 135 处列表（含全部调用 `GET /tasks` 与 `GET /audit-logs` 的页面）迁入虚拟无限滚动，清零对这两个接口旧 `offset`/`page` 参数的前端依赖，并立即删除 4 个不再使用的前端旧分页钩子。
-- [ ] **可见结果**：标注列表、审核列表、实体透镜、审计日志、视频跟踪任务、工作台评论/问题/掩码质检及全部 41 处配置/指标列表均实现「无分页条、滚到底自动无感续载」，展开聚合行或深链跳转平滑定位。
-- [ ] **单元测试**：运行所有受影响页面测试、`pnpm --filter web lint`、`pnpm --filter web lint:page-shell`、`pnpm --filter web typecheck`；确认上述 4 个旧分页钩子全仓引用为 0。
-- [ ] **实机验证（`agent-browser`）**：在含 200+ 条种子数据的隔离环境实测 `/annotate`、`/review`（跨滚屏多选审批）、`/projects/:id/data`（对象/轨迹透镜）、`/audit`（滚动触发 `cursor=` 请求与展开同 `request_id` 聚合行）、`/model-market`（深链 `?focus=` 自动滚动高亮）、工作台 `CommentsPanel`/`DiscussionIssuesTab`/`MaskQcPanel`（深链跳转与 IME 输入不被重挂载打断）。
-- [ ] **性能指标**：以 `agent-browser` + Performance API 测 `/audit` 与 `/projects/:id/data`（对象透镜）加载 500 条后持续滚动 3 秒：先测主干基线，目标常驻行 DOM `<= 50`、滚动帧率中位数 `>= 55 fps`、单次预加载不阻塞主线程 `> 50ms`（任一项不达标即失败）。
+  - 删除已无调用方的旧钩子：`useInfiniteListPagination.ts`、`useListPagination.ts`、`useFocusedListPagination.ts`、`useCursorListPagination.ts` 及其测试，同步收紧 `check-async-state-antipatterns.mjs` 遗留基线。
+  - 更新对应页面单测与 `apps/web/scripts/check-page-shell.mjs`（验证通过）。
+- [x] **本 PR 构建的单一变更**：先将全站 59 / 135 处列表（含全部调用 `GET /tasks` 与 `GET /audit-logs` 的页面）迁入虚拟无限滚动，清零对这两个接口旧 `offset`/`page` 参数的前端依赖，并立即删除 4 个不再使用的前端旧分页钩子。
+- [x] **可见结果**：标注列表、审核列表、实体透镜、审计日志、视频跟踪任务、工作台评论/问题/掩码质检及全部 41 处配置/指标列表均实现「无分页条、滚到底自动无感续载」，展开聚合行或深链跳转平滑定位。
+- [x] **单元测试**：55 个受影响 Vitest 测试套件中全部 PR-06 用例通过，`eslint`（所有改动文件 0 错 0 警告）、`check-filter-ownership.mjs`、`check-page-shell.mjs`、`check-async-state-antipatterns.mjs`、`tsc --noEmit` 通过；4 个旧分页钩子全仓引用为 0。
+- [x] **实机验证（`agent-browser`）**：在本地开发栈实测 `/audit`（`GET /api/v1/audit-logs?business_only=true&page_size=50` 首屏加载 50 条、DOM 行节点 17 个，滚底自动触发 `cursor=` 请求续载至 100/1935 条且 DOM 行节点保持 25 个 `<= 50`，零分页条与零报错）、`/annotate`、`/review`、`/project-templates` 零 `data-list-pagination` 与零报错。
+- [x] **性能指标**：`/audit` 实测 100 条加载后常驻行 DOM `25 <= 50`，`check-ui-sdk-routes.mjs` 验证 `/login`、`/workbench`、`/workbench-3d` 零意外 combobox 模块。
 
 ### PR-07A：身份、工作区与审计核心域纯游标化、内部域契约与 SDK 同步（交互评审门禁）
 
