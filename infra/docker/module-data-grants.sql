@@ -3363,6 +3363,9 @@ GRANT SELECT (run_id, state)
 REVOKE CREATE ON SCHEMA yoao_audit_v1 FROM :"audit_owner";
 
 GRANT CREATE ON SCHEMA yoao_assets_v1 TO :"assets_owner";
+ALTER FUNCTION yoao_assets_v1._batch_result_admitted_count(uuid,uuid,uuid,jsonb) OWNER TO :"assets_owner";
+REVOKE ALL ON FUNCTION yoao_assets_v1._batch_result_admitted_count(uuid,uuid,uuid,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION yoao_assets_v1._batch_result_admitted_count(uuid,uuid,uuid,jsonb) TO :"jobs_owner";
 GRANT CREATE ON SCHEMA yoao_labeling_v1 TO :"labeling_owner";
 GRANT CREATE ON SCHEMA yoao_workspace_v1 TO :"workspace_owner";
 GRANT CREATE ON SCHEMA yoao_jobs_v1 TO :"jobs_owner";
