@@ -9,7 +9,7 @@
 - **独立工作树**：完成 setup 后，在工作树根目录运行 `pnpm dev:worktree`。需要后台任务时运行 `pnpm dev:worktree -- up --with-worker`。诊断使用 `pnpm dev:worktree -- doctor`，端口以启动器实际输出为准。见[工作树隔离与清理](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments)。
 - **演示数据**：按[演示数据与训练夹具](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)准备。先核对数据库和对象存储，自动化测试使用独立测试库。
 
-后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级使用迁移账号执行 `alembic upgrade head`。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。
+后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级使用迁移账号执行 `alembic upgrade head`。迁移新增函数时，按部署使用的授权清单给运行账号授予执行权限，再核验普通账号权限。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。
 
 开发环境用 `docker-compose.identity.yml` 运行凭据邮件进程，用 `docker-compose.assets-cleanup.yml` 运行派生对象清理。邮件进程使用 `IDENTITY_MAIL_NETWORK` 选择网络，清理进程使用 `ASSETS_SOURCE_NETWORK` 连接 Source 服务。
 
