@@ -111,9 +111,7 @@ dependencies = [
     { name = "yoao-assets-media", extra = ["client", "runtime"] },
     { name = "yoao-assets-source" },
     { name = "yoao-filesystem-read" },
-    { name = "yoao-identity-admission", extra = ["http"] },
     { name = "yoao-inference" },
-    { name = "yoao-mail-transport" },
     { name = "yoao-media-probe", extra = ["client"] },
     { name = "yoao-sdk", extra = ["protocol"] },
     { name = "yoao-site-agent-contract" },
@@ -169,9 +167,7 @@ requires-dist = [
     { name = "yoao-assets-source", editable = "../assets-source" },
     { name = "yoao-backend-runtime", marker = "extra == 'test'", path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" },
     { name = "yoao-filesystem-read", editable = "../_shared/filesystem_read" },
-    { name = "yoao-identity-admission", extras = ["http"], editable = "../_shared/identity_admission" },
     { name = "yoao-inference", editable = "../inference" },
-    { name = "yoao-mail-transport", editable = "../_shared/mail_transport" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
     { name = "yoao-site-agent-contract", editable = "../_shared/site_agent_contract" },
@@ -3096,26 +3092,6 @@ version = "0.1.0"
 source = { editable = "../_shared/filesystem_read" }
 
 [[package]]
-name = "yoao-identity-admission"
-version = "0.1.0"
-source = { editable = "../_shared/identity_admission" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.optional-dependencies]
-http = [
-    { name = "httpx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", marker = "extra == 'http'", specifier = ">=0.27" },
-    { name = "pydantic", specifier = ">=2.5" },
-]
-provides-extras = ["http"]
-
-[[package]]
 name = "yoao-inference"
 version = "0.1.0"
 source = { editable = "../inference" }
@@ -3151,11 +3127,6 @@ requires-dist = [
     { name = "yoao-workspace-contract", editable = "../_shared/workspace_contract" },
 ]
 provides-extras = ["probe", "postgres", "client", "runtime", "video-restore", "test"]
-
-[[package]]
-name = "yoao-mail-transport"
-version = "0.1.0"
-source = { editable = "../_shared/mail_transport" }
 
 [[package]]
 name = "yoao-media-probe"

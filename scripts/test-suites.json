@@ -37,10 +37,6 @@
       "options": "--extra test"
     },
     {
-      "directory": "apps/_shared/mail_transport",
-      "options": "--with pytest"
-    },
-    {
       "directory": "apps/inference",
       "options": "--extra test --extra runtime"
     },

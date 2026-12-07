@@ -1,6 +1,6 @@
 """Compatibility re-exports for the shared Identity admission contract."""
 
-from yoao_identity_admission.contract import (
+from app.modules.identity_admission.contract import (
     PROTOCOL,
     REFRESH_GRACE_SECONDS,
     AuthenticateRequest,

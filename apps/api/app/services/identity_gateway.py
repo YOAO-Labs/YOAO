@@ -8,8 +8,8 @@ from typing import NoReturn
 from urllib.parse import urlsplit
 
 import httpx
-from yoao_identity_admission.client import RemoteAdmissionClient
-from yoao_identity_admission.contract import (
+from app.modules.identity_admission.client import RemoteAdmissionClient
+from app.modules.identity_admission.contract import (
     IdentityFailure,
     IdentityUnavailable,
     Principal,

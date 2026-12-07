@@ -5,7 +5,6 @@ from __future__ import annotations
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
-    ComposeOverlaySpec,
     CronSpec,
     MigrationSurface,
     RouterMount,
@@ -13,10 +12,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="identity",
-    owner_packages=(
-        "yoao-identity-admission",
-        "yoao-mail-transport",
-    ),
+    owner_packages=(),
     routers=(
         RouterMount(module_path="app.api.v1.auth", prefix="/auth", tags=("auth",)),
         RouterMount(
@@ -94,13 +90,6 @@ MANIFEST = BuiltinModuleManifest(
             ("public", "identity_suspension_operation_receipts"),
             ("public", "identity_deletion_operation_receipts"),
             ("public", "identity_offboarding_operation_receipts"),
-        ),
-    ),
-    compose_overlays=(
-        ComposeOverlaySpec(
-            file="docker-compose.identity.yml",
-            tier="optional_split",
-            services=("identity-issuer", "identity-mail-v2"),
         ),
     ),
 )

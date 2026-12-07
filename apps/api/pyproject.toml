@@ -3,10 +3,8 @@ name = "api"
 version = "0.26.2"
 requires-python = ">=3.11"
 dependencies = [
-    "yoao-identity-admission[http]",
     "yoao-inference",
     "yoao-sdk[protocol]",
-    "yoao-mail-transport",
     "yoao-assets-media[client,runtime]",
     "yoao-assets-mask-content[client,storage]",
     "yoao-assets-source",
@@ -45,11 +43,9 @@ dependencies = [
 
 [tool.uv.sources]
 yoao-owner-data = { path = "../_shared/owner_data", editable = true }
-yoao-identity-admission = { path = "../_shared/identity_admission", editable = true }
 yoao-inference = { path = "../inference", editable = true }
 yoao-sdk = { path = "../../packages/python-sdk", editable = true }
 yoao-backend-runtime = { path = "../../.artifacts/python/plugin-sdk/yoao_backend_runtime-0.1.0-py3-none-any.whl" }
-yoao-mail-transport = { path = "../_shared/mail_transport", editable = true }
 yoao-assets-media = { path = "../assets-media", editable = true }
 yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
 yoao-assets-source = { path = "../assets-source", editable = true }

@@ -13,7 +13,7 @@ from app.modules.identity.mail_contract import MailDeliveryPolicy
 from app.modules.identity.mail_v2_postgres import MailV2PostgresData
 from app.modules.identity.recovery_crypto import token_hash
 from app.modules.identity_runtime.mail_worker import MailExecutor
-from yoao_mail_transport import MailDeliveryResult, MailOutcome, MailReason
+from app.modules.mail_transport import MailDeliveryResult, MailOutcome, MailReason
 from app.db.models.email_verification_token import EmailVerificationToken
 from app.db.models.password_reset_token import PasswordResetToken
 
@@ -59,7 +59,7 @@ class CredentialMailCapture:
 
 @pytest.fixture
 def credential_mail_capture(db_session, monkeypatch):
-    import yoao_mail_transport
+    import app.modules.mail_transport
     from app.config import settings
     from app.core.security import embedded_signing_secret
     from app.services.identity_recovery_commands import recovery_mail_key
@@ -100,5 +100,5 @@ def credential_mail_capture(db_session, monkeypatch):
         capture.messages.append(message)
         return MailDeliveryResult(MailOutcome.DELIVERED, MailReason.SENT)
 
-    monkeypatch.setattr(yoao_mail_transport, "send_message", send)
+    monkeypatch.setattr(app.modules.mail_transport, "send_message", send)
     return capture
