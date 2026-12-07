@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal, TypeAlias
 
-from pydantic import Field, StrictBool, TypeAdapter, ValidationError, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from .actor_contract import _json_bytes
 from .contract import ClosedModel, IdentityUnavailable
@@ -23,28 +23,6 @@ class AcceptedApiKeyRequest(ClosedModel):
     actor_id: uuid.UUID
     api_key_id: uuid.UUID
     required_scopes: list[Annotated[str, Field(strict=True)]]
-
-
-def accepted_api_key_schema() -> dict:
-    schema = TypeAdapter(AcceptedApiKeyRequest | StrictBool).json_schema(by_alias=True)
-    schema.update(
-        {
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": ACCEPTED_API_KEY_PROTOCOL,
-            "$comment": (
-                "Confirms an already accepted key ID, not credential possession. "
-                "The caller retains account/project authority locks. The key FOR "
-                "SHARE lock waits and remains in the caller transaction. Expiry "
-                "is checked against the real clock after any lock wait. Invalid "
-                "arguments raise SQLSTATE 22023; database errors propagate."
-            ),
-            "x-postgresql-functions": [
-                "yoao_identity_v1.check_accepted_api_key(uuid, uuid, text[])"
-            ],
-            "x-postgresql-result": {"type": "boolean"},
-        }
-    )
-    return schema
 
 
 class AccountLockRequest(ClosedModel):

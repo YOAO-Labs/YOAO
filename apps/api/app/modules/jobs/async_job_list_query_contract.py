@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
@@ -71,23 +70,3 @@ class AsyncJobListQuery(_ClosedModel):
     search_pattern: StrictStr | None = Field(default=None, max_length=202)
     limit: StrictInt = Field(ge=1, le=200)
     offset: StrictInt = Field(ge=0)
-
-
-class AsyncJobListRow(_ClosedModel):
-    """Fixed row returned to hydrate the existing API AsyncJob ORM mapper."""
-
-    id: UUID
-    kind: StrictStr = Field(max_length=40)
-    project_id: UUID | None
-    retained_project_id: UUID | None
-    user_id: UUID | None
-    status: StrictStr = Field(max_length=20)
-    progress_pct: StrictInt
-    payload: Any
-    result: Any
-    error_message: StrictStr | None
-    celery_task_id: StrictStr | None = Field(max_length=64)
-    started_at: datetime | None
-    completed_at: datetime | None
-    created_at: datetime
-    updated_at: datetime

@@ -135,23 +135,6 @@ class SpatialItem(_Value):
     camera_roles: list[StrictStr]
 
 
-class SpatialItemReference(_Value):
-    item_id: UUID
-    dataset_id: UUID
-    scene_id: UUID | None
-    frame_index: StrictInt | None
-    file_type: StrictStr
-    axis_convention: StrictStr | None
-    scene_name: StrictStr | None
-    calibration_metadata_present: StrictBool
-
-
-class SpatialSceneReference(_Value):
-    scene_id: UUID
-    dataset_id: UUID
-    scene_name: StrictStr
-
-
 class SceneCursor(_Value):
     created_at: datetime
     scene_id: UUID

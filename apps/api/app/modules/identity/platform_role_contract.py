@@ -243,42 +243,6 @@ class LabelingPlatformRoleFactsReply(ClosedModel):
         return self
 
 
-def decode_workspace_platform_role_facts(
-    payload: dict | bytes | ClosedModel, *, target_user_id: uuid.UUID
-) -> WorkspacePlatformRoleFactsReply:
-    try:
-        reply = WorkspacePlatformRoleFactsReply.model_validate_json(
-            _json_bytes(payload)
-        )
-    except (ValidationError, ValueError, TypeError, UnicodeError):
-        raise IdentityUnavailable() from None
-    if reply.target_user_id != target_user_id:
-        raise IdentityUnavailable()
-    return reply
-
-
-def decode_labeling_platform_role_facts(
-    payload: dict | bytes | ClosedModel, *, target_user_id: uuid.UUID
-) -> LabelingPlatformRoleFactsReply:
-    try:
-        reply = LabelingPlatformRoleFactsReply.model_validate_json(_json_bytes(payload))
-    except (ValidationError, ValueError, TypeError, UnicodeError):
-        raise IdentityUnavailable() from None
-    if reply.target_user_id != target_user_id:
-        raise IdentityUnavailable()
-    return reply
-
-
-def validate_platform_role_fact_coverage(
-    workspace: WorkspacePlatformRoleFactsReply,
-    labeling: LabelingPlatformRoleFactsReply,
-) -> None:
-    if workspace.target_user_id != labeling.target_user_id or [
-        item.project_id for item in workspace.membership_projects
-    ] != [item.project_id for item in labeling.membership_projects]:
-        raise IdentityUnavailable()
-
-
 class PlatformRolePayload(ClosedModel):
     target_user_id: uuid.UUID
     role: str = Field(strict=True)

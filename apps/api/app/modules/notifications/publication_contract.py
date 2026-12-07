@@ -131,48 +131,6 @@ def _validate_message(message: Any, *, is_sync: bool) -> None:
         raise ValueError("event timestamp is invalid") from None
 
 
-def _authorization(raw: Any) -> PublicationAuthorization | None:
-    if raw is None:
-        return None
-    if type(raw) is not dict or set(raw) != _AUTHORIZATION_FIELDS:
-        raise ValueError("authorization fields are invalid")
-    values = dict(raw)
-    for name in _AUTHORIZATION_FIELDS - {"project_id"}:
-        if type(values[name]) is not bool:
-            raise ValueError("authorization flags must be booleans")
-    project_id = values["project_id"]
-    if project_id is not None:
-        if type(project_id) is not str or _UUID_PATTERN.fullmatch(project_id) is None:
-            raise ValueError("authorization project ID is invalid")
-        values["project_id"] = uuid.UUID(project_id)
-    return PublicationAuthorization(**values)
-
-
-def decode_publication_request(value: Any) -> ImmediatePublicationRequest:
-    """Decode a closed envelope while retaining the message's native JSON tree."""
-
-    try:
-        raw = _object(value)
-        if set(raw) != {"schema", "user_id", "message", "authorization"}:
-            raise ValueError("request fields are invalid")
-        if raw["schema"] != IMMEDIATE_PUBLICATION_PROTOCOL:
-            raise ValueError("request schema is invalid")
-        raw_user_id = raw["user_id"]
-        if type(raw_user_id) is not str or _UUID_PATTERN.fullmatch(raw_user_id) is None:
-            raise ValueError("user ID is invalid")
-        user_id = uuid.UUID(raw_user_id)
-        authorization = _authorization(raw["authorization"])
-        _validate_message(raw["message"], is_sync=authorization is None)
-        return ImmediatePublicationRequest(
-            schema=IMMEDIATE_PUBLICATION_PROTOCOL,
-            user_id=user_id,
-            message=raw["message"],
-            authorization=authorization,
-        )
-    except Exception:
-        raise ImmediatePublicationUnavailable() from None
-
-
 def _request_object(request: ImmediatePublicationRequest) -> dict[str, Any]:
     if not isinstance(request, ImmediatePublicationRequest):
         raise TypeError("request must be an ImmediatePublicationRequest")

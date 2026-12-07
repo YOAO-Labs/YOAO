@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import fields
-import json
-from importlib.resources import files
-from typing import Any
 
-from .member_values import PROJECT_MEMBER_COLUMNS, ProjectMemberRow
 from .project_query_contract import PROJECT_ROW_COLUMNS
 
 READ_RELATIONS_SCHEMA = "aap-workspace-read-relations/v1"
@@ -78,60 +73,3 @@ PROJECT_COUNTER_FACT_COLUMN_TYPES: dict[str, dict[str, str | bool]] = {
     "in_progress_tasks": {"type": "integer", "nullable": False},
     "batch_summary": {"type": "jsonb", "nullable": False},
 }
-
-
-def read_relations_schema() -> dict[str, Any]:
-    """Load and verify the packaged fixed-row relation descriptor."""
-
-    row_fields = tuple(field.name for field in fields(ProjectMemberRow))
-    if row_fields != PROJECT_MEMBER_COLUMNS:
-        raise RuntimeError("ProjectMemberRow fields differ from PROJECT_MEMBER_COLUMNS")
-
-    schema = json.loads(
-        files("yoao_workspace_contract")
-        .joinpath("read_relations.schema.json")
-        .read_text(encoding="utf-8")
-    )
-    if schema.get("$id") != READ_RELATIONS_SCHEMA:
-        raise RuntimeError("Workspace read relation schema version is invalid")
-
-    expected_columns = list(PROJECT_MEMBER_COLUMNS)
-    row_schema = schema.get("$defs", {}).get("ProjectMemberRow", {})
-    relation = schema.get("x-postgresql-relations", {}).get(
-        PROJECT_MEMBER_FACTS_RELATION, {}
-    )
-    if (
-        list(row_schema.get("properties", {})) != expected_columns
-        or row_schema.get("required") != expected_columns
-        or schema.get("x-project-member-columns") != expected_columns
-        or relation.get("columns") != expected_columns
-        or relation.get("row") != {"$ref": "#/$defs/ProjectMemberRow"}
-    ):
-        raise RuntimeError("Workspace ProjectMember relation descriptor is invalid")
-
-    project_columns = list(PROJECT_FACT_COLUMNS)
-    counter_columns = list(PROJECT_COUNTER_FACT_COLUMNS)
-    project_facts = schema.get("x-postgresql-relations", {}).get(
-        PROJECT_FACTS_RELATION, {}
-    )
-    counter_facts = schema.get("x-postgresql-relations", {}).get(
-        PROJECT_COUNTER_FACTS_RELATION, {}
-    )
-    if (
-        schema.get("x-project-columns") != list(PROJECT_ROW_COLUMNS)
-        or schema.get("x-project-counter-columns") != list(PROJECT_COUNTER_COLUMNS)
-        or project_facts.get("columns") != project_columns
-        or project_facts.get("column_types") != PROJECT_FACT_COLUMN_TYPES
-        or project_facts.get("owner") != "workspace"
-        or project_facts.get("row_key") != ["id"]
-        or project_facts.get("read_only") is not True
-        or project_facts.get("security_barrier") is not True
-        or counter_facts.get("columns") != counter_columns
-        or counter_facts.get("column_types") != PROJECT_COUNTER_FACT_COLUMN_TYPES
-        or counter_facts.get("owner") != "labeling"
-        or counter_facts.get("row_key") != ["project_id"]
-        or counter_facts.get("read_only") is not True
-        or counter_facts.get("security_barrier") is not True
-    ):
-        raise RuntimeError("Workspace Project read relation descriptor is invalid")
-    return schema

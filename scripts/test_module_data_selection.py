@@ -36,7 +36,6 @@ NON_DEFAULT_LIVE_FIXTURE_CONSUMERS = frozenset(
     {
         "tests/test_fixture_export_worker_live.py",
         "tests/test_fixture_image_readers_live.py",
-        "tests/test_fixture_inference_retirement_live.py",
         "tests/test_fixture_playwright_exit_live.py",
     }
 )
@@ -272,7 +271,6 @@ class ModuleDataSelectionTests(unittest.TestCase):
 
     def test_fast_native_fixture_guards_and_audit_migration_profile_routing(self):
         ordinary_guards = (
-            "tests/test_jobs_fixture_cleanup_native.py",
             "tests/test_jobs_fixture_media_publication_native.py",
             "tests/test_fixture_export_owner_native.py",
         )
@@ -286,9 +284,6 @@ class ModuleDataSelectionTests(unittest.TestCase):
             self.assertNotIn(target, _STRICT_PROFILE_TARGETS)
 
         collected = {
-            "tests/test_jobs_fixture_cleanup_native.py": [
-                "tests/test_jobs_fixture_cleanup_native.py::test_cleanup"
-            ],
             "tests/test_jobs_fixture_media_publication_native.py": [
                 "tests/test_jobs_fixture_media_publication_native.py::test_publication"
             ],

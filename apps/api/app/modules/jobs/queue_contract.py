@@ -309,16 +309,6 @@ def encode_canvas_request(
     )
 
 
-def encode_revoke_request(execution_id: str) -> bytes:
-    return encode_queue_request(
-        {
-            "schema": JOBS_QUEUE_PROTOCOL,
-            "operation": "revoke",
-            "execution_id": execution_id,
-        }
-    )
-
-
 def encode_queue_reply(*, accepted: bool, execution_id: str) -> bytes:
     if type(accepted) is not bool:
         raise JobsQueueContractError()
@@ -328,24 +318,6 @@ def encode_queue_reply(*, accepted: bool, execution_id: str) -> bytes:
         "execution_id": _execution_id(execution_id),
     }
     return _encode_json(value)
-
-
-def decode_queue_reply(body: bytes) -> QueueReply:
-    try:
-        value = json.loads(body, object_pairs_hook=_pairs_without_duplicates)
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise JobsQueueContractError() from exc
-    if (
-        type(value) is not dict
-        or set(value) != {"schema", "accepted", "execution_id"}
-        or value.get("schema") != JOBS_QUEUE_PROTOCOL
-        or type(value.get("accepted")) is not bool
-    ):
-        raise JobsQueueContractError()
-    return QueueReply(
-        accepted=value["accepted"],
-        execution_id=_execution_id(value["execution_id"]),
-    )
 
 
 def load_queue_configuration() -> dict[str, Any]:

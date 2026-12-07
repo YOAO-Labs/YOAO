@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import (
@@ -427,38 +427,3 @@ def require_operator_scope(request: BaseModel, result: BaseModel) -> None:
             or result.total < len(ids)
         ):
             raise ValueError("operator item page escaped its scope or cursor")
-
-
-def operator_contract_document() -> dict[str, Any]:
-    from pydantic.json_schema import models_json_schema
-
-    models = {model for pair in OPERATOR_NATIVE_OPERATIONS.values() for model in pair}
-    _, document = models_json_schema(
-        [
-            (model, "validation")
-            for model in sorted(models, key=lambda model: model.__name__)
-        ]
-    )
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "urn:aap:assets-operator:v1",
-        "title": OPERATOR_SCHEMA,
-        "$defs": document["$defs"],
-        "x-trust": "Dedicated operator SQL credentials authorize these operations; owner IDs are attribution, not caller permission flags.",
-        "x-budgets": {
-            "request_bytes": OPERATOR_REQUEST_BYTES,
-            "reply_bytes": OPERATOR_REPLY_BYTES,
-            "page_record_bytes": OPERATOR_PAGE_BYTES,
-            "batch_entries": OPERATOR_BATCH_SIZE,
-        },
-        "x-failure-codes": sorted(OPERATOR_ERROR_CODES),
-        "x-native": {
-            name: {
-                "signature": f"yoao_assets_v1.{name}({OPERATOR_NATIVE_SIGNATURES[name]})",
-                "arguments": list(OPERATOR_NATIVE_ARGUMENTS[name]),
-                "request": pair[0].__name__,
-                "result": pair[1].__name__,
-            }
-            for name, pair in OPERATOR_NATIVE_OPERATIONS.items()
-        },
-    }

@@ -124,12 +124,6 @@ def _last_chunk_id(metadata: VideoMetadata) -> int:
     return last_frame // size
 
 
-def _estimated_pts_ms(frame_index: int, metadata: VideoMetadata) -> int | None:
-    if not metadata.fps:
-        return None
-    return int(round((frame_index / metadata.fps) * 1000))
-
-
 def _asset_url(key: str) -> str:
     """Legacy raw keys have no immutable output owner and cannot be signed."""
     raise HTTPException(409, {"code": "video_derivative_owner_required"})
@@ -286,23 +280,6 @@ async def _physical_context(db, ctx: VideoContext) -> VideoContext:
             raise
         await _metadata_preparing(db, ctx, force=item.video_output_id is not None)
     return replace(ctx, metadata=metadata, generation=generation)
-
-
-async def pts_ms_for_frame(
-    db: AsyncSession,
-    dataset_item_id: uuid.UUID,
-    frame_index: int,
-    metadata: VideoMetadata,
-) -> int | None:
-    if db.autoflush:
-        await db.flush()
-    row = await db.scalar(
-        text("SELECT yoao_assets_v1.legacy_video_pts(:item, :frame)"),
-        {"item": dataset_item_id, "frame": frame_index},
-    )
-    if row is not None:
-        return int(row)
-    return _estimated_pts_ms(frame_index, metadata)
 
 
 async def _prepare(db, ctx, kind, spec, *, force=False):

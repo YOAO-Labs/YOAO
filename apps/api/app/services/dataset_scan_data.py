@@ -118,17 +118,6 @@ async def edit_source(db, actor_id, source_id, payload):
     )
 
 
-async def read_scan(db, run_id):
-    return (
-        await db.execute(
-            text(
-                "SELECT * FROM yoao_assets_v1.read_dataset_scan(CAST(:run_id AS uuid))"
-            ),
-            {"run_id": run_id},
-        )
-    ).one_or_none()
-
-
 async def read_scan_snapshot(db, run_id):
     return (
         await db.execute(

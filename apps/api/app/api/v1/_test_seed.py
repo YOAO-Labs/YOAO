@@ -2247,15 +2247,6 @@ class SeedOwned(BaseModel):
     ml_backend_id: str
 
 
-async def _register_fixture_original(db, item, payload: bytes):
-    """Pin only bytes produced by this isolated fixture, never adopt old paths."""
-    from app.services.dataset_assets import register_item_asset
-
-    return await register_item_asset(
-        db, item, sha256=hashlib.sha256(payload).hexdigest(), size_bytes=len(payload)
-    )
-
-
 def _raster_image_bytes(index: int, *, width: int = 64, height: int = 48) -> bytes:
     """Supported raster originals with portable, bundled-font fixture pixels."""
     import colorsys

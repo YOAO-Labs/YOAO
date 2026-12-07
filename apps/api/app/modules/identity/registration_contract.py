@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, TypeAdapter, field_validator
+from pydantic import Field, field_validator
 
 from .contract import ClosedModel, IdentityUnavailable
 from .recovery_contract import _json_bytes
@@ -62,27 +62,3 @@ def decode_registration_status_reply(
         return reply
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise IdentityUnavailable() from None
-
-
-def registration_status_schema() -> dict:
-    schema = TypeAdapter(
-        RegistrationStatusRequest
-        | RegistrationStatusReply
-        | RegistrationStatusFallbacks
-    ).json_schema()
-    schema.update(
-        {
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": REGISTRATION_STATUS_PROTOCOL,
-            "$comment": (
-                "The Recovery owner supplies deployment defaults. read_status resolves "
-                "the existing Settings policy in a bounded read transaction; "
-                "read_deployment_default does not read overrides. Neither operation "
-                "creates accounts, mail, audit events or receipts."
-            ),
-            "x-postgresql-functions": [
-                "yoao_identity_recovery_v1.read_registration_status(jsonb)"
-            ],
-        }
-    )
-    return schema

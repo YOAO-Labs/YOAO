@@ -1,9 +1,8 @@
 """Fixed Jobs queries for current cross-frame and preannotation consumers."""
 
-from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 
 JOBS_DOMAIN_QUERY_PROTOCOL = "aap-jobs-domain-queries/v1"
@@ -19,33 +18,6 @@ JOBS_DOMAIN_QUERY_FUNCTIONS = {
 
 class _ClosedModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-
-class CrossFrameKeyRequest(_ClosedModel):
-    actor_id: UUID
-    singleflight_key: StrictStr
-
-
-class CrossFrameSceneRequest(_ClosedModel):
-    actor_id: UUID
-    scene_id: StrictStr
-
-
-class CrossFramePageRequest(CrossFrameSceneRequest):
-    limit: StrictInt = Field(ge=1, le=50)
-
-
-class LatestPredictionTimesRequest(_ClosedModel):
-    project_ids: list[UUID]
-
-
-class LatestPredictionTime(_ClosedModel):
-    project_id: UUID
-    latest_created_at: datetime
-
-
-class JobCount(_ClosedModel):
-    count: StrictInt = Field(ge=0, le=2**63 - 1)
 
 
 class FrozenDeploymentUsageRequest(_ClosedModel):

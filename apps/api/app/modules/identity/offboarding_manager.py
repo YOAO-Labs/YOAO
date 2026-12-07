@@ -108,10 +108,6 @@ def offboarding_request_fingerprint(secret: str, request: OffboardingRequest) ->
     return hmac.new(master, canonical, hashlib.sha256).hexdigest()
 
 
-def offboarding_derivation_id(secret: str) -> str:
-    return _derivation(secret)[1]
-
-
 def legacy_offboarding_resource_state(facts: OffboardingSnapshotFacts) -> dict:
     """Reproduce the legacy Python resource projection byte-for-byte."""
 
