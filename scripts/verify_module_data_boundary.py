@@ -3320,9 +3320,7 @@ TEST_FILES = (
     "tests/test_mask_gc_live.py",
     "tests/test_mask_gc_preview_native.py",
     "tests/test_mask_gc_preview_authority.py",
-    "tests/test_mask_gc_cutover_peer.py",
     "tests/test_mask_gc_collection_live.py",
-    "tests/test_mask_gc_runtime_image.py",
     "tests/test_assets_accepted_inputs_native.py",
     "tests/test_accepted_inputs_api_bridge.py",
     "tests/test_accepted_inputs_live.py",
@@ -3510,7 +3508,6 @@ _STRICT_PROFILE_TARGETS = {
     "tests/test_mask_gc_live.py": "mask-gc-fences",
     "tests/test_native_pyramid_lifecycle_live.py": "native-lifecycle",
     "tests/test_mask_gc_collection_live.py": "mask-gc-collection",
-    "tests/test_mask_gc_runtime_image.py": "mask-gc-runtime",
     **_RECLAMATION_PROFILES,
 }
 
@@ -14244,9 +14241,7 @@ SELECT pg_catalog.jsonb_build_object(
             "tests/test_mask_content_live.py",
             "tests/test_mask_content_containers.py",
             "tests/test_mask_gc_live.py",
-            "tests/test_mask_gc_cutover_peer.py",
             "tests/test_mask_gc_collection_live.py",
-            "tests/test_mask_gc_runtime_image.py",
         }:
             mask_content_storage = _cleanup_storage_scope(backend)
             mask_content_storage["bucket"] = resources["buckets"]["MINIO_BUCKET"]

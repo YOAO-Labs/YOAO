@@ -120,7 +120,6 @@ dependencies = [
     { name = "yoao-inference" },
     { name = "yoao-jobs" },
     { name = "yoao-labeling", extra = ["postgres"] },
-    { name = "yoao-labeling-mask-gc", extra = ["client"] },
     { name = "yoao-mail-transport" },
     { name = "yoao-media-probe", extra = ["client"] },
     { name = "yoao-notifications", extra = ["postgres", "publication-client"] },
@@ -190,7 +189,6 @@ requires-dist = [
     { name = "yoao-inference", editable = "../inference" },
     { name = "yoao-jobs", editable = "../jobs" },
     { name = "yoao-labeling", extras = ["postgres"], editable = "../labeling" },
-    { name = "yoao-labeling-mask-gc", extras = ["client"], editable = "../labeling-mask-gc" },
     { name = "yoao-mail-transport", editable = "../_shared/mail_transport" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
     { name = "yoao-notifications", extras = ["postgres", "publication-client"], editable = "../notifications" },
@@ -3360,41 +3358,6 @@ requires-dist = [
     { name = "yoao-preannotation-results", editable = "../preannotation-results" },
 ]
 provides-extras = ["client", "postgres", "runtime", "test"]
-
-[[package]]
-name = "yoao-labeling-mask-gc"
-version = "0.1.0"
-source = { editable = "../labeling-mask-gc" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "yoao-assets-mask-content" },
-]
-
-[package.optional-dependencies]
-client = [
-    { name = "httpx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "asyncpg", marker = "extra == 'runtime'", specifier = ">=0.30.0" },
-    { name = "asyncpg", marker = "extra == 'server'", specifier = ">=0.30.0" },
-    { name = "asyncpg", marker = "extra == 'test'", specifier = ">=0.30.0" },
-    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115.0" },
-    { name = "fastapi", marker = "extra == 'test'", specifier = ">=0.115.0" },
-    { name = "httpx", marker = "extra == 'client'", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'runtime'", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'server'", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'test'", specifier = ">=0.27.0" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
-    { name = "ruff", marker = "extra == 'test'", specifier = "==0.15.22" },
-    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.34.0" },
-    { name = "uvicorn", marker = "extra == 'test'", specifier = ">=0.34.0" },
-    { name = "yoao-assets-mask-content", editable = "../assets-mask-content" },
-]
-provides-extras = ["client", "runtime", "server", "test"]
 
 [[package]]
 name = "yoao-mail-transport"

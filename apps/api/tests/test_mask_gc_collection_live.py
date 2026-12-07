@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_labeling_mask_gc import contract as c
+from app.services.mask_gc_core import contract as c
 from app.application.raster_mask_retention import RasterMaskRetentionWorkflow
 from app.config import settings
 from app.db.models.annotation import Annotation

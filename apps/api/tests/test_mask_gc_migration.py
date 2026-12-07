@@ -61,7 +61,7 @@ def test_revision_uses_one_new_native_artifact():
 
 
 def test_current_native_schema_matches_the_portable_gc_contract():
-    from yoao_labeling_mask_gc.contract import contract_document
+    from app.services.mask_gc_core.contract import contract_document
 
     assert load_contract_schema("0234_mask_gc.schema.json") == historical(
         contract_document()

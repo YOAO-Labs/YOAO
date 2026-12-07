@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from yoao_labeling_mask_gc import contract as c
+from app.services.mask_gc_core import contract as c
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from yoao_labeling.quality_data_contract import (

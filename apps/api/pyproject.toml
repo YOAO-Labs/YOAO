@@ -11,7 +11,6 @@ dependencies = [
     "yoao-assets-catalog",
     "yoao-assets-media[client,runtime]",
     "yoao-assets-mask-content[client,storage]",
-    "yoao-labeling-mask-gc[client]",
     "yoao-labeling[postgres]",
     "yoao-preannotation-results",
     "yoao-assets-cleanup",
@@ -66,7 +65,6 @@ yoao-mail-transport = { path = "../_shared/mail_transport", editable = true }
 yoao-assets-catalog = { path = "../assets-catalog", editable = true }
 yoao-assets-media = { path = "../assets-media", editable = true }
 yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
-yoao-labeling-mask-gc = { path = "../labeling-mask-gc", editable = true }
 yoao-labeling = { path = "../labeling", editable = true }
 yoao-preannotation-results = { path = "../preannotation-results", editable = true }
 yoao-assets-cleanup = { path = "../assets-cleanup", editable = true }

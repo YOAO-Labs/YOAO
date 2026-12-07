@@ -1,14 +1,15 @@
-"""Allowlisted function-only PostgreSQL adapter for Labeling Mask authority."""
+"""Test-only asyncpg adapter for Labeling Mask GC SQL function boundary tests."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection
-from typing import Any, Protocol
+from typing import Any
 
 from pydantic import BaseModel
 
-from yoao_labeling_mask_gc import contract as c
+from app.services.mask_gc import prepare_native_call, validate_native_result
+from app.services.mask_gc_core import contract as c
 
 GC_OPERATIONS = frozenset(
     {
@@ -22,42 +23,7 @@ GC_OPERATIONS = frozenset(
 )
 
 
-class MaskGcDatabase(Protocol):
-    async def call(self, operation: str, request: BaseModel) -> BaseModel: ...
-
-
-def prepare_native_call(
-    operation: str,
-    request: BaseModel,
-    *,
-    allowed_roles: Collection[str] | None = None,
-) -> tuple[str, tuple[Any, ...]]:
-    definition = c.OPERATIONS.get(operation)
-    if definition is None or type(request) is not definition.request:
-        raise TypeError("invalid Labeling Mask GC operation/request pair")
-    if allowed_roles is not None and definition.role not in frozenset(allowed_roles):
-        raise PermissionError("Mask GC operation is outside this SQL login scope")
-    payload = c.json_bytes(request)
-    if len(payload) > c.MAX_REQUEST_BYTES:
-        raise c.MaskGcFailure("invalid_request")
-    return (
-        f"SELECT yoao_labeling_v1.{operation}($1::jsonb)",
-        (payload.decode("utf-8"),),
-    )
-
-
-def validate_native_result(operation: str, request: BaseModel, raw: Any) -> BaseModel:
-    try:
-        return c.decode_reply(operation, request, raw)
-    except c.MaskGcFailure:
-        raise
-    except (TypeError, ValueError):
-        raise c.MaskGcFailure("invalid_response") from None
-
-
 class AsyncpgMaskGcData:
-    """One committed transaction per native operation; accepts no app objects."""
-
     def __init__(
         self,
         pool: Any,
@@ -75,9 +41,7 @@ class AsyncpgMaskGcData:
     async def call(self, operation: str, request: BaseModel) -> BaseModel:
         if operation not in GC_OPERATIONS:
             raise c.MaskGcFailure("invalid_request")
-        statement, arguments = prepare_native_call(
-            operation, request, allowed_roles=self._roles
-        )
+        statement, arguments = prepare_native_call(operation, request)
         try:
             async with self._pool.acquire(timeout=self._timeout) as connection:
                 async with connection.transaction():

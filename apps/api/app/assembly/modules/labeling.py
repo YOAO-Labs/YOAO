@@ -5,7 +5,6 @@ from __future__ import annotations
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
-    ComposeOverlaySpec,
     CronSpec,
     MigrationSurface,
     RouterMount,
@@ -13,10 +12,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="labeling",
-    owner_packages=(
-        "yoao-labeling",
-        "yoao-labeling-mask-gc",
-    ),
+    owner_packages=("yoao-labeling",),
     routers=(
         RouterMount(module_path="app.api.v1.task_views", tags=("task-views",)),
         RouterMount(module_path="app.api.v1.data_manager", tags=("data-manager",)),
@@ -130,13 +126,6 @@ MANIFEST = BuiltinModuleManifest(
             ("yoao_labeling_v1", "video_execution_checkpoint_mask_sets"),
             ("yoao_labeling_v1", "video_writer_receipts"),
             ("yoao_labeling_v1", "format_adapter_plugins"),
-        ),
-    ),
-    compose_overlays=(
-        ComposeOverlaySpec(
-            file="docker-compose.labeling-mask-gc.yml",
-            tier="optional_split",
-            services=("labeling-mask-gc",),
         ),
     ),
 )

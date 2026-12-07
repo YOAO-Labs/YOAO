@@ -5,11 +5,40 @@ from __future__ import annotations
 from contextlib import nullcontext
 from collections.abc import Iterable, Mapping
 
+from typing import Any
+
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.mask_gc_core import contract as c
 from app.services.raster_mask_contract import RasterMaskContractError
+
+
+def prepare_native_call(
+    operation: str,
+    request: BaseModel,
+) -> tuple[str, tuple[Any, ...]]:
+    definition = c.OPERATIONS.get(operation)
+    if definition is None or type(request) is not definition.request:
+        raise TypeError("invalid Labeling Mask GC operation/request pair")
+    payload = c.json_bytes(request)
+    if len(payload) > c.MAX_REQUEST_BYTES:
+        raise c.MaskGcFailure("invalid_request")
+    return (
+        f"SELECT yoao_labeling_v1.{operation}($1::jsonb)",
+        (payload.decode("utf-8"),),
+    )
+
+
+def validate_native_result(operation: str, request: BaseModel, raw: Any) -> BaseModel:
+    try:
+        return c.decode_reply(operation, request, raw)
+    except c.MaskGcFailure:
+        raise
+    except (TypeError, ValueError):
+        raise c.MaskGcFailure("invalid_response") from None
+
 
 _WRITE_OPERATIONS = frozenset(
     {
@@ -73,12 +102,6 @@ class SqlAlchemyMaskGcDatabase:
         self.allowed = _WRITE_OPERATIONS if write else _GC_OPERATIONS
 
     async def call(self, operation: str, request: BaseModel) -> BaseModel:
-        from yoao_labeling_mask_gc import contract as c
-        from yoao_labeling_mask_gc_runtime.database import (
-            prepare_native_call,
-            validate_native_result,
-        )
-
         if operation not in self.allowed:
             raise c.MaskGcFailure("invalid_request")
         statement, arguments = prepare_native_call(operation, request)
@@ -138,23 +161,19 @@ def _write_failure(exc):
 
 
 async def _write_epoch_call(db, operation, request, expected):
-    from yoao_labeling_mask_gc.contract import MaskGcFailure
-
     try:
         result = await SqlAlchemyMaskGcDatabase(db, commit=False, write=True).call(
             operation, request
         )
         found = {item.object_key: item.epoch for item in result.items}
         if len(found) != len(result.items) or set(found) != set(expected):
-            raise MaskGcFailure("invalid_response")
+            raise c.MaskGcFailure("invalid_response")
         return found
-    except MaskGcFailure as exc:
+    except c.MaskGcFailure as exc:
         _write_failure(exc)
 
 
 async def read_mask_write_epochs(db, object_keys: Iterable[str]) -> dict[str, int]:
-    from yoao_labeling_mask_gc.contract import ReadMaskWriteEpochsRequest
-
     keys = sorted(set(object_keys))
     found = {}
     for offset in range(0, len(keys), 1000):
@@ -163,7 +182,7 @@ async def read_mask_write_epochs(db, object_keys: Iterable[str]) -> dict[str, in
             await _write_epoch_call(
                 db,
                 "read_mask_write_epochs",
-                ReadMaskWriteEpochsRequest(object_keys=batch),
+                c.ReadMaskWriteEpochsRequest(object_keys=batch),
                 batch,
             )
         )
@@ -171,8 +190,6 @@ async def read_mask_write_epochs(db, object_keys: Iterable[str]) -> dict[str, in
 
 
 async def begin_mask_content_write(db, object_keys: Iterable[str]) -> dict[str, int]:
-    from yoao_labeling_mask_gc.contract import BeginMaskContentWriteRequest
-
     keys = sorted(set(object_keys))
     found = {}
     for offset in range(0, len(keys), 1000):
@@ -181,7 +198,7 @@ async def begin_mask_content_write(db, object_keys: Iterable[str]) -> dict[str, 
             await _write_epoch_call(
                 db,
                 "begin_mask_content_write",
-                BeginMaskContentWriteRequest(object_keys=batch),
+                c.BeginMaskContentWriteRequest(object_keys=batch),
                 batch,
             )
         )
@@ -189,11 +206,6 @@ async def begin_mask_content_write(db, object_keys: Iterable[str]) -> dict[str, 
 
 
 async def lock_mask_write_epochs(db, epochs: Mapping[str, int]) -> dict[str, int]:
-    from yoao_labeling_mask_gc.contract import (
-        LockMaskWriteEpochsRequest,
-        MaskWriteEpoch,
-    )
-
     keys = sorted(epochs)
     found = {}
     for offset in range(0, len(keys), 1000):
@@ -202,9 +214,9 @@ async def lock_mask_write_epochs(db, epochs: Mapping[str, int]) -> dict[str, int
             await _write_epoch_call(
                 db,
                 "lock_mask_write_epochs",
-                LockMaskWriteEpochsRequest(
+                c.LockMaskWriteEpochsRequest(
                     items=[
-                        MaskWriteEpoch(object_key=key, epoch=epochs[key])
+                        c.MaskWriteEpoch(object_key=key, epoch=epochs[key])
                         for key in batch
                     ]
                 ),
@@ -218,8 +230,6 @@ async def register_tracker_running_mask_root(
     db, *, job_id, task_id, object_key: str
 ) -> bool:
     """Attach one just-written Mask to its live tracker Job in this transaction."""
-    from yoao_labeling_mask_gc import contract as c
-
     request = c.RegisterTrackerRunningMaskRootRequest(
         job_id=job_id,
         task_id=task_id,

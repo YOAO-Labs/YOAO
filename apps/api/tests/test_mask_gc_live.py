@@ -22,9 +22,9 @@ from yoao_assets_mask_content import codec
 from yoao_assets_mask_content.gc_client import MaskGcClient
 from yoao_assets_mask_content import gc_contract as byte
 from yoao_assets_mask_content.gc_storage import S3MaskGcStore
-from yoao_labeling_mask_gc import contract as c
-from yoao_labeling_mask_gc.coordinator import run_cycle
-from yoao_labeling_mask_gc_runtime.database import AsyncpgMaskGcData
+from app.services.mask_gc_core import contract as c
+from app.services.mask_gc_core.coordinator import run_cycle
+from tests.mask_gc_test_helpers import AsyncpgMaskGcData
 from tests.test_asset_storage_cleanup_runtime import _object_exists, _required_env
 from tests.test_assets_catalog_runtime import _lost_response_proxy
 from tests.test_mask_content_live import (

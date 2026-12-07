@@ -25,7 +25,7 @@
         "skipped_deferred": 1,
         "not_run": 92
       },
-      "ledger_reference": "docs/plans/evidence/1793261328_test-governance-module-plugin-contracts/stage-f-run-ledger.md#默认联合轮终局-f6e349674",
+      "ledger_reference": "docs/plans/evidence/1793261328_test-governance-module-plugin-contracts/stage-f-run-ledger.md#\u9ed8\u8ba4\u8054\u5408\u8f6e\u7ec8\u5c40-f6e349674",
       "g7_evidence_reference": "docs/plans/evidence/1793261328_test-governance-module-plugin-contracts/g7-current-consumers.json"
     },
     "current_base": {
@@ -42,7 +42,7 @@
   "current_collection": {
     "mode": "Read-only pytest --collect-only via CollectionManifest over scripts.verify_module_data_boundary.TEST_FILES; no test execution.",
     "exit_code": 0,
-    "selectors_total": 457,
+    "selectors_total": 455,
     "selectors_unique": 457,
     "distinct_test_files": 449,
     "duplicate_selectors": 0,
@@ -74,7 +74,7 @@
   },
   "profile_routing": {
     "ordinary": {
-      "selector_count": 423,
+      "selector_count": 422,
       "collected_nodes": 3461,
       "selectors": [
         "tests/test_video_frame_service.py",
@@ -447,7 +447,6 @@
         "tests/test_mask_gc_bindings.py",
         "tests/test_mask_gc_preview_native.py",
         "tests/test_mask_gc_preview_authority.py",
-        "tests/test_mask_gc_cutover_peer.py",
         "tests/test_assets_accepted_inputs_native.py",
         "tests/test_accepted_inputs_api_bridge.py",
         "tests/test_accepted_inputs_live.py",
@@ -626,11 +625,6 @@
         "selector_count": 1,
         "collected_nodes": 1,
         "selectors": ["tests/test_mask_gc_collection_live.py"]
-      },
-      "mask-gc-runtime": {
-        "selector_count": 1,
-        "collected_nodes": 2,
-        "selectors": ["tests/test_mask_gc_runtime_image.py"]
       },
       "reclaim-scope": {
         "selector_count": 1,
