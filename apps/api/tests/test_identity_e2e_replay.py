@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1 import _test_seed as routes
 from app.core.security import decode_access_token
 from app.db.models.password_reset_token import PasswordResetToken
-from yoao_identity.e2e_fixture_contract import FixtureInvitation
+from app.modules.identity.e2e_fixture_contract import FixtureInvitation
 from app.services import fixture_run_ownership as ownership
 from app.services.identity_e2e_fixtures import IdentityE2EFixtures
 from tests.factory import create_project, create_user

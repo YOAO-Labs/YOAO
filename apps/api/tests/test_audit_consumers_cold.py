@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from yoao_identity.security import create_access_token
+from app.modules.identity.security import create_access_token
 from app.config import settings
 from app.db.models.audit_log import AuditLog
 from tests import test_labeling_module_api_cold as cold

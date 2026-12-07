@@ -238,7 +238,7 @@ def admitted_request(
     from datetime import timedelta
 
     from starlette.requests import Request
-    from yoao_identity.contract import Principal
+    from app.modules.identity.contract import Principal
 
     from app.core.security import create_access_token, decode_access_token
 

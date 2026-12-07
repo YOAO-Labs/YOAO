@@ -12,8 +12,8 @@ TRACE_PREFIX = "AAP_IDENTITY_ROUTE_TRACE "
 OWNER_TRACE = r"""
 import contextvars, json, re, sys, time, traceback, urllib.parse
 import asyncpg
-from yoao_identity.contract import IdentityUnavailable
-import yoao_identity_runtime.api as api
+from app.modules.identity.contract import IdentityUnavailable
+import app.modules.identity_runtime.api as api
 
 path_context = contextvars.ContextVar("identity_rpc_path", default=None)
 connections = {}
@@ -117,7 +117,7 @@ def create_app(*args, **kwargs):
             path_context.reset(token)
     return traced
 api.create_app = create_app
-from yoao_identity_runtime.__main__ import main
+from app.modules.identity_runtime.__main__ import main
 main()
 """
 

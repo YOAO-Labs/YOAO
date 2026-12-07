@@ -14,7 +14,6 @@ from app.assembly.contracts import (
 MANIFEST = BuiltinModuleManifest(
     module_id="identity",
     owner_packages=(
-        "yoao-identity",
         "yoao-identity-admission",
         "yoao-mail-transport",
     ),

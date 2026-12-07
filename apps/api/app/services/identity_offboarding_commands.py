@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import Protocol
 
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.offboarding_contract import (
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.offboarding_contract import (
     OffboardingReply,
     OffboardingRequest,
     decode_offboarding_reply,
 )
-from yoao_identity.offboarding_manager import OffboardingManager
-from yoao_identity.offboarding_postgres import OffboardingPostgresData
+from app.modules.identity.offboarding_manager import OffboardingManager
+from app.modules.identity.offboarding_postgres import OffboardingPostgresData
 
 from app.config import settings
 from app.services.identity_account_commands import (

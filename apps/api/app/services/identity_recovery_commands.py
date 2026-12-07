@@ -8,21 +8,24 @@ from typing import Protocol
 
 import httpx
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.recovery_contract import (
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.recovery_contract import (
     RecoveryReply,
     RecoveryRequest,
     decode_recovery_reply,
 )
-from yoao_identity.recovery_crypto import mail_encryption_id, mail_key_from_secret
-from yoao_identity.recovery_manager import RecoveryManager
-from yoao_identity.recovery_postgres import RecoveryPostgresData
-from yoao_identity.registration_contract import (
+from app.modules.identity.recovery_crypto import (
+    mail_encryption_id,
+    mail_key_from_secret,
+)
+from app.modules.identity.recovery_manager import RecoveryManager
+from app.modules.identity.recovery_postgres import RecoveryPostgresData
+from app.modules.identity.registration_contract import (
     REGISTRATION_STATUS_PROTOCOL,
     RegistrationStatusRequest,
     decode_registration_status_reply,
 )
-from yoao_identity.registration_reader import RegistrationStatusReader
+from app.modules.identity.registration_reader import RegistrationStatusReader
 from app.config import settings
 from app.services.identity_contracts import IdentityGatewayUnavailable
 from app.services.identity_gateway import (

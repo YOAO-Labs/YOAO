@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_identity.contract import Principal
-from yoao_identity.admin_password_contract import (
+from app.modules.identity.contract import Principal
+from app.modules.identity.admin_password_contract import (
     AdminPasswordFailure,
     decode_admin_password_request,
 )

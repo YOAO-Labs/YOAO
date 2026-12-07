@@ -9,10 +9,13 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.recovery_contract import RecoveryFailure, decode_recovery_request
-from yoao_identity.recovery_crypto import mail_key_from_secret
-from yoao_identity.recovery_manager import RecoveryManager
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.recovery_contract import (
+    RecoveryFailure,
+    decode_recovery_request,
+)
+from app.modules.identity.recovery_crypto import mail_key_from_secret
+from app.modules.identity.recovery_manager import RecoveryManager
 from app.api.v1.recovery_commands import _reject_recovery_error
 from app.config import settings
 from app.services.identity_contracts import IdentityGatewayUnavailable

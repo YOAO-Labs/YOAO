@@ -12,14 +12,14 @@ from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.admin_password_contract import (
+from app.modules.identity.admin_password_contract import (
     AdminPasswordFailure,
     decode_admin_password_request,
 )
-from yoao_identity.admin_password_manager import AdminPasswordManager
-from yoao_identity.admin_password_postgres import AdminPasswordPostgresData
-from yoao_identity.authenticator import Authenticator
-from yoao_identity.postgres import PostgresData
+from app.modules.identity.admin_password_manager import AdminPasswordManager
+from app.modules.identity.admin_password_postgres import AdminPasswordPostgresData
+from app.modules.identity.authenticator import Authenticator
+from app.modules.identity.postgres import PostgresData
 from app.db.models.user import User
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards
 from tests.test_identity_admission_live import _cleanup, _dsn, _token, _world

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_identity.contract import Principal
-from yoao_identity.directory_contract import DirectoryFailure, decode_directory_request
+from app.modules.identity.contract import Principal
+from app.modules.identity.directory_contract import (
+    DirectoryFailure,
+    decode_directory_request,
+)
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 

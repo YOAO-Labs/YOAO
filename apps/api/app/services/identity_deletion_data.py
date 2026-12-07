@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.deletion_contract import (
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.deletion_contract import (
     decode_native_deletion_command,
     decode_native_deletion_reply,
 )

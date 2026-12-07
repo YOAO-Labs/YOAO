@@ -14,13 +14,16 @@ from cryptography.fernet import Fernet
 import pytest
 from sqlalchemy import text
 
-from yoao_identity.mail_postgres import MailPostgresData, MailSettingsPostgresData
-from yoao_identity.mail_v2_postgres import MailV2PostgresData
-from yoao_identity.recovery_contract import decode_recovery_request
-from yoao_identity.recovery_crypto import token_hash
-from yoao_identity.recovery_manager import RecoveryManager
-from yoao_identity.recovery_postgres import RecoveryPostgresData
-from yoao_identity_runtime.mail_worker import MailExecutor
+from app.modules.identity.mail_postgres import (
+    MailPostgresData,
+    MailSettingsPostgresData,
+)
+from app.modules.identity.mail_v2_postgres import MailV2PostgresData
+from app.modules.identity.recovery_contract import decode_recovery_request
+from app.modules.identity.recovery_crypto import token_hash
+from app.modules.identity.recovery_manager import RecoveryManager
+from app.modules.identity.recovery_postgres import RecoveryPostgresData
+from app.modules.identity_runtime.mail_worker import MailExecutor
 from tests.grant_script import read_psql_grant_script
 from tests.identity_recovery_live_helpers import SMTPInbox, cleanup, command, outbox
 from tests.test_identity_admission_live import _dsn, _world

@@ -41,10 +41,6 @@
       "options": "--with pytest"
     },
     {
-      "directory": "apps/identity",
-      "options": "--extra test --extra runtime"
-    },
-    {
       "directory": "apps/inference",
       "options": "--extra test --extra runtime"
     },

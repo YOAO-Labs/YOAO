@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_identity.contract import Principal
-from yoao_identity.deletion_contract import DeletionFailure, decode_deletion_request
+from app.modules.identity.contract import Principal
+from app.modules.identity.deletion_contract import (
+    DeletionFailure,
+    decode_deletion_request,
+)
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 

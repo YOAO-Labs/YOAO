@@ -707,9 +707,9 @@ async def test_live_smtp_attempt_uses_only_dedicated_mail_login(
     from cryptography.fernet import Fernet
     from sqlalchemy import text
     from sqlalchemy.engine import make_url
-    from yoao_identity.mail_postgres import MailSettingsPostgresData
-    from yoao_identity_runtime.mail_config_v2 import MailV2WorkerSettings
-    from yoao_identity_runtime.mail_worker_v2 import create_app
+    from app.modules.identity.mail_postgres import MailSettingsPostgresData
+    from app.modules.identity_runtime.mail_config_v2 import MailV2WorkerSettings
+    from app.modules.identity_runtime.mail_worker_v2 import create_app
 
     from app.services.email import SmtpConfigError, send_test_email
     from tests.identity_recovery_live_helpers import SMTPInbox

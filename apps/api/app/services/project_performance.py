@@ -33,7 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from yoao_identity.read_relation_contract import AccountProfile
+from app.modules.identity.read_relation_contract import AccountProfile
 
 from app.core.cursor import (
     CursorSortField,

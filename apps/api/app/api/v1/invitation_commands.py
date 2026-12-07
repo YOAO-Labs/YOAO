@@ -7,8 +7,8 @@ import uuid
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_identity.contract import Principal
-from yoao_identity.invitation_contract import (
+from app.modules.identity.contract import Principal
+from app.modules.identity.invitation_contract import (
     InvitationFailure,
     decode_invitation_request,
 )

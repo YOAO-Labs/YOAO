@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import Protocol
 
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.directory_contract import (
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.directory_contract import (
     DirectoryReply,
     DirectoryRequest,
     decode_directory_reply,
 )
-from yoao_identity.directory_manager import DirectoryManager
-from yoao_identity.directory_postgres import DirectoryPostgresData
+from app.modules.identity.directory_manager import DirectoryManager
+from app.modules.identity.directory_postgres import DirectoryPostgresData
 from app.config import settings
 from app.services.identity_account_commands import (
     _AccountAuthenticator,

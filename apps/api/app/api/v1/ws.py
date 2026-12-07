@@ -23,7 +23,7 @@ from app.services.identity_gateway import get_identity_gateway
 from app.services.ml_stats_presence import ML_STATS_CHANNEL, MLStatsPresence
 
 if TYPE_CHECKING:
-    from yoao_identity.contract import Principal
+    from app.modules.identity.contract import Principal
 
 from app.services.labeling_core_read_relations import (
     get_core_row,

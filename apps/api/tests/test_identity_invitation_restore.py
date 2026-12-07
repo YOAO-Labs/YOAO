@@ -12,16 +12,19 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.authenticator import Authenticator
-from yoao_identity.invitation_contract import (
+from app.modules.identity.authenticator import Authenticator
+from app.modules.identity.invitation_contract import (
     InvitationFailure,
     decode_invitation_request,
 )
-from yoao_identity.invitation_manager import InvitationManager
-from yoao_identity.invitation_postgres import InvitationPostgresData
-from yoao_identity.mail_v2_postgres import MailV2PostgresData
-from yoao_identity.postgres import PostgresData
-from yoao_identity.recovery_crypto import decrypt_mail_token, mail_key_from_secret
+from app.modules.identity.invitation_manager import InvitationManager
+from app.modules.identity.invitation_postgres import InvitationPostgresData
+from app.modules.identity.mail_v2_postgres import MailV2PostgresData
+from app.modules.identity.postgres import PostgresData
+from app.modules.identity.recovery_crypto import (
+    decrypt_mail_token,
+    mail_key_from_secret,
+)
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards
 from tests.test_identity_admission_live import _cleanup, _dsn, _token, _world
 from tests.test_identity_recovery import (

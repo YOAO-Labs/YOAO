@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
-from yoao_identity.contract import Principal
+from app.modules.identity.contract import Principal
 from app.db.base import async_session
 from app.db.models.project import Project
 from yoao_workspace_contract.access import ProjectAccess

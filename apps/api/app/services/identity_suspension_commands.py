@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import Protocol
 
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.suspension_contract import (
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.suspension_contract import (
     SuspensionReply,
     SuspensionRequest,
     decode_suspension_reply,
 )
-from yoao_identity.suspension_manager import SuspensionManager
-from yoao_identity.suspension_postgres import SuspensionPostgresData
+from app.modules.identity.suspension_manager import SuspensionManager
+from app.modules.identity.suspension_postgres import SuspensionPostgresData
 from app.config import settings
 from app.services.identity_account_commands import (
     _AccountAuthenticator,

@@ -15,15 +15,18 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from yoao_identity.recovery_contract import RecoveryFailure, decode_recovery_request
-from yoao_identity.recovery_manager import RecoveryManager
-from yoao_identity.recovery_postgres import RecoveryPostgresData
-from yoao_identity.registration_contract import (
+from app.modules.identity.recovery_contract import (
+    RecoveryFailure,
+    decode_recovery_request,
+)
+from app.modules.identity.recovery_manager import RecoveryManager
+from app.modules.identity.recovery_postgres import RecoveryPostgresData
+from app.modules.identity.registration_contract import (
     REGISTRATION_STATUS_PROTOCOL,
     RegistrationStatusRequest,
     registration_status_schema,
 )
-from yoao_identity.registration_reader import RegistrationStatusReader
+from app.modules.identity.registration_reader import RegistrationStatusReader
 from app.db.models.system_setting import SystemSetting
 from app.db.models.user import User
 from app.services.identity_recovery_data import IdentityRecoveryCommandData
@@ -82,7 +85,7 @@ def test_registration_read_descriptors_match_the_portable_owner_contract():
     expected = registration_status_schema()
     assert (
         json.loads(
-            files("yoao_identity")
+            files("app.modules.identity")
             .joinpath("registration_status.schema.json")
             .read_text()
         )
@@ -209,7 +212,7 @@ async def test_recovery_login_has_only_four_functions_and_status_has_no_durable_
             (
                 await db.execute(
                     text(
-                        "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname LIKE 'aap_identity%' OR n.nspname LIKE 'yoao_identity%') AND has_function_privilege('yoao_identity_recovery_client',p.oid,'EXECUTE')"
+                        "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname LIKE 'aap_identity%' OR n.nspname LIKE 'app.modules.identity%') AND has_function_privilege('yoao_identity_recovery_client',p.oid,'EXECUTE')"
                     )
                 )
             ).scalars()

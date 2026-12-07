@@ -12,11 +12,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.authenticator import Authenticator
-from yoao_identity.directory_contract import DirectoryFailure, decode_directory_request
-from yoao_identity.directory_manager import DirectoryManager
-from yoao_identity.directory_postgres import DirectoryPostgresData
-from yoao_identity.postgres import PostgresData
+from app.modules.identity.authenticator import Authenticator
+from app.modules.identity.directory_contract import (
+    DirectoryFailure,
+    decode_directory_request,
+)
+from app.modules.identity.directory_manager import DirectoryManager
+from app.modules.identity.directory_postgres import DirectoryPostgresData
+from app.modules.identity.postgres import PostgresData
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards
 from tests.test_identity_admission_live import _cleanup, _dsn, _token, _world
 from tests.test_identity_recovery import (

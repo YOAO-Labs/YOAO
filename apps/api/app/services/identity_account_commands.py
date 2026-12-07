@@ -10,20 +10,20 @@ from typing import Protocol
 
 import httpx
 
-from yoao_identity.account_contract import (
+from app.modules.identity.account_contract import (
     AccountReply,
     AccountRequest,
     decode_account_reply,
 )
-from yoao_identity.account_manager import AccountManager
-from yoao_identity.account_postgres import AccountPostgresData
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.presence_contract import (
+from app.modules.identity.account_manager import AccountManager
+from app.modules.identity.account_postgres import AccountPostgresData
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.presence_contract import (
     PresenceRequest,
     decode_presence_reply,
     decode_presence_request,
 )
-from yoao_identity.presence_postgres import PresencePostgresData
+from app.modules.identity.presence_postgres import PresencePostgresData
 from app.config import settings
 from app.services.identity_account_data import (
     IdentityAccountCommandData,

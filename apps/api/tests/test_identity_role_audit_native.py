@@ -224,7 +224,7 @@ async def test_role_audit_profile_and_repeatable_snapshot(test_engine):
                 allowed = (
                     await db.scalars(
                         text(
-                            "SELECT n.nspname||'.'||c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE (n.nspname ~ '^aap_identity(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^yoao_identity(_[a-z0-9]+)*_v[0-9]+$') AND c.relkind='v' AND has_table_privilege('identity_api_consumer',c.oid,'SELECT')"
+                            "SELECT n.nspname||'.'||c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE (n.nspname ~ '^aap_identity(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^app.modules.identity(_[a-z0-9]+)*_v[0-9]+$') AND c.relkind='v' AND has_table_privilege('identity_api_consumer',c.oid,'SELECT')"
                         )
                     )
                 ).all()
@@ -239,7 +239,7 @@ async def test_role_audit_profile_and_repeatable_snapshot(test_engine):
                                 "SELECT n.nspname||'.'||p.proname||'('||"
                                 "replace(pg_catalog.oidvectortypes(p.proargtypes),' ','')||')' "
                                 "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
-                                "WHERE (n.nspname ~ '^aap_identity(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^yoao_identity(_[a-z0-9]+)*_v[0-9]+$') "
+                                "WHERE (n.nspname ~ '^aap_identity(_[a-z0-9]+)*_v[0-9]+$' OR n.nspname ~ '^app.modules.identity(_[a-z0-9]+)*_v[0-9]+$') "
                                 "AND has_function_privilege('identity_api_consumer',p.oid,'EXECUTE')"
                             )
                         )

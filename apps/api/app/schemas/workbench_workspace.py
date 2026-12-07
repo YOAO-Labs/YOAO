@@ -1,6 +1,6 @@
 """Backward-compatible imports for the portable workbench preference models."""
 
-from yoao_identity.workbench_workspace import (
+from app.modules.identity.workbench_workspace import (
     CORE_PANELS,
     HISTORY_PANELS,
     MAX_NAMED_PRESETS,

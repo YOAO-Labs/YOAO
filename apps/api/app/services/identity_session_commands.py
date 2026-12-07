@@ -8,15 +8,15 @@ from typing import Protocol
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.session_contract import (
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.session_contract import (
     SessionReply,
     SessionRequest,
     SessionFailure,
     decode_session_reply,
 )
-from yoao_identity.session_manager import SessionManager
-from yoao_identity.session_postgres import SessionPostgresData
+from app.modules.identity.session_manager import SessionManager
+from app.modules.identity.session_postgres import SessionPostgresData
 from app.config import settings
 from app.services import login_failed_counter
 from app.services.identity_contracts import IdentityGatewayUnavailable

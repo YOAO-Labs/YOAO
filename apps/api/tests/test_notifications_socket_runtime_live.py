@@ -24,7 +24,7 @@ from sqlalchemy.engine import URL, make_url
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from yoao_identity.security import create_access_token, decode_access_token
+from app.modules.identity.security import create_access_token, decode_access_token
 from app.modules.notifications.realtime_event_contract import notification_event_message
 from app.modules.notifications.websocket import (
     _NOTIFICATION_GATE_ATTEMPTS,

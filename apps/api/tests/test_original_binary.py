@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.requests import Request
-from yoao_identity.contract import Principal
+from app.modules.identity.contract import Principal
 
 from app.api.v1 import originals as originals_api
 from app.config import settings

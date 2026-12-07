@@ -9,8 +9,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.offboarding_postgres import OffboardingPostgresData
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.offboarding_postgres import OffboardingPostgresData
 from app.config import settings
 
 

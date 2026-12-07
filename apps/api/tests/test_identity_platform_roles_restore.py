@@ -12,14 +12,14 @@ from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.authenticator import Authenticator
-from yoao_identity.platform_role_contract import (
+from app.modules.identity.authenticator import Authenticator
+from app.modules.identity.platform_role_contract import (
     PlatformRoleFailure,
     decode_platform_role_request,
 )
-from yoao_identity.platform_role_manager import PlatformRoleManager
-from yoao_identity.platform_role_postgres import PlatformRolePostgresData
-from yoao_identity.postgres import PostgresData
+from app.modules.identity.platform_role_manager import PlatformRoleManager
+from app.modules.identity.platform_role_postgres import PlatformRolePostgresData
+from app.modules.identity.postgres import PostgresData
 from app.db.models.user import User
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards
 from tests.test_identity_admission_live import _cleanup, _dsn, _token, _world

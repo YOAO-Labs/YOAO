@@ -15,17 +15,17 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-import yoao_identity
-from yoao_identity.authenticator import Authenticator, VerifiedCredential
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.postgres import PostgresData
-from yoao_identity.security import create_access_token
-from yoao_identity.suspension_contract import (
+import app.modules.identity
+from app.modules.identity.authenticator import Authenticator, VerifiedCredential
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.postgres import PostgresData
+from app.modules.identity.security import create_access_token
+from app.modules.identity.suspension_contract import (
     SuspensionFailure,
     decode_suspension_request,
 )
-from yoao_identity.suspension_manager import SuspensionManager
-from yoao_identity.suspension_postgres import SuspensionPostgresData
+from app.modules.identity.suspension_manager import SuspensionManager
+from app.modules.identity.suspension_postgres import SuspensionPostgresData
 from app.db.models.api_key import ApiKey
 from app.db.models.password_reset_token import PasswordResetToken
 from app.db.models.project import Project
@@ -52,11 +52,12 @@ _MODULE_GRANTS = _ROOT / "infra/docker/module-data-grants.sql"
 _ROLE_GRANTS = _ROOT / "infra/docker/identity-grants.sql"
 _LAN_GRANTS = _ROOT / "infra/docker/m2b-runtime-grants.sql"
 _CANONICAL_SCHEMA = (
-    _ROOT / "apps/identity/src/yoao_identity/native_suspension_protocol.schema.json"
+    _ROOT
+    / "apps/identity/src/app.modules.identity/native_suspension_protocol.schema.json"
 )
 if not _CANONICAL_SCHEMA.is_file():
     _CANONICAL_SCHEMA = (
-        Path(yoao_identity.__file__).resolve().parent
+        Path(app.modules.identity.__file__).resolve().parent
         / "native_suspension_protocol.schema.json"
     )
 

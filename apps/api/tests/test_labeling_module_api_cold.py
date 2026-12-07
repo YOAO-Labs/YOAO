@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from yoao_identity.security import create_access_token
+from app.modules.identity.security import create_access_token
 from app.config import settings
 from app.db.models.annotation import Annotation
 from sqlalchemy import text

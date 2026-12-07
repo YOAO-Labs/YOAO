@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from yoao_identity.login_counter import RedisLoginCounter
+from app.modules.identity.login_counter import RedisLoginCounter
 from app.config import settings
 
 

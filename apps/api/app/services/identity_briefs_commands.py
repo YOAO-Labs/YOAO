@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 from typing import Protocol
 
-from yoao_identity.briefs_contract import (
+from app.modules.identity.briefs_contract import (
     BriefsFailure,
     BriefsReply,
     BriefsRequest,
     decode_briefs_reply,
 )
-from yoao_identity.briefs_manager import BriefsManager
-from yoao_identity.briefs_postgres import BriefsPostgresData
-from yoao_identity.contract import IdentityUnavailable
+from app.modules.identity.briefs_manager import BriefsManager
+from app.modules.identity.briefs_postgres import BriefsPostgresData
+from app.modules.identity.contract import IdentityUnavailable
 from app.config import settings
 from app.services.identity_account_commands import _remote_json, account_json
 from app.services.identity_briefs_data import IdentityBriefsData

@@ -271,9 +271,9 @@ async def test_actor_routes_resolve_identity_principal_once(
     from app.db.models.user import User
     from app.deps import get_db, get_identity_gateway
     from app.api.v1.api_keys import get_api_key_management
-    from yoao_identity.actor_contract import ActorContext
-    from yoao_identity.contract import Principal
-    from yoao_identity.key_contract import decode_key_reply
+    from app.modules.identity.actor_contract import ActorContext
+    from app.modules.identity.contract import Principal
+    from app.modules.identity.key_contract import decode_key_reply
     from tests.factory import make_user_dict
 
     maker = async_sessionmaker(test_engine, expire_on_commit=False)

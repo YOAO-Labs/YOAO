@@ -226,7 +226,7 @@ def start_mail(test_engine, directory, key, inbox, *, port=None, legacy=False):
             os.environ["AAP_IDENTITY_RUNTIME_PYTHON"],
             "-I",
             "-m",
-            "yoao_identity_runtime." + module,
+            "app.modules.identity_runtime." + module,
         ],
         environment,
         directory,
@@ -299,7 +299,7 @@ async def start_mail_container(test_engine, directory, key, inbox):
             image["Id"],
             "python",
             "-m",
-            "yoao_identity_runtime.mail_worker_v2",
+            "app.modules.identity_runtime.mail_worker_v2",
         )
         container = Container(container_id, identity, "")
         details = _inspect_docker(container_id)

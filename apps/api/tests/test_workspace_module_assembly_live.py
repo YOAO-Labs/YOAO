@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import uuid
 from urllib.parse import unquote, urlsplit
 
-from yoao_identity.security import create_access_token
+from app.modules.identity.security import create_access_token
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError

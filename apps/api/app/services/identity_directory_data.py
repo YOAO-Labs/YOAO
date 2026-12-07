@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.directory_contract import (
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.directory_contract import (
     decode_native_directory_command,
     decode_native_directory_reply,
 )

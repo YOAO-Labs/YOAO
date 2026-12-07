@@ -155,7 +155,7 @@ async def test_send_invitation_email_keeps_token_and_does_not_revoke_on_smtp_fai
     import yoao_mail_transport
     from yoao_mail_transport import MailDeliveryResult, MailOutcome, MailReason
     from app.config import settings
-    from yoao_identity.invitation_manager import InvitationManager
+    from app.modules.identity.invitation_manager import InvitationManager
 
     for name in (
         "identity_url",

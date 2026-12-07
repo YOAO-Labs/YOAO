@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from yoao_identity.key_contract import KeyReply, KeyRequest
+from app.modules.identity.key_contract import KeyReply, KeyRequest
 
 
 class ApiKeyManagementPort(Protocol):

@@ -8,7 +8,7 @@ from jose import jwt
 from jose.exceptions import JWTError
 import pytest
 import yaml
-from yoao_identity.security import decode_access_token
+from app.modules.identity.security import decode_access_token
 
 from app.config import settings
 from app.core.security import create_access_token
@@ -30,7 +30,11 @@ def test_identity_overlay_only_starts_the_v2_sender_without_issuer_profile():
     assert issuer["environment"]["IDENTITY_SIGNING_SECRET_FILE"] == (
         "/run/secrets/identity_signing_secret"
     )
-    assert mail["command"] == ["python", "-m", "yoao_identity_runtime.mail_worker_v2"]
+    assert mail["command"] == [
+        "python",
+        "-m",
+        "app.modules.identity_runtime.mail_worker_v2",
+    ]
     assert mail["restart"] == "unless-stopped"
     assert set(mail["secrets"]) == {
         "identity_mail_v2_database_url",

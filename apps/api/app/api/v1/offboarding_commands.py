@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_identity.contract import Principal
-from yoao_identity.offboarding_contract import (
+from app.modules.identity.contract import Principal
+from app.modules.identity.offboarding_contract import (
     OffboardingFailure,
     decode_offboarding_request,
 )

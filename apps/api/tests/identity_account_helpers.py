@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 
 from starlette.requests import Request
 
-from yoao_identity.account_manager import AccountManager
-from yoao_identity.authenticator import VerifiedCredential
-from yoao_identity.contract import Principal
+from app.modules.identity.account_manager import AccountManager
+from app.modules.identity.authenticator import VerifiedCredential
+from app.modules.identity.contract import Principal
 from app.api.v1.me import update_preferences
 from app.config import settings
 from app.core.security import create_access_token

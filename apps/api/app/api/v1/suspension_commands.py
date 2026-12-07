@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_identity.contract import Principal
-from yoao_identity.suspension_contract import (
+from app.modules.identity.contract import Principal
+from app.modules.identity.suspension_contract import (
     SuspensionFailure,
     decode_suspension_request,
 )

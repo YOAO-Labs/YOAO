@@ -7,8 +7,8 @@ import uuid
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_identity.contract import Principal
-from yoao_identity.deactivation_contract import (
+from app.modules.identity.contract import Principal
+from app.modules.identity.deactivation_contract import (
     DeactivationFailure,
     decode_deactivation_request,
 )

@@ -9,10 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from yoao_identity.mail_contract import MailDeliveryPolicy
-from yoao_identity.mail_v2_postgres import MailV2PostgresData
-from yoao_identity.recovery_crypto import token_hash
-from yoao_identity_runtime.mail_worker import MailExecutor
+from app.modules.identity.mail_contract import MailDeliveryPolicy
+from app.modules.identity.mail_v2_postgres import MailV2PostgresData
+from app.modules.identity.recovery_crypto import token_hash
+from app.modules.identity_runtime.mail_worker import MailExecutor
 from yoao_mail_transport import MailDeliveryResult, MailOutcome, MailReason
 from app.db.models.email_verification_token import EmailVerificationToken
 from app.db.models.password_reset_token import PasswordResetToken

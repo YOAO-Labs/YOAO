@@ -12,12 +12,12 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from yoao_identity.recovery_contract import (
+from app.modules.identity.recovery_contract import (
     RecoveryFailure,
     decode_recovery_request,
 )
-from yoao_identity.recovery_crypto import token_hash
-from yoao_identity.recovery_manager import RecoveryManager
+from app.modules.identity.recovery_crypto import token_hash
+from app.modules.identity.recovery_manager import RecoveryManager
 from app.core.ratelimit import limiter
 from app.core.security import (
     create_access_token,

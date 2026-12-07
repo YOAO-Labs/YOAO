@@ -14,13 +14,13 @@ from yoao_identity_admission.contract import (
     IdentityUnavailable,
     Principal,
 )
-from yoao_identity.actor_contract import (
+from app.modules.identity.actor_contract import (
     ACTOR_PROTOCOL,
     ActorContext,
     ActorContextRequest,
     decode_actor_reply,
 )
-from yoao_identity.actor_reader import ActorContextReader
+from app.modules.identity.actor_reader import ActorContextReader
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -214,7 +214,7 @@ class IdentityGateway:
             raise IdentityGatewayUnavailable() from None
 
     def embedded_data(self, db: AsyncSession | None):
-        from yoao_identity.postgres import PostgresData
+        from app.modules.identity.postgres import PostgresData
 
         if self.identity_url is not None:
             raise IdentityGatewayUnavailable()
@@ -245,14 +245,14 @@ class IdentityGateway:
         return secret
 
     def embedded_authenticator(self, db: AsyncSession | None):
-        from yoao_identity.authenticator import Authenticator
+        from app.modules.identity.authenticator import Authenticator
 
         return Authenticator(
             self.embedded_data(db), secret=self.require_signing_secret()
         )
 
     async def _authenticate_embedded(self, token: str, *, db: AsyncSession | None):
-        from yoao_identity.contract import IdentityFailure, IdentityUnavailable
+        from app.modules.identity.contract import IdentityFailure, IdentityUnavailable
 
         try:
             return await self.embedded_authenticator(db).authenticate(token)

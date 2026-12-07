@@ -8,7 +8,7 @@ import json
 import asyncpg
 import pytest
 from sqlalchemy.engine import make_url
-from yoao_identity.mail_postgres import SMTP_SETTINGS_CAPABILITIES
+from app.modules.identity.mail_postgres import SMTP_SETTINGS_CAPABILITIES
 
 
 def _dsn(environment_name: str) -> str:

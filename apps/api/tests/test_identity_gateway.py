@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from yoao_identity.contract import (
+from app.modules.identity.contract import (
     FailureCode,
     Principal,
     failure_reply,

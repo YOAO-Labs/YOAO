@@ -16,8 +16,8 @@ from app.services import login_failed_counter
 from app.services.identity_recovery_commands import RecoveryCommandsPort
 
 from app.config import settings
-from yoao_identity.contract import IdentityUnavailable, Principal
-from yoao_identity.session_contract import SessionFailure, decode_session_request
+from app.modules.identity.contract import IdentityUnavailable, Principal
+from app.modules.identity.session_contract import SessionFailure, decode_session_request
 from app.services.identity_contracts import IdentityGatewayUnavailable
 from app.services.identity_gateway import IdentityGateway, get_identity_gateway
 from app.services.identity_session_commands import (

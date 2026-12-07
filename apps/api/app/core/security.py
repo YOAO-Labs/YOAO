@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.security import (
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.security import (
     ALGORITHM as _ALGORITHM,
     create_access_token as _create_access_token,
     decode_access_token as _decode_access_token,

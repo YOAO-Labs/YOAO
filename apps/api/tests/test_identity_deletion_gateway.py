@@ -8,8 +8,8 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
-from yoao_identity.contract import IdentityUnavailable
-from yoao_identity.deletion_contract import (
+from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.deletion_contract import (
     DeletionFailure,
     decode_deletion_request,
     decode_deletion_reply,

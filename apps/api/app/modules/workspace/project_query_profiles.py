@@ -11,10 +11,13 @@ class ProjectQueryIdentityProfiles:
     async def resolve(self, ids):
         if not ids:
             return {}
-        from yoao_identity.briefs_client import BriefsClient
-        from yoao_identity.briefs_contract import BriefsFailure, decode_briefs_request
-        from yoao_identity.briefs_postgres import BriefsPostgresData
-        from yoao_identity.contract import IdentityUnavailable
+        from app.modules.identity.briefs_client import BriefsClient
+        from app.modules.identity.briefs_contract import (
+            BriefsFailure,
+            decode_briefs_request,
+        )
+        from app.modules.identity.briefs_postgres import BriefsPostgresData
+        from app.modules.identity.contract import IdentityUnavailable
 
         try:
             settings = self.settings

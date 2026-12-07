@@ -16,28 +16,28 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from yoao_identity.authenticator import Authenticator
-from yoao_identity.account_contract import AccountFailure, decode_account_request
-from yoao_identity.account_manager import AccountManager
-from yoao_identity.account_postgres import AccountPostgresData
-from yoao_identity.contract import IdentityFailure
-from yoao_identity.deactivation_contract import (
+from app.modules.identity.authenticator import Authenticator
+from app.modules.identity.account_contract import AccountFailure, decode_account_request
+from app.modules.identity.account_manager import AccountManager
+from app.modules.identity.account_postgres import AccountPostgresData
+from app.modules.identity.contract import IdentityFailure
+from app.modules.identity.deactivation_contract import (
     decode_deactivation_due_request,
     decode_deactivation_request,
 )
-from yoao_identity.deactivation_manager import DeactivationManager
-from yoao_identity.deactivation_postgres import (
+from app.modules.identity.deactivation_manager import DeactivationManager
+from app.modules.identity.deactivation_postgres import (
     DeactivationDuePostgresData,
     DeactivationPostgresData,
 )
-from yoao_identity.group_contract import decode_group_request
-from yoao_identity.group_manager import GroupManager
-from yoao_identity.group_postgres import GroupPostgresData
-from yoao_identity.key_contract import KeyFailure, decode_key_request
-from yoao_identity.key_manager import KeyManager
-from yoao_identity.key_postgres import KeyPostgresData
-from yoao_identity.mail_contract import MAIL_POLICY
-from yoao_identity.mail_postgres import (
+from app.modules.identity.group_contract import decode_group_request
+from app.modules.identity.group_manager import GroupManager
+from app.modules.identity.group_postgres import GroupPostgresData
+from app.modules.identity.key_contract import KeyFailure, decode_key_request
+from app.modules.identity.key_manager import KeyManager
+from app.modules.identity.key_postgres import KeyPostgresData
+from app.modules.identity.mail_contract import MAIL_POLICY
+from app.modules.identity.mail_postgres import (
     SMTP_SETTINGS_CAPABILITIES,
     MailPostgresData,
     MailSettingsPostgresData,
@@ -45,19 +45,22 @@ from yoao_identity.mail_postgres import (
 from app.modules.notifications.notification_delivery_postgres import (
     NotificationDeliveryPostgresData,
 )
-from yoao_identity.recovery_contract import RecoveryFailure, decode_recovery_request
-from yoao_identity.recovery_crypto import (
+from app.modules.identity.recovery_contract import (
+    RecoveryFailure,
+    decode_recovery_request,
+)
+from app.modules.identity.recovery_crypto import (
     decrypt_mail_token,
     mail_key_from_secret,
     token_hash,
 )
-from yoao_identity.recovery_manager import RecoveryManager
-from yoao_identity.recovery_postgres import RecoveryPostgresData
-from yoao_identity.postgres import PostgresData
-from yoao_identity.security import decode_access_token
-from yoao_identity.session_contract import SessionFailure, decode_session_request
-from yoao_identity.session_manager import SessionManager
-from yoao_identity.session_postgres import SessionPostgresData
+from app.modules.identity.recovery_manager import RecoveryManager
+from app.modules.identity.recovery_postgres import RecoveryPostgresData
+from app.modules.identity.postgres import PostgresData
+from app.modules.identity.security import decode_access_token
+from app.modules.identity.session_contract import SessionFailure, decode_session_request
+from app.modules.identity.session_manager import SessionManager
+from app.modules.identity.session_postgres import SessionPostgresData
 from tests.identity_historical_guard_helpers import assert_historical_receipt_guards
 from tests.test_asset_storage_cleanup_runtime import _verify_postgres
 from tests.test_identity_admission_live import ROOT, _cleanup, _dsn, _token, _world

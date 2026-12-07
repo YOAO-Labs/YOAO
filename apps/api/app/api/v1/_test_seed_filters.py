@@ -1475,7 +1475,7 @@ async def _seed_operations(
     db: AsyncSession, ids: _FilterIds, users: dict[str, Any]
 ) -> FilteringOperationsManifest:
     from app.services.identity_e2e_fixtures import IdentityE2EFixtures
-    from yoao_identity.e2e_fixture_contract import FixtureInvitation
+    from app.modules.identity.e2e_fixture_contract import FixtureInvitation
     from app.db.models.bug_report import BugReport
     from app.middleware.request_id import request_id_var
     from app.services.audit import AuditService
