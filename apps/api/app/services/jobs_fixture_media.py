@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from yoao_jobs.publication_postgres import (
+from app.modules.jobs.publication_postgres import (
     publication_database_url,
     publish_fixture_media_delivery as publish_owned_delivery,
 )

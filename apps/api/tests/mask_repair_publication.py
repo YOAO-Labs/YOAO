@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import uuid
 
 import pytest
-from yoao_jobs.publication_postgres import PUBLICATION_FUNCTIONS
+from app.modules.jobs.publication_postgres import PUBLICATION_FUNCTIONS
 
 from app.config import settings
 from app.workers.jobs_dispatch import _verify_login

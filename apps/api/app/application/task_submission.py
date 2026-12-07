@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_jobs.dispatch_contract import DispatchLease
+from app.modules.jobs.dispatch_contract import DispatchLease
 from app.application.task_workflow_errors import TaskWorkflowError
 from app.services.project_access import get_workspace_project
 from app.application.task_workflow_locks import (

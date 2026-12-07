@@ -323,7 +323,7 @@ async def db_session(test_engine, monkeypatch, raster_owner_registry):
 
     monkeypatch.setattr(managed_original_native, "call", borrowed_managed_call)
 
-    from yoao_jobs import publication_postgres
+    from app.modules.jobs import publication_postgres
 
     @asynccontextmanager
     async def borrowed_publication(_url, lease):

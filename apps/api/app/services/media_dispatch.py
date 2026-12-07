@@ -3,7 +3,7 @@
 import json
 import uuid
 
-from yoao_jobs.queue_contract import encode_dispatch_request
+from app.modules.jobs.queue_contract import encode_dispatch_request
 
 from app.services.jobs_dispatch import jobs_dispatch_data
 

@@ -16,7 +16,6 @@ dependencies = [
     "yoao-assets-source",
     "yoao-audit-contract",
     "yoao-audit[postgres]",
-    "yoao-jobs",
     "yoao-notifications[postgres,publication-client]",
     "yoao-media-probe[client]",
     "yoao-filesystem-read",
@@ -69,7 +68,6 @@ yoao-assets-cleanup = { path = "../assets-cleanup", editable = true }
 yoao-assets-source = { path = "../assets-source", editable = true }
 yoao-audit-contract = { path = "../_shared/audit_contract", editable = true }
 yoao-audit = { path = "../audit", editable = true }
-yoao-jobs = { path = "../jobs", editable = true }
 yoao-notifications = { path = "../notifications", editable = true }
 yoao-media-probe = { path = "../media-probe", editable = true }
 yoao-filesystem-read = { path = "../_shared/filesystem_read", editable = true }

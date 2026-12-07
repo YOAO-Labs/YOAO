@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from yoao_jobs.queue_contract import encode_dispatch_request
+from app.modules.jobs.queue_contract import encode_dispatch_request
 
 from app.services import fixture_run_ownership, image_pyramid_originals
 from app.services.jobs_dispatch import jobs_dispatch_data

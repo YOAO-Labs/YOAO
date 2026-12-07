@@ -354,7 +354,7 @@ def load_queue_configuration() -> dict[str, Any]:
 
     try:
         value = json.loads(
-            files("yoao_jobs")
+            files("app.modules.jobs")
             .joinpath("queue_routes.json")
             .read_text(encoding="utf-8"),
             object_pairs_hook=_pairs_without_duplicates,

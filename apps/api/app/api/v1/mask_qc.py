@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_jobs.dispatch_contract import DispatchLease
+from app.modules.jobs.dispatch_contract import DispatchLease
 
 from app.services import task_access
 from app.db.models.annotation import Annotation

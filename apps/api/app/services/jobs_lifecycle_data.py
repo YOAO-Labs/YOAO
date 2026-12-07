@@ -17,8 +17,8 @@ from datetime import datetime, timezone
 from sqlalchemy import inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import attributes
-from yoao_jobs.lifecycle import JobsLifecycleManager
-from yoao_jobs.row_lock_contract import (
+from app.modules.jobs.lifecycle import JobsLifecycleManager
+from app.modules.jobs.row_lock_contract import (
     JOBS_EXECUTION_SNAPSHOT_FUNCTION,
     JOBS_ROW_LOCK_FUNCTIONS,
 )

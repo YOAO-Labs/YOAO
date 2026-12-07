@@ -218,7 +218,7 @@ async def _workspace_guard_definition(engine):
 
 async def _assert_contract(test_engine, owner_role):
     installed = json.loads(
-        files("yoao_jobs").joinpath("fixture_guard.schema.json").read_text()
+        files("app.modules.jobs").joinpath("fixture_guard.schema.json").read_text()
     )
 
     async with test_engine.connect() as connection:

@@ -7,9 +7,9 @@ import os
 from urllib.parse import unquote, urlsplit
 
 import asyncpg
-from yoao_jobs.dispatch_postgres import RECOVERY_FUNCTIONS, JobsDispatchPostgres
-from yoao_jobs.dispatch_relay import JobsDispatchRelay
-from yoao_jobs.publication_postgres import (
+from app.modules.jobs.dispatch_postgres import RECOVERY_FUNCTIONS, JobsDispatchPostgres
+from app.modules.jobs.dispatch_relay import JobsDispatchRelay
+from app.modules.jobs.publication_postgres import (
     PUBLICATION_FUNCTIONS,
     publication_database_url,
 )

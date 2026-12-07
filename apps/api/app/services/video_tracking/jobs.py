@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_jobs.dispatch_contract import DispatchLease
+from app.modules.jobs.dispatch_contract import DispatchLease
 
 from app.config import settings
 from app.services import jobs_lifecycle_data as async_job_svc

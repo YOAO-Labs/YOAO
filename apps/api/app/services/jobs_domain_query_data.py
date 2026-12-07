@@ -1,7 +1,7 @@
 """Borrowed-session binding for the Jobs owner's fixed domain queries."""
 
 from sqlalchemy import select, text
-from yoao_jobs.domain_query_contract import (
+from app.modules.jobs.domain_query_contract import (
     FrozenDeploymentUsage,
     FrozenDeploymentUsageRequest,
 )

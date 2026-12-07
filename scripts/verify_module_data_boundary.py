@@ -2086,7 +2086,7 @@ PACKAGED_CURRENT_SQL = {
     "0489_prediction_input_leases.sql": "apps/assets-media/src/yoao_assets_media/sql",
     "0489_prediction_retry_pipeline_failure.sql": "apps/labeling/src/yoao_labeling/sql",
     "0495_original_capabilities.sql": "apps/assets-source/src/yoao_assets_source",
-    "0502_jobs_ordinary_ledger.sql": "apps/jobs/src/yoao_jobs/sql",
+    "0502_jobs_ordinary_ledger.sql": "apps/api/app/modules/jobs/sql",
     "0510_notification_channels.sql": "apps/notifications/src/yoao_notifications/sql",
 }
 INSIGHTS_STORAGE_SQL = (
@@ -6547,7 +6547,7 @@ def _assert_psql_permission_denied(
 
 def _sql_artifact_path(name: str) -> Path:
     if name in JOBS_SQL_ARTIFACTS:
-        directory = ROOT / "apps/jobs/src/yoao_jobs/sql"
+        directory = ROOT / "apps/api/app/modules/jobs/sql"
     elif name in ASSETS_SOURCE_SQL_ARTIFACTS:
         directory = ROOT / "apps/assets-source/src/yoao_assets_source"
     elif name == "0484_notifications_terminal_outbox.sql":

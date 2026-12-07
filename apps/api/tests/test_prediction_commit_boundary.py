@@ -110,7 +110,7 @@ async def image_executor_logins(managed_worker_world, monkeypatch):
 
 @pytest.fixture
 async def frame_publication_login(managed_worker_world, monkeypatch):
-    from yoao_jobs.publication_postgres import PUBLICATION_FUNCTIONS
+    from app.modules.jobs.publication_postgres import PUBLICATION_FUNCTIONS
     from app.workers.jobs_dispatch import _verify_login
 
     signatures = tuple(

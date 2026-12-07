@@ -372,7 +372,7 @@ async def _publish_export_notification(db: AsyncSession, pending: Notification |
 
 async def _publish_export_retry(task, job_id: uuid.UUID, error: Exception):
     from celery.exceptions import Retry
-    from yoao_jobs.publication_postgres import (
+    from app.modules.jobs.publication_postgres import (
         publication_database_url,
         retry_publication_session,
         settle_retry_publication,

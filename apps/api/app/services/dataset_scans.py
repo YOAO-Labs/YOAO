@@ -9,7 +9,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm.attributes import set_committed_value
-from yoao_jobs.lifecycle import JobsLifecycleManager
+from app.modules.jobs.lifecycle import JobsLifecycleManager
 
 from app.services import (
     jobs_lifecycle_data as jobs,

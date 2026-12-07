@@ -936,8 +936,8 @@ async def test_fixture_video_publication_proof_uses_private_postgres_state(
 async def test_scoped_publisher_never_settles_unknown_broker_ack(
     monkeypatch, acknowledged
 ):
-    from yoao_jobs import publication_postgres
-    from yoao_jobs.queue_contract import JobsQueueUnavailable
+    from app.modules.jobs import publication_postgres
+    from app.modules.jobs.queue_contract import JobsQueueUnavailable
 
     run, delivery = uuid.uuid4(), uuid.uuid4()
     envelope = {

@@ -1,5 +1,5 @@
 from celery import Celery
-from yoao_jobs.queue_contract import load_queue_configuration
+from app.modules.jobs.queue_contract import load_queue_configuration
 
 from app.assembly.builders import build_beat_schedule, collect_celery_includes
 from app.config import settings

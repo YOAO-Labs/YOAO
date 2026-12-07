@@ -11,7 +11,7 @@ from app.services import jobs_lifecycle_data as async_job
 from app.services.jobs_dispatch import jobs_dispatch_data, prepare_job_dispatch
 from app.services.jobs_lifecycle_data import job_lock_statement
 from tests.factory import create_project, create_user
-from yoao_jobs.dispatch_contract import JobsDispatchRejected
+from app.modules.jobs.dispatch_contract import JobsDispatchRejected
 
 
 async def _prepare_export(db, project):

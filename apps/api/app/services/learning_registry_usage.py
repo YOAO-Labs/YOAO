@@ -2,7 +2,7 @@
 
 import uuid
 
-from yoao_jobs.domain_query_contract import FrozenDeploymentUsageRequest
+from app.modules.jobs.domain_query_contract import FrozenDeploymentUsageRequest
 
 from app.services import learning_models_data as data
 from app.services.jobs_domain_query_data import JobsDomainQueryPostgresData

@@ -603,7 +603,7 @@ async def _exercise_api_tracker_phase(
 ) -> dict:
     from app.db.models.async_job import AsyncJobStatus
     from app.db.models.video_tracker_job import VideoTrackerJobStatus
-    from yoao_jobs.queue_contract import load_queue_configuration
+    from app.modules.jobs.queue_contract import load_queue_configuration
     from tests.test_jobs_module_assembly_live import (
         _assert_owned_broker_target,
     )

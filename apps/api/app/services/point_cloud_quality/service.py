@@ -11,7 +11,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
 
-from yoao_jobs.dispatch_contract import DispatchLease
+from app.modules.jobs.dispatch_contract import DispatchLease
 from app.db.models.async_job import AsyncJob, AsyncJobKind
 from app.db.models.point_cloud_quality import (
     PointCloudQualityIssue,

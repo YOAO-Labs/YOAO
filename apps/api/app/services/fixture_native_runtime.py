@@ -381,7 +381,7 @@ class _VideoRequestPublisher:
 
 
 async def _publish_video_requests(run_id, control_url, stopped):
-    from yoao_jobs.publication_postgres import publish_fixture_video_request
+    from app.modules.jobs.publication_postgres import publish_fixture_video_request
 
     publisher = _VideoRequestPublisher()
     database_url = control_url.set(drivername="postgresql").render_as_string(

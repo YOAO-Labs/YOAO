@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_jobs.async_job_list_query_contract import AsyncJobListQuery
+from app.modules.jobs.async_job_list_query_contract import AsyncJobListQuery
 from app.application.async_job_contracts import AsyncJobOperationFailure
 from app.core.cursor import (
     CursorSortField,

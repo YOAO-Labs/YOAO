@@ -195,7 +195,7 @@ class JobsFramePreannotationDispatcher:
         self, request: FramePreannotationDispatchRequest, *, db
     ) -> PreparedFramePreannotationDispatch:
         """Freeze the canvas with the parent's running/preparation transaction."""
-        from yoao_jobs.queue_contract import encode_canvas_request
+        from app.modules.jobs.queue_contract import encode_canvas_request
 
         from app.services import jobs_lifecycle_data as async_job_svc
         from app.services.jobs_dispatch import jobs_dispatch_data

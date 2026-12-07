@@ -14,7 +14,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
-from yoao_jobs.lifecycle import JobsLifecycleManager
+from app.modules.jobs.lifecycle import JobsLifecycleManager
 
 from app.db.models.storage_migration_copy import BASELINE_LIMIT
 from app.schemas.storage_migration_copy import (

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from kombu.exceptions import OperationalError
-from yoao_jobs.queue_contract import (
+from app.modules.jobs.queue_contract import (
     JobsQueueContractError,
     JobsQueueUnavailable,
     QueueCanvas,
@@ -13,7 +13,7 @@ from yoao_jobs.queue_contract import (
     decode_queue_request,
     encode_queue_request,
 )
-from yoao_jobs.queue_runtime import publish_canvas
+from app.modules.jobs.queue_runtime import publish_canvas
 
 from app.application.preannotation_contract import BatchPredictionRequest
 

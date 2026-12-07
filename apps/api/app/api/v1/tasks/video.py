@@ -22,7 +22,7 @@ from app.db.models.video_track_quality import (
     VideoTrackQualityIssue,
     VideoTrackQualityRun,
 )
-from yoao_jobs.dispatch_contract import DispatchLease
+from app.modules.jobs.dispatch_contract import DispatchLease
 from app.application.task_workflow_errors import TaskWorkflowError
 from app.services.quality_job_dispatch import QualityJobDispatcher
 from app.services.video_tracking.dispatch import VideoTrackerJobDispatcher

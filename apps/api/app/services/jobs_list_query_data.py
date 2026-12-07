@@ -8,7 +8,7 @@ import uuid
 
 from sqlalchemy import func, select, text
 
-from yoao_jobs.async_job_list_query_contract import AsyncJobListQuery
+from app.modules.jobs.async_job_list_query_contract import AsyncJobListQuery
 
 
 class JobsListQuerySession(Protocol):

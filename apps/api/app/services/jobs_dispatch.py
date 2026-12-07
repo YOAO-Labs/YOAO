@@ -10,15 +10,15 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from yoao_jobs.dispatch_contract import (
+from app.modules.jobs.dispatch_contract import (
     JOBS_DISPATCH_FUNCTIONS,
     JOBS_MEDIA_PREPARE_FUNCTION,
     DispatchLease,
     DispatchPurpose,
     JobsDispatchRejected,
 )
-from yoao_jobs.dispatch_data import JobsDispatchDataClient
-from yoao_jobs.queue_contract import (
+from app.modules.jobs.dispatch_data import JobsDispatchDataClient
+from app.modules.jobs.queue_contract import (
     JobsQueueNotSent,
     JobsQueueUnavailable,
     encode_dispatch_request,
@@ -152,7 +152,7 @@ async def publish_prepared_dispatch(
         raise JobsDispatchRejected("lease_not_active")
     try:
         from app.config import settings
-        from yoao_jobs.publication_postgres import (
+        from app.modules.jobs.publication_postgres import (
             publication_database_url,
             publication_session,
             refuse_publication,

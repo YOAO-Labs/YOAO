@@ -41,10 +41,6 @@
       "options": "--with pytest"
     },
     {
-      "directory": "apps/jobs",
-      "options": "--extra test"
-    },
-    {
       "directory": "apps/identity",
       "options": "--extra test --extra runtime"
     },

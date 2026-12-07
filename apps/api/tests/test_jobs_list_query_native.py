@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.application.async_job_read import SqlAsyncJobReadAdapter
 from app.services.jobs_list_query_data import JobsListQueryPostgresData
-from yoao_jobs.async_job_list_query_contract import AsyncJobListQuery
+from app.modules.jobs.async_job_list_query_contract import AsyncJobListQuery
 from app.db.models.async_job import AsyncJob
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember

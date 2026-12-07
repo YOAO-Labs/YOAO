@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_jobs.lifecycle import JobsLifecycleManager
+from app.modules.jobs.lifecycle import JobsLifecycleManager
 
 from app.db.models.storage_migration_inventory import REPORT_LIMIT
 from app.schemas.storage_migration_inventory import (
