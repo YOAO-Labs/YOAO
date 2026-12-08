@@ -16,6 +16,10 @@ Reduce backend production code complexity and line count from the current `-11.7
 2. **Wave-by-wave deletion without compatibility shims:**
    - Each backend wave migrates callers to direct async SQLAlchemy (`AsyncSession`), ports required PL/pgSQL lock/validation invariants, and deletes the corresponding `app/modules/<domain>` JSONB protocol layer and thin `app/services/` bridge files in the same wave.
    - Non-protocol domain utilities inside `app/modules/` (e.g., `axis_convention.py`, `axis_sniff.py`, `object_signer.py`, `mail_transport/transport.py`, `notifications/channel_*`, `identity/{security,password_policy}.py`) are relocated before deleting protocol directories.
+3. **Plugin ecosystem guardrails (Hard Invariants — DO NOT BREAK):**
+   - **Preserve `apps/_shared/` packages:** Do not touch `apps/_shared/workspace_contract` (imported by `apps/inference`), `apps/_shared/owner_data` (used by `apps/inference` for `verify_function_only_role`), or `apps/_shared/audit_contract` (imported by `apps/assets-source`).
+   - **Preserve plugin & standalone PL/pgSQL schemas/functions:** Never drop `yoao_inference*_v1`, `yoao_learning_v1` (trainer plugins), `yoao_assets*_v1` (`assets-source`/`assets-media`), or `yoao_labeling_v1.list_format_adapter_plugins`.
+   - **Internal wrappers only:** Only remove internal JSONB protocol/bridge layers inside `apps/api/app/modules/` and `apps/api/app/services/`; keep all plugin HTTP contracts, manifest/qualification checks, executor isolation, and `requirements-plugin-*.txt` untouched.
 
 ## Baseline Metrics
 

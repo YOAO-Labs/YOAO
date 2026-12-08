@@ -43,8 +43,6 @@ from app.api.v1.platform_role_commands import (
     get_platform_role_commands,
 )
 from app.services.identity_platform_role_commands import PlatformRoleCommandsPort
-from app.api.v1.suspension_commands import execute_suspension, get_suspension_commands
-from app.services.identity_suspension_commands import SuspensionCommandsPort
 from app.api.v1.deletion_commands import execute_deletion, get_deletion_commands
 from app.services.identity_deletion_commands import DeletionCommandsPort
 from app.api.v1.offboarding_commands import (
@@ -546,13 +544,102 @@ async def delete_user(
 async def deactivate_user(
     user_id: str,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: SuspensionCommandsPort = Depends(get_suspension_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """Suspend an account with current manager authority and retained reservations."""
-    return await execute_suspension(
-        request, credentials, commands, "suspend_account", user_id
+    from sqlalchemy import select, text
+    from sqlalchemy.exc import DBAPIError
+    from app.db.models.user import User
+    from app.db.pg_errors import raise_for_pg_contention
+    from app.services.audit import AuditAction, AuditService
+    from app.services.identity_helpers import (
+        other_unreserved_super_admin_count,
+        retire_account_credentials,
+        serialize_user_out,
+        target_project_ownership_scope,
     )
+
+    try:
+        target_uuid = UUID(str(user_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=404, detail="用户不存在") from None
+    if target_uuid == actor.id:
+        raise HTTPException(status_code=400, detail="不能停用自己")
+    try:
+        target = (
+            await db.execute(
+                select(User).where(User.id == target_uuid).with_for_update(nowait=True)
+            )
+        ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="账号正在更新，请刷新后重试")
+        raise
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    actor_role = getattr(actor.role, "value", actor.role)
+    target_role = getattr(target.role, "value", target.role)
+    if not target.is_active:
+        return await serialize_user_out(db, target)
+
+    if actor_role == "project_admin":
+        if target_role != "employee":
+            raise HTTPException(
+                status_code=403, detail="项目管理员仅能停用标注员/审核员账号"
+            )
+        _, all_owned = await target_project_ownership_scope(
+            db, actor_id=actor.id, target_user_id=target.id
+        )
+        if not all_owned:
+            raise HTTPException(
+                status_code=403, detail="该用户跨多个项目，须由超级管理员处理"
+            )
+
+    if target_role == "super_admin":
+        if await other_unreserved_super_admin_count(db, target.id) == 0:
+            raise HTTPException(status_code=400, detail="不能停用最后一名超级管理员")
+
+    now = datetime.now(timezone.utc)
+    target.is_active = False
+    target.account_status = "suspended"
+    target.disabled_kind = "suspended"
+    target.disabled_at = now
+    target.disabled_by = actor.id
+    target.disabled_reason = "管理员停用账号"
+    target.deactivation_requested_at = None
+    target.deactivation_reason = None
+    target.deactivation_scheduled_at = None
+    await db.execute(
+        text(
+            "UPDATE public.identity_deactivation_requests "
+            "SET state = 'cancelled', updated_at = :now "
+            "WHERE user_id = :uid AND state = 'pending'"
+        ),
+        {"now": now, "uid": target.id},
+    )
+    await db.execute(
+        text(
+            "UPDATE public.identity_account_presence "
+            "SET status = 'offline' WHERE user_id = :uid"
+        ),
+        {"uid": target.id},
+    )
+    await retire_account_credentials(db, target.id)
+    await AuditService.log(
+        db,
+        actor=actor,
+        action=AuditAction.USER_DEACTIVATE,
+        target_type="user",
+        target_id=target.id,
+        request=request,
+        status_code=200,
+        detail={"email": target.email},
+    )
+    await db.commit()
+    return await serialize_user_out(db, target)
 
 
 @router.get(
@@ -603,18 +690,84 @@ async def reactivate_user(
     user_id: UUID,
     request: Request,
     payload: ReactivateRequest | None = Body(None),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: SuspensionCommandsPort = Depends(get_suspension_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """Reactivate a suspended account and retire its previous credentials."""
-    return await execute_suspension(
-        request,
-        credentials,
-        commands,
-        "reactivate_account",
-        user_id,
-        payload.reason if payload else None,
+    from sqlalchemy import select, text
+    from sqlalchemy.exc import DBAPIError
+    from app.db.models.user import User
+    from app.db.pg_errors import raise_for_pg_contention
+    from app.services.audit import AuditAction, AuditService
+    from app.services.identity_helpers import (
+        retire_account_credentials,
+        serialize_user_out,
+        target_project_ownership_scope,
     )
+
+    if user_id == actor.id:
+        raise HTTPException(status_code=400, detail="不能恢复自己")
+    try:
+        target = (
+            await db.execute(
+                select(User).where(User.id == user_id).with_for_update(nowait=True)
+            )
+        ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="账号正在更新，请刷新后重试")
+        raise
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    actor_role = getattr(actor.role, "value", actor.role)
+    target_role = getattr(target.role, "value", target.role)
+    if actor_role == "project_admin":
+        if target_role != "employee":
+            raise HTTPException(status_code=403, detail="项目管理员不能恢复该角色")
+        has_projects, all_owned = await target_project_ownership_scope(
+            db, actor_id=actor.id, target_user_id=target.id
+        )
+        if not has_projects:
+            raise HTTPException(status_code=403, detail="该用户不在你管理的项目内")
+        if not all_owned:
+            raise HTTPException(
+                status_code=403, detail="该用户存在不在你管理范围内的项目"
+            )
+
+    if target.is_active:
+        raise HTTPException(status_code=409, detail="账号当前已启用")
+    if target.disabled_kind not in ("suspended", "emergency_suspended"):
+        raise HTTPException(status_code=409, detail="该停用状态不可恢复")
+
+    await retire_account_credentials(db, target.id)
+    target.is_active = True
+    target.account_status = "active"
+    target.disabled_kind = None
+    target.disabled_at = None
+    target.disabled_by = None
+    target.disabled_reason = None
+    await db.execute(
+        text(
+            "UPDATE public.identity_account_presence "
+            "SET status = 'offline' WHERE user_id = :uid"
+        ),
+        {"uid": target.id},
+    )
+    reason_present = bool(payload and payload.reason and payload.reason.strip())
+    await AuditService.log(
+        db,
+        actor=actor,
+        action=AuditAction.USER_REACTIVATE,
+        target_type="user",
+        target_id=target.id,
+        request=request,
+        status_code=200,
+        detail={"reason_present": reason_present},
+    )
+    await db.commit()
+    return await serialize_user_out(db, target)
 
 
 class GroupAssignPayload(BaseModel):

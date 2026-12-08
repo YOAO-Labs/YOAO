@@ -211,7 +211,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "recovery",
             "role_audit",
             "sessions",
-            "suspensions",
         ),
         "inference-grants.sql": (
             "backend_probe",
