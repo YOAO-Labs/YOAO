@@ -43,11 +43,10 @@ from app.services.user_lifecycle_service import (
     preview_platform_role_change_direct,
     soft_delete_user_direct,
 )
-from app.api.v1.offboarding_commands import (
-    execute_offboarding,
-    get_offboarding_commands,
+from app.services.user_offboarding_service import (
+    commit_offboarding,
+    preview_offboarding,
 )
-from app.services.identity_offboarding_commands import OffboardingCommandsPort
 from app.services.user_directory_service import (
     export_users_direct,
     list_users_direct,
@@ -642,15 +641,14 @@ async def deactivate_user(
 )
 async def offboarding_preview(
     user_id: UUID,
-    request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: OffboardingCommandsPort = Depends(get_offboarding_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """Return a complete, versioned handoff snapshot without mutating data."""
 
-    return await execute_offboarding(
-        request, credentials, commands, "preview_offboarding", user_id
-    )
+    return await preview_offboarding(db, actor, user_id)
 
 
 @router.post(
@@ -661,19 +659,14 @@ async def offboarding_commit(
     user_id: UUID,
     payload: OffboardingCommitRequest,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: OffboardingCommandsPort = Depends(get_offboarding_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """Atomically transfer current responsibilities and suspend the account."""
 
-    return await execute_offboarding(
-        request,
-        credentials,
-        commands,
-        "commit_offboarding",
-        user_id,
-        payload.model_dump(mode="json"),
-    )
+    return await commit_offboarding(db, actor, user_id, payload, request)
 
 
 @router.post(
