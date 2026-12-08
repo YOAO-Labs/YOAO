@@ -79,7 +79,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 完整的依赖安装、推理运行时制品准备与本地启动步骤，请查阅：
 
 - **本地开发环境**：[首次搭建](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev) · [开发命令速查](./DEV.md)
-- **私有化与局域网部署**：[部署与运维文档](https://yoao-labs.github.io/YOAO-Docs/ops/)（默认宿主、可选进程和切换状态见[进程清单](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment#deployment-convergence)）
+- **私有化与局域网部署**：[部署与运维文档](https://yoao-labs.github.io/YOAO-Docs/ops/)（默认进程与可选核心模块见[核心模块边界与按需部署](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)）
 - **本地预览文档站**：
 
 ```bash

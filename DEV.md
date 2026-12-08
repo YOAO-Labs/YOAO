@@ -49,7 +49,7 @@ CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版�
 ## 按主题查阅
 
 - **代码与配置**：[仓库地图](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/repository-map)、[API 参考](https://yoao-labs.github.io/YOAO-Docs/api/)、[设计系统](https://yoao-labs.github.io/YOAO-Docs/dev/reference/design-system)、[环境变量](https://yoao-labs.github.io/YOAO-Docs/dev/reference/env-vars)。
-- **模块与权限**：[默认进程与模块台账](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)、[同库事务数据接口](https://yoao-labs.github.io/YOAO-Docs/api/guides/module-data)、[旧拓扑升级](https://yoao-labs.github.io/YOAO-Docs/ops/upgrade-guide)。
+- **模块与权限**：[核心模块边界与按需部署](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)、[后端分层](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers)、[升级指南](https://yoao-labs.github.io/YOAO-Docs/ops/upgrade-guide)。
 - **部署与排障**：[Compose 部署](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/docker-compose)、[局域网部署](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/lan-production)、[故障排查](https://yoao-labs.github.io/YOAO-Docs/dev/troubleshooting/)。
 - **数据集与存储**：[来源与增量同步](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/dataset-sources-and-sync)、[存储迁移](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory)、[备份与恢复](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-recovery)。
 - **推理与训练**：[ML Backend 协议](https://yoao-labs.github.io/YOAO-Docs/dev/reference/ml-backend-protocol)、[训练执行器部署](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/docker-compose)、[实例分割验收](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/validate-segmentation-online-learning)。

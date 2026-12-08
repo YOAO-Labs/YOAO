@@ -4,7 +4,7 @@
 >
 > 创建日期：2026-11-25。
 >
-> 关联上下文：承接已收口的 [平台插件化计划（M0-M4）](1795366269_platform-pluginization.md)、[ADR-0189（训练器扩展点）](../adr/archive/0189-trainer-extension-point.md)、[ADR-0186](../adr/archive/0186-modular-monolith-and-on-demand-extraction.md)、[ADR-0180](../adr/0180-installable-inference-plugins.md)、[ADR-0090（版本化 YOLO 身份与资产）](../adr/archive/0090-versioned-yolo-identities-and-content-assets.md) 与在线学习设计约束（[训练数据集与执行器架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets)）。统一插件 SDK 落点为独立仓库 `YOAO-Labs/Plugin-SDK`（`yoao-plugin-sdk[trainer]` 与 `@yoao/plugin-sdk`）。
+> 关联上下文：承接 [ADR-0211（保留核心跨语言潜力模块与单体协议简化）](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md)、[ADR-0189（训练器扩展点）](../adr/archive/0189-trainer-extension-point.md)、[ADR-0180](../adr/0180-installable-inference-plugins.md) 与在线学习设计约束（[训练数据集与执行器架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets)）。统一插件 SDK 落点为独立仓库 `YOAO-Labs/Plugin-SDK`（`yoao-plugin-sdk[trainer]` 与 `@yoao/plugin-sdk`）。
 
 ## 1. 目标与非目标
 

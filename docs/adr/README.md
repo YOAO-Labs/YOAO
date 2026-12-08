@@ -81,11 +81,14 @@
 
 ### 已采纳（Accepted，归档）
 
+> 注：面向普通业务域全量解耦与 `yoao_*_v1` 跨语言协议的决策已由 [ADR-0211](archive/0211-core-cross-language-modules-and-monolith-simplification.md) 取代；历史 ADR 文件按规则保留编号与正文，不再作为新开发的架构目标。
+
+- [0211](archive/0211-core-cross-language-modules-and-monolith-simplification.md) — 保留核心跨语言潜力模块与单体协议简化
 - [0190](archive/0190-inference-plugin-generalization-and-direct-tier.md) — 推理插件机制升级：统一清单、非容器直连档与框架去硬编码
 - [0189](archive/0189-trainer-extension-point.md) — 训练器扩展点与隔离作业协议
 - [0188](archive/0188-format-adapter-extension-point.md) — 格式适配器扩展点与纯值对象契约
 - [0187](archive/0187-notification-channel-extension-point.md) — 通知渠道扩展点与跨扩展清单分层
-- [0186](archive/0186-modular-monolith-and-on-demand-extraction.md) — 模块化单体部署、语言无关契约与按需拆出
+- [0186](archive/0186-modular-monolith-and-on-demand-extraction.md) — 模块化单体部署、语言无关契约与按需拆出（Superseded by ADR-0211）
 - [0181](archive/0181-workbench-interaction-and-rendering-contracts.md) — 工作台交互、帧身份与渲染边界
 - [0182](archive/0182-web-client-and-browser-verification-contracts.md) — Web 客户端与浏览器验证证据
 - [0183](archive/0183-api-orchestration-and-storage-invariants.md) — API 装配、调用方事务与存储责任

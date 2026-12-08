@@ -1,6 +1,6 @@
 # 0186 — 模块化单体部署、语言无关契约与按需拆出
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0211](0211-core-cross-language-modules-and-monolith-simplification.md)
 - **Date:** 2026-11-23
 - **Deciders:** 项目维护者确认方向，代理记录
 - **Supersedes:** —（替代归档计划 `docs/plans/archive/1792160873_backend-module-decoupling.md` 中“每个模块独立构建、部署并完成语言替换”的总目标）

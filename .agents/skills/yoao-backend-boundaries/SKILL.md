@@ -5,7 +5,9 @@ description: Change or qualify backend module ownership, transaction-preserving 
 
 # Backend owner boundaries
 
-First identify the actual branch and capability being changed. The primary checkout and experimental module/plugin branches do not have the same architecture. Start with [backend layers](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers); if present in this checkout, read the affected section of `https://github.com/YOAO-Labs/YOAO-Docs/blob/main/dev/concepts/module-deployment.md`, the module README, and its packaged contract. A historical plan, existing wheel, or successful child slice does not establish a complete module or authorize a new architecture.
+First identify whether the change touches a retained core independent module or an ordinary monolith business domain (see [ADR-0211](../../../docs/adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md)). Ordinary business domains (`identity`, `workspace`, `labeling`, `notifications`, `jobs`, `audit`, `assets_catalog`) live in the `apps/api` monolith and are transitioning from legacy `yoao_*_v1` JSONB wrappers to direct SQLAlchemy queries. Only retained core modules with cross-language optimization or isolation value (`apps/media-probe`, `apps/assets-media`, `apps/assets-mask-content`, `apps/assets-source`, `apps/inference`, `apps/training-executor`, `apps/storage-agent`) maintain independent service boundaries and wire contracts.
+
+Start with [backend layers](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers) and [core module boundaries](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment). For retained core modules, also read the module README and its packaged contract. A historical plan or existing wheel does not authorize expanding decoupling to ordinary monolith domains.
 
 For inference-plugin or GPU lifecycle work, read [installation and lifecycle](references/inference-lifecycle.md). For native model training/return, use [yoao-online-learning](../yoao-online-learning/SKILL.md); for payload/geometry and final labeling writes, use [yoao-prediction-pipeline](../yoao-prediction-pipeline/SKILL.md).
 
