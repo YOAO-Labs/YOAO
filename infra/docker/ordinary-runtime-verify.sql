@@ -34,7 +34,10 @@ DECLARE
         'public.storage_locations'::pg_catalog.regclass,
         'public.storage_connections'::pg_catalog.regclass,
         'public.email_verification_tokens'::pg_catalog.regclass,
-        'public.identity_revoked_jtis'::pg_catalog.regclass
+        'public.identity_revoked_jtis'::pg_catalog.regclass,
+        'public.notifications'::pg_catalog.regclass,
+        'public.notification_preferences'::pg_catalog.regclass,
+        'public.notification_delivery_outbox'::pg_catalog.regclass
     ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;

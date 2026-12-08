@@ -11,7 +11,10 @@ import uuid
 from typing import Any, Protocol
 
 from .redis_pubsub import channel_for
-from .terminal_append_contract import TERMINAL_NOTIFICATION_TYPES
+
+TERMINAL_NOTIFICATION_TYPES = frozenset(
+    {"job.completed", "job.failed", "job.cancelled"}
+)
 
 log = logging.getLogger("aap_notifications.websocket")
 HEARTBEAT_INTERVAL = 30

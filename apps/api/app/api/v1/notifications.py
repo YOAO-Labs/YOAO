@@ -20,16 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.notifications.preferences import (
-    KNOWN_NOTIFICATION_TYPES,
-    NotificationPreferenceManager,
-)
-from app.modules.notifications.preferences_contract import (
-    NotificationPreferenceChannelError,
-)
-from app.modules.notifications.preferences_postgres import (
-    NotificationPreferencesPostgresData,
-)
+from app.modules.notifications.preferences_policy import KNOWN_NOTIFICATION_TYPES
 from app.core.cursor import InvalidCursorError
 from app.deps import get_db, get_current_user
 from app.schemas.notification import NotificationList, NotificationOut, UnreadCount
@@ -207,9 +198,7 @@ async def get_preferences(
 
     toast 的未存储值由 Notifications 偏好合同按类型给出默认重要程度。
     """
-    items = await NotificationPreferenceManager(
-        NotificationPreferencesPostgresData(db)
-    ).get(user.id)
+    items = await NotificationService(db).get_preferences(user.id)
     return NotificationPreferencesOut(
         items=[NotificationPreferenceItem.model_validate(item) for item in items]
     )
@@ -245,16 +234,12 @@ async def update_preference(
     if data.toast is not None:
         patch["toast"] = data.toast
     try:
-        await NotificationPreferenceManager(
-            NotificationPreferencesPostgresData(db)
-        ).patch(
+        await NotificationService(db).patch_preference(
             user.id,
             data.type,
             patch,
             external_channels=data.external_channels if has_external else None,
         )
-    except NotificationPreferenceChannelError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     await db.commit()
